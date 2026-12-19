@@ -30,10 +30,27 @@ pub struct InstanceConfig {
     pub imported_from: Option<String>,
     #[serde(default)]
     pub created_at: String,
+    /// True once the "Preparing …" flow (jar / index / loader parts)
+    /// finished for this instance. Old instances and imports default to
+    /// true — they were created before the flow existed.
+    #[serde(default = "default_true")]
+    pub prepared: bool,
+    /// Forge / NeoForge: the installer processors are deferred to the
+    /// engine's first launch (they need a running JVM).
+    #[serde(default)]
+    pub processors_pending: bool,
+    /// The managed Java this instance runs on (a `java` executable path
+    /// inside JavaManager); None = use the launcher's detected runtime.
+    #[serde(default)]
+    pub java_path: Option<String>,
 }
 
 fn default_format() -> u32 {
     1
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl InstanceConfig {
@@ -58,6 +75,9 @@ impl InstanceConfig {
             modpack_file: None,
             imported_from: None,
             created_at: chrono::Utc::now().to_rfc3339(),
+            prepared: false,
+            processors_pending: false,
+            java_path: None,
         }
     }
 }
@@ -117,17 +137,38 @@ pub fn create_java_instance(cfg: &InstanceConfig) -> Result<PathBuf> {
 /// Missing folders or unreadable `instance.json` files are skipped silently —
 /// the Home list is informational, not an integrity check.
 pub fn load_java_instances() -> Vec<InstanceConfig> {
+    load_java_instance_entries()
+        .into_iter()
+        .map(|e| e.cfg)
+        .collect()
+}
+
+/// One instance with its folder slug (the name the Instances tab's layout
+/// file keys tiles by).
+pub struct InstanceEntry {
+    pub slug: String,
+    pub cfg: InstanceConfig,
+}
+
+/// Load every Java instance as [`InstanceEntry`]s, newest first.
+pub fn load_java_instance_entries() -> Vec<InstanceEntry> {
     let Ok(base) = config::java_instances_dir() else {
         return Vec::new();
     };
     let Ok(entries) = std::fs::read_dir(&base) else {
         return Vec::new();
     };
-    let mut out: Vec<InstanceConfig> = entries
+    let mut out: Vec<InstanceEntry> = entries
         .flatten()
-        .map(|entry| entry.path().join("instance.json"))
-        .filter(|path| path.is_file())
-        .filter_map(|path| {
+        .map(|entry| {
+            let slug = entry
+                .file_name()
+                .to_string_lossy()
+                .to_string();
+            (slug, entry.path().join("instance.json"))
+        })
+        .filter(|(_, path)| path.is_file())
+        .filter_map(|(slug, path)| {
             let raw = std::fs::read_to_string(&path).ok()?;
             serde_json::from_str::<InstanceConfig>(&raw)
                 .map_err(|e| {
@@ -135,10 +176,25 @@ pub fn load_java_instances() -> Vec<InstanceConfig> {
                     e
                 })
                 .ok()
+                .map(|cfg| InstanceEntry { slug, cfg })
         })
         .collect();
-    out.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    out.sort_by(|a, b| b.cfg.created_at.cmp(&a.cfg.created_at));
     out
+}
+
+/// Update one instance's `instance.json` in place, addressed by its folder
+/// slug. The closure edits the parsed config; the file is rewritten
+/// pretty-printed (the same format `write_instance` produces).
+pub fn update_instance(slug: &str, edit: impl FnOnce(&mut InstanceConfig)) -> Result<()> {
+    let path = config::java_instances_dir()?.join(slug).join("instance.json");
+    anyhow::ensure!(path.is_file(), "instance {slug} has no instance.json");
+    let raw = std::fs::read_to_string(&path)?;
+    let mut cfg: InstanceConfig = serde_json::from_str(&raw)?;
+    edit(&mut cfg);
+    let json = serde_json::to_string_pretty(&cfg)?;
+    std::fs::write(&path, format!("{json}\n"))?;
+    Ok(())
 }
 
 /// Collect candidate instance folders from an external launcher path.
@@ -197,4 +253,13 @@ pub fn import_launcher_paths(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
         }
     }
     Ok(imported)
+}
+
+/// The folder of one instance, addressed by its slug.
+pub fn instance_dir_of(slug: &str) -> Result<PathBuf> {
+    anyhow::ensure!(
+        !slug.is_empty() && !slug.contains("..") && !slug.contains('/') && !slug.contains('\\'),
+        "invalid instance slug"
+    );
+    Ok(config::java_instances_dir()?.join(slug))
 }

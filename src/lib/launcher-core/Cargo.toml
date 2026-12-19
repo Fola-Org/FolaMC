@@ -14,6 +14,11 @@ serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 
+# Managed-Java archives (JavaManager): zip via a hand-rolled local-header
+# reader over miniz/deflate, tar.gz via the gzip decoder.
+flate2 = "1"
+sha1_smol = "1"
+
 # The launcher's own network stack. rustls (not native-tls/OpenSSL) so the
 # same crate also builds under the Android NDK with no host OpenSSL.
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

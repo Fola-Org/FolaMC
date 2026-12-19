@@ -1,7 +1,8 @@
 //! On-disk layout and verification model for runtime bundles.
 //!
 //! Bundles are *content*, not code: downloaded archives unpacked under the
-//! DayzMC data folder, never compiled into the APK. This keeps the app small
+//! DayzMC data folder (renamed `folamc` on desktop, 2026-12-19), never compiled
+//! into the APK. This keeps the app small
 //! and lets runtimes upgrade independently of app releases.
 
 use std::path::{Path, PathBuf};
@@ -22,11 +23,11 @@ impl Checksum {
 
 /// Where a bundle lives once provisioned.
 ///
-/// Layout (host root is the platform data dir, `dayz-mc` on desktop and the
+/// Layout (host root is the platform data dir, `folamc` on desktop and the
 /// app-external files dir on Android):
 ///
 /// ```text
-/// dayz-mc/
+/// folamc/
 /// └── engine/
 ///     └── jres/
 ///         └── <bundle-id>/

@@ -25,12 +25,12 @@ fn button_icon(name: &str) -> MaterialIcon {
     MaterialIcon::from(symbol(name))
 }
 
-/// The Java client side menu: Home / Discover / Skins / Gallery / Servers,
-/// collapsed rail style, with the "Create instance" FAB.
+/// The Java client side menu: Home / Instances / Discover / Skins /
+/// Gallery / Servers, collapsed rail style, with the "Create instance" FAB.
 ///
-/// - `selected` — the current destination value ("home", "discover",
-///   "skins", "gallery", "servers").
-/// - `on_nav`   — called with the picked destination's index (0-4) when the
+/// - `selected` — the current destination value ("home", "instances",
+///   "discover", "skins", "gallery", "servers").
+/// - `on_nav`   — called with the picked destination's index (0-5) when the
 ///   selection changes.
 /// - `on_create` — called when the FAB is clicked.
 pub fn java_side_menu<T: 'static>(
@@ -41,6 +41,7 @@ pub fn java_side_menu<T: 'static>(
 ) -> NavigationRail {
     let destinations = [
         ("home", "Home", "home"),
+        ("instances", "Instances", "folder"),
         ("discover", "Discover", "explore"),
         ("skins", "Skins", "checkroom"),
         ("gallery", "Gallery", "photo_library"),
@@ -74,10 +75,11 @@ pub fn java_side_menu<T: 'static>(
             let _ = view.update(cx, |this, cx| {
                 let nav = match value.as_ref() {
                     "home" => 0,
-                    "discover" => 1,
-                    "skins" => 2,
-                    "gallery" => 3,
-                    _ => 4,
+                    "instances" => 1,
+                    "discover" => 2,
+                    "skins" => 3,
+                    "gallery" => 4,
+                    _ => 5,
                 };
                 on_nav(this, nav, cx);
             });

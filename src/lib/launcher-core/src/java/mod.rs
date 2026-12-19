@@ -1,4 +1,8 @@
 //! Java engine launcher features.
 
+pub mod assets;
 pub mod catalog;
 pub mod instances;
+pub mod javamanager;
+pub mod layout;
+pub mod loaders;

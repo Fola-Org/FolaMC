@@ -1,9 +1,9 @@
 //! Launcher filesystem layout.
 //!
-//! Data root: `~/.local/share/dayz-mc/` (resolved via `data::data_dir()`).
+//! Data root: `~/.local/share/folamc/` (resolved via `data::data_dir()`).
 //!
 //! ```text
-//! dayz-mc/
+//! folamc/
 //! └── launcher/
 //!     ├── java/
 //!     │   └── instances/          Java instances (one folder per instance)
@@ -21,49 +21,74 @@ use std::path::PathBuf;
 
 use crate::data;
 
-/// `.../dayz-mc/launcher`
+/// `.../folamc/launcher`
 pub fn launcher_root() -> Result<PathBuf> {
     Ok(data::data_dir()?.join("launcher"))
 }
 
-/// `.../dayz-mc/launcher/java/instances`
+/// `.../folamc/launcher/java/instances`
 pub fn java_instances_dir() -> Result<PathBuf> {
     Ok(launcher_root()?.join("java").join("instances"))
 }
 
-/// `.../dayz-mc/launcher/rust/instances`
+/// `.../folamc/launcher/rust/instances`
 pub fn rust_instances_dir() -> Result<PathBuf> {
     Ok(launcher_root()?.join("rust").join("instances"))
 }
 
-/// `.../dayz-mc/launcher/assets`
+/// `.../folamc/launcher/assets`
 pub fn assets_dir() -> Result<PathBuf> {
     Ok(launcher_root()?.join("assets"))
 }
 
-/// `.../dayz-mc/launcher/assets/indexes`
+/// `.../folamc/launcher/assets/indexes`
 pub fn assets_indexes_dir() -> Result<PathBuf> {
     Ok(assets_dir()?.join("indexes"))
 }
 
-/// `.../dayz-mc/launcher/assets/objects`
+/// `.../folamc/launcher/assets/objects`
 pub fn assets_objects_dir() -> Result<PathBuf> {
     Ok(assets_dir()?.join("objects"))
 }
 
-/// `.../dayz-mc/launcher/assets/download`
+/// `.../folamc/launcher/assets/download`
 pub fn assets_download_dir() -> Result<PathBuf> {
     Ok(assets_dir()?.join("download"))
 }
 
-/// `.../dayz-mc/launcher/html` — fetched catalog/version JSON caches.
+/// `.../folamc/launcher/html` — fetched catalog/version JSON caches.
 pub fn html_dir() -> Result<PathBuf> {
     Ok(launcher_root()?.join("html"))
 }
 
-/// `.../dayz-mc/launcher/html/icons` — cached remote project icons.
+/// `.../folamc/launcher/html/icons` — cached remote project icons.
 pub fn icons_cache_dir() -> Result<PathBuf> {
     Ok(html_dir()?.join("icons"))
+}
+
+/// `.../folamc/JavaManager` — managed Java installations (javamanager.rs).
+pub fn java_manager_dir() -> Result<PathBuf> {
+    Ok(data::data_dir()?.join("JavaManager"))
+}
+
+/// `.../folamc/JavaManager/java` — one extracted JDK/JRE folder per install.
+pub fn java_manager_java_dir() -> Result<PathBuf> {
+    Ok(java_manager_dir()?.join("java"))
+}
+
+/// `.../folamc/JavaManager/downloaded.json` — what is installed.
+pub fn java_downloaded_json() -> Result<PathBuf> {
+    Ok(java_manager_dir()?.join("downloaded.json"))
+}
+
+/// `.../folamc/JavaManager/javasource.json` — what the providers offer.
+pub fn java_source_json() -> Result<PathBuf> {
+    Ok(java_manager_dir()?.join("javasource.json"))
+}
+
+/// `.../folamc/launcher/instances-layout.json` — Instances-tab groups & order.
+pub fn instances_layout_path() -> Result<PathBuf> {
+    Ok(launcher_root()?.join("instances-layout.json"))
 }
 
 /// Create every launcher directory (instances, shared assets, jar download root).
@@ -75,6 +100,8 @@ pub fn ensure_layout() -> Result<()> {
         assets_objects_dir()?,
         assets_download_dir()?,
         html_dir()?,
+        java_manager_dir()?,
+        java_manager_java_dir()?,
     ] {
         std::fs::create_dir_all(&dir)?;
     }

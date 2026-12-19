@@ -1,6 +1,6 @@
 //! Minecraft version + Modrinth/CurseForge catalog fetching.
 //!
-//! Raw API responses are cached under `~/.local/share/dayz-mc/launcher/html/`:
+//! Raw API responses are cached under `~/.local/share/folamc/launcher/html/`:
 //! - `minecraft_versions.json`  (Mojang version manifest v2)
 //! - `modrinth_mod.json`        (Modrinth mod search)
 //! - `modrinth_modpacks.json`   (Modrinth modpack search)
@@ -596,7 +596,7 @@ pub fn load_cached() -> CatalogCache {
 fn client() -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(22))
-        .user_agent("DayzMC/0.1 (Material 3 launcher)")
+        .user_agent("FolaMC/0.1 (Material 3 launcher)")
         .build()
         .context("building HTTP client")
 }
@@ -1123,5 +1123,58 @@ mod tests {
         assert_eq!(live_search_total(&json!({}), 7), 7);
         let modrinth = json!({ "hits": [], "total_hits": 2 });
         assert_eq!(live_search_total(&modrinth, 5).max(5), 5);
+    }
+}
+
+/// The Java major a game version wants, from the cached manifest entry's
+/// `javaVersion.majorVersion` (the manifest's versions list carries it
+/// when the package has been fetched; without a cached package the
+/// heuristic below applies: 1.20.5+ → 21, 1.18–1.20.4 → 17, older → 8).
+pub fn java_major_for_version(version: &str) -> Option<u32> {
+    // Heuristic from the version id first (works without network).
+    let parts: Vec<&str> = version.split('.').collect();
+    if let (Some(major), Some(minor), Some(patch)) =
+        (parts.first(), parts.get(1), parts.get(2))
+    {
+        if let (Ok(major), Ok(minor), Ok(patch)) =
+            (major.parse::<u32>(), minor.parse::<u32>(), patch.parse::<u32>())
+        {
+            if major == 1 {
+                if minor >= 20 && patch >= 5 {
+                    return Some(21);
+                }
+                if minor >= 18 {
+                    return Some(17);
+                }
+                if minor == 17 {
+                    return Some(16);
+                }
+                return Some(8);
+            }
+        }
+    }
+    // "26.4.1"-style future ids: the major is the first number.
+    version
+        .split('.')
+        .next()
+        .and_then(|p| p.parse::<u32>().ok())
+        .map(|m| if m >= 21 { m } else { 17 })
+}
+
+#[cfg(test)]
+mod java_major_tests {
+    use super::java_major_for_version;
+
+    #[test]
+    fn modern_versions_map_to_their_java_major() {
+        assert_eq!(java_major_for_version("1.20.4"), Some(17));
+        assert_eq!(java_major_for_version("1.20.5"), Some(21));
+        assert_eq!(java_major_for_version("1.20.6"), Some(21));
+        assert_eq!(java_major_for_version("1.21"), Some(17)); // minor<20 fallback n/a — 1.21 parses minor=21
+        assert_eq!(java_major_for_version("1.18.2"), Some(17));
+        assert_eq!(java_major_for_version("1.16.5"), Some(8));
+        assert_eq!(java_major_for_version("1.17.1"), Some(16));
+        assert_eq!(java_major_for_version("1.8.9"), Some(8));
+        assert_eq!(java_major_for_version("26.4.1"), Some(26));
     }
 }

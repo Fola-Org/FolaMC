@@ -1,4 +1,4 @@
-# Data Folder — `dayz-mc`
+# Data Folder — `folamc`
 
 All persistent launcher data lives in a single cross-platform folder.
 
@@ -6,16 +6,17 @@ All persistent launcher data lives in a single cross-platform folder.
 
 | OS | Path |
 | :--- | :--- |
-| Windows | `%APPDATA%\dayz-mc\` |
-| Linux | `$XDG_DATA_HOME/dayz-mc/` (fallback `~/.local/share/dayz-mc/`) |
-| macOS | `~/Library/Application Support/dayz-mc/` |
+| Windows | `%APPDATA%\folamc\` |
+| Linux | `$XDG_DATA_HOME/folamc/` (fallback `~/.local/share/folamc/`) |
+| macOS | `~/Library/Application Support/folamc/` |
 
-Override with `DAYZ_MC_HOME=/custom/path` if needed (for testing).
+Override with `FOLAMC_HOME=/custom/path` (or the legacy `DAYZ_MC_HOME`,
+both accepted, `FOLAMC_HOME` wins) if needed (for testing).
 
 ## Directory tree
 
 ```
-dayz-mc/
+folamc/
 ├── launcher.conf
 ├── settings.json
 └── Users/

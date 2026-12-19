@@ -189,6 +189,11 @@ pub(super) struct JavaDialogs {
     /// background executor.
     pub creating: bool,
     pub importing: bool,
+
+    /// The "Preparing …" dialog (the create flow's download steps).
+    pub preparing: preparing::PreparingState,
+    /// The finalize "Do you want to install Java?" dialog.
+    pub java_picker: preparing::JavaPickerState,
 }
 
 impl JavaDialogs {
@@ -248,6 +253,8 @@ impl JavaDialogs {
             status_error: false,
             creating: false,
             importing: false,
+            preparing: preparing::PreparingState::new(),
+            java_picker: preparing::JavaPickerState::new(),
         }
     }
 
@@ -1351,11 +1358,12 @@ impl JavaClientView {
                 .cloned()
                 .unwrap_or_else(|| "Latest".to_string())
         };
+        let loader_label = loader.label().to_string();
         let mut cfg = InstanceConfig::new_java(
             name.clone(),
             loader.label(),
-            version,
-            loader_version,
+            version.clone(),
+            loader_version.clone(),
             self.dialogs.icon_seed,
         );
         cfg.icon_bg = Some(format!(
@@ -1387,6 +1395,27 @@ impl JavaClientView {
                         this.refresh_instances();
                         this.set_notice(format!("Created instance {name}"), false, cx);
                         this.close_create_dialog(cx);
+                        // The prepare flow takes over: the "Preparing …"
+                        // dialog downloads the game's parts, then the Java
+                        // picker finalizes.
+                        let slug = dir
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default();
+                        let loader = crate::launcher::java::loaders::LoaderKind::from_label(
+                            &loader_label,
+                        );
+                        if loader == crate::launcher::java::loaders::LoaderKind::Vanilla {
+                            this.start_vanilla_prepare(slug, version.clone(), cx);
+                        } else {
+                            this.start_modded_prepare(
+                                slug,
+                                loader,
+                                loader_version.clone(),
+                                version.clone(),
+                                cx,
+                            );
+                        }
                     }
                     Err(e) => {
                         tracing::error!("Failed to create instance: {e}");
@@ -1963,7 +1992,7 @@ impl JavaClientView {
                 v,
                 |this, _window, cx| {
                     this.dialogs.create_open = false;
-                    this.set_selected_nav(1, cx);
+                    this.set_selected_nav(2, cx);
                 },
             )
         };
@@ -3047,5 +3076,295 @@ impl JavaClientView {
                     .child(list_slot),
             )
             .into_any_element()
+    }
+}
+
+// ─── Preparing + Java picker dialogs (the create flow's second half) ───────
+
+impl JavaClientView {
+    /// The "Preparing …" dialog: the step list of the running flow, with an
+    /// M3 linear progress per active step, checks for finished ones and the
+    /// inline error + Retry/Cancel on failure.
+    pub(super) fn render_preparing_dialog(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        let preparing = &self.dialogs.preparing;
+        let running = preparing.running;
+        let error = preparing.error.clone();
+        let title = if running || error.is_none() {
+            preparing.flow.title()
+        } else {
+            format!("{} failed", preparing.flow.title())
+        };
+
+        let mut steps_col = div().flex().flex_col().gap(rem(12.0));
+        for (idx, step) in preparing.steps.iter().enumerate() {
+            let (icon_name, icon_role, frac) = match &step.status {
+                StepStatus::Pending => ("schedule", ColorRole::ON_SURFACE_VARIANT, 0.0),
+                StepStatus::Running(f) => ("progress_activity", ColorRole::PRIMARY, *f),
+                StepStatus::Done => ("check_circle", ColorRole::PRIMARY, 1.0),
+                StepStatus::Failed(_) => ("error", ColorRole::ERROR, 0.0),
+            };
+            let mut row = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(rem(6.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(rem(10.0))
+                        .child(role_icon(icon_name, 18.0, icon_role))
+                        .child(
+                            m3_type(div(), TypeRole::BodyLarge)
+                                .text_color(color(ColorRole::ON_SURFACE))
+                                .child(step.label.clone()),
+                        ),
+                );
+            if let StepStatus::Running(_) = step.status {
+                // The M3 expressive linear track: rounded, gapless, with the
+                // primary indicator; indeterminate shimmer when frac == 0.
+                let track = div()
+                    .w_full()
+                    .h(px(6.0))
+                    .rounded_full()
+                    .bg(color(ColorRole::SECONDARY_CONTAINER))
+                    .child(
+                        div()
+                            .h_full()
+                            .rounded_full()
+                            .bg(color(ColorRole::PRIMARY))
+                            .w(relative(if frac > 0.02 { frac } else { 0.02 })),
+                    );
+                row = row.child(track);
+            }
+            if let StepStatus::Failed(message) = &step.status {
+                row = row.child(
+                    m3_type(div(), TypeRole::BodySmall)
+                        .text_color(color(ColorRole::ERROR))
+                        .child(message.clone()),
+                );
+            }
+            let _ = idx;
+            steps_col = steps_col.child(row);
+        }
+
+        let mut body = div().flex().flex_col().gap(rem(14.0)).child(steps_col);
+
+        if let Some(message) = &error {
+            body = body.child(
+                div()
+                    .w_full()
+                    .rounded(px(12.0))
+                    .bg(color(ColorRole::ERROR_CONTAINER))
+                    .p(rem(10.0))
+                    .child(
+                        m3_type(div(), TypeRole::BodySmall)
+                            .text_color(color(ColorRole::ON_ERROR_CONTAINER))
+                            .child(message.clone()),
+                    ),
+            );
+        }
+
+        let mut dialog = MaterialDialog::new("java-preparing-dialog")
+            .size(DialogSize::Medium)
+            .width(480.0)
+            .headline(title)
+            .animation(DialogAnimation::SlideUp)
+            .modal(self.dialogs.preparing.open)
+            .content(body)
+            .on_dismiss({
+                let view = view.clone();
+                move |_window, cx| {
+                    let _ = view.update(cx, |this, cx| this.close_preparing(cx));
+                }
+            });
+
+        // While a step runs there is no close button — the flow owns the
+        // dialog. On failure (or after success, before the picker opens)
+        // Retry / Cancel appear.
+        if !running {
+            dialog = dialog
+                .action(
+                    material_button("java-preparing-cancel", ButtonVariant::Text)
+                        .child("Cancel")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.close_preparing(cx);
+                        })),
+                )
+                .action(
+                    material_button("java-preparing-retry", ButtonVariant::Filled)
+                        .icon(button_icon("refresh"))
+                        .child("Retry")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.retry_prepare(cx);
+                        })),
+                );
+        }
+        dialog
+    }
+
+    /// The finalize step: "Do you want to install Java?" — three provider
+    /// cards (Mojang / Azul / Adoptium) with the recommended version, an
+    /// install progress once one is picked, and Skip.
+    pub(super) fn render_java_picker_dialog(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        let picker = &self.dialogs.java_picker;
+        let wanted_major = picker.wanted_major;
+        let installing = picker.installing_provider.clone();
+        let progress_frac = picker.install_fraction;
+        let sources = picker.sources.clone();
+        let game_version = picker.game_version.clone();
+
+        let subtitle = format!(
+            "Minecraft {} needs Java {}. Pick a provider to install it with.",
+            if game_version.is_empty() {
+                "—".to_string()
+            } else {
+                game_version
+            },
+            wanted_major.unwrap_or(17),
+        );
+
+        // One provider card; when a refresh is still in flight the card
+        // shows a spinner instead of a version.
+        let mut cards_row = div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap(rem(10.0));
+        for (idx, provider) in ["mojang", "azul", "adoptium"].into_iter().enumerate() {
+            let entry = sources
+                .as_ref()
+                .and_then(|s| s.java.source.get(provider))
+                .and_then(|map| {
+                    map.values().next().map(|e| {
+                        (
+                            e.version.clone(),
+                            e.size,
+                        )
+                    })
+                });
+            let (version_line, size_line) = match &entry {
+                Some((version, size)) => {
+                    let mut v = format!("Java {version}");
+                    if *size > 0 {
+                        v.push_str(&format!(" · ~{size} MiB"));
+                    }
+                    (v, format!("{} · Java {}", provider_label(idx), wanted_major.unwrap_or(0)))
+                }
+                None => (
+                    "Loading…".to_string(),
+                    provider_label(idx).to_string(),
+                ),
+            };
+            let busy_here = installing.as_deref() == Some(provider);
+            let mut card_body = div()
+                .w(px(148.0))
+                .flex()
+                .flex_col()
+                .gap(rem(6.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(rem(8.0))
+                        .child(role_icon("coffee", 18.0, ColorRole::PRIMARY))
+                        .child(
+                            m3_type(div(), TypeRole::TitleSmall)
+                                .text_color(color(ColorRole::ON_SURFACE))
+                                .child(provider_label(idx)),
+                        ),
+                )
+                .child(
+                    m3_type(div(), TypeRole::BodySmall)
+                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                        .child(version_line),
+                )
+                .child(
+                    m3_type(div(), TypeRole::LabelSmall)
+                        .text_color(color(ColorRole::OUTLINE))
+                        .child(size_line),
+                );
+            if busy_here {
+                card_body = card_body.child(
+                    div()
+                        .w_full()
+                        .h(px(6.0))
+                        .rounded_full()
+                        .bg(color(ColorRole::SECONDARY_CONTAINER))
+                        .child(
+                            div()
+                                .h_full()
+                                .rounded_full()
+                                .bg(color(ColorRole::PRIMARY))
+                                .w(relative(progress_frac.max(0.03))),
+                        ),
+                );
+            }
+            let provider_static: &'static str = match idx {
+                0 => "mojang",
+                1 => "azul",
+                _ => "adoptium",
+            };
+            cards_row = cards_row.child(
+                MaterialCard::new(
+                    SharedString::from(format!("java-picker-{provider_static}").leak()),
+                    CardVariant::Outlined,
+                )
+                .rounded(px(16.0))
+                .when(!busy_here && installing.is_none(), |card| {
+                    card.on_click(cx.listener(move |this, _, _, cx| {
+                        this.pick_java_provider(provider_static, cx);
+                    }))
+                })
+                .child(card_body),
+            );
+        }
+
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(rem(12.0))
+            .child(
+                m3_type(div(), TypeRole::BodyMedium)
+                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                    .child(subtitle),
+            )
+            .child(cards_row);
+
+        MaterialDialog::new("java-picker-dialog")
+            .size(DialogSize::Medium)
+            .width(520.0)
+            .headline("Do you want to install Java?")
+            .close_button("Skip")
+            .animation(DialogAnimation::SlideUp)
+            .modal(self.dialogs.java_picker.open)
+            .content(body)
+            .on_dismiss({
+                let view = view.clone();
+                move |_window, cx| {
+                    let _ = view.update(cx, |this, cx| this.close_java_picker(cx));
+                }
+            })
+    }
+}
+
+fn provider_label(idx: usize) -> &'static str {
+    match idx {
+        0 => "Mojang",
+        1 => "Azul",
+        _ => "Adoptium",
     }
 }

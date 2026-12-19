@@ -134,7 +134,7 @@ fn main() -> Result<()> {
     );
     tracing::debug!("Log filter active: {}", filter);
 
-    // Ensure the dayz-mc data folder tree exists before UI starts.
+    // Ensure the folamc data folder tree exists before UI starts.
     match launcher::data::ensure_initialized() {
         Ok(()) => {
             if let Ok(dir) = launcher::data::data_dir() {

@@ -339,7 +339,7 @@ impl Render for ModeSelectView {
                                         div()
                                             .text_size(px(13.0))
                                             .text_color(rgba_hex(0xE6E0E9, 1.0))
-                                            .child("DazyMC · Select Engine"),
+                                            .child("FolaMC · Select Engine"),
                                     ),
                             ),
                     )

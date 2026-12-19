@@ -340,7 +340,7 @@ pub fn spawn_device_flow(
                                                                 true,
                                                             );
                                                         tracing::info!(
-                                                            "Signed in as {} ({}), saved to dayz-mc/Users/",
+                                                            "Signed in as {} ({}), saved to folamc/Users/",
                                                             profile.name,
                                                             profile.id
                                                         );
@@ -465,7 +465,7 @@ pub async fn poll_for_token_once(
 /// The sign-in half of [`spawn_device_flow`] as a single blocking call:
 /// polls the token endpoint once and, when the user has authorized, walks
 /// the Xbox/XSTS/Minecraft chain, saves the session (session.json) and the
-/// Microsoft account (dayz-mc/Users/), and returns who signed in.
+/// Microsoft account (folamc/Users/), and returns who signed in.
 pub fn device_flow_sign_in_blocking(device_code: &str) -> Result<DeviceFlowStep> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -495,7 +495,7 @@ pub fn device_flow_sign_in_blocking(device_code: &str) -> Result<DeviceFlowStep>
         )?;
         crate::data::set_loginscreen_skipped(true)?;
         tracing::info!(
-            "Signed in as {} ({}), saved to dayz-mc/Users/",
+            "Signed in as {} ({}), saved to folamc/Users/",
             profile.name, profile.id
         );
         Ok(DeviceFlowStep::SignedIn {

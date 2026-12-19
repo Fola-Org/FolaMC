@@ -1,15 +1,19 @@
-//! Cross-platform data folder (`dayz-mc`) + `launcher.conf` + Users session storage.
+//! Cross-platform data folder (`folamc`) + `launcher.conf` + Users session storage.
 //!
-//! Windows: %APPDATA%\dayz-mc\
-//! Linux:   $XDG_DATA_HOME/dayz-mc/ (fallback ~/.local/share/dayz-mc/)
-//! macOS:   ~/Library/Application Support/dayz-mc/
+//! Windows: %APPDATA%\folamc\
+//! Linux:   $XDG_DATA_HOME/folamc/ (fallback ~/.local/share/folamc/)
+//! macOS:   ~/Library/Application Support/folamc/
 //!
 //! Directory layout:
-//! dayz-mc/
+//! folamc/
+//! ├── JavaManager/          managed Java installations (java/javamanager.rs)
 //! ├── launcher.conf
 //! └── Users/
 //!     ├── login_session.json
 //!     └── stored_session.json
+//!
+//! The folder was called `dayz-mc/` before 2026-12-19; an existing folder is
+//! renamed in place on first start (`migrate_legacy_data_dir`).
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -26,19 +30,25 @@ use std::path::PathBuf;
 static BASE_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 /// Pins the launcher data folder, creating it if missing. Once set this
-/// wins over `DAYZ_MC_HOME` and the platform data dir; subsequent calls
-/// are ignored (the launcher runs against one home per process).
+/// wins over `FOLAMC_HOME` / `DAYZ_MC_HOME` and the platform data dir;
+/// subsequent calls are ignored (the launcher runs against one home per
+/// process).
 pub fn set_base_dir(dir: PathBuf) {
     if let Err(prior) = BASE_DIR.set(dir) {
         tracing::debug!("data dir already pinned: {}", prior.display());
     }
 }
 
-/// Returns `.../dayz-mc` base data directory, creating it if missing.
+/// Returns `.../folamc` base data directory, creating it if missing.
 pub fn data_dir() -> Result<PathBuf> {
     if let Some(p) = BASE_DIR.get() {
         std::fs::create_dir_all(p)?;
         return Ok(p.clone());
+    }
+    if let Ok(custom) = std::env::var("FOLAMC_HOME") {
+        let p = PathBuf::from(custom);
+        std::fs::create_dir_all(&p)?;
+        return Ok(p);
     }
     if let Ok(custom) = std::env::var("DAYZ_MC_HOME") {
         let p = PathBuf::from(custom);
@@ -46,9 +56,64 @@ pub fn data_dir() -> Result<PathBuf> {
         return Ok(p);
     }
     let mut p = dirs::data_dir().context("Could not resolve platform data directory")?;
-    p.push("dayz-mc");
+    p.push("folamc");
     std::fs::create_dir_all(&p)?;
     Ok(p)
+}
+
+/// Rename a legacy `dayz-mc/` folder to `folamc/` in place, keeping every
+/// file inside identical. Runs once from `ensure_initialized` before the
+/// new tree is created. The old folder is never deleted on failure: if the
+/// rename (or the copy fallback) fails, a fresh folder is used and the
+/// legacy data is left untouched.
+fn migrate_legacy_data_dir(base: &std::path::Path) {
+    let legacy = base.join("dayz-mc");
+    let target = base.join("folamc");
+    if !legacy.is_dir() || target.is_dir() {
+        return;
+    }
+    if std::fs::rename(&legacy, &target).is_ok() {
+        tracing::info!(
+            "Migrated data folder: {} -> {}",
+            legacy.display(),
+            target.display()
+        );
+        return;
+    }
+    tracing::info!(
+        "rename failed, copying {} -> {}",
+        legacy.display(),
+        target.display()
+    );
+    if copy_tree(&legacy, &target).is_ok() {
+        tracing::info!(
+            "Migrated data folder (copy): {} -> {}",
+            legacy.display(),
+            target.display()
+        );
+    } else {
+        tracing::warn!(
+            "Could not migrate legacy data folder {} — starting fresh; the old folder is kept",
+            legacy.display()
+        );
+    }
+}
+
+/// Recursively copy `from` to `to`, creating `to` (the fallback when the
+/// legacy folder cannot simply be renamed, e.g. across devices).
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let ty = entry.file_type()?;
+        let dst = to.join(entry.file_name());
+        if ty.is_dir() {
+            copy_tree(&entry.path(), &dst)?;
+        } else if ty.is_file() {
+            std::fs::copy(entry.path(), dst)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn users_dir() -> Result<PathBuf> {
@@ -588,7 +653,8 @@ pub fn save_offline_session(username: &str, uuid: &str) -> Result<()> {
 // ---------------------------------------------------------------------------
 
 pub fn ensure_initialized() -> Result<()> {
-    let _ = data_dir()?;
+    let base = data_dir()?;
+    migrate_legacy_data_dir(&base);
     let _ = users_dir()?;
     let _ = load_launcher_conf()?;
     let _ = LoginSessionFile::load_or_init()?;
@@ -816,4 +882,59 @@ pub fn save_settings(settings: &LauncherSettings) -> Result<()> {
     std::fs::write(&tmp, format!("{}\n", json))?;
     std::fs::rename(&tmp, &path)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_home() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "folamc-test-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp home");
+        dir
+    }
+
+    #[test]
+    fn data_dir_respects_folamc_home() {
+        let tmp = temp_home();
+        std::env::set_var("FOLAMC_HOME", &tmp);
+        let dir = data_dir().expect("data dir");
+        assert_eq!(dir, tmp);
+        std::env::remove_var("FOLAMC_HOME");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn legacy_dayz_mc_folder_is_migrated() {
+        let tmp = temp_home();
+        let legacy = tmp.join("dayz-mc");
+        std::fs::create_dir_all(&legacy).expect("legacy dir");
+        std::fs::write(legacy.join("launcher.conf"), "#Launcher Config\n").expect("conf");
+        migrate_legacy_data_dir(&tmp);
+        let migrated = tmp.join("folamc").join("launcher.conf");
+        assert!(migrated.is_file(), "launcher.conf must move to folamc/");
+        let raw = std::fs::read_to_string(&migrated).expect("read migrated conf");
+        assert_eq!(raw, "#Launcher Config\n");
+        assert!(!legacy.exists(), "the legacy folder must be renamed away");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn migration_skipped_when_folamc_exists() {
+        let tmp = temp_home();
+        let legacy = tmp.join("dayz-mc");
+        std::fs::create_dir_all(&legacy).expect("legacy dir");
+        std::fs::write(legacy.join("keep.txt"), "old").expect("old file");
+        let target = tmp.join("folamc");
+        std::fs::create_dir_all(&target).expect("target dir");
+        std::fs::write(target.join("new.txt"), "new").expect("new file");
+        migrate_legacy_data_dir(&tmp);
+        assert!(target.join("new.txt").is_file());
+        assert!(legacy.join("keep.txt").is_file(), "legacy folder untouched");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

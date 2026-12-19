@@ -1,0 +1,1202 @@
+//! JavaManager — managed Java installations under `folamc/JavaManager/`.
+//!
+//! Layout:
+//!
+//! ```text
+//! JavaManager/
+//! ├── downloaded.json    what is installed (provider → version → entry)
+//! ├── javasource.json    what Mojang / Azul / Adoptium offer (fetched cache)
+//! └── java/
+//!     ├── mojang-java-17.0.8/
+//!     ├── azul-zulu17.54.21-ca-jdk17.0.9/
+//!     └── adoptium-temurin-17.0.9+9/
+//! ```
+//!
+//! `downloaded.json` entry fields are exactly the ones the spec fixes:
+//! `location` (relative to `JavaManager/`, so the data folder stays
+//! movable), `version` (the `java -version` number) and `size` (the
+//! installed folder's total in MiB). `javasource.json` entries carry
+//! `downloadlink`, `version` and `size` (download size in MiB, when the
+//! provider catalog gives one).
+//!
+//! Archives are extracted zip-slip safe. `.zip` is unpacked by a small
+//! reader over `flate2` (stored + deflate entries, no encryption);
+//! `.tar.gz` by a minimal ustar reader over `flate2`. Single nested root
+//! folders are flattened so `<name>/bin/java` lands directly in the
+//! install folder.
+
+use anyhow::{anyhow, bail, Context, Result};
+use flate2::read::{DeflateDecoder, GzDecoder};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use crate::config;
+
+// ---------------------------------------------------------------------------
+// JSON models
+// ---------------------------------------------------------------------------
+
+/// One installed Java in `downloaded.json`.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct JavaEntry {
+    /// Folder of the installation, relative to `JavaManager/`.
+    pub location: String,
+    /// The `java -version` number, e.g. `17.0.9`.
+    pub version: String,
+    /// Total size of the installation folder in MiB.
+    #[serde(default)]
+    pub size: u64,
+}
+
+/// One provider-offered Java in `javasource.json`.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct JavaSourceEntry {
+    /// The archive URL to download.
+    #[serde(rename = "downloadlink")]
+    pub download_link: String,
+    /// The `java -version` number this archive provides.
+    pub version: String,
+    /// Download size in MiB when the provider exposes one (0 = unknown).
+    #[serde(default)]
+    pub size: u64,
+}
+
+/// provider → version → entry.
+pub type JavaMap = BTreeMap<String, BTreeMap<String, JavaEntry>>;
+pub type JavaSourceMap = BTreeMap<String, BTreeMap<String, JavaSourceEntry>>;
+
+/// Root object of `downloaded.json`: `{"java": {"installed": {...}}}`.
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
+pub struct DownloadedJavas {
+    pub java: DownloadedJavaRoot,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
+pub struct DownloadedJavaRoot {
+    #[serde(default)]
+    pub installed: JavaMap,
+}
+
+/// Root object of `javasource.json`: `{"java": {"source": {...}}}`.
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
+pub struct JavaSources {
+    pub java: JavaSourceRoot,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
+pub struct JavaSourceRoot {
+    #[serde(default)]
+    pub source: JavaSourceMap,
+}
+
+/// The three providers, in picker order.
+pub const PROVIDERS: [&str; 3] = ["mojang", "azul", "adoptium"];
+
+// ---------------------------------------------------------------------------
+// Load / save
+// ---------------------------------------------------------------------------
+
+fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Option<T>> {
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let raw = std::fs::read_to_string(path)?;
+    if raw.trim().is_empty() {
+        return Ok(None);
+    }
+    serde_json::from_str(&raw)
+        .map(Some)
+        .with_context(|| format!("parsing {}", path.display()))
+}
+
+fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    let json = serde_json::to_string_pretty(value)?;
+    std::fs::write(&tmp, format!("{json}\n"))?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+/// `folamc/JavaManager`.
+pub fn manager_root() -> Result<PathBuf> {
+    config::java_manager_dir()
+}
+
+/// `folamc/JavaManager/java`.
+pub fn java_dir() -> Result<PathBuf> {
+    config::java_manager_java_dir()
+}
+
+/// Load `downloaded.json`; a missing or empty file is an empty map.
+pub fn load_downloaded() -> Result<DownloadedJavas> {
+    Ok(read_json(&config::java_downloaded_json()?)?.unwrap_or_default())
+}
+
+/// Persist `downloaded.json`.
+pub fn save_downloaded(value: &DownloadedJavas) -> Result<()> {
+    write_json(&config::java_downloaded_json()?, value)
+}
+
+/// Load `javasource.json`; a missing or empty file is an empty map.
+pub fn load_sources() -> Result<JavaSources> {
+    Ok(read_json(&config::java_source_json()?)?.unwrap_or_default())
+}
+
+/// Persist `javasource.json`.
+pub fn save_sources(value: &JavaSources) -> Result<()> {
+    write_json(&config::java_source_json()?, value)
+}
+
+/// `javasource.json` older than this is refreshed when the picker opens.
+const SOURCE_MAX_AGE_SECS: u64 = 24 * 60 * 60;
+
+/// True when `javasource.json` is missing or older than 24 h.
+pub fn sources_stale() -> bool {
+    let path = match config::java_source_json() {
+        Ok(p) => p,
+        Err(_) => return true,
+    };
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return true;
+    };
+    let Ok(modified) = meta.modified() else {
+        return true;
+    };
+    match modified.elapsed() {
+        Ok(age) => age.as_secs() > SOURCE_MAX_AGE_SECS,
+        Err(_) => true,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Size + executable resolution
+// ---------------------------------------------------------------------------
+
+/// Total size of a folder tree in MiB (whole number).
+pub fn dir_size_mib(path: &Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(ty) = entry.file_type() else { continue };
+            let p = entry.path();
+            if ty.is_dir() {
+                stack.push(p);
+            } else if ty.is_file() {
+                total += entry.metadata().map(|m| m.len()).unwrap_or(0);
+            }
+        }
+    }
+    total / (1024 * 1024)
+}
+
+/// Find the `java` executable inside an extracted runtime folder:
+/// `bin/java[.exe]`, or `Contents/Home/bin/java` inside a macOS bundle.
+pub fn find_java_exe(dir: &Path) -> Option<PathBuf> {
+    let exe = if cfg!(windows) { "java.exe" } else { "java" };
+    let candidates = [
+        dir.join("bin").join(exe),
+        dir.join("Contents").join("Home").join("bin").join(exe),
+    ];
+    candidates.into_iter().find(|c| c.is_file())
+}
+
+// ---------------------------------------------------------------------------
+// Install / uninstall
+// ---------------------------------------------------------------------------
+
+/// Progress callback: bytes downloaded so far, total bytes (0 = unknown).
+pub type ProgressFn<'a> = &'a (dyn Fn(u64, u64) + Send + Sync + 'a);
+
+/// Install one Java from `provider` (a [`PROVIDERS`] member) at
+/// `download_link` into `JavaManager/java/<provider>-java-<version>/`,
+/// then register it in `downloaded.json`. Blocking — call from a
+/// background executor.
+pub fn install(
+    provider: &str,
+    version: &str,
+    download_link: &str,
+    on_progress: Option<ProgressFn<'_>>,
+) -> Result<JavaEntry> {
+    if !PROVIDERS.contains(&provider) {
+        bail!("unknown Java provider {provider}");
+    }
+    if version.trim().is_empty() || download_link.trim().is_empty() {
+        bail!("version and download link are required");
+    }
+
+    let java_root = java_dir()?;
+    std::fs::create_dir_all(&java_root)?;
+
+    let folder_name = format!("{provider}-java-{version}");
+    let dest = java_root.join(&folder_name);
+    if dest.exists() {
+        bail!("{folder_name} is already installed");
+    }
+    let tmp = java_root.join(format!(".tmp-{provider}-{version}"));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp)?;
+
+    let result = (|| {
+        let archive = download_archive(download_link, &tmp, on_progress)?;
+        extract_archive(&archive, &tmp)?;
+        flatten_single_root(&tmp)?;
+
+        if find_java_exe(&tmp).is_none() {
+            bail!("the archive does not contain a bin/java executable");
+        }
+
+        if dest.exists() {
+            bail!("{folder_name} appeared while installing");
+        }
+        std::fs::rename(&tmp, &dest)
+            .with_context(|| format!("moving {} into place", tmp.display()))?;
+
+        let entry = JavaEntry {
+            location: format!("java/{folder_name}"),
+            version: version.to_string(),
+            size: dir_size_mib(&dest),
+        };
+        let mut downloaded = load_downloaded()?;
+        downloaded
+            .java
+            .installed
+            .entry(provider.to_string())
+            .or_default()
+            .insert(version.to_string(), entry.clone());
+        save_downloaded(&downloaded)?;
+        Ok(entry)
+    })();
+
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+    result
+}
+
+/// Remove one installed Java: delete its folder and its `downloaded.json`
+/// entry. Returns false when nothing was installed under that key.
+pub fn uninstall(provider: &str, version: &str) -> Result<bool> {
+    let mut downloaded = load_downloaded()?;
+    let Some(provider_map) = downloaded.java.installed.get_mut(provider) else {
+        return Ok(false);
+    };
+    let Some(entry) = provider_map.remove(version) else {
+        return Ok(false);
+    };
+    if provider_map.is_empty() {
+        downloaded.java.installed.remove(provider);
+    }
+    save_downloaded(&downloaded)?;
+
+    let root = manager_root()?;
+    // `location` is validated: it must stay under JavaManager/java/.
+    let rel = Path::new(&entry.location);
+    if rel.components().any(|c| c == std::path::Component::ParentDir) {
+        bail!("invalid install location");
+    }
+    let dir = root.join(rel);
+    if dir.is_dir() {
+        std::fs::remove_dir_all(&dir)?;
+    }
+    Ok(true)
+}
+
+/// The executable of an installed Java, resolved from `downloaded.json`.
+/// `version` selects the entry; the returned path is the `java` binary.
+pub fn installed_java_exe(provider: &str, version: &str) -> Option<PathBuf> {
+    let downloaded = load_downloaded().ok()?;
+    let entry = downloaded.java.installed.get(provider)?.get(version)?;
+    let root = manager_root().ok()?;
+    let dir = root.join(&entry.location);
+    find_java_exe(&dir)
+}
+
+/// Pick the first installed Java whose major version matches `major`
+/// (searching the providers in [`PROVIDERS`] order). Returns
+/// `(provider, version, exe)`.
+pub fn find_installed_with_major(major: u32) -> Option<(String, String, PathBuf)> {
+    let downloaded = load_downloaded().ok()?;
+    let root = manager_root().ok()?;
+    for provider in PROVIDERS {
+        let Some(map) = downloaded.java.installed.get(provider) else {
+            continue;
+        };
+        for (version, entry) in map {
+            if java_major(version) != Some(major) {
+                continue;
+            }
+            if let Some(exe) = find_java_exe(&root.join(&entry.location)) {
+                return Some((provider.to_string(), version.clone(), exe));
+            }
+        }
+    }
+    None
+}
+
+/// Parse the major version out of a `java -version` string
+/// (`17.0.9` → 17, `21.0.1` → 21, `1.8.0_402` → 8).
+pub fn java_major(version: &str) -> Option<u32> {
+    let mut it = version.trim().split('.');
+    let first: &str = it.next()?.trim_start_matches('j');
+    if first == "1" {
+        // Old scheme: 1.8.0_x → 8
+        let second: &str = it.next()?;
+        return second.parse().ok();
+    }
+    first.parse().ok()
+}
+
+// ---------------------------------------------------------------------------
+// Download + extract
+// ---------------------------------------------------------------------------
+
+/// Download `url` into `dir`, returning the archive path. Streams to disk
+/// so multi-hundred-MiB JDKs never sit in RAM; reports progress when a
+/// callback is given. Blocking — the crate's reqwest stack is async, so
+/// this drives a current-thread tokio runtime (the same pattern as
+/// `downloads::download_client_jar_blocking`).
+fn download_archive(
+    url: &str,
+    dir: &Path,
+    on_progress: Option<ProgressFn<'_>>,
+) -> Result<PathBuf> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("building tokio runtime")?;
+    rt.block_on(async move { download_archive_async(url, dir, on_progress).await })
+}
+
+async fn download_archive_async(
+    url: &str,
+    dir: &Path,
+    on_progress: Option<ProgressFn<'_>>,
+) -> Result<PathBuf> {
+    use std::io::Write;
+
+    let name = url.split('/').next_back().unwrap_or("java-archive");
+    let name = name.split('?').next().unwrap_or("java-archive");
+    let name = if name.is_empty() { "java-archive" } else { name };
+    let dest = dir.join(name);
+
+    let client = crate::java::catalog::http_client().map_err(|e| anyhow!(e))?;
+    let mut res = client
+        .get(url)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| anyhow!("downloading Java archive: {e}"))?;
+
+    let total = res.content_length().unwrap_or(0);
+    let mut file =
+        std::fs::File::create(&dest).with_context(|| format!("creating {}", dest.display()))?;
+    let mut downloaded: u64 = 0;
+    while let Some(chunk) = res
+        .chunk()
+        .await
+        .map_err(|e| anyhow!("reading Java archive: {e}"))?
+    {
+        file.write_all(&chunk)
+            .with_context(|| format!("writing {}", dest.display()))?;
+        downloaded += chunk.len() as u64;
+        if let Some(cb) = on_progress {
+            cb(downloaded, total);
+        }
+    }
+    file.flush()?;
+    Ok(dest)
+}
+
+/// Extract `archive` (`.zip` or `.tar.gz`/`.tgz`) into `dir`, refusing any
+/// entry whose resolved path escapes `dir` (zip-slip).
+fn extract_archive(archive: &Path, dir: &Path) -> Result<()> {
+    let name = archive
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if name.ends_with(".zip") {
+        extract_zip(archive, dir)
+    } else if name.ends_with(".tar.gz") || name.ends_with(".tgz") {
+        extract_tar_gz(archive, dir)
+    } else if name.ends_with(".tar") {
+        extract_tar(archive, dir)
+    } else {
+        bail!("unsupported Java archive format: {name}");
+    }
+}
+
+/// A zip local-file-header entry, parsed by hand (the crate tree has no
+/// `zip` dependency and one is not needed for provider archives: they are
+/// plain stored/deflate entries without encryption or zip64 extremes).
+struct ZipEntry {
+    method: u16,
+    crc: u32,
+    compressed_size: u64,
+    uncompressed_size: u64,
+    name: String,
+    data_offset: u64,
+}
+
+fn read_u16(b: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_le_bytes([b[at], b[at + 1]]))
+}
+fn read_u32(b: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]))
+}
+
+/// Parse every local file header of a zip file. Entries with sizes of
+/// `0xFFFFFFFF` (streamed zips with a data descriptor) are rejected — the
+/// provider archives carry plain local headers.
+fn parse_zip_entries(data: &[u8]) -> Result<Vec<ZipEntry>> {
+    let mut entries = Vec::new();
+    let mut at = 0usize;
+    while at + 4 <= data.len() {
+        if &data[at..at + 4] != b"PK\x03\x04" {
+            at += 1;
+            continue;
+        }
+        if at + 30 > data.len() {
+            bail!("truncated zip local header");
+        }
+        let method = read_u16(data, at + 8).context("zip method")?;
+        let crc = read_u32(data, at + 14).context("zip crc")?;
+        let csize = read_u32(data, at + 18).context("zip csize")? as u64;
+        let usize_ = read_u32(data, at + 22).context("zip usize")? as u64;
+        let name_len = read_u16(data, at + 26).context("zip name len")? as usize;
+        let extra_len = read_u16(data, at + 28).context("zip extra len")? as usize;
+        if at + 30 + name_len + extra_len > data.len() {
+            bail!("truncated zip entry name");
+        }
+        let name = String::from_utf8_lossy(&data[at + 30..at + 30 + name_len]).into_owned();
+        if csize == u32::MAX as u64 || usize_ == u32::MAX as u64 {
+            bail!("zip64 / data-descriptor entries are not supported");
+        }
+        entries.push(ZipEntry {
+            method,
+            crc,
+            compressed_size: csize,
+            uncompressed_size: usize_,
+            name,
+            data_offset: (at + 30 + name_len + extra_len) as u64,
+        });
+        at = entries
+            .last()
+            .map(|e: &ZipEntry| (e.data_offset + e.compressed_size) as usize)
+            .unwrap_or(at + 4);
+    }
+    Ok(entries)
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    // CRC-32 (IEEE) table-driven, matching the zip specification.
+    let mut table = [0u32; 256];
+    for (i, slot) in table.iter_mut().enumerate() {
+        let mut c = i as u32;
+        for _ in 0..8 {
+            c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+        }
+        *slot = c;
+    }
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc = table[((crc ^ b as u32) & 0xFF) as usize] ^ (crc >> 8);
+    }
+    crc ^ 0xFFFF_FFFF
+}
+
+/// Extract a zip archive. Directory entries (trailing `/`) create folders;
+/// file entries are inflated (method 8), stored (method 0) or bzip2/lzma
+/// (rejected — provider archives never use them). Every entry is
+/// crc32-verified and zip-slip checked.
+fn extract_zip(archive: &Path, dir: &Path) -> Result<()> {
+    let data = std::fs::read(archive).with_context(|| format!("reading {}", archive.display()))?;
+    let entries = parse_zip_entries(&data)?;
+    if entries.is_empty() {
+        bail!("the zip archive has no entries");
+    }
+    for entry in entries {
+        if entry.name.is_empty() {
+            continue;
+        }
+        let safe = safe_join(dir, &entry.name)?;
+        if entry.name.ends_with('/') {
+            std::fs::create_dir_all(&safe)?;
+            continue;
+        }
+        if entry.method != 0 && entry.method != 8 {
+            bail!("unsupported zip compression method {}", entry.method);
+        }
+        let start = entry.data_offset as usize;
+        let end = start + entry.compressed_size as usize;
+        if end > data.len() {
+            bail!("truncated zip entry {}", entry.name);
+        }
+        let raw = &data[start..end];
+        let bytes: Vec<u8> = match entry.method {
+            0 => raw.to_vec(),
+            _ => {
+                let mut out = Vec::with_capacity(entry.uncompressed_size as usize);
+                DeflateDecoder::new(raw).read_to_end(&mut out)?;
+                out
+            }
+        };
+        if bytes.len() as u64 != entry.uncompressed_size {
+            bail!("zip entry {} has a wrong size", entry.name);
+        }
+        if crc32(&bytes) != entry.crc {
+            bail!("zip entry {} failed the crc check", entry.name);
+        }
+        if let Some(parent) = safe.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&safe, &bytes)?;
+    }
+    Ok(())
+}
+
+/// Extract a `.tar.gz`.
+fn extract_tar_gz(archive: &Path, dir: &Path) -> Result<()> {
+    let gz = std::fs::File::open(archive)?;
+    let mut tar = GzDecoder::new(gz);
+    extract_tar_stream(&mut tar, dir)
+}
+
+/// Extract a plain `.tar`.
+fn extract_tar(archive: &Path, dir: &Path) -> Result<()> {
+    let mut f = std::fs::File::open(archive)?;
+    extract_tar_stream(&mut f, dir)
+}
+
+/// Minimal ustar reader: typeflag '0'/'\0' files and '5' dirs, long names
+/// via the `././@LongLink` GNU extension. Every path is zip-slip checked.
+fn extract_tar_stream<R: Read>(reader: &mut R, dir: &Path) -> Result<()> {
+    let mut header = [0u8; 512];
+    let mut pending_long_name: Option<String> = None;
+    loop {
+        let mut filled = 0usize;
+        while filled < 512 {
+            let n = reader.read(&mut header[filled..])?;
+            if n == 0 {
+                if filled == 0 {
+                    return Ok(()); // clean EOF
+                }
+                bail!("truncated tar header");
+            }
+            filled += n;
+        }
+        if header.iter().all(|&b| b == 0) {
+            return Ok(()); // end-of-archive block
+        }
+        let name = read_tar_string(&header[0..100])?;
+        let size = read_tar_octal(&header[124..136])?;
+        let typeflag = header[156];
+        let prefix = read_tar_string(&header[345..500]).unwrap_or_default();
+
+        if typeflag == b'L' {
+            // GNU long-name marker: this entry's payload is the real name
+            // of the next header. Consume payload + padding.
+            let mut buf = vec![0u8; size as usize];
+            reader.read_exact(&mut buf)?;
+            consume_tar_padding(reader, size)?;
+            pending_long_name = Some(
+                buf.iter()
+                    .take_while(|&&b| b != 0)
+                    .map(|&b| b as char)
+                    .collect::<String>(),
+            );
+            continue;
+        }
+
+        let full = match &pending_long_name {
+            Some(long) => long.clone(),
+            None => {
+                if prefix.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{prefix}/{name}")
+                }
+            }
+        };
+        pending_long_name = None;
+
+        match typeflag {
+            b'0' | 0 => {
+                let mut buf = vec![0u8; size as usize];
+                reader.read_exact(&mut buf)?;
+                let safe = safe_join(dir, &full)?;
+                if let Some(parent) = safe.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(&safe, &buf)?;
+            }
+            b'5' => {
+                let safe = safe_join(dir, &full)?;
+                std::fs::create_dir_all(&safe)?;
+            }
+            other => {
+                // Symlinks (2), hardlinks (1), devices, fifos — skip the
+                // payload where one exists; provider runtimes do not need
+                // them extracted to be usable (bin/java is a real file).
+                if !matches!(other, b'1' | b'2' | b'3' | b'4' | b'6' | b'7') {
+                    bail!("unsupported tar entry type {other}");
+                }
+            }
+        }
+        consume_tar_padding(reader, size)?;
+    }
+}
+
+/// Skip the zero padding after a tar payload (to the 512-byte boundary).
+fn consume_tar_padding<R: Read>(reader: &mut R, size: u64) -> Result<()> {
+    let pad = (512 - (size % 512)) % 512;
+    if pad > 0 {
+        let mut skip = vec![0u8; pad as usize];
+        reader.read_exact(&mut skip)?;
+    }
+    Ok(())
+}
+
+fn read_tar_string(field: &[u8]) -> Result<String> {
+    let end = field.iter().position(|&b| b == 0).unwrap_or(field.len());
+    Ok(String::from_utf8_lossy(&field[..end]).trim().to_string())
+}
+
+fn read_tar_octal(field: &[u8]) -> Result<u64> {
+    let s = String::from_utf8_lossy(field);
+    let s = s.trim().trim_matches('\0').trim();
+    if s.is_empty() {
+        return Ok(0);
+    }
+    u64::from_str_radix(s, 8).map_err(|e| anyhow!("bad tar size field {s:?}: {e}"))
+}
+
+/// Join `name` under `dir`, refusing absolute paths, `..` components and
+/// Windows drive prefixes (the zip-slip guard).
+fn safe_join(dir: &Path, name: &str) -> Result<PathBuf> {
+    let name = name.replace('\\', "/");
+    if name.starts_with('/') {
+        bail!("archive entry {name:?} is absolute");
+    }
+    if name.contains(':') && name.as_bytes().get(1) == Some(&b':') {
+        bail!("archive entry {name:?} has a drive prefix");
+    }
+    let mut out = dir.to_path_buf();
+    for part in name.split('/') {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if part == ".." {
+            bail!("archive entry {name:?} escapes the install folder");
+        }
+        out.push(part);
+    }
+    Ok(out)
+}
+
+/// When the archive wrapped everything in one folder
+/// (`<root>/bin/java…`), move the root's children up so `bin/java` sits
+/// directly in the install folder.
+fn flatten_single_root(dir: &Path) -> Result<()> {
+    let entries: Vec<_> = std::fs::read_dir(dir)?
+        .flatten()
+        .collect();
+    if entries.len() != 1 {
+        return Ok(());
+    }
+    let only = &entries[0];
+    if !only.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+        return Ok(());
+    }
+    // Only flatten when the single folder actually holds a runtime tree
+    // (bin/ somewhere inside at depth ≤ 2) — otherwise it is structure we
+    // must keep.
+    let has_bin = only.path().join("bin").is_dir()
+        || only.path().join("Contents").is_dir();
+    if !has_bin {
+        return Ok(());
+    }
+    for child in std::fs::read_dir(only.path())?.flatten() {
+        let target = dir.join(child.file_name());
+        std::fs::rename(child.path(), &target)
+            .with_context(|| format!("flattening {}", child.path().display()))?;
+    }
+    std::fs::remove_dir(only.path())?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "folamc-jm-{tag}-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    #[test]
+    fn java_major_parses_new_and_old_schemes() {
+        assert_eq!(java_major("17.0.9"), Some(17));
+        assert_eq!(java_major("21.0.1"), Some(21));
+        assert_eq!(java_major("1.8.0_402"), Some(8));
+        assert_eq!(java_major("25"), Some(25));
+        assert_eq!(java_major("garbage"), None);
+    }
+
+    #[test]
+    fn downloaded_json_round_trips() {
+        let dir = temp_dir("json");
+        let path = dir.join("downloaded.json");
+        let mut map = JavaMap::new();
+        map.insert(
+            "azul".into(),
+            BTreeMap::from([(
+                "17.0.9".into(),
+                JavaEntry {
+                    location: "java/azul-x".into(),
+                    version: "17.0.9".into(),
+                    size: 305,
+                },
+            )]),
+        );
+        let value = DownloadedJavas {
+            java: DownloadedJavaRoot {
+                installed: map,
+            },
+        };
+        write_json(&path, &value).expect("write");
+        let parsed: DownloadedJavas =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(parsed, value);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dir_size_mib_measures_trees() {
+        let dir = temp_dir("size");
+        let sub = dir.join("a").join("b");
+        std::fs::create_dir_all(&sub).expect("sub");
+        std::fs::write(sub.join("f.bin"), vec![0u8; 3 * 1024 * 1024]).expect("f");
+        assert_eq!(dir_size_mib(&dir), 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn find_java_exe_walks_the_tree() {
+        let dir = temp_dir("exe");
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).expect("bin");
+        let exe = bin.join(if cfg!(windows) { "java.exe" } else { "java" });
+        std::fs::write(&exe, b"MZ").expect("exe");
+        assert_eq!(find_java_exe(&dir), Some(exe));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn safe_join_rejects_slips() {
+        let dir = Path::new("/tmp/x");
+        assert!(safe_join(dir, "../escape").is_err());
+        assert!(safe_join(dir, "/absolute").is_err());
+        assert!(safe_join(dir, "a/../../b").is_err());
+        assert_eq!(
+            safe_join(dir, "bin/java").expect("ok"),
+            Path::new("/tmp/x/bin/java")
+        );
+    }
+
+    #[test]
+    fn zip_round_trip_extract() {
+        // Build a tiny stored-method zip by hand: local header + data +
+        // central directory is unnecessary for our reader — it only walks
+        // local headers.
+        let dir = temp_dir("zip");
+        let archive = dir.join("jre.zip");
+        let content = b"java fake binary";
+        let crc = crc32(content);
+        let name = b"jdk-17/bin/java";
+
+        let mut data: Vec<u8> = Vec::new();
+        data.extend_from_slice(b"PK\x03\x04");
+        data.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        data.extend_from_slice(&0u16.to_le_bytes()); // flags
+        data.extend_from_slice(&0u16.to_le_bytes()); // method = stored
+        data.extend_from_slice(&0u16.to_le_bytes()); // mod time
+        data.extend_from_slice(&0u16.to_le_bytes()); // mod date
+        data.extend_from_slice(&crc.to_le_bytes());
+        data.extend_from_slice(&(content.len() as u32).to_le_bytes()); // csize
+        data.extend_from_slice(&(content.len() as u32).to_le_bytes()); // usize
+        data.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        data.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        data.extend_from_slice(name);
+        data.extend_from_slice(content);
+
+        std::fs::write(&archive, &data).expect("zip");
+        let out = dir.join("out");
+        std::fs::create_dir_all(&out).expect("out");
+        extract_zip(&archive, &out).expect("extract");
+        let exe = out.join("jdk-17").join("bin").join("java");
+        assert_eq!(std::fs::read(&exe).expect("read"), content);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn zip_corrupt_crc_is_rejected() {
+        let dir = temp_dir("zipbad");
+        let archive = dir.join("jre.zip");
+        let content = b"java fake binary";
+        let name = b"bin/java";
+        let mut data: Vec<u8> = Vec::new();
+        data.extend_from_slice(b"PK\x03\x04");
+        data.extend_from_slice(&20u16.to_le_bytes());
+        data.extend_from_slice(&0u16.to_le_bytes());
+        data.extend_from_slice(&0u16.to_le_bytes());
+        data.extend_from_slice(&0u16.to_le_bytes()); // mod time
+        data.extend_from_slice(&0u16.to_le_bytes()); // mod date
+        data.extend_from_slice(&(crc32(content) ^ 1).to_le_bytes()); // wrong crc
+        data.extend_from_slice(&(content.len() as u32).to_le_bytes());
+        data.extend_from_slice(&(content.len() as u32).to_le_bytes());
+        data.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        data.extend_from_slice(&0u16.to_le_bytes());
+        data.extend_from_slice(name);
+        data.extend_from_slice(content);
+        std::fs::write(&archive, &data).expect("zip");
+        let out = dir.join("out");
+        std::fs::create_dir_all(&out).expect("out");
+        assert!(extract_zip(&archive, &out).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tar_gz_round_trip_extract() {
+        use std::io::Write;
+        let dir = temp_dir("targz");
+        let archive = dir.join("jre.tar.gz");
+
+        // Build a minimal ustar stream in memory: one dir + one file.
+        let mut tar_bytes: Vec<u8> = Vec::new();
+        let push_header = |name: &str, size: u64, typeflag: u8, buf: &mut Vec<u8>| {
+            let mut h = [0u8; 512];
+            h[..name.len()].copy_from_slice(name.as_bytes());
+            h[156] = typeflag;
+            let oct = format!("{:011o}", size);
+            h[124..124 + oct.len()].copy_from_slice(oct.as_bytes());
+            // ustar magic
+            h[257..263].copy_from_slice(b"ustar\0");
+            h[263..265].copy_from_slice(b"00");
+            // checksum: spaces while computing
+            for b in &mut h[148..156] {
+                *b = b' ';
+            }
+            let sum: u32 = h.iter().map(|&b| b as u32).sum();
+            let chk = format!("{:06o}\0 ", sum);
+            h[148..156].copy_from_slice(chk.as_bytes());
+            buf.extend_from_slice(&h);
+        };
+        push_header("jdk-17", 0, b'5', &mut tar_bytes);
+        let payload = b"#!/bin/sh\nexec true\n";
+        push_header("jdk-17/bin/java", payload.len() as u64, b'0', &mut tar_bytes);
+        tar_bytes.extend_from_slice(payload);
+        let pad = (512 - (payload.len() % 512)) % 512;
+        tar_bytes.extend(std::iter::repeat(0u8).take(pad));
+        tar_bytes.extend(std::iter::repeat(0u8).take(1024)); // end blocks
+
+        let mut gz = flate2::write::GzEncoder::new(
+            std::fs::File::create(&archive).expect("create"),
+            flate2::Compression::default(),
+        );
+        gz.write_all(&tar_bytes).expect("gz");
+        gz.finish().expect("gz finish");
+
+        let out = dir.join("out");
+        std::fs::create_dir_all(&out).expect("out");
+        extract_tar_gz(&archive, &out).expect("extract");
+        let exe = out.join("jdk-17").join("bin").join("java");
+        assert_eq!(std::fs::read(&exe).expect("read"), payload.to_vec());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tar_slip_entry_is_rejected() {
+        use std::io::Write;
+        let dir = temp_dir("tarslip");
+        let archive = dir.join("evil.tar.gz");
+        let mut tar_bytes: Vec<u8> = Vec::new();
+        let mut h = [0u8; 512];
+        let name = "../../evil.sh";
+        h[..name.len()].copy_from_slice(name.as_bytes());
+        h[156] = b'0';
+        let oct = format!("{:011o}", 3u64);
+        h[124..124 + oct.len()].copy_from_slice(oct.as_bytes());
+        for b in &mut h[148..156] {
+            *b = b' ';
+        }
+        let sum: u32 = h.iter().map(|&b| b as u32).sum();
+        let chk = format!("{:06o}\0 ", sum);
+        h[148..156].copy_from_slice(chk.as_bytes());
+        tar_bytes.extend_from_slice(&h);
+        tar_bytes.extend_from_slice(b"abc");
+        tar_bytes.extend(std::iter::repeat(0u8).take(509));
+        tar_bytes.extend(std::iter::repeat(0u8).take(1024));
+
+        let mut gz = flate2::write::GzEncoder::new(
+            std::fs::File::create(&archive).expect("create"),
+            flate2::Compression::default(),
+        );
+        gz.write_all(&tar_bytes).expect("gz");
+        gz.finish().expect("gz finish");
+
+        let out = dir.join("out");
+        std::fs::create_dir_all(&out).expect("out");
+        assert!(extract_tar_gz(&archive, &out).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Provider catalogs + UI-facing install helpers
+// ---------------------------------------------------------------------------
+
+/// The Mojang runtime manifest (the launcher-vendor JRE list).
+const MOJANG_RUNTIME_MANIFEST: &str = "https://piston-meta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c78cd4e68897468292/all.json";
+/// Azul's Zulu metadata API (latest GA per filter).
+fn azul_api(os: &str, arch: &str, major: u32) -> String {
+    format!(
+        "https://api.azul.com/metadata/v1/zulu/packages/?java_version={major}&os={os}&arch={arch}&archive_type={ext}&java_package_type=jre&latest=true&availability_type=ca&distro_version=1.0.0",
+        ext = if os == "windows" { "zip" } else { "tar.gz" }
+    )
+}
+/// Adoptium's latest-assets API.
+fn adoptium_api(os: &str, arch: &str, major: u32) -> String {
+    format!(
+        "https://api.adoptium.net/v3/assets/latest/{major}/hotspot?os={os}&architecture={arch}&image_type=jdk&vendor=eclipse"
+    )
+}
+
+/// The (os, arch) segment used by Azul / Adoptium for this host.
+fn platform_pair() -> (&'static str, &'static str) {
+    if cfg!(target_os = "windows") {
+        ("windows", "x64")
+    } else if cfg!(target_os = "macos") {
+        ("macos", if cfg!(target_arch = "aarch64") { "aarch64" } else { "x64" })
+    } else {
+        ("linux", if cfg!(target_arch = "aarch64") { "aarch64" } else { "x64" })
+    }
+}
+
+/// The download link one provider offers right now for `major` on this
+/// platform, plus the version string the archive carries.
+async fn provider_offer(provider: &str, major: u32) -> Result<JavaSourceEntry> {
+    let client = crate::java::catalog::http_client().map_err(|e| anyhow!(e))?;
+    match provider {
+        "mojang" => {
+            // The runtime manifest groups by platform: `os/arch/…` — find
+            // the runtime matching our platform and the wanted major
+            // (gamma=17, delta=21, or the first one with the major).
+            let value: Value = client
+                .get(MOJANG_RUNTIME_MANIFEST)
+                .send()
+                .await
+                .map_err(|e| anyhow!("mojang runtime manifest: {e}"))?
+                .error_for_status()
+                .map_err(|e| anyhow!("mojang runtime manifest: {e}"))?
+                .json()
+                .await
+                .map_err(|e| anyhow!("mojang runtime manifest: {e}"))?;
+            let (os, arch) = platform_pair();
+            let key = format!("{os}-{arch}");
+            let runtimes = value
+                .get(&key)
+                .and_then(|v| v.as_array())
+                .ok_or_else(|| anyhow!("the Mojang runtime manifest has no {key} entry"))?;
+            let wanted = ["java-runtime-delta", "java-runtime-gamma", "java-runtime-alpha", "java-runtime-beta"];
+            for name in wanted {
+                for rt in runtimes {
+                    let this_name = rt.get("name").and_then(|n| n.as_str()).unwrap_or("");
+                    if this_name != name {
+                        continue;
+                    }
+                    let Some(entry) = rt.get("version").and_then(|v| v.as_object()) else { continue };
+                    let ver_major = entry.get("major").and_then(|m| m.as_u64()).unwrap_or(0) as u32;
+                    if ver_major != major {
+                        continue;
+                    }
+                    let Some(dl) = rt.as_object()
+                        .and_then(|o| o.iter().next())
+                        .map(|(_, v)| v)
+                    else { continue };
+                    let link = dl.get("url").and_then(|u| u.as_str()).unwrap_or("");
+                    if link.is_empty() {
+                        continue;
+                    }
+                    let size_mib = dl.get("size").and_then(|s| s.as_u64()).unwrap_or(0) / (1024 * 1024);
+                    let version = format!(
+                        "{}.{}.{}",
+                        entry.get("major").and_then(|m| m.as_u64()).unwrap_or(0),
+                        entry.get("minor").and_then(|m| m.as_u64()).unwrap_or(0),
+                        entry.get("patch").and_then(|m| m.as_u64()).unwrap_or(0),
+                    );
+                    return Ok(JavaSourceEntry {
+                        download_link: link.to_string(),
+                        version,
+                        size: size_mib,
+                    });
+                }
+            }
+            bail!("the Mojang runtime manifest has no Java {major} for {key}");
+        }
+        "azul" => {
+            let (os, arch) = platform_pair();
+            let url = azul_api(os, arch, major);
+            let value: Value = client
+                .get(&url)
+                .send()
+                .await
+                .map_err(|e| anyhow!("azul metadata: {e}"))?
+                .error_for_status()
+                .map_err(|e| anyhow!("azul metadata: {e}"))?
+                .json()
+                .await
+                .map_err(|e| anyhow!("azul metadata: {e}"))?;
+            let pkgs = value.as_array().ok_or_else(|| anyhow!("azul metadata is not a list"))?;
+            let pkg = pkgs.first().ok_or_else(|| anyhow!("no Azul Zulu Java {major} for {os}/{arch}"))?;
+            let link = pkg
+                .get("url")
+                .and_then(|u| u.as_str())
+                .ok_or_else(|| anyhow!("the Azul package has no url"))?;
+            let version = pkg
+                .get("java_version")
+                .and_then(|v| v.as_array())
+                .map(|parts| {
+                    parts
+                        .iter()
+                        .map(|p| p.to_string().trim_matches('"').to_string())
+                        .collect::<Vec<_>>()
+                        .join(".")
+                })
+                .unwrap_or_else(|| format!("{major}"));
+            Ok(JavaSourceEntry {
+                download_link: link.to_string(),
+                version,
+                size: 0,
+            })
+        }
+        "adoptium" => {
+            let (os, arch) = platform_pair();
+            let url = adoptium_api(os, arch, major);
+            let value: Value = client
+                .get(&url)
+                .send()
+                .await
+                .map_err(|e| anyhow!("adoptium api: {e}"))?
+                .error_for_status()
+                .map_err(|e| anyhow!("adoptium api: {e}"))?
+                .json()
+                .await
+                .map_err(|e| anyhow!("adoptium api: {e}"))?;
+            let assets = value.as_array().ok_or_else(|| anyhow!("adoptium api is not a list"))?;
+            let asset = assets
+                .first()
+                .ok_or_else(|| anyhow!("no Adoptium Temurin Java {major} for {os}/{arch}"))?;
+            let bin = asset
+                .pointer("/binary/package/link")
+                .and_then(|l| l.as_str())
+                .ok_or_else(|| anyhow!("the Adoptium asset has no package link"))?;
+            let version = asset
+                .pointer("/version_data/semver")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown")
+                .to_string();
+            let size_bytes = asset
+                .pointer("/binary/package/size")
+                .and_then(|s| s.as_u64())
+                .unwrap_or(0);
+            Ok(JavaSourceEntry {
+                download_link: bin.to_string(),
+                version,
+                size: size_bytes / (1024 * 1024),
+            })
+        }
+        other => bail!("unknown Java provider {other}"),
+    }
+}
+
+/// Refresh `javasource.json`: ask all three providers for their Java 17
+/// and Java 21 offers (the majors Minecraft uses today) on this platform.
+/// Blocking — call from a background executor.
+pub fn refresh_sources_blocking() -> Result<JavaSources> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("building tokio runtime")?;
+    rt.block_on(refresh_sources())
+}
+
+/// The async form of [`refresh_sources_blocking`].
+pub async fn refresh_sources() -> Result<JavaSources> {
+    let majors = [17u32, 21u32];
+    let providers = PROVIDERS;
+    let mut futures = Vec::new();
+    for provider in providers {
+        for major in majors {
+            futures.push(async move { provider_offer(provider, major).await });
+        }
+    }
+    let mut out = JavaSources::default();
+    for fut in futures {
+        if let Ok(entry) = fut.await {
+            // Route by the link host (the only reliable signal once the
+            // futures are joined).
+            let host = entry
+                .download_link
+                .split('/')
+                .nth(2)
+                .unwrap_or("")
+                .to_string();
+            let provider = if host.contains("mojang") || host.contains("piston") {
+                "mojang"
+            } else if host.contains("azul") {
+                "azul"
+            } else {
+                "adoptium"
+            };
+            let version_key = entry.version.clone();
+            let slot = out.java.source.entry(provider.to_string()).or_default();
+            if !slot.contains_key(&version_key) {
+                slot.insert(version_key, entry);
+            }
+        }
+    }
+    save_sources(&out)?;
+    Ok(out)
+}
+
+/// The UI-facing install: download + extract one provider's Java,
+/// reporting `(bytes_done, bytes_total)` through `on_progress`, and
+/// register it in `downloaded.json`. Blocking — background executor.
+pub fn install_with_progress(
+    provider: &str,
+    version: &str,
+    download_link: &str,
+    on_progress: impl Fn(u64, u64) + Send + Sync + 'static,
+) -> Result<JavaEntry> {
+    install(provider, version, download_link, Some(&on_progress))
+}

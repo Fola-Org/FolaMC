@@ -2,7 +2,7 @@
 //!
 //! The Android UI is a re-housing of the desktop launcher: every screen it
 //! draws is driven by the same `launcher-core` code the GPUI app uses
-//! (settings.json, dayz-mc/Users sessions, instances, the catalog caches,
+//! (settings.json, folamc/Users sessions, instances, the catalog caches,
 //! the auth flows). This module is the bridge: one native method per
 //! launcher operation, JSON in / JSON out, hand-rolled over the JNI
 //! function table in the crate's P0 style (no `jni` crate).

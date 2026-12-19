@@ -1,0 +1,493 @@
+//! Vanilla Minecraft parts — the "Preparing Minecraft" downloads:
+//!
+//! 1. the client jar → `launcher/assets/download/com/mojang/minecraft/<v>/minecraft-<v>.jar`
+//!    (delegates to `crate::downloads`);
+//! 2. the asset index → `launcher/assets/indexes/<id>.json` (sha1-verified);
+//! 3. the asset objects → `launcher/assets/objects/<2-char>/<hash>`,
+//!    skipped when already present with the right size, downloaded through
+//!    8 scoped worker threads.
+//!
+//! Progress is a **polled handle** (`ProgressHandle`, Arc atomics): the
+//! download runs on a background executor while the UI reads the handle
+//! from its tick loop — no callback lifetimes across threads. The modded
+//! flows reuse [`needs_index`] / [`needs_client_jar`] for their
+//! "check, download when missing" steps.
+
+use anyhow::{anyhow, bail, Context, Result};
+use serde_json::Value;
+use sha1_smol::Sha1;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use crate::config;
+use crate::java::catalog;
+
+// ---------------------------------------------------------------------------
+// Progress handle (polled by the UI)
+// ---------------------------------------------------------------------------
+
+/// A snapshot of the vanilla-prep progress.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AssetProgress {
+    /// The client-jar step finished.
+    pub jar_done: bool,
+    /// The index step finished.
+    pub index_done: bool,
+    /// Objects downloaded so far (including ones already on disk).
+    pub objects_done: u64,
+    /// Objects in the index in total.
+    pub objects_total: u64,
+    /// Object bytes written this run.
+    pub bytes: u64,
+}
+
+impl AssetProgress {
+    /// 0..1 over the whole three-step flow (objects weighted by count).
+    pub fn fraction(&self) -> f32 {
+        let mut done = 0.0;
+        let mut total = 0.0;
+        done += if self.jar_done { 1.0 } else { 0.0 };
+        total += 1.0;
+        done += if self.index_done { 1.0 } else { 0.0 };
+        total += 1.0;
+        if self.objects_total > 0 {
+            done += self.objects_done as f32;
+            total += self.objects_total as f32;
+        }
+        if total == 0.0 {
+            0.0
+        } else {
+            (done / total).clamp(0.0, 1.0)
+        }
+    }
+}
+
+/// Shared progress state for the vanilla prep (and its individual steps).
+/// The downloader mutates it on worker threads; the UI polls `snapshot()`.
+#[derive(Clone, Default)]
+pub struct ProgressHandle {
+    inner: Arc<ProgressInner>,
+}
+
+#[derive(Default)]
+struct ProgressInner {
+    jar_done: AtomicBool,
+    index_done: AtomicBool,
+    objects_done: AtomicU64,
+    objects_total: AtomicU64,
+    bytes: AtomicU64,
+}
+
+impl ProgressHandle {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn set_jar_done(&self) {
+        self.inner.jar_done.store(true, Ordering::Relaxed);
+    }
+
+    pub fn set_index_done(&self) {
+        self.inner.index_done.store(true, Ordering::Relaxed);
+    }
+
+    pub fn set_objects_total(&self, total: u64) {
+        self.inner.objects_total.store(total, Ordering::Relaxed);
+    }
+
+    pub fn note_object(&self, bytes: u64) {
+        self.inner.objects_done.fetch_add(1, Ordering::Relaxed);
+        self.inner.bytes.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    /// Pre-count objects that were already on disk (they count as done).
+    pub fn note_objects_done(&self, n: u64) {
+        self.inner.objects_done.fetch_add(n, Ordering::Relaxed);
+    }
+
+    pub fn snapshot(&self) -> AssetProgress {
+        AssetProgress {
+            jar_done: self.inner.jar_done.load(Ordering::Relaxed),
+            index_done: self.inner.index_done.load(Ordering::Relaxed),
+            objects_done: self.inner.objects_done.load(Ordering::Relaxed),
+            objects_total: self.inner.objects_total.load(Ordering::Relaxed),
+            bytes: self.inner.bytes.load(Ordering::Relaxed),
+        }
+    }
+
+    pub fn fraction(&self) -> f32 {
+        self.snapshot().fraction()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Needs checks
+// ---------------------------------------------------------------------------
+
+/// `launcher/assets/indexes/<version>.json` — the file the index step writes.
+pub fn index_path(version: &str) -> Result<PathBuf> {
+    config::asset_index_path(version)
+}
+
+/// True when the client jar for `version` is missing (or empty).
+pub fn needs_client_jar(version: &str) -> bool {
+    match crate::downloads::client_jar_dest(version) {
+        Ok(dest) => match std::fs::metadata(&dest) {
+            Ok(m) => m.len() == 0,
+            Err(_) => true,
+        },
+        Err(_) => true,
+    }
+}
+
+/// True when `indexes/<version>.json` is missing (the manifest's asset id
+/// is normally the version id; the version JSON may name a different id —
+/// resolved at download time).
+pub fn needs_index(version: &str) -> bool {
+    match index_path(version) {
+        Ok(p) => !p.is_file(),
+        Err(_) => true,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Version / index fetching (async — driven by a caller's runtime)
+// ---------------------------------------------------------------------------
+
+/// The version JSON (package) for `version` from the cached Mojang
+/// manifest — fetched on demand and returned parsed.
+pub async fn version_json(version: &str) -> Result<Value> {
+    let manifest = catalog::cached_manifest_value().ok_or_else(|| {
+        anyhow!("no cached Mojang manifest — open Discover or press Fetch again first")
+    })?;
+    let entry = manifest
+        .get("versions")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| anyhow!("the cached manifest is malformed"))?
+        .iter()
+        .find(|v| v.get("id").and_then(|i| i.as_str()) == Some(version))
+        .ok_or_else(|| anyhow!("version {version} is not in the manifest"))?;
+    let package_url = entry
+        .get("url")
+        .and_then(|u| u.as_str())
+        .ok_or_else(|| anyhow!("the manifest entry has no package URL"))?;
+
+    let client = catalog::http_client().map_err(|e| anyhow!(e))?;
+    client
+        .get(package_url)
+        .send()
+        .await
+        .map_err(|e| anyhow!("fetching the {version} package: {e}"))?
+        .error_for_status()
+        .map_err(|e| anyhow!("fetching the {version} package: {e}"))?
+        .json::<Value>()
+        .await
+        .map_err(|e| anyhow!("parsing the {version} package: {e}"))
+}
+
+/// Fetch the `assetIndex` of `version`, verify sha1 + size, write
+/// `indexes/<id>.json` (skipped when already present and matching), and
+/// return `(id, parsed index)` for the objects step.
+pub async fn download_index(version: &str) -> Result<(String, Value)> {
+    let detail = version_json(version).await?;
+    let asset_index = detail
+        .pointer("/assetIndex")
+        .cloned()
+        .ok_or_else(|| anyhow!("the version JSON has no assetIndex"))?;
+    let id = asset_index
+        .get("id")
+        .and_then(|i| i.as_str())
+        .ok_or_else(|| anyhow!("the assetIndex has no id"))?
+        .to_string();
+    let url = asset_index
+        .get("url")
+        .and_then(|u| u.as_str())
+        .ok_or_else(|| anyhow!("the assetIndex has no url"))?
+        .to_string();
+    let expected_sha1 = asset_index
+        .get("sha1")
+        .and_then(|s| s.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let expected_size = asset_index
+        .get("size")
+        .and_then(|s| s.as_u64())
+        .unwrap_or(0);
+
+    let dest = index_path(version)?;
+    // Already present and matching? Keep it.
+    if dest.is_file() {
+        if let Ok(raw) = std::fs::read(&dest) {
+            if expected_sha1.is_empty() || sha1_hex(&raw) == expected_sha1 {
+                let parsed: Value = serde_json::from_slice(&raw)
+                    .with_context(|| format!("parsing {}", dest.display()))?;
+                return Ok((id, parsed));
+            }
+        }
+    }
+
+    let client = catalog::http_client().map_err(|e| anyhow!(e))?;
+    let res = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| anyhow!("fetching the asset index: {e}"))?
+        .error_for_status()
+        .map_err(|e| anyhow!("fetching the asset index: {e}"))?;
+    let bytes = res
+        .bytes()
+        .await
+        .map_err(|e| anyhow!("reading the asset index: {e}"))?
+        .to_vec();
+    if expected_size > 0 && bytes.len() as u64 != expected_size {
+        bail!(
+            "asset index is {} bytes but the manifest says {expected_size}",
+            bytes.len()
+        );
+    }
+    if !expected_sha1.is_empty() && sha1_hex(&bytes) != expected_sha1 {
+        bail!("the asset index failed its sha1 check");
+    }
+
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&dest, &bytes)?;
+
+    let parsed: Value = serde_json::from_slice(&bytes)
+        .with_context(|| format!("parsing the asset index for {id}"))?;
+    Ok((id, parsed))
+}
+
+// ---------------------------------------------------------------------------
+// Objects — scoped-thread parallel download
+// ---------------------------------------------------------------------------
+
+const OBJECT_WORKERS: usize = 8;
+const OBJECT_BASE: &str = "https://resources.download.minecraft.net";
+
+async fn fetch_object(client: &reqwest::Client, url: &str, size: u64) -> Result<Vec<u8>> {
+    let res = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| anyhow!("fetch: {e}"))?
+        .error_for_status()
+        .map_err(|e| anyhow!("fetch: {e}"))?;
+    let bytes = res
+        .bytes()
+        .await
+        .map_err(|e| anyhow!("read: {e}"))?
+        .to_vec();
+    if size > 0 && bytes.len() as u64 != size {
+        bail!("object is {} bytes, expected {size}", bytes.len());
+    }
+    Ok(bytes)
+}
+
+/// Download every object of `index` into `objects/<2-char>/<hash>`.
+/// Present-and-right-sized objects are skipped (pre-counted as done in
+/// `progress`); the rest download through [`OBJECT_WORKERS`] scoped
+/// threads, each with its own current-thread tokio runtime (the crate's
+/// reqwest is async-only and the callers run outside any tokio context).
+/// Blocking — call from a background executor. Returns the number of
+/// objects downloaded this run.
+pub fn download_objects_blocking(index: &Value, progress: &ProgressHandle) -> Result<usize> {
+    let objects = index
+        .get("objects")
+        .and_then(|o| o.as_object())
+        .ok_or_else(|| anyhow!("the asset index has no objects map"))?;
+
+    // (hash, url, size) of every object that is actually missing.
+    let total = objects.len() as u64;
+    progress.set_objects_total(total);
+    let mut pending: Vec<(String, String, u64)> = Vec::new();
+    for (name, obj) in objects {
+        let hash = obj
+            .get("hash")
+            .and_then(|h| h.as_str())
+            .ok_or_else(|| anyhow!("object {name} has no hash"))?;
+        let size = obj.get("size").and_then(|s| s.as_u64()).unwrap_or(0);
+        let dest = config::asset_object_path(hash)?;
+        if dest.is_file() {
+            let ok = std::fs::metadata(&dest)
+                .map(|m| size == 0 || m.len() == size)
+                .unwrap_or(false);
+            if ok {
+                continue;
+            }
+        }
+        let prefix = &hash[..2.min(hash.len())];
+        pending.push((hash.to_string(), format!("{OBJECT_BASE}/{prefix}/{hash}"), size));
+    }
+    progress.note_objects_done(total - pending.len() as u64);
+
+    let queue = Arc::new(Mutex::new(
+        std::collections::VecDeque::from(std::mem::take(&mut pending)),
+    ));
+    let workers = OBJECT_WORKERS.min(
+        queue
+            .lock()
+            .map(|q| q.len().max(1))
+            .unwrap_or(1),
+    );
+    let downloaded = Arc::new(AtomicU64::new(0));
+
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            let queue = Arc::clone(&queue);
+            let progress = Arc::clone(&progress.inner);
+            let downloaded = Arc::clone(&downloaded);
+            scope.spawn(move || {
+                let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                else {
+                    return;
+                };
+                let Ok(client) = catalog::http_client() else {
+                    return;
+                };
+                rt.block_on(async {
+                    loop {
+                        let item = {
+                            let Ok(mut q) = queue.lock() else { break };
+                            q.pop_front()
+                        };
+                        let Some((hash, url, size)) = item else {
+                            break;
+                        };
+                        match fetch_object(&client, &url, size).await {
+                            Ok(bytes) => {
+                                if let Ok(dest) = config::asset_object_path(&hash) {
+                                    if let Some(parent) = dest.parent() {
+                                        let _ = std::fs::create_dir_all(parent);
+                                    }
+                                    if std::fs::write(&dest, &bytes).is_ok() {
+                                        downloaded.fetch_add(1, Ordering::Relaxed);
+                                        ProgressHandle::from_inner(&progress)
+                                            .note_object(bytes.len() as u64);
+                                    }
+                                }
+                            }
+                            Err(e) => tracing::warn!("asset object {hash}: {e}"),
+                        }
+                    }
+                });
+            });
+        }
+        // The scope joins every worker on exit.
+    });
+
+    Ok(downloaded.load(Ordering::Relaxed) as usize)
+}
+
+impl ProgressHandle {
+    fn from_inner(inner: &Arc<ProgressInner>) -> Self {
+        Self {
+            inner: Arc::clone(inner),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The whole vanilla prep — one blocking call for the background executor
+// ---------------------------------------------------------------------------
+
+/// What one vanilla-prep run produced.
+#[derive(Clone, Debug)]
+pub struct VanillaPrepReport {
+    pub jar_path: PathBuf,
+    pub index_id: String,
+    pub index_path: PathBuf,
+    pub objects_downloaded: usize,
+}
+
+/// "Make sure this game version's vanilla parts are present": jar → index
+/// → objects, updating `progress` as steps complete. `with_objects` is
+/// false for the modded flows (their objects step runs on first launch).
+/// Blocking — call from a background executor.
+pub fn prepare_vanilla_blocking(
+    version: &str,
+    with_objects: bool,
+    progress: &ProgressHandle,
+) -> Result<VanillaPrepReport> {
+    // Step 1 — client jar (never re-downloads when complete).
+    if needs_client_jar(version) {
+        crate::downloads::download_client_jar_blocking(version)
+            .map_err(|e| anyhow!("client jar: {e}"))?;
+    }
+    progress.set_jar_done();
+
+    // Step 2 — asset index (sha1-verified; skipped when present+matching).
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("building tokio runtime")?;
+    let (id, index_value) = rt.block_on(download_index(version))?;
+    progress.set_index_done();
+    let index_file = index_path(version)?;
+
+    // Step 3 — objects (the modded flows defer this to first launch).
+    let mut objects_downloaded = 0usize;
+    if with_objects {
+        objects_downloaded = download_objects_blocking(&index_value, progress)?;
+    }
+
+    Ok(VanillaPrepReport {
+        jar_path: crate::downloads::client_jar_dest(version)?,
+        index_id: id,
+        index_path: index_file,
+        objects_downloaded,
+    })
+}
+
+fn sha1_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha1::new();
+    hasher.update(bytes);
+    hasher.digest().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sha1_matches_known_vector() {
+        // sha1("abc") = a9993e364706816aba3e25717850c26c9cd0d89d
+        assert_eq!(sha1_hex(b"abc"), "a9993e364706816aba3e25717850c26c9cd0d89d");
+    }
+
+    #[test]
+    fn progress_fraction_walks_the_three_steps() {
+        let handle = ProgressHandle::new();
+        assert!((handle.fraction() - 0.0).abs() < 1e-6);
+
+        handle.set_objects_total(4);
+        // jar + index done, 2 of 4 objects → (2 + 2) / (2 + 4).
+        handle.set_jar_done();
+        handle.set_index_done();
+        handle.note_object(10);
+        handle.note_object(20);
+        assert!((handle.fraction() - 4.0 / 6.0).abs() < 1e-6);
+
+        let snap = handle.snapshot();
+        assert!(snap.jar_done && snap.index_done);
+        assert_eq!(snap.objects_done, 2);
+        assert_eq!(snap.objects_total, 4);
+        assert_eq!(snap.bytes, 30);
+    }
+
+    #[test]
+    fn fraction_stays_in_range() {
+        let handle = ProgressHandle::new();
+        handle.set_jar_done();
+        handle.set_index_done();
+        handle.set_objects_total(2);
+        handle.note_object(1);
+        handle.note_object(1);
+        handle.note_object(1); // over-count is clamped
+        assert!((handle.fraction() - 1.0).abs() < 1e-6);
+    }
+}

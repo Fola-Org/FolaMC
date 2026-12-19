@@ -131,6 +131,11 @@ impl Activity {
     pub fn settings(section: &str) -> Self {
         Self::new("Tweaking settings", Some(format!("Settings · {section}")))
     }
+
+    /// Instances tab (the tile grid with groups).
+    pub fn instances() -> Self {
+        Self::new("Managing instances", Some("Instances".into()))
+    }
 }
 
 // ─── Public API (thread-safe, never blocks) ────────────────────────────────

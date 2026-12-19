@@ -28,6 +28,7 @@ use std::ops::Range;
 
 mod dialogs;
 mod home_bg;
+mod preparing;
 pub(crate) mod settings;
 mod skin3d;
 mod skins;
@@ -69,6 +70,10 @@ pub(super) use crate::lib::gui::widgets::{
 };
 
 pub(super) use crate::lib::gui::widgets::m3_type;
+
+// The Instances tab's layout state (groups, tile order) is a sibling
+// module so the Home card list and the tab share one loader.
+use preparing::StepStatus;
 
 pub(super) fn format_count(n: u64) -> String {
     if n >= 1_000_000 {
@@ -361,6 +366,24 @@ pub struct JavaClientView {
     // QoL: Java instances shown on the Home page (newest first), plus the
     // background JDK probe.
     instances: Vec<InstanceConfig>,
+    /// The same instances with their folder slugs (the Instances tab keys
+    /// the layout file and context menus by slug).
+    instance_entries: Vec<instances::InstanceEntry>,
+    /// The Instances tab's persisted tile layout (groups + order).
+    instances_layout: crate::launcher::java::layout::InstanceLayout,
+    /// The tile/group context menu state (which popup is open).
+    open_tile_menu_slug: Option<String>,
+    open_group_menu_id: Option<String>,
+    /// The Create-group mini dialog's name input.
+    create_group_input: Option<Entity<InputState>>,
+    create_group_open: bool,
+    /// The Edit Group List dialog (banner reorder).
+    group_editor_open: bool,
+    /// The Java picker's polled install progress (done, total bytes).
+    java_picker_progress: Option<(
+        Arc<std::sync::atomic::AtomicU64>,
+        Arc<std::sync::atomic::AtomicU64>,
+    )>,
     java_runtime: JavaRuntimeState,
     jdk_warning_dismissed: bool,
     focus_handle: FocusHandle,
@@ -626,7 +649,7 @@ impl JavaClientView {
         // the startup catalog fetch all read the persisted preferences.
         let stored = crate::launcher::data::load_settings().unwrap_or_default();
         let landing_nav = if stored.behavior.default_page == "discover" {
-            1
+            2
         } else {
             0
         };
@@ -761,6 +784,14 @@ impl JavaClientView {
             notice_gen: 0,
             installing: false,
             instances: instances::load_java_instances(),
+            instance_entries: instances::load_java_instance_entries(),
+            instances_layout: crate::launcher::java::layout::load(),
+            open_tile_menu_slug: None,
+            open_group_menu_id: None,
+            create_group_input: None,
+            create_group_open: false,
+            group_editor_open: false,
+            java_picker_progress: None,
             java_runtime: JavaRuntimeState::Unknown,
             jdk_warning_dismissed: false,
             focus_handle: cx.focus_handle(),
@@ -833,15 +864,16 @@ impl JavaClientView {
         }
         match self.selected_nav {
             0 => Activity::home(),
-            1 => {
+            1 => Activity::instances(),
+            2 => {
                 let tab = DISCOVER_TABS
                     .get(self.discover_tab)
                     .map(|(name, _)| *name)
                     .unwrap_or("Catalog");
                 Activity::discover(tab, self.discover_source.label())
             }
-            2 => Activity::skins(),
-            3 => Activity::gallery(),
+            3 => Activity::skins(),
+            4 => Activity::gallery(),
             _ => Activity::servers(),
         }
     }
@@ -951,6 +983,8 @@ impl JavaClientView {
     /// JSON files); called after create/import/install land.
     pub(super) fn refresh_instances(&mut self) {
         self.instances = instances::load_java_instances();
+        self.instance_entries = instances::load_java_instance_entries();
+        self.instances_layout = crate::launcher::java::layout::load();
     }
 
     fn loading_for(&self, source: CatalogSource, kind: CatalogKind) -> bool {
@@ -1296,6 +1330,14 @@ impl JavaClientView {
         if self.tick_dialogs(now_ms) {
             animating = true;
         }
+        // The preparing flow's progress + the Java picker's install bar
+        // (both poll handles every frame while open).
+        if self.tick_preparing() {
+            animating = true;
+        }
+        if self.tick_java_picker() {
+            animating = true;
+        }
         // The Settings page entrance spring and the section-switch slide
         // (sampled only while the page is open and a spring is unsettled —
         // settled frames request nothing).
@@ -1309,7 +1351,7 @@ impl JavaClientView {
         }
         // The 3D skin preview's idle spin only ticks while the Skins tab is
         // visible — no animation frames are burned on other tabs.
-        if self.selected_nav == 2 && self.skin_state.is_animating(now_ms) {
+        if self.selected_nav == 3 && self.skin_state.is_animating(now_ms) {
             animating = true;
         }
         // The Home background shape field animates while Home is visible.
@@ -1369,9 +1411,10 @@ impl JavaClientView {
     fn nav_value(&self) -> &'static str {
         match self.selected_nav {
             0 => "home",
-            1 => "discover",
-            2 => "skins",
-            3 => "gallery",
+            1 => "instances",
+            2 => "discover",
+            3 => "skins",
+            4 => "gallery",
             _ => "servers",
         }
     }
@@ -2767,9 +2810,10 @@ impl Render for JavaClientView {
         let rail = self.render_rail(cx);
         let center = match self.selected_nav {
             0 => self.render_home(now_ms, cx),
-            1 => self.render_discover(now_ms, window, cx),
-            2 => self.render_skins_tab(now_ms, window, cx),
-            3 => self.render_placeholder_tab(
+            1 => self.render_instances_tab(now_ms, cx),
+            2 => self.render_discover(now_ms, window, cx),
+            3 => self.render_skins_tab(now_ms, window, cx),
+            4 => self.render_placeholder_tab(
                 now_ms,
                 "Gallery",
                 "Screenshots and clips from your instances will show up here.",
@@ -2834,6 +2878,20 @@ impl Render for JavaClientView {
         } else {
             div().into_any_element()
         };
+        // The "Preparing …" dialog (the create flow's download steps) and
+        // the finalize Java picker. The picker mounts above the preparing
+        // dialog (it opens only after the flow closes it, so they never
+        // compete — but both are modal layers, order matters anyway).
+        let preparing_dialog = if self.dialogs.preparing.open {
+            self.render_preparing_dialog(window, cx).into_any_element()
+        } else {
+            div().into_any_element()
+        };
+        let java_picker_dialog = if self.dialogs.java_picker.open {
+            self.render_java_picker_dialog(window, cx).into_any_element()
+        } else {
+            div().into_any_element()
+        };
 
         div()
             .size_full()
@@ -2876,6 +2934,9 @@ impl Render for JavaClientView {
             .child(create_dialog)
             .child(import_dialog)
             .child(icon_editor_dialog)
+            .child(preparing_dialog)
+            .child(java_picker_dialog)
+            .child(self.render_instance_overlays(window, cx))
             .child(version_picker)
     }
 }
