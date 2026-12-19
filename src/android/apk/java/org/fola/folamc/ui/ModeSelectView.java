@@ -6,7 +6,6 @@ import android.graphics.Color;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -21,6 +20,9 @@ import org.json.JSONObject;
  * phones the cards stack (side by side on tablets), and choosing Java
  * persists engine=java through the shared settings code, exactly like
  * ModeSelectView on the desktop, then enters the launcher shell.
+ *
+ * Size by device: two panes on tablets/landscape, stacked cards on
+ * phones; the copy column re-flows on config changes (applyProfile).
  */
 public final class ModeSelectView extends ScrollView {
 
@@ -29,8 +31,10 @@ public final class ModeSelectView extends ScrollView {
     }
 
     private final Activity activity;
-    private final DeviceProfile profile;
+    private DeviceProfile profile;
     private final Listener listener;
+
+    private LinearLayout cards;
 
     public ModeSelectView(Activity activity, DeviceProfile profile, Listener listener) {
         super(activity);
@@ -40,7 +44,17 @@ public final class ModeSelectView extends ScrollView {
 
         setFillViewport(true);
         setBackgroundColor(Color.parseColor("#09090C"));
+        build();
+    }
 
+    /** Re-flow on rotation/fold (called from the activity). */
+    public void applyProfile(DeviceProfile newProfile) {
+        this.profile = newProfile;
+        removeAllViews();
+        build();
+    }
+
+    private void build() {
         LinearLayout content = Ui.column(activity, 0);
         int hpad = Ui.dp(activity, profile.isTwoPane() ? 48 : 24);
         content.setPadding(hpad, Ui.dp(activity, 32), hpad, Ui.dp(activity, 32));
@@ -56,7 +70,7 @@ public final class ModeSelectView extends ScrollView {
         subtitle.setLineSpacing(Ui.dp(activity, 2), 1f);
         content.addView(subtitle, subLp);
 
-        LinearLayout cards = new LinearLayout(activity);
+        cards = new LinearLayout(activity);
         cards.setOrientation(profile.isTwoPane()
                 ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         content.addView(cards, Ui.linear(
@@ -64,11 +78,11 @@ public final class ModeSelectView extends ScrollView {
 
         cards.addView(engineCard(false), cardLp());
         if (profile.isTwoPane()) {
-            android.view.View spacer = new android.view.View(activity);
+            View spacer = new View(activity);
             cards.addView(spacer, new LinearLayout.LayoutParams(
-                    Ui.dp(activity, 20), 0, 0f));
+                    Ui.dp(activity, 20), 0));
         } else {
-            android.view.View spacer = new android.view.View(activity);
+            View spacer = new View(activity);
             cards.addView(spacer, new LinearLayout.LayoutParams(
                     0, Ui.dp(activity, 20), 1f));
         }
@@ -76,6 +90,9 @@ public final class ModeSelectView extends ScrollView {
 
         addView(content, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // The cards rise in sequence (the desktop's staggered entrances).
+        Motion.stagger(cards, 90);
     }
 
     private LinearLayout.LayoutParams cardLp() {
@@ -89,10 +106,9 @@ public final class ModeSelectView extends ScrollView {
     private LinearLayout engineCard(final boolean java) {
         int cardBg = java ? 0xFF14192A : 0xFF241311;
         int hero = java ? 0xFF28418F : 0xFF7A261E;
-        int logoBg = java ? 0xFFB4C5FF : 0xFFFFB4A8;
+        int buttonBg = java ? 0xFFB4C5FF : 0xFFFFB4A8;
         int titleColor = java ? 0xFFDEE1F9 : 0xFFF5DDDA;
         int bodyColor = java ? 0xFFC2C6DC : 0xFFDCC1BD;
-        int buttonBg = java ? 0xFFB4C5FF : 0xFFFFB4A8;
         int buttonInk = java ? 0xFF002A78 : 0xFF690005;
 
         LinearLayout card = Ui.column(activity, 0);
@@ -130,13 +146,13 @@ public final class ModeSelectView extends ScrollView {
         card.addView(body, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        Button choose = new Button(activity);
-        choose.setText(java ? "Use the Java launcher" : "Select the Rust engine");
-        choose.setAllCaps(false);
-        choose.setTextColor(buttonInk);
-        choose.setBackground(Ui.ripple(activity, buttonBg, 24));
+        // The choose action — a full-width tonal pill, never the platform
+        // Button chrome.
+        TextView choose = pillButton(activity,
+                java ? "Use the Java launcher" : "Select the Rust engine",
+                buttonBg, buttonInk, 24);
         LinearLayout.LayoutParams chooseLp = Ui.linear(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 52));
         Ui.margins(chooseLp, activity, 0, 16, 0, 0);
         card.addView(choose, chooseLp);
         choose.setOnClickListener(new View.OnClickListener() {
@@ -145,8 +161,24 @@ public final class ModeSelectView extends ScrollView {
                 pick(java ? "java" : "rust", java);
             }
         });
+        Motion.press(choose);
 
         return card;
+    }
+
+    /** A tonal pill button: ripple + press-scale, no platform chrome. */
+    public static TextView pillButton(Context c, String label,
+                                      int background, int ink, int radiusDp) {
+        TextView button = new TextView(c);
+        button.setText(label);
+        button.setAllCaps(false);
+        button.setTextSize(15);
+        button.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        button.setTextColor(ink);
+        button.setGravity(Gravity.CENTER);
+        button.setBackground(Ui.ripple(c, background, radiusDp));
+        Motion.press(button);
+        return button;
     }
 
     /** Persist the engine choice through the shared settings code. */

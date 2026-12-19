@@ -3,11 +3,17 @@ package org.fola.folamc.ui;
 import android.app.Activity;
 import android.view.Gravity;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-/** The Gallery / Servers tabs — the desktop's placeholder copy, verbatim. */
+/**
+ * The Gallery / Servers tabs — the desktop's placeholder copy, verbatim,
+ * with the desktop's styled empty-state card (rounded 28, icon tile) so
+ * the pages read as shipped pages, not stubs. The card block is centered
+ * in the viewport and rises in with the expressive stagger.
+ */
 public final class PlaceholderTab extends ScrollView {
 
     public static PlaceholderTab create(Activity activity, String title, String body, int icon) {
@@ -24,7 +30,9 @@ public final class PlaceholderTab extends ScrollView {
         int hpad = Ui.dp(activity, 24);
         content.setPadding(hpad, Ui.dp(activity, 20), hpad, Ui.dp(activity, 24));
 
-        content.addView(Ui.text(activity, title, 24, theme.onBackground, true));
+        TextView heading = Ui.text(activity, title, 24, theme.onBackground, true);
+        content.addView(heading, Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         TextView sub = Ui.text(activity, body, 14, theme.onSurfaceVariant, false);
         sub.setLineSpacing(Ui.dp(activity, 2), 1f);
         LinearLayout.LayoutParams subLp = Ui.linear(
@@ -51,12 +59,37 @@ public final class PlaceholderTab extends ScrollView {
                 Gravity.CENTER));
         card.addView(tile);
 
+        TextView comingSoon = Ui.text(activity,
+                "Nothing here yet", 16, theme.onBackground, true);
+        comingSoon.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout.LayoutParams soonLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        Ui.margins(soonLp, activity, 0, 16, 0, 4);
+        card.addView(comingSoon, soonLp);
+
+        TextView hint = Ui.text(activity,
+                "This page fills up while you play \u2014 the launcher keeps "
+                        + "watching in the background.",
+                13, theme.onSurfaceVariant, false);
+        hint.setGravity(Gravity.CENTER_HORIZONTAL);
+        hint.setLineSpacing(Ui.dp(activity, 2), 1f);
+        LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        card.addView(hint, hintLp);
+
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cardLp.topMargin = Ui.dp(activity, 28);
+        cardLp.topMargin = Ui.dp(activity, 24);
         content.addView(card, cardLp);
 
-        addView(content, new ViewGroup.LayoutParams(
+        // Center the title + card block vertically when the page is short.
+        FrameLayout center = new FrameLayout(activity);
+        center.addView(content, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER_VERTICAL));
+        addView(center, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        Motion.stagger(content, 56);
     }
 }

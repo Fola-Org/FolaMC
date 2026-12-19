@@ -1,7 +1,6 @@
 package org.fola.folamc.ui;
 
 import android.app.Activity;
-import android.graphics.Color;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -9,7 +8,6 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.fola.folamc.Launcher;
@@ -32,6 +30,10 @@ import java.util.List;
  * above it; tablets get the desktop's collapsed navigation rail on the
  * left. The Settings page opens as a fullscreen layer over the shell,
  * exactly like the desktop's fullscreen settings.
+ *
+ * Motion: tab switches slide on the shared axis following the nav delta,
+ * the bottom bar morphs the active indicator pill between items, the FAB
+ * springs in, and every touch target leans into the press (M3 expressive).
  */
 public final class MainView extends FrameLayout {
 
@@ -64,7 +66,7 @@ public final class MainView extends FrameLayout {
     private LinearLayout topbar;
     private LinearLayout navBar;      // phone bottom bar
     private LinearLayout rail;        // tablet left rail
-    private int selected = 0;
+    private int selected = -1;
 
     // Tabs (built lazily, kept for state).
     private HomeTab homeTab;
@@ -88,8 +90,9 @@ public final class MainView extends FrameLayout {
     /** Re-flow the whole shell (config change: rotation, fold, resize). */
     public void applyProfile(DeviceProfile newProfile) {
         this.profile = newProfile;
+        int keep = selected < 0 ? 0 : selected;
         rebuild();
-        setSelected(selected, false);
+        setSelected(keep, false);
     }
 
     private void rebuild() {
@@ -106,7 +109,7 @@ public final class MainView extends FrameLayout {
         if (profile.useNavigationRail()) {
             rail = buildRail(theme);
             shell.addView(rail, new LinearLayout.LayoutParams(
-                    Ui.dp(activity, 84), ViewGroup.LayoutParams.MATCH_PARENT));
+                    Ui.dp(activity, 88), ViewGroup.LayoutParams.MATCH_PARENT));
             navBar = null;
         } else {
             rail = null;
@@ -119,38 +122,15 @@ public final class MainView extends FrameLayout {
 
         topbar = buildTopbar(theme);
         mainColumn.addView(topbar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 56)));
 
         contentFrame = new FrameLayout(activity);
         mainColumn.addView(contentFrame, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         if (navBar != null) {
-            // The FAB rides above the bottom bar (the rail's own FAB is
-            // inside the rail).
-            FrameLayout barWrap = new FrameLayout(activity);
-            barWrap.addView(navBar, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            android.widget.Button fab = new android.widget.Button(activity);
-            fab.setText("+");
-            fab.setTextSize(20);
-            fab.setTextColor(Color.WHITE);
-            fab.setBackground(Ui.circleRipple(activity, theme.primaryContainer));
-            fab.setAllCaps(false);
-            fab.setGravity(Gravity.CENTER);
-            FrameLayout.LayoutParams fabLp = new FrameLayout.LayoutParams(
-                    Ui.dp(activity, 56), Ui.dp(activity, 56), Gravity.END | Gravity.BOTTOM);
-            fabLp.rightMargin = Ui.dp(activity, 20);
-            fabLp.bottomMargin = Ui.dp(activity, 20);
-            fab.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    openCreateDialog();
-                }
-            });
-            barWrap.addView(fab, fabLp);
-            mainColumn.addView(barWrap, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            mainColumn.addView(navBar, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 80)));
         }
     }
 
@@ -158,76 +138,61 @@ public final class MainView extends FrameLayout {
     // Top bar
 
     private LinearLayout buildTopbar(FolaTheme.Spec theme) {
-        LinearLayout bar = Ui.row(activity);
-        bar.setBackgroundColor(theme.surfaceLow);
-        int pad = Ui.dp(activity, 12);
-        bar.setPadding(pad, pad, pad, pad);
+        LinearLayout bar = Ui.row(activity, theme.surfaceLow);
+        int hpad = Ui.dp(activity, 16);
+        bar.setPadding(hpad, Ui.dp(activity, 4), hpad, Ui.dp(activity, 4));
 
         ImageView icon = new ImageView(activity);
         icon.setImageResource(R.mipmap.launcher);
         icon.setColorFilter(theme.onBackground);
         LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(
-                Ui.dp(activity, 28), Ui.dp(activity, 28));
+                Ui.dp(activity, 26), Ui.dp(activity, 26));
         iconLp.rightMargin = Ui.dp(activity, 10);
         bar.addView(icon, iconLp);
 
-        TextView title = Ui.text(activity, "FolaMC", 20, theme.onBackground, true);
-        bar.addView(title);
+        TextView title = Ui.text(activity, "FolaMC", 18, theme.onBackground, true);
+        title.setSingleLine(true);
+        bar.addView(title, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView enginePill = Ui.pill(activity, "Java", theme.onSecondaryContainer,
                 theme.secondaryContainer);
         LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         pillLp.leftMargin = Ui.dp(activity, 8);
-        pillLp.rightMargin = Ui.dp(activity, 8);
         bar.addView(enginePill, pillLp);
 
-        TextView version = Ui.text(activity, "v" + launcherVersion(), 12, theme.onSurfaceFaint, false);
-        bar.addView(version, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        if (profile.useNavigationRail()) {
+            TextView version = Ui.text(activity, "v" + launcherVersion(),
+                    12, theme.onSurfaceFaint, false);
+            version.setSingleLine(true);
+            LinearLayout.LayoutParams versionLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            versionLp.leftMargin = Ui.dp(activity, 8);
+            bar.addView(version, versionLp);
+        }
 
         // Spring the account chip + actions to the right.
         View spring = new View(activity);
         bar.addView(spring, new LinearLayout.LayoutParams(0, 1, 1f));
 
         final LinearLayout accountChip = buildAccountChip(theme);
-        bar.addView(accountChip, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 40));
+        bar.addView(accountChip, chipLp);
         accountChip.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 showAccountMenu(accountChip);
             }
         });
-
-        if (profile.useNavigationRail()) {
-            // Room on tablets: keep the desktop's Move-to-Rust button.
-            android.widget.Button moveToRust = new android.widget.Button(activity);
-            moveToRust.setText("Move to Rust");
-            moveToRust.setAllCaps(false);
-            moveToRust.setTextSize(13);
-            moveToRust.setTextColor(theme.onSecondaryContainer);
-            moveToRust.setBackground(Ui.ripple(activity, theme.secondaryContainer, 20));
-            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            mlp.leftMargin = Ui.dp(activity, 8);
-            mlp.rightMargin = Ui.dp(activity, 4);
-            bar.addView(moveToRust, mlp);
-            moveToRust.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    if (host() != null) {
-                        host().showModeSelect();
-                }
-                }
-            });
-        }
+        Motion.press(accountChip);
 
         bar.addView(Ui.iconButton(activity, R.drawable.ic_settings, theme.onSurfaceVariant,
                 "Settings", new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        openSettings(0);
+                        openSettings(SettingsLayer.SECTION_PICKER);
                     }
                 }), new LinearLayout.LayoutParams(
                 Ui.dp(activity, 44), Ui.dp(activity, 44)));
@@ -249,12 +214,15 @@ public final class MainView extends FrameLayout {
     /** username + status dot + status label — the desktop account chip. */
     private LinearLayout buildAccountChip(FolaTheme.Spec theme) {
         LinearLayout chip = Ui.row(activity);
-        chip.setBackground(Ui.ripple(activity, theme.surfaceHighest, Ui.R_CHIP));
-        int hp = Ui.dp(activity, 10);
-        int vp = Ui.dp(activity, 6);
+        chip.setBackground(Ui.ripple(activity, theme.surfaceHighest, Ui.dp(activity, 20)));
+        int hp = Ui.dp(activity, 12);
+        int vp = Ui.dp(activity, 4);
         chip.setPadding(hp, vp, hp, vp);
 
         TextView name = Ui.text(activity, "Not signed in", 13, theme.onBackground, true);
+        name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        name.setMaxWidth(Ui.dp(activity, 120));
         chip.addView(name, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -268,6 +236,9 @@ public final class MainView extends FrameLayout {
         chip.addView(dot, dotLp);
 
         TextView status = Ui.text(activity, "Not signed in", 12, theme.onSurfaceVariant, false);
+        status.setSingleLine(true);
+        status.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        status.setMaxWidth(Ui.dp(activity, 110));
         chip.addView(status, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -347,6 +318,7 @@ public final class MainView extends FrameLayout {
             LinearLayout row = Ui.row(activity);
             row.setPadding(pad, pad, pad, pad);
             row.setBackground(Ui.ripple(activity, FolaApp.get().theme().surfaceHigh, Ui.R_ROW));
+
             LinearLayout texts = Ui.column(activity, 0);
             texts.addView(Ui.text(activity, labels.get(i), 14,
                     FolaApp.get().theme().onBackground, true));
@@ -374,6 +346,9 @@ public final class MainView extends FrameLayout {
         popup.setOutsideTouchable(true);
         popup.showAtLocation(this, Gravity.TOP | Gravity.END,
                 Ui.dp(activity, 12), pos[1] + anchor.getHeight() + Ui.dp(activity, 8));
+        if (!Motion.seen) {
+            Motion.springIn(menu);
+        }
         accountMenu = popup;
     }
 
@@ -421,14 +396,77 @@ public final class MainView extends FrameLayout {
     // ----------------------------------------------------------------
     // Navigation
 
+    /**
+     * One nav destination: a 64x32dp active indicator pill behind the
+     * icon (the M3 bottom-navigation treatment), the 24dp glyph and the
+     * 12sp label. The pill morphs in when the item becomes active.
+     */
+    private LinearLayout buildNavItem(FolaTheme.Spec theme,
+                                      final Destination dest, final int index) {
+        final LinearLayout item = Ui.column(activity, 0);
+        item.setGravity(Gravity.CENTER_HORIZONTAL);
+        item.setPadding(Ui.dp(activity, 4), Ui.dp(activity, 8),
+                Ui.dp(activity, 4), Ui.dp(activity, 4));
+
+        FrameLayout iconWrap = new FrameLayout(activity);
+        LinearLayout.LayoutParams iconWrapLp = new LinearLayout.LayoutParams(
+                Ui.dp(activity, 64), Ui.dp(activity, 32));
+        iconWrapLp.gravity = Gravity.CENTER_HORIZONTAL;
+
+        final View pill = new View(activity);
+        pill.setBackground(Ui.rounded(activity, theme.secondaryContainer, Ui.dp(activity, 16)));
+        iconWrap.addView(pill, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        final ImageView icon = new ImageView(activity);
+        icon.setImageResource(dest.icon);
+        FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(
+                Ui.dp(activity, 24), Ui.dp(activity, 24));
+        iconLp.gravity = Gravity.CENTER;
+        iconWrap.addView(icon, iconLp);
+        item.addView(iconWrap, iconWrapLp);
+
+        final TextView label = Ui.text(activity, dest.label, 12,
+                theme.onSurfaceVariant, false);
+        label.setGravity(Gravity.CENTER_HORIZONTAL);
+        label.setSingleLine(true);
+        item.addView(label, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        item.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setSelected(index, true);
+            }
+        });
+        Motion.press(item);
+        item.setTag(R.id.tag_nav_index, Integer.valueOf(index));
+        item.setTag(R.id.tag_nav_icon, icon);
+        item.setTag(R.id.tag_nav_label, label);
+        item.setTag(R.id.tag_nav_pill, pill);
+        return item;
+    }
+
     private LinearLayout buildRail(FolaTheme.Spec theme) {
         LinearLayout rail = Ui.column(activity, theme.surfaceLow);
         rail.setGravity(Gravity.CENTER_HORIZONTAL);
-        int vpad = Ui.dp(activity, 16);
+        int vpad = Ui.dp(activity, 12);
         rail.setPadding(0, vpad, 0, vpad);
 
-        View springTop = new View(activity);
-        rail.addView(springTop, new LinearLayout.LayoutParams(0, 0, 1f));
+        TextView brand = Ui.text(activity, "FolaMC", 13, theme.onBackground, true);
+        brand.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout.LayoutParams brandLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        brandLp.bottomMargin = Ui.dp(activity, 8);
+        rail.addView(brand, brandLp);
+
+        TextView version = Ui.text(activity, "v" + launcherVersion(),
+                10, theme.onSurfaceFaint, false);
+        version.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout.LayoutParams versionLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        versionLp.bottomMargin = Ui.dp(activity, 16);
+        rail.addView(version, versionLp);
 
         for (int i = 0; i < DESTINATIONS.length; i++) {
             final int index = i;
@@ -437,15 +475,14 @@ public final class MainView extends FrameLayout {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
 
-        android.widget.Button fab = new android.widget.Button(activity);
-        fab.setText("+");
-        fab.setTextSize(18);
-        fab.setTextColor(theme.onPrimaryContainer);
-        fab.setBackground(Ui.circleRipple(activity, theme.primaryContainer));
+        View railSpring = new View(activity);
+        rail.addView(railSpring, new LinearLayout.LayoutParams(0, 0, 1f));
+
+        final TextView fab = fabButton(theme);
         LinearLayout.LayoutParams fabLp = new LinearLayout.LayoutParams(
-                Ui.dp(activity, 48), Ui.dp(activity, 48));
+                Ui.dp(activity, 56), Ui.dp(activity, 56));
         fabLp.gravity = Gravity.CENTER_HORIZONTAL;
-        fabLp.topMargin = Ui.dp(activity, 12);
+        fabLp.bottomMargin = Ui.dp(activity, 8);
         rail.addView(fab, fabLp);
         fab.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -453,9 +490,6 @@ public final class MainView extends FrameLayout {
                 openCreateDialog();
             }
         });
-
-        View springBottom = new View(activity);
-        rail.addView(springBottom, new LinearLayout.LayoutParams(0, 0, 1f));
 
         return rail;
     }
@@ -473,36 +507,18 @@ public final class MainView extends FrameLayout {
         return bar;
     }
 
-    private LinearLayout buildNavItem(FolaTheme.Spec theme,
-                                      final Destination dest, final int index) {
-        final LinearLayout item = Ui.column(activity, 0);
-        item.setGravity(Gravity.CENTER_HORIZONTAL);
-        int pad = Ui.dp(activity, 8);
-        item.setPadding(pad, pad, pad, pad);
-
-        final ImageView icon = new ImageView(activity);
-        icon.setImageResource(dest.icon);
-        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(
-                Ui.dp(activity, 24), Ui.dp(activity, 24));
-        iconLp.gravity = Gravity.CENTER_HORIZONTAL;
-        item.addView(icon, iconLp);
-
-        final TextView label = Ui.text(activity, dest.label, 11,
-                theme.onSurfaceVariant, false);
-        label.setGravity(Gravity.CENTER_HORIZONTAL);
-        item.addView(label, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        item.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                setSelected(index, true);
-            }
-        });
-        item.setTag(R.id.tag_nav_index, Integer.valueOf(index));
-        item.setTag(R.id.tag_nav_icon, icon);
-        item.setTag(R.id.tag_nav_label, label);
-        return item;
+    /** The create-instance FAB — a styled pill, never the platform Button. */
+    private TextView fabButton(FolaTheme.Spec theme) {
+        TextView fab = new TextView(activity);
+        fab.setText("+");
+        fab.setTextSize(24);
+        fab.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        fab.setTextColor(theme.onPrimaryContainer);
+        fab.setGravity(Gravity.CENTER);
+        fab.setBackground(Ui.circleRipple(activity, theme.primaryContainer));
+        fab.setElevation(Ui.dp(activity, 4));
+        Motion.press(fab);
+        return fab;
     }
 
     private void paintNav(FolaTheme.Spec theme) {
@@ -511,7 +527,6 @@ public final class MainView extends FrameLayout {
             return;
         }
         int count = container.getChildCount();
-        int destCount = DESTINATIONS.length;
         for (int i = 0; i < count; i++) {
             View child = container.getChildAt(i);
             Object tag = child.getTag(R.id.tag_nav_index);
@@ -521,16 +536,38 @@ public final class MainView extends FrameLayout {
             int index = ((Integer) tag).intValue();
             ImageView icon = (ImageView) child.getTag(R.id.tag_nav_icon);
             TextView label = (TextView) child.getTag(R.id.tag_nav_label);
+            View pill = (View) child.getTag(R.id.tag_nav_pill);
             boolean active = index == selected;
-            icon.setColorFilter(active ? theme.primary : theme.onSurfaceVariant);
-            label.setTextColor(active ? theme.primary : theme.onSurfaceVariant);
+
+            icon.setColorFilter(active ? theme.onSecondaryContainer : theme.onSurfaceVariant);
+            label.setTextColor(active ? theme.onSecondaryContainer : theme.onSurfaceVariant);
             label.setTypeface(active
                     ? android.graphics.Typeface.DEFAULT_BOLD
                     : android.graphics.Typeface.DEFAULT);
+
+            // The indicator pill morphs between items: active = full pill,
+            // inactive = collapsed to a 4dp dot (invisible), spring-eased.
+            if (pill != null) {
+                final View target = pill;
+                if (Motion.seen) {
+                    target.setScaleX(active ? 1f : 0.06f);
+                    target.setScaleY(active ? 1f : 0.12f);
+                    target.setAlpha(active ? 1f : 0f);
+                    continue;
+                }
+                target.animate()
+                        .scaleX(active ? 1f : 0.06f)
+                        .scaleY(active ? 1f : 0.12f)
+                        .alpha(active ? 1f : 0f)
+                        .setDuration(Motion.T_SPATIAL)
+                        .setInterpolator(Motion.STANDARD_SPATIAL)
+                        .start();
+            }
         }
     }
 
     public void setSelected(int index, boolean animate) {
+        int previous = selected;
         selected = index;
         FolaTheme.Spec theme = FolaApp.get().theme();
         paintNav(theme);
@@ -540,6 +577,8 @@ public final class MainView extends FrameLayout {
         if (tab != null) {
             contentFrame.addView(tab, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            int delta = previous < 0 ? 0 : Integer.signum(index - previous);
+            Motion.tabIn(tab, animate ? delta : 0);
         }
     }
 
@@ -587,10 +626,12 @@ public final class MainView extends FrameLayout {
         if (settingsLayer == null) {
             settingsLayer = new SettingsLayer(activity, this);
         }
+        Motion.reset(settingsLayer);
         settingsLayer.open(section);
         if (settingsLayer.getParent() == null) {
             addView(settingsLayer, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            Motion.screenIn(settingsLayer, true);
         }
         settingsLayer.bringToFront();
         settingsOpen = true;
@@ -619,10 +660,19 @@ public final class MainView extends FrameLayout {
     }
 
     public void closeSettings() {
-        if (settingsLayer != null) {
-            settingsLayer.close();
-        }
         settingsOpen = false;
+        final SettingsLayer layer = settingsLayer;
+        if (layer != null) {
+            layer.close();
+            Motion.fadeOut(layer, new Runnable() {
+                @Override
+                public void run() {
+                    if (!settingsOpen && layer.getParent() == MainView.this) {
+                        removeView(layer);
+                    }
+                }
+            });
+        }
         refreshAccountChip();
     }
 

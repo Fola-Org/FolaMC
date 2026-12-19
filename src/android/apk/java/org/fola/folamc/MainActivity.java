@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
@@ -12,6 +13,7 @@ import org.fola.folamc.ui.FolaApp;
 import org.fola.folamc.ui.LoginView;
 import org.fola.folamc.ui.MainView;
 import org.fola.folamc.ui.ModeSelectView;
+import org.fola.folamc.ui.Motion;
 import org.fola.folamc.ui.SplashView;
 
 /**
@@ -19,6 +21,10 @@ import org.fola.folamc.ui.SplashView;
  * app. One activity hosts the whole screen machine (Splash -> Login ->
  * ModeSelect -> Main, with the fullscreen Settings and the dialogs layered
  * on top), and the Android back button replays the desktop Escape routes.
+ *
+ * Screen changes run the M3 shared-axis X transition (the desktop's
+ * morphing hand-off): the outgoing screen slides/fades out while the
+ * incoming one slides/fades in with the expressive spring curve.
  *
  * The launcher logic itself is not here: every piece of state (settings,
  * accounts, instances, catalog) is served from the shared launcher-core
@@ -28,6 +34,7 @@ public final class MainActivity extends Activity {
 
     private FrameLayout root;
     private DeviceProfile profile;
+    private View currentScreen;
 
     private SplashView splash;
     private LoginView login;
@@ -88,19 +95,22 @@ public final class MainActivity extends Activity {
         if (main != null) {
             main.applyProfile(profile);
         }
+        if (modeSelect != null) {
+            modeSelect.applyProfile(profile);
+        }
     }
 
     @Override
     public void onBackPressed() {
+        if (splash != null) {
+            return;
+        }
         if (main != null && main.onBack()) {
             return;
         }
-        if (modeSelect != null && main == null) {
+        if (modeSelect != null) {
             // From mode select the desktop goes back to Login.
             showLogin();
-            return;
-        }
-        if (splash != null) {
             return;
         }
         super.onBackPressed();
@@ -114,10 +124,41 @@ public final class MainActivity extends Activity {
         login = null;
         modeSelect = null;
         main = null;
+        currentScreen = null;
+    }
+
+    /**
+     * Mount `next` over `previous` with the shared-axis hand-off. On the
+     * harness (Motion.seen) the swap is instant so renders are stable.
+     */
+    private void transition(View previous, View next, boolean forward) {
+        if (next == null) {
+            return;
+        }
+        root.addView(next, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        currentScreen = next;
+        if (previous != null && previous != next && previous.getParent() == root) {
+            if (Motion.seen) {
+                root.removeView(previous);
+            } else {
+                Motion.screenOut(previous, forward);
+                previous.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (previous.getParent() == root) {
+                            root.removeView(previous);
+                        }
+                    }
+                }, Motion.T_SPATIAL_FAST + 40);
+            }
+        }
+        Motion.screenIn(next, forward);
     }
 
     /** Enter the Login screen (also the Logout destination). */
     public void showLogin() {
+        View previous = currentScreen;
         clearScreens();
         root.setBackgroundColor(FolaApp.get().theme().background);
         login = new LoginView(this, new LoginView.Listener() {
@@ -131,12 +172,12 @@ public final class MainActivity extends Activity {
                 showModeSelect();
             }
         });
-        root.addView(login, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        transition(previous, login, false);
     }
 
     /** Enter the engine mode select (Java vs Rust cards). */
     public void showModeSelect() {
+        View previous = currentScreen;
         clearScreens();
         root.setBackgroundColor(Color.parseColor("#09090C"));
         modeSelect = new ModeSelectView(this, profile, new ModeSelectView.Listener() {
@@ -145,16 +186,19 @@ public final class MainActivity extends Activity {
                 showMain();
             }
         });
-        root.addView(modeSelect, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        transition(previous, modeSelect, true);
     }
 
     /** Enter the launcher shell (topbar + adaptive nav + tabs). */
     public void showMain() {
+        View previous = currentScreen;
         clearScreens();
+        root.setBackgroundColor(FolaApp.get().theme().background);
         main = new MainView(this, profile);
-        root.addView(main, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        transition(previous, main, true);
+        if (main != null) {
+            main.setSelected(0, false);
+        }
     }
 
     public DeviceProfile profile() {

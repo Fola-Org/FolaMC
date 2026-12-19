@@ -7,7 +7,6 @@ import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -42,7 +41,7 @@ public final class LoginView extends ScrollView {
     private LinearLayout card;
     private LinearLayout welcomePage;
     private LinearLayout msPage;
-    private Button continueAs;
+    private TextView continueAs;
     private TextView msCode;
     private TextView msStatus;
 
@@ -95,6 +94,9 @@ public final class LoginView extends ScrollView {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         refreshIdentity();
+
+        // The card rises into place (the splash hands off to it).
+        Motion.riseIn(card, 120);
     }
 
     // ----------------------------------------------------------------
@@ -134,11 +136,8 @@ public final class LoginView extends ScrollView {
         body.setLineSpacing(Ui.dp(activity, 2), 1f);
         welcomePage.addView(body, bodyLp);
 
-        Button signIn = new Button(activity);
-        signIn.setText("Sign in with Microsoft");
-        signIn.setAllCaps(false);
-        signIn.setTextColor(Color.WHITE);
-        signIn.setBackground(Ui.ripple(activity, FolaTheme.MS_PURPLE_CTA, Ui.R_ROW));
+        TextView signIn = ModeSelectView.pillButton(activity, "Sign in with Microsoft",
+                FolaTheme.MS_PURPLE_CTA, Color.WHITE, Ui.R_ROW);
         signIn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -146,17 +145,14 @@ public final class LoginView extends ScrollView {
             }
         });
         LinearLayout.LayoutParams signInLp = Ui.linear(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 52));
         Ui.margins(signInLp, activity, 0, 0, 0, 8);
         welcomePage.addView(signIn, signInLp);
 
         // Continue-as appears when a session already exists (data from the
         // shared account store; the same gating the desktop applies).
-        continueAs = new Button(activity);
-        continueAs.setText("Continue");
-        continueAs.setAllCaps(false);
-        continueAs.setTextColor(theme.onBackground);
-        continueAs.setBackground(Ui.ripple(activity, theme.surfaceHighest, Ui.R_ROW));
+        continueAs = ModeSelectView.pillButton(activity, "Continue",
+                theme.surfaceHighest, theme.onBackground, Ui.R_ROW);
         continueAs.setVisibility(View.GONE);
         continueAs.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -165,22 +161,20 @@ public final class LoginView extends ScrollView {
             }
         });
         welcomePage.addView(continueAs, Ui.linear(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 52)));
 
-        Button notNow = new Button(activity);
-        notNow.setText("Not now");
-        notNow.setAllCaps(false);
-        notNow.setTextColor(theme.primary);
-        notNow.setBackground(Ui.circleRipple(activity, Color.TRANSPARENT));
+        TextView notNow = ModeSelectView.pillButton(activity, "Not now",
+                Color.TRANSPARENT, theme.primary, 0);
         notNow.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 listener.onNotNow();
             }
         });
-        welcomePage.addView(notNow, Ui.linear(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
+        LinearLayout.LayoutParams notNowLp = Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        Ui.margins(notNowLp, activity, 0, 4, 0, 0);
+        welcomePage.addView(notNow, notNowLp);
     }
 
     private void refreshIdentity() {
@@ -190,7 +184,7 @@ public final class LoginView extends ScrollView {
             public void onUi(Boolean ok) {
                 JSONObject accounts = FolaApp.get().accounts();
                 String username = accounts.optString("username", "");
-                Button target = continueAs;
+                TextView target = continueAs;
                 if (target == null || username == null || username.isEmpty()) {
                     return;
                 }
@@ -247,13 +241,10 @@ public final class LoginView extends ScrollView {
         msPage.addView(codeCard, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        Button start = new Button(activity);
-        start.setText("Start sign-in");
-        start.setAllCaps(false);
-        start.setTextColor(Color.WHITE);
-        start.setBackground(Ui.ripple(activity, FolaTheme.MS_PURPLE_CTA, Ui.R_ROW));
+        TextView start = ModeSelectView.pillButton(activity, "Start sign-in",
+                FolaTheme.MS_PURPLE_CTA, Color.WHITE, Ui.R_ROW);
         LinearLayout.LayoutParams startLp = Ui.linear(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 52));
         Ui.margins(startLp, activity, 0, 16, 0, 8);
         msPage.addView(start, startLp);
         start.setOnClickListener(new View.OnClickListener() {
@@ -263,11 +254,8 @@ public final class LoginView extends ScrollView {
             }
         });
 
-        Button back = new Button(activity);
-        back.setText("Back");
-        back.setAllCaps(false);
-        back.setTextColor(theme.primary);
-        back.setBackground(Ui.circleRipple(activity, Color.TRANSPARENT));
+        TextView back = ModeSelectView.pillButton(activity, "Back",
+                Color.TRANSPARENT, theme.primary, 0);
         back.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -280,9 +268,11 @@ public final class LoginView extends ScrollView {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
+    /** Page A <-> B swap with the expressive cross-fade. */
     private void showMsPage() {
         welcomePage.setVisibility(View.GONE);
         msPage.setVisibility(View.VISIBLE);
+        Motion.riseIn(msPage, 0);
     }
 
     private void startDeviceSignIn() {
