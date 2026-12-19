@@ -9,3 +9,6 @@
 
 # OS clutter
 .DS_Store
+
+# UI harness build cache
+scripts/uitest/.work/
