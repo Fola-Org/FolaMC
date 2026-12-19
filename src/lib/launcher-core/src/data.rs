@@ -69,8 +69,23 @@ pub fn data_dir() -> Result<PathBuf> {
 fn migrate_legacy_data_dir(base: &std::path::Path) {
     let legacy = base.join("dayz-mc");
     let target = base.join("folamc");
-    if !legacy.is_dir() || target.is_dir() {
+    if !legacy.is_dir() {
         return;
+    }
+    // An existing `folamc/` only blocks the rename when it holds data — an
+    // empty one (created by a process that started before the migration
+    // ran) is removed first so the real data moves over.
+    if target.is_dir() {
+        let empty = std::fs::read_dir(&target)
+            .map(|mut entries| entries.next().is_none())
+            .unwrap_or(false);
+        if !empty {
+            return;
+        }
+        if std::fs::remove_dir(&target).is_err() {
+            tracing::warn!("Could not remove the empty folamc folder for migration");
+            return;
+        }
     }
     if std::fs::rename(&legacy, &target).is_ok() {
         tracing::info!(
@@ -924,7 +939,7 @@ mod tests {
     }
 
     #[test]
-    fn migration_skipped_when_folamc_exists() {
+    fn migration_skipped_when_folamc_has_data() {
         let tmp = temp_home();
         let legacy = tmp.join("dayz-mc");
         std::fs::create_dir_all(&legacy).expect("legacy dir");
@@ -935,6 +950,24 @@ mod tests {
         migrate_legacy_data_dir(&tmp);
         assert!(target.join("new.txt").is_file());
         assert!(legacy.join("keep.txt").is_file(), "legacy folder untouched");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn migration_moves_over_an_empty_folamc() {
+        let tmp = temp_home();
+        let legacy = tmp.join("dayz-mc");
+        std::fs::create_dir_all(&legacy).expect("legacy dir");
+        std::fs::write(legacy.join("launcher.conf"), "data").expect("conf");
+        // An empty folamc was created by an earlier process that started
+        // before the migration could run — it must not block the rename.
+        std::fs::create_dir_all(tmp.join("folamc")).expect("empty target");
+        migrate_legacy_data_dir(&tmp);
+        assert_eq!(
+            std::fs::read_to_string(tmp.join("folamc").join("launcher.conf")).expect("migrated"),
+            "data"
+        );
+        assert!(!legacy.exists());
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }
