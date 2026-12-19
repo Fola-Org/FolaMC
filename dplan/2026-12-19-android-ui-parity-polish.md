@@ -117,3 +117,31 @@ Web-researched Material 3 expressive motion, implemented framework-only
 - Every screen/dialog has M3 expressive motion; no platform chrome.
 - UI-test renders (3 sizes) visually verified page by page.
 - APK builds with version from `version.rs`, ships the native `.so`.
+
+## Result (19.12.26/32)
+
+- Motion toolkit shipped (`ui/Motion.java`): M3E spring-to-curve tokens,
+  shared-axis screen flow, directional tab slides, stagger entrances,
+  press-scale, dialog pop in/out, layer fades.
+- Shell: M3 bottom bar (64x32 active indicator pills, morph), rail with
+  brand + version + FAB, 56dp topbar without overflow, no platform Button
+  anywhere (all styled pills).
+- Settings: phone picker page + back routing (section -> picker -> close),
+  two-pane split fixed (detail no longer covers the master pane), all 11
+  sections reachable and verified.
+- The UI harness (scripts/uitest/) rendered all 25 pages at phone 360x800,
+  tablet 800x1200 and tablet-landscape 1000x640; the loop found and fixed
+  9 real bugs before the device build:
+  1. splash never removed itself (frozen splash)
+  2. phone settings picker was a 0-width invisible pane; back trapped
+  3. settings layer never removed on close
+  4. SkinRenderer FACE_CORNERS[fi*4+4] AIOOBE — crashed every Skins visit
+  5. settings nav row label cast to the wrong container
+  6. switchRow drew its label twice
+  7. instance cards blew up to unbounded width (MATCH in wrap-content row)
+  8. create-dialog option cards collapsed (params overwritten by one-arg
+     addView)
+  9. two-pane settings detail pane painted over the master pane
+- Build: `Build/android/FolaMC-0.1.0_1a-arm64.apk` (7.26 MB) — versionName
+  0.1.0_1a pulled from `src/version.rs` (no ENV), full launcher-core .so
+  (7.0 MB) packaged under lib/arm64-v8a, minSdk 21 / targetSdk 34.
