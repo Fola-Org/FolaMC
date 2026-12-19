@@ -141,7 +141,7 @@ pub(crate) fn parse_theme_contrast(name: &str) -> Contrast {
 
 /// The kit `Scheme` a settings block paints. Shared by the startup init
 /// (`app.rs`) and the live Appearance controls.
-pub(crate) fn theme_scheme_of(settings: &LauncherSettings) -> Scheme {
+pub fn theme_scheme_of(settings: &LauncherSettings) -> Scheme {
     parse_theme_id(&settings.appearance.theme).scheme(
         parse_theme_mode(&settings.appearance.mode),
         parse_theme_contrast(&settings.appearance.contrast),

@@ -1,0 +1,16 @@
+[package]
+name = "folamc-ui-kit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "FolaMC's shared Material 3 Expressive widget library — gui tokens/widgets, pills, the nav rail, embedded assets"
+
+[dependencies]
+gpui-kit.workspace = true
+gpui-kit-material.workspace = true
+anyhow.workspace = true
+rust-embed.workspace = true
+tracing.workspace = true

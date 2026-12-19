@@ -10,7 +10,7 @@ use std::sync::mpsc::{self, TryRecvError};
 
 use super::{LoginScreen, LoginView};
 use crate::launcher::auth;
-use crate::lib::m3pill::rgba_hex;
+use folamc_ui_kit::m3pill::rgba_hex;
 
 pub struct MicrosoftLogin {
     parent: WeakEntity<LoginView>,

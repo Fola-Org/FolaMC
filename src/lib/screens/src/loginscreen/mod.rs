@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 pub mod microsoft;
 
 use self::microsoft::MicrosoftLogin;
-use crate::lib::m3pill::{m3_pill, rgba_hex, M3PillState, M3PillVariant};
-use crate::ui::root::RootView;
+use folamc_ui_kit::m3pill::{m3_pill, rgba_hex, M3PillState, M3PillVariant};
+use crate::nav::RootNav;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LoginScreen {
@@ -112,7 +112,7 @@ const MORPH_DURATION_MS: u64 = 500;
 const MORPH_DAMPING: f32 = 0.55;
 
 pub struct LoginView {
-    parent: WeakEntity<RootView>,
+    parent: RootNav,
     screen: LoginScreen,
     prev_screen: LoginScreen,
     transitioning: bool,
@@ -128,7 +128,7 @@ pub struct LoginView {
 }
 
 impl LoginView {
-    pub fn new(parent: WeakEntity<RootView>, _cx: &mut Context<Self>) -> Self {
+    pub fn new(parent: RootNav, _cx: &mut Context<Self>) -> Self {
         Self {
             parent,
             screen: LoginScreen::Welcome,
@@ -172,9 +172,7 @@ impl LoginView {
     /// A Microsoft sign-in completed (device flow finished): move into the
     /// launcher with the mode-select morph.
     pub fn complete_sign_in(&mut self, cx: &mut Context<Self>) {
-        if let Some(parent) = self.parent.upgrade() {
-            parent.update(cx, |root, cx| root.open_mode_select(cx));
-        }
+        self.parent.open_mode_select(cx);
     }
 
     fn ensure_microsoft(&mut self, cx: &mut Context<Self>) -> Entity<MicrosoftLogin> {
@@ -240,9 +238,7 @@ impl LoginView {
                 .text_color(rgba_hex(0xCFC6FF, 1.0))
                 .child("Not now"),
             |this, _window, cx| {
-                if let Some(parent) = this.parent.upgrade() {
-                    parent.update(cx, |root, cx| root.open_mode_select(cx));
-                }
+                this.parent.open_mode_select(cx);
             },
             cx,
         );

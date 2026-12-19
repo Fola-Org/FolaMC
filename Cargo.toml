@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = [".", "src/lib/launcher-core"]
+members = [".", "src/lib/launcher-core", "src/lib/ui-kit", "src/lib/screens"]
 # The android libraries under src/android (the mobile-java crate) build on
 # their own — they do not belong to the launcher's workspace.
 exclude = ["src/android"]
@@ -25,6 +25,8 @@ uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
 rust-embed = "8"
 launcher-core = { path = "src/lib/launcher-core" }
+folamc-ui-kit = { path = "src/lib/ui-kit" }
+folamc-screens = { path = "src/lib/screens" }
 
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -45,6 +47,8 @@ name = "dayz-horizon-m3"
 path = "src/main.rs"
 
 [dependencies]
+folamc-ui-kit.workspace = true
+folamc-screens.workspace = true
 gpui-kit.workspace = true
 # The preparing flows drive launcher-core's async download helpers on a
 # current-thread runtime (same pattern as downloads.rs's blocking form).
@@ -66,5 +70,13 @@ image = { version = "0.25", default-features = false, features = ["png", "gif"] 
 [profile.release]
 opt-level = 3
 lto = "thin"
-codegen-units = 1
+# codegen-units = 1 gives a marginally smaller binary but serializes the
+# final codegen across all crates — the 20-minute wall. 16 keeps the thin
+# LTO pass while parallelizing per-crate codegen.
+codegen-units = 16
 strip = "symbols"
+
+# The final binary still links with thin LTO (the profile applies to the
+# whole graph); per-crate development iterations get the parallel path.
+[profile.release.package."*"]
+codegen-units = 16

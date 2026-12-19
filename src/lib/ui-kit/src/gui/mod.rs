@@ -10,7 +10,7 @@
 pub mod tokens;
 pub mod widgets;
 
-mod symbols;
+pub mod symbols;
 
-pub(crate) use symbols::{button_icon, hex_rgba, role_icon, symbol};
+pub use symbols::{button_icon, hex_rgba, role_icon, symbol};
 

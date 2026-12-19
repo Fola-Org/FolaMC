@@ -25,7 +25,7 @@ use super::symbols::{button_icon, hex_rgba, role_icon};
 use super::tokens::{radius, sp, R_CARD, SP_1, SP_2, SP_3, SP_5};
 
 /// Apply an M3 type role (family, size, line height and weight).
-pub(crate) fn m3_type<E: Styled>(element: E, role: TypeRole) -> E {
+pub fn m3_type<E: Styled>(element: E, role: TypeRole) -> E {
     let scale = role.scale();
     element
         .font_family(scale.font_family)
@@ -36,7 +36,7 @@ pub(crate) fn m3_type<E: Styled>(element: E, role: TypeRole) -> E {
 
 /// A rounded leading badge with a Material Symbol — the icon chip that
 /// heads every settings block and list row.
-pub(crate) fn icon_badge(
+pub fn icon_badge(
     icon_name: &str,
     container: ColorRole,
     on_container: ColorRole,
@@ -52,7 +52,7 @@ pub(crate) fn icon_badge(
 }
 
 /// A colored circle carrying the first letter of an account name.
-pub(crate) fn avatar_initial(name: &str, kind: &str) -> Div {
+pub fn avatar_initial(name: &str, kind: &str) -> Div {
     let (container, on_container) = if kind == "offline" {
         (
             ColorRole::TERTIARY_CONTAINER,
@@ -84,7 +84,7 @@ pub(crate) fn avatar_initial(name: &str, kind: &str) -> Div {
 }
 
 /// A status dot + label pill (topbar account trigger, Account profile card).
-pub(crate) fn status_chip(dot_hex: u32, label: &str) -> Div {
+pub fn status_chip(dot_hex: u32, label: &str) -> Div {
     div()
         .flex()
         .flex_row()
@@ -103,7 +103,7 @@ pub(crate) fn status_chip(dot_hex: u32, label: &str) -> Div {
 }
 
 /// Section heading inside a content pane.
-pub(crate) fn section_header(title: &str, subtitle: &str) -> Div {
+pub fn section_header(title: &str, subtitle: &str) -> Div {
     div()
         .w_full()
         .flex()
@@ -122,7 +122,7 @@ pub(crate) fn section_header(title: &str, subtitle: &str) -> Div {
 }
 
 /// A label-left / value-right information row (facts like paths and sizes).
-pub(crate) fn info_row(label: &str, value: String) -> Div {
+pub fn info_row(label: &str, value: String) -> Div {
     div()
         .w_full()
         .flex()
@@ -146,7 +146,7 @@ pub(crate) fn info_row(label: &str, value: String) -> Div {
 
 /// The standard settings block card: icon badge + title + supporting line
 /// heading a body — the one block every settings section is built from.
-pub(crate) fn block_card(
+pub fn block_card(
     id: impl Into<ElementId>,
     icon_name: &'static str,
     title: &'static str,
@@ -203,7 +203,7 @@ pub(crate) fn block_card(
 }
 
 /// A centered placeholder pane: icon + title + supporting body.
-pub(crate) fn empty_state(icon_name: &str, title: &str, body: &str) -> Div {
+pub fn empty_state(icon_name: &str, title: &str, body: &str) -> Div {
     div()
         .w_full()
         .flex()
@@ -226,7 +226,7 @@ pub(crate) fn empty_state(icon_name: &str, title: &str, body: &str) -> Div {
 }
 
 /// A labeled tonal action button bound to the owning view.
-pub(crate) fn action_button<T: 'static>(
+pub fn action_button<T: 'static>(
     cx: &Context<T>,
     id: &'static str,
     icon_name: &'static str,
@@ -243,7 +243,7 @@ pub(crate) fn action_button<T: 'static>(
 /// The standard dropdown trigger: a tonal small button with the pattern's
 /// icon in trailing (caret) position — the same anatomy for the topbar
 /// account menu and the Discover Sort by / View menus.
-pub(crate) fn menu_trigger(
+pub fn menu_trigger(
     id: &'static str,
     label: impl Into<SharedString>,
     icon_name: &str,
@@ -256,7 +256,7 @@ pub(crate) fn menu_trigger(
 }
 
 /// A dropdown item whose activation runs `on_click` on the owning view.
-pub(crate) fn menu_item<V: 'static>(
+pub fn menu_item<V: 'static>(
     label: impl Into<SharedString>,
     icon_name: &str,
     selected: bool,
@@ -278,7 +278,7 @@ pub(crate) fn menu_item<V: 'static>(
 // handler; a params struct would hide the call sites' meaning without
 // shrinking the surface.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn menu_select<V: 'static>(
+pub fn menu_select<V: 'static>(
     id: &'static str,
     label: &str,
     icon_name: &str,

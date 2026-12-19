@@ -152,7 +152,7 @@ impl SkinTexture {
 
     /// Load one of the embedded official Minecraft default skins.
     pub fn from_preset(p: &SkinPreset) -> Self {
-        let Some(file) = crate::lib::assets::EmbeddedAssets::get(p.asset) else {
+        let Some(file) = folamc_ui_kit::assets::EmbeddedAssets::get(p.asset) else {
             return Self::blank_64();
         };
         match Self::decode(&file.data) {

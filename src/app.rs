@@ -2,7 +2,6 @@ use anyhow::Result;
 use gpui_kit::*;
 use gpui_kit_material::theme;
 
-use crate::lib::javaclient::settings::theme_scheme_of;
 use crate::launcher::data;
 use crate::ui::root::RootView;
 
@@ -24,7 +23,7 @@ pub fn run() -> Result<()> {
             // Initialize the theme from the persisted Appearance settings
             // (Settings ▸ Appearance can retarget it live afterwards).
             let stored = data::load_settings().unwrap_or_default();
-            let scheme = theme_scheme_of(&stored);
+            let scheme = folamc_screens::theme_scheme_of(&stored);
             theme::init_component_theme(scheme, 1.0, cx);
 
             // Discord Rich Presence: apply the persisted switch + application

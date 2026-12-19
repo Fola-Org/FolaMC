@@ -42,10 +42,42 @@ pub struct RootView {
     last_frame_time: std::time::Instant,
 }
 
+
+impl RootView {
+    /// The screens' navigation handle: three closures capturing this view's
+    /// entity, registered once and handed to every screen constructor.
+    fn nav_handle(this: &WeakEntity<Self>) -> folamc_screens::nav::RootNav {
+        use folamc_screens::nav::RootNav;
+        let open = |target: RootTarget| {
+            let weak = this.clone();
+            move |cx: &mut gpui_kit::App| {
+                let _ = weak.update(cx, |root, cx| match target {
+                    RootTarget::ModeSelect => root.open_mode_select(cx),
+                    RootTarget::Login => root.open_login(cx),
+                    RootTarget::JavaClient => root.open_java_client(cx),
+                });
+            }
+        };
+        RootNav {
+            open_mode_select: std::sync::Arc::new(open(RootTarget::ModeSelect)),
+            open_login: std::sync::Arc::new(open(RootTarget::Login)),
+            open_java_client: std::sync::Arc::new(open(RootTarget::JavaClient)),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum RootTarget {
+    ModeSelect,
+    Login,
+    JavaClient,
+}
+
 impl RootView {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let parent = cx.entity().downgrade();
-        let login = cx.new(|cx| LoginView::new(parent, cx));
+        let this = cx.entity().downgrade();
+        let nav = Self::nav_handle(&this);
+        let login = cx.new(|cx| LoginView::new(nav.clone(), cx));
         Self {
             screen: RootScreen::Login,
             prev_screen: RootScreen::Login,
@@ -81,8 +113,9 @@ impl RootView {
         self.morph_initialized = false;
 
         if self.mode_select.is_none() {
-            let parent = cx.entity().downgrade();
-            self.mode_select = Some(cx.new(|cx| ModeSelectView::new(parent, cx)));
+            let this = cx.entity().downgrade();
+            let nav = Self::nav_handle(&this);
+            self.mode_select = Some(cx.new(|cx| ModeSelectView::new(nav, cx)));
         }
         crate::launcher::discord::set_activity(crate::launcher::discord::Activity::mode_select());
         cx.notify();
@@ -105,8 +138,9 @@ impl RootView {
         self.morph_initialized = false;
         // Recreate the login view (it was dropped when leaving Login).
         if self.login.is_none() {
-            let parent = cx.entity().downgrade();
-            self.login = Some(cx.new(|cx| LoginView::new(parent, cx)));
+            let this = cx.entity().downgrade();
+            let nav = Self::nav_handle(&this);
+            self.login = Some(cx.new(|cx| LoginView::new(nav, cx)));
         }
         cx.notify();
     }
@@ -125,8 +159,9 @@ impl RootView {
         self.morph_id = Some(leaked);
         self.morph_initialized = false;
         if self.java_client.is_none() {
-            let parent = cx.entity().downgrade();
-            self.java_client = Some(cx.new(|cx| JavaClientView::new(parent, cx)));
+            let this = cx.entity().downgrade();
+            let nav = Self::nav_handle(&this);
+            self.java_client = Some(cx.new(|cx| JavaClientView::new(nav, cx)));
         } else if let Some(java_client) = self.java_client.clone() {
             // Already created (returning from Select Mode): put its current
             // screen back on Discord.

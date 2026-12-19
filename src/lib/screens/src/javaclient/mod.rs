@@ -23,7 +23,7 @@ use crate::launcher::java::catalog::{
     self, CatalogCache, CatalogItem, CatalogKind, CatalogSource, FetchJob, FetchOutcome,
 };
 use crate::launcher::java::instances::{self, InstanceConfig};
-use crate::ui::root::RootView;
+use crate::nav::RootNav;
 use std::ops::Range;
 
 mod dialogs;
@@ -62,14 +62,14 @@ enum JavaRuntimeState {
 // The icon/symbol/color helpers + the canonical widget set live in the GUI
 // library (`src/lib/gui`) — re-exported here so every `use super::*` consumer
 // (settings, dialogs, skins…) keeps working unchanged.
-pub(super) use crate::lib::gui::{button_icon, hex_rgba, role_icon, symbol};
-pub(super) use crate::lib::gui::tokens::{radius, sp, R_CARD, R_ROW, SP_2, SP_3, SP_5};
-pub(super) use crate::lib::gui::widgets::{
+pub(super) use folamc_ui_kit::gui::{button_icon, hex_rgba, role_icon, symbol};
+pub(super) use folamc_ui_kit::gui::tokens::{radius, sp, R_CARD, R_ROW, SP_2, SP_3, SP_5};
+pub(super) use folamc_ui_kit::gui::widgets::{
     action_button, avatar_initial, block_card, empty_state, icon_badge, info_row,
     menu_item, menu_select, menu_trigger, section_header, status_chip,
 };
 
-pub(super) use crate::lib::gui::widgets::m3_type;
+pub(super) use folamc_ui_kit::gui::widgets::m3_type;
 
 // The Instances tab's layout state (groups, tile order) is a sibling
 // module so the Home card list and the tab share one loader.
@@ -314,7 +314,7 @@ const DEFAULT_SORT_IDX: usize = 1;
 const DEFAULT_VIEW_COUNT: usize = 30;
 
 pub struct JavaClientView {
-    parent: WeakEntity<RootView>,
+    parent: RootNav,
     start_time: Instant,
 
     selected_nav: usize,
@@ -654,7 +654,7 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
 }
 
 impl JavaClientView {
-    pub fn new(parent: WeakEntity<RootView>, cx: &mut Context<Self>) -> Self {
+    pub fn new(parent: RootNav, cx: &mut Context<Self>) -> Self {
         let now = 0.0;
         // Settings first: the landing page, the version-picker defaults and
         // the startup catalog fetch all read the persisted preferences.
@@ -899,17 +899,15 @@ impl JavaClientView {
 
     /// Publish the current screen to Discord Rich Presence. The worker drops
     /// it while the Settings ▸ Advanced features switch is off.
-    pub(crate) fn sync_discord_presence(&self) {
+    pub fn sync_discord_presence(&self) {
         crate::launcher::discord::set_activity(self.presence_activity());
     }
 
     fn go_to_mode_select(&mut self, cx: &mut Context<Self>) {
-        if let Some(parent) = self.parent.upgrade() {
-            parent.update(cx, |root, cx| root.open_mode_select(cx));
-        }
+        self.parent.open_mode_select(cx);
     }
 
-    pub(super) fn now_ms(&self) -> f64 {
+    pub fn now_ms(&self) -> f64 {
         self.start_time.elapsed().as_secs_f64() * 1000.0
     }
 
@@ -1467,7 +1465,7 @@ impl JavaClientView {
             .flex_row()
             .items_center()
             .gap(rem(10.0))
-            .child(crate::lib::assets::launcher_icon(28.0, 1280.0, 1.0))
+            .child(folamc_ui_kit::assets::launcher_icon(28.0, 1280.0, 1.0))
             .child(
                 m3_type(div(), TypeRole::TitleLarge)
                     .text_color(color(ColorRole::ON_SURFACE))
@@ -1598,7 +1596,7 @@ impl JavaClientView {
     fn render_rail(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         // The rail itself is a shared component (lib/javasidemenu); the
         // client only supplies its state and the two actions.
-        crate::lib::javasidemenu::java_side_menu(
+        folamc_ui_kit::javasidemenu::java_side_menu(
             cx.entity().downgrade(),
             self.nav_value(),
             |this, nav, cx| this.set_selected_nav(nav, cx),

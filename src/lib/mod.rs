@@ -6,21 +6,20 @@
 //! the window shell (`crate::ui::root`), but not the other way around.
 //!
 //! Components:
-//! - `assets`      embedded launcher icons (96/128/256/512)
-//! - `loginscreen` the Microsoft sign-in screen
-//! - `modeselect` the engine (Java / Rust) selector screen
-//! - `javaclient` the Java-mode surface (Home, Discover, Skins, dialogs)
-//! - `javasidemenu` the Java client's navigation rail (side menu)
-//! - `m3pill`     Material 3 Expressive pill button
-//! - `splitpill`  Material 3 Expressive split button
-//! - `gui`        the canonical widget library: tokens + one anatomy per
-//!   visual pattern (badges, chips, rows, block cards, menus)
+//! The widget library (`assets`, `gui`, `m3pill`, `splitpill`,
+//! `javasidemenu`) lives in the `folamc-ui-kit` crate and the screens
+//! (`loginscreen`, `modeselect`, `javaclient`) in `folamc-screens`; this
+//! module re-exports both so the shell's `crate::lib::…` paths keep
+//! working. The binary crate itself only owns `main` / `app` / the root
+//! window shell, which is why full builds finish in a fraction of the
+//! old single-crate time.
 
-pub mod assets;
-pub mod gui;
-pub mod javaclient;
-pub mod javasidemenu;
-pub mod loginscreen;
-pub mod m3pill;
-pub mod modeselect;
-pub mod splitpill;
+// The widget library lives in `folamc-ui-kit`, the screens in
+// `folamc-screens`; these shims keep every historical
+// `crate::lib::<module>::…` path (root.rs, app.rs) resolving unchanged.
+#[allow(unused_imports)]
+pub use folamc_ui_kit::{assets, gui, javasidemenu, m3pill, splitpill};
+
+pub use folamc_screens::javaclient;
+pub use folamc_screens::loginscreen;
+pub use folamc_screens::modeselect;

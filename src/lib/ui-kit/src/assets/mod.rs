@@ -11,7 +11,7 @@ use rust_embed::RustEmbed;
 use std::borrow::Cow;
 
 #[derive(RustEmbed)]
-#[folder = "src/lib/assets/"]
+#[folder = "src/assets/"]
 pub struct EmbeddedAssets;
 
 impl AssetSource for EmbeddedAssets {

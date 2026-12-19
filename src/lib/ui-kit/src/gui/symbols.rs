@@ -11,7 +11,7 @@ use gpui_kit_material::prelude::*;
 
 /// Resolve a Material Symbol by upstream name, falling back to any catalog
 /// symbol if a name is unavailable in the pinned font catalog.
-pub(crate) fn symbol(name: &str) -> Symbol {
+pub fn symbol(name: &str) -> Symbol {
     Symbol::named(name).unwrap_or_else(|| {
         tracing::warn!("Material symbol `{name}` is not in the catalog");
         Symbol::all().next().expect("Material Symbols catalog is non-empty")
@@ -19,7 +19,7 @@ pub(crate) fn symbol(name: &str) -> Symbol {
 }
 
 /// A standalone icon colored with an M3 color role.
-pub(crate) fn role_icon(name: &str, size: f32, role: ColorRole) -> MaterialIcon {
+pub fn role_icon(name: &str, size: f32, role: ColorRole) -> MaterialIcon {
     MaterialIcon::from(symbol(name))
         .size(px(size))
         .color(Hsla::from(color(role)))
@@ -27,12 +27,12 @@ pub(crate) fn role_icon(name: &str, size: f32, role: ColorRole) -> MaterialIcon 
 
 /// An icon for a `MaterialButton`/`SplitButton`, which supplies its own
 /// content color from the button's M3 palette.
-pub(crate) fn button_icon(name: &str) -> MaterialIcon {
+pub fn button_icon(name: &str) -> MaterialIcon {
     MaterialIcon::from(symbol(name))
 }
 
 /// `0xRRGGBB` + alpha -> GPUI `Rgba`.
-pub(crate) fn hex_rgba(hex: u32, alpha: f32) -> Rgba {
+pub fn hex_rgba(hex: u32, alpha: f32) -> Rgba {
     let a = (alpha.clamp(0.0, 1.0) * 255.0) as u32;
     rgba((hex << 8) | a)
 }

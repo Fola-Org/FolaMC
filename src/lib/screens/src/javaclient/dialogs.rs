@@ -1090,9 +1090,7 @@ impl JavaClientView {
             return;
         }
         tracing::info!("Signed out");
-        if let Some(parent) = self.parent.upgrade() {
-            parent.update(cx, |root, cx| root.open_login(cx));
-        }
+        self.parent.open_login(cx);
     }
 
     fn ensure_search_input(
