@@ -20,6 +20,8 @@ import org.fola.folamc.ui.DeviceProfile;
 import org.fola.folamc.ui.FolaApp;
 import org.fola.folamc.ui.FolaTheme;
 import org.fola.folamc.ui.MainView;
+import org.fola.folamc.ui.ModeSelectView;
+import org.fola.folamc.ui.Motion;
 import org.fola.folamc.ui.Ui;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -32,6 +34,9 @@ import org.json.JSONObject;
  * master-detail layout on tablets.
  */
 public final class SettingsLayer extends FrameLayout {
+
+    /** Deep-link: show the section picker (the phone landing flow). */
+    public static final int SECTION_PICKER = -1;
 
     public static final int SECTION_ACCOUNT = 0;
     public static final int SECTION_APPEARANCE = 1;
@@ -65,9 +70,12 @@ public final class SettingsLayer extends FrameLayout {
     private final DeviceProfile profile;
 
     private LinearLayout navList;
+    private FrameLayout body;
+    private ScrollView pickerScroll;
     private FrameLayout contentFrame;
     private TextView statusLine;
-    private int section = SECTION_ACCOUNT;
+    private TextView barTitle;
+    private int section = SECTION_PICKER;
     private LinearLayout sectionBody;
     private ScrollView sectionScroll;
 
@@ -83,7 +91,7 @@ public final class SettingsLayer extends FrameLayout {
 
     private void build() {
         final FolaTheme.Spec theme = FolaApp.get().theme();
-        setBackgroundColor(theme.scrim);
+        setBackgroundColor(theme.background);
         removeAllViews();
 
         LinearLayout panel = Ui.column(activity, theme.background);
@@ -95,56 +103,71 @@ public final class SettingsLayer extends FrameLayout {
         panelLp.gravity = Gravity.CENTER_HORIZONTAL;
         addView(panel, panelLp);
 
-        // Top bar.
+        // Top bar: back arrow + title + save status.
         LinearLayout bar = Ui.row(activity, theme.surfaceLow);
-        int hpad = Ui.dp(activity, 12);
-        bar.setPadding(hpad, hpad, hpad, hpad);
+        int hpad = Ui.dp(activity, 8);
+        bar.setPadding(hpad, Ui.dp(activity, 6), Ui.dp(activity, 12), Ui.dp(activity, 6));
         panel.addView(bar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 56)));
         bar.addView(Ui.iconButton(activity, R.drawable.ic_arrow_back,
-                theme.onSurfaceVariant, "Back to the launcher", new View.OnClickListener() {
+                theme.onSurfaceVariant, "Back", new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
                         shell.closeSettings();
                     }
-                }), new LinearLayout.LayoutParams(Ui.dp(activity, 44), Ui.dp(activity, 44)));
-        bar.addView(Ui.text(activity, "Settings", 20, theme.onBackground, true),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                }), new LinearLayout.LayoutParams(
+                Ui.dp(activity, 44), Ui.dp(activity, 44)));
+        barTitle = Ui.text(activity, "Settings", 18, theme.onBackground, true);
+        barTitle.setSingleLine(true);
+        barTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        bar.addView(barTitle, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        barTitle.setPadding(Ui.dp(activity, 4), 0, 0, 0);
         statusLine = Ui.text(activity, "", 12, theme.onSurfaceVariant, false);
         statusLine.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         bar.addView(statusLine, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        LinearLayout split = new LinearLayout(activity);
-        split.setOrientation(LinearLayout.HORIZONTAL);
-        panel.addView(split, new LinearLayout.LayoutParams(
+        // Body: the picker pane + the section content. On tablets the
+        // picker is a permanent left pane; on phones the two swap
+        // full-width (picker first, then the section slides over it).
+        body = new FrameLayout(activity);
+        panel.addView(body, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // Nav (master): a scrollable list, always as a left pane on
-        // tablets, a dropdown-list pane on phones.
-        if (profile.isTwoPane()) {
-            navList = Ui.column(activity, theme.surfaceLow);
-            navList.setPadding(0, Ui.dp(activity, 8), 0, Ui.dp(activity, 8));
-            ScrollView navScroll = new ScrollView(activity);
-            navScroll.addView(navList, new ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            split.addView(navScroll, new LinearLayout.LayoutParams(
-                    Ui.dp(activity, 300), ViewGroup.LayoutParams.MATCH_PARENT));
-        } else {
-            navList = Ui.column(activity, theme.surfaceLow);
-            navList.setPadding(0, Ui.dp(activity, 8), 0, Ui.dp(activity, 8));
-            split.addView(navList, new LinearLayout.LayoutParams(
-                    Ui.dp(activity, 0), ViewGroup.LayoutParams.MATCH_PARENT));
-            navList.setVisibility(View.GONE);
-        }
+        navList = Ui.column(activity, theme.surfaceLow);
+        navList.setPadding(Ui.dp(activity, 8), Ui.dp(activity, 8),
+                Ui.dp(activity, 8), Ui.dp(activity, 8));
+        pickerScroll = new ScrollView(activity);
+        pickerScroll.setFillViewport(true);
+        pickerScroll.addView(navList, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         contentFrame = new FrameLayout(activity);
-        split.addView(contentFrame, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        contentFrame.setBackgroundColor(theme.background);
+
+        if (profile.isTwoPane()) {
+            // Master-detail: the picker is a permanent left pane, the
+            // section content fills the rest (a split row, not stacked
+            // frames — the opaque detail pane would cover the picker).
+            LinearLayout split = Ui.row(activity, 0);
+            split.addView(pickerScroll, new LinearLayout.LayoutParams(
+                    Ui.dp(activity, 300), ViewGroup.LayoutParams.MATCH_PARENT));
+            contentFrame.setPadding(Ui.dp(activity, 1), 0, 0, 0);
+            split.addView(contentFrame, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+            body.addView(split, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        } else {
+            body.addView(contentFrame, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            body.addView(pickerScroll, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            pickerScroll.setVisibility(View.GONE);
+        }
 
         buildNav();
-        paintNav();
-        openSection(section);
+        openSection(SECTION_PICKER);
     }
 
     private void buildNav() {
@@ -190,9 +213,6 @@ public final class SettingsLayer extends FrameLayout {
         row.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (!profile.isTwoPane()) {
-                    navList.setVisibility(View.GONE);
-                }
                 openSection(index);
             }
         });
@@ -214,8 +234,7 @@ public final class SettingsLayer extends FrameLayout {
             row.setBackground(active
                     ? Ui.rounded(activity, theme.secondaryContainer, Ui.R_ROW)
                     : Ui.ripple(activity, theme.surfaceLow, Ui.R_ROW));
-            LinearLayout texts = (LinearLayout) row.getChildAt(1);
-            TextView label = (TextView) texts.getChildAt(0);
+            TextView label = (TextView) row.getChildAt(1);
             label.setTextColor(active ? theme.onSecondaryContainer : theme.onBackground);
             label.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT, Typeface.BOLD);
         }
@@ -225,15 +244,44 @@ public final class SettingsLayer extends FrameLayout {
     // Section plumbing
 
     public void open(int targetSection) {
-        if (!profile.isTwoPane()) {
-            // Phones: show the nav list first only when opened generically.
-        }
         openSection(targetSection);
     }
 
+    /** Route one deep-link to the picker or a section, phone-flow aware. */
     private void openSection(int target) {
+        if (target == SECTION_PICKER) {
+            section = SECTION_PICKER;
+            paintNav();
+            if (profile.isTwoPane()) {
+                // Tablets keep the master-detail; only the highlight moves.
+                if (contentFrame.getChildCount() == 0) {
+                    mountSection(SECTION_ACCOUNT);
+                }
+            } else {
+                // Phones: swap to the full-width picker page.
+                pickerScroll.setVisibility(View.VISIBLE);
+                contentFrame.setVisibility(View.GONE);
+                Motion.stagger(navList, 36);
+            }
+            barTitle.setText("Settings");
+            return;
+        }
+
         section = target;
         paintNav();
+        if (profile.isTwoPane()) {
+            mountSection(target);
+        } else {
+            // Phones: slide the section page over the picker.
+            pickerScroll.setVisibility(View.GONE);
+            contentFrame.setVisibility(View.VISIBLE);
+            mountSection(target);
+        }
+        barTitle.setText((String) NAV[target][1]);
+    }
+
+    /** Build the section content (with the entrance animation). */
+    private void mountSection(int target) {
         FolaTheme.Spec theme = FolaApp.get().theme();
         contentFrame.removeAllViews();
 
@@ -284,25 +332,28 @@ public final class SettingsLayer extends FrameLayout {
                 buildGraphicEngine();
                 break;
         }
+
+        // The section's blocks rise in with the expressive stagger.
+        Motion.stagger(sectionBody, 44);
     }
 
-    /** True when the layer handled the back press (phone nav visible). */
+    /**
+     * The Android back route: section -> picker -> close. True when the
+     * layer consumed the press; false hands it to the shell to close.
+     */
     public boolean onBack() {
-        if (!profile.isTwoPane() && navList != null
-                && navList.getVisibility() == View.VISIBLE) {
-            navList.setVisibility(View.GONE);
-            return true;
+        if (profile.isTwoPane()) {
+            return false;
         }
-        if (!profile.isTwoPane()) {
-            // Reopen the section picker (nav list) on back.
-            navList.setVisibility(View.VISIBLE);
+        if (section != SECTION_PICKER) {
+            openSection(SECTION_PICKER);
             return true;
         }
         return false;
     }
 
     public void close() {
-        // Nothing persistent to do — every row saved on change.
+        // The layer itself is dismissed by the shell (animated out there).
     }
 
     // ----------------------------------------------------------------
@@ -367,9 +418,9 @@ public final class SettingsLayer extends FrameLayout {
         final FolaTheme.Spec theme = FolaApp.get().theme();
         LinearLayout holder = row(label, supporting);
         LinearLayout line = Ui.row(activity, 0);
-        TextView labelView = Ui.text(activity, label, 14, theme.onBackground, false);
-        line.addView(labelView, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        // The label already sits above; the toggle line aligns it right.
+        line.addView(new View(activity), new LinearLayout.LayoutParams(
+                0, 1, 1f));
         final boolean[] state = {checked};
         final TextView toggle = Ui.text(activity, checked ? "On" : "Off", 13,
                 checked ? theme.primary : theme.onSurfaceVariant, true);
@@ -516,25 +567,23 @@ public final class SettingsLayer extends FrameLayout {
         }
         sectionBody.addView(accountsBlock);
 
-        // Add an account.
+        // Add an account — the three methods stacked (the desktop's menu),
+        // full-width so every label fits on a phone.
         LinearLayout addBlock = block("Add an account", null);
-        LinearLayout addRow = Ui.row(activity, 0);
+        LinearLayout addColumn = Ui.column(activity, 0);
         String[] methods = {"Microsoft account", "Ely.By account", "Offline profile"};
         for (int i = 0; i < methods.length; i++) {
             final String method = i == 0
                     ? org.fola.folamc.ui.dialogs.AddAccountDialog.METHOD_MICROSOFT
                     : i == 1 ? org.fola.folamc.ui.dialogs.AddAccountDialog.METHOD_ELYBY
                     : org.fola.folamc.ui.dialogs.AddAccountDialog.METHOD_OFFLINE;
-            Button button = new Button(activity);
-            button.setText(methods[i]);
-            button.setAllCaps(false);
+            TextView button = ModeSelectView.pillButton(activity, methods[i],
+                    theme.secondaryContainer, theme.onSecondaryContainer, 20);
             button.setTextSize(13);
-            button.setTextColor(theme.onSecondaryContainer);
-            button.setBackground(Ui.ripple(activity, theme.secondaryContainer, 20));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.rightMargin = Ui.dp(activity, 8);
-            addRow.addView(button, lp);
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 44));
+            lp.topMargin = Ui.dp(activity, i == 0 ? 0 : 8);
+            addColumn.addView(button, lp);
             button.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -542,20 +591,19 @@ public final class SettingsLayer extends FrameLayout {
                 }
             });
         }
-        addBlock.addView(addRow, Ui.linear(
+        addBlock.addView(addColumn, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         sectionBody.addView(addBlock);
 
         // Session.
         LinearLayout sessionBlock = block("Session", null);
         LinearLayout sessionRow = Ui.row(activity, 0);
-        Button refresh = new Button(activity);
-        refresh.setText("Refresh profile");
-        refresh.setAllCaps(false);
-        refresh.setTextColor(theme.onSecondaryContainer);
-        refresh.setBackground(Ui.ripple(activity, theme.secondaryContainer, 20));
+        TextView refresh = ModeSelectView.pillButton(activity, "Refresh profile",
+                theme.secondaryContainer, theme.onSecondaryContainer, 20);
+        refresh.setPadding(Ui.dp(activity, 14), Ui.dp(activity, 8),
+                Ui.dp(activity, 14), Ui.dp(activity, 8));
         sessionRow.addView(refresh, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 44)));
         refresh.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -577,13 +625,12 @@ public final class SettingsLayer extends FrameLayout {
                 });
             }
         });
-        Button signOut = new Button(activity);
-        signOut.setText("Sign out");
-        signOut.setAllCaps(false);
-        signOut.setTextColor(theme.onErrorContainer);
-        signOut.setBackground(Ui.ripple(activity, theme.errorContainer, 20));
+        TextView signOut = ModeSelectView.pillButton(activity, "Sign out",
+                theme.errorContainer, theme.onErrorContainer, 20);
+        signOut.setPadding(Ui.dp(activity, 14), Ui.dp(activity, 8),
+                Ui.dp(activity, 14), Ui.dp(activity, 8));
         LinearLayout.LayoutParams outLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 44));
         outLp.leftMargin = Ui.dp(activity, 8);
         sessionRow.addView(signOut, outLp);
         signOut.setOnClickListener(new View.OnClickListener() {
@@ -886,15 +933,14 @@ public final class SettingsLayer extends FrameLayout {
 
     private android.view.View actionButton(String label, View.OnClickListener click) {
         final FolaTheme.Spec theme = FolaApp.get().theme();
-        Button button = new Button(activity);
-        button.setText(label);
-        button.setAllCaps(false);
+        TextView button = ModeSelectView.pillButton(activity, label,
+                theme.secondaryContainer, theme.onSecondaryContainer, 20);
         button.setTextSize(13);
-        button.setTextColor(theme.onSecondaryContainer);
-        button.setBackground(Ui.ripple(activity, theme.secondaryContainer, 20));
+        button.setPadding(Ui.dp(activity, 14), Ui.dp(activity, 8),
+                Ui.dp(activity, 14), Ui.dp(activity, 8));
         button.setOnClickListener(click);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 44));
         lp.topMargin = Ui.dp(activity, 6);
         button.setLayoutParams(lp);
         return button;
