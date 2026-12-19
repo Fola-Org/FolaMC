@@ -249,3 +249,53 @@ mod tests {
         assert_eq!(value.groups.len(), 1, "the group keeps living members");
     }
 }
+
+// ─── Folder-group helpers (groups are real folders; keyed by name) ─────────
+
+/// Append a group by name (id = name for folder groups).
+pub fn add_group_named(layout: &mut InstanceLayout, name: &str) {
+    if layout.groups.iter().any(|g| g.name == name) {
+        return;
+    }
+    layout.groups.push(InstanceGroup {
+        id: name.to_string(),
+        name: name.to_string(),
+        collapsed: false,
+    });
+}
+
+/// Delete a group by its folder name.
+pub fn delete_group_by_name(layout: &mut InstanceLayout, name: &str) {
+    layout.groups.retain(|g| g.name != name);
+    layout.group_of.retain(|_, g| g != name);
+}
+
+/// Toggle collapse by folder name (adds the group entry when missing).
+pub fn toggle_group_by_name(layout: &mut InstanceLayout, name: &str) {
+    if let Some(g) = layout.groups.iter_mut().find(|g| g.name == name) {
+        g.collapsed = !g.collapsed;
+    } else {
+        layout.groups.push(InstanceGroup {
+            id: name.to_string(),
+            name: name.to_string(),
+            collapsed: true,
+        });
+    }
+}
+
+/// Set the display order to exactly `names` (Edit Group List drag).
+pub fn set_group_order_by_name(layout: &mut InstanceLayout, names: &[String]) {
+    let mut reordered = Vec::with_capacity(names.len());
+    for name in names {
+        if let Some(g) = layout.groups.iter().find(|g| &g.name == name) {
+            reordered.push(g.clone());
+        } else {
+            reordered.push(InstanceGroup {
+                id: name.clone(),
+                name: name.clone(),
+                collapsed: false,
+            });
+        }
+    }
+    layout.groups = reordered;
+}

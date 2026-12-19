@@ -73,7 +73,6 @@ pub(super) use crate::lib::gui::widgets::m3_type;
 
 // The Instances tab's layout state (groups, tile order) is a sibling
 // module so the Home card list and the tab share one loader.
-use preparing::StepStatus;
 
 pub(super) fn format_count(n: u64) -> String {
     if n >= 1_000_000 {
@@ -366,19 +365,31 @@ pub struct JavaClientView {
     // QoL: Java instances shown on the Home page (newest first), plus the
     // background JDK probe.
     instances: Vec<InstanceConfig>,
-    /// The same instances with their folder slugs (the Instances tab keys
-    /// the layout file and context menus by slug).
+    /// Every instance tile (grouped or not) scanned from `java/instances/`.
+    instance_tiles: Vec<preparing::InstanceTile>,
     instance_entries: Vec<instances::InstanceEntry>,
-    /// The Instances tab's persisted tile layout (groups + order).
+    /// The Instances tab's persisted layout (group order + collapse).
     instances_layout: crate::launcher::java::layout::InstanceLayout,
-    /// The tile/group context menu state (which popup is open).
+    /// Context-menu state.
     open_tile_menu_slug: Option<String>,
     open_group_menu_id: Option<String>,
-    /// The Create-group mini dialog's name input.
+    /// Where the right-click landed (menus anchor at the pointer).
+    tile_menu_anchor: Option<(f32, f32)>,
+    group_menu_anchor: Option<(f32, f32)>,
+    /// Create-group dialog.
     create_group_input: Option<Entity<InputState>>,
     create_group_open: bool,
-    /// The Edit Group List dialog (banner reorder).
+    /// Edit Group List dialog (banner reorder).
     group_editor_open: bool,
+    banner_hold: Option<preparing::BannerHold>,
+    banner_drag: Option<preparing::BannerDrag>,
+    /// Recorded banner bounds during render (for hit-testing the drag).
+    /// Filled by the paint-time canvases of the Edit Group List banners.
+    banner_bounds: Arc<Mutex<Vec<(String, Pixels, Pixels)>>>,
+    /// Recorded group-section bounds (paint-time canvases of the tab).
+    group_section_bounds: Arc<Mutex<Vec<(String, Point<Pixels>, Size<Pixels>)>>>,
+    /// The in-flight tile drag.
+    tile_drag: Option<preparing::TileDrag>,
     /// The Java picker's polled install progress (done, total bytes).
     java_picker_progress: Option<(
         Arc<std::sync::atomic::AtomicU64>,
@@ -784,13 +795,21 @@ impl JavaClientView {
             notice_gen: 0,
             installing: false,
             instances: instances::load_java_instances(),
+            instance_tiles: preparing::scan_instance_tiles(),
             instance_entries: instances::load_java_instance_entries(),
             instances_layout: crate::launcher::java::layout::load(),
             open_tile_menu_slug: None,
             open_group_menu_id: None,
+            tile_menu_anchor: None,
+            group_menu_anchor: None,
             create_group_input: None,
             create_group_open: false,
             group_editor_open: false,
+            banner_hold: None,
+            banner_drag: None,
+            banner_bounds: Arc::new(Mutex::new(Vec::new())),
+            group_section_bounds: Arc::new(Mutex::new(Vec::new())),
+            tile_drag: None,
             java_picker_progress: None,
             java_runtime: JavaRuntimeState::Unknown,
             jdk_warning_dismissed: false,
@@ -984,6 +1003,7 @@ impl JavaClientView {
     pub(super) fn refresh_instances(&mut self) {
         self.instances = instances::load_java_instances();
         self.instance_entries = instances::load_java_instance_entries();
+        self.instance_tiles = preparing::scan_instance_tiles();
         self.instances_layout = crate::launcher::java::layout::load();
     }
 
@@ -1336,6 +1356,9 @@ impl JavaClientView {
             animating = true;
         }
         if self.tick_java_picker() {
+            animating = true;
+        }
+        if self.tick_tile_drag(now_ms) {
             animating = true;
         }
         // The Settings page entrance spring and the section-switch slide
@@ -2902,6 +2925,12 @@ impl Render for JavaClientView {
             // quick-create binding (see `CreateInstanceQuick`).
             .track_focus(&self.focus_handle)
             .key_context("JavaClient")
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                this.tile_drag_moved(ev.position, cx);
+                if this.banner_hold.is_some() {
+                    this.tick_banner_hold(ev.position);
+                }
+            }))
             .on_action(cx.listener(|this, _: &CreateInstanceQuick, _window, cx| {
                 // Quick-create only when no other dialog is open.
                 if !this.dialogs.create_open

@@ -263,3 +263,65 @@ pub fn instance_dir_of(slug: &str) -> Result<PathBuf> {
     );
     Ok(config::java_instances_dir()?.join(slug))
 }
+
+/// Update one instance's `instance.json`, addressed by its folder
+/// **relative to `java/instances/`** (`"<group>/<name>"` or `"<name>"`).
+pub fn update_instance_by_rel(
+    rel: &str,
+    edit: impl FnOnce(&mut InstanceConfig),
+) -> Result<()> {
+    let rel_path = Path::new(rel);
+    anyhow::ensure!(
+        !rel_path.components().any(|c| c == std::path::Component::ParentDir),
+        "invalid instance path {rel:?}"
+    );
+    let path = config::java_instances_dir()?.join(rel_path).join("instance.json");
+    anyhow::ensure!(path.is_file(), "instance {rel} has no instance.json");
+    let raw = std::fs::read_to_string(&path)?;
+    let mut cfg: InstanceConfig = serde_json::from_str(&raw)?;
+    edit(&mut cfg);
+    let json = serde_json::to_string_pretty(&cfg)?;
+    std::fs::write(&path, format!("{json}\n"))?;
+    Ok(())
+}
+
+/// Create a Java instance inside an optional **group folder**:
+/// `launcher/java/instances/[<group>/]<slug>/`. Returns the instance
+/// folder's path relative to `java/instances/` (so callers can address it
+/// with [`update_instance_by_rel`]) — `"<group>/<slug>"` or `"<slug>"`.
+pub fn create_java_instance_in_group(
+    cfg: &InstanceConfig,
+    group: Option<&str>,
+) -> Result<String> {
+    let base = config::java_instances_dir()?;
+    let root = match group.map(str::trim).filter(|g| !g.is_empty()) {
+        Some(group) => {
+            // A group folder must never collide with an instance folder.
+            anyhow::ensure!(!group.contains("..") && !group.contains('/') && !group.contains('\\'), "invalid group name");
+            let dir = base.join(group);
+            anyhow::ensure!(
+                !dir.join("instance.json").is_file(),
+                "{group} is an instance, not a group"
+            );
+            std::fs::create_dir_all(&dir)?;
+            dir
+        }
+        None => {
+            std::fs::create_dir_all(&base)?;
+            base.clone()
+        }
+    };
+    let dir = unique_instance_dir(&root, &slugify(&cfg.name));
+    write_instance(&dir, cfg)?;
+    let rel = dir
+        .strip_prefix(&base)
+        .unwrap_or(&dir)
+        .to_string_lossy()
+        .replace('\\', "/");
+    tracing::info!(
+        "Created Java instance '{}' at {} (relative: {rel})",
+        cfg.name,
+        dir.display()
+    );
+    Ok(rel)
+}
