@@ -30,7 +30,7 @@ import org.json.JSONObject;
  * fullscreen picker, the loader-version dropdown, the icon editor), the
  * same flow and defaults as the desktop dialog.
  */
-public final class CreateInstanceDialog extends Dialog {
+public final class CreateInstanceDialog extends Dialog implements Dialogs.Now {
 
     private static final String[] LOADERS = {"Vanilla", "Fabric", "NeoForge", "Forge", "Quilt"};
 
@@ -53,6 +53,7 @@ public final class CreateInstanceDialog extends Dialog {
     private String iconSymbol = "deployed_code";
     private FrameLayout iconPreview;
     private TextView loaderVersionButton;
+    private TextView gameVersionButton;
     private LinearLayout loaderChipsRow;
     private TextView statusLine;
     private int searchGeneration;
@@ -84,10 +85,18 @@ public final class CreateInstanceDialog extends Dialog {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         setContentView(root);
-        Window window = getWindow();
-        if (window != null) {
-            window.setLayout(Ui.dp(activity, 560), ViewGroup.LayoutParams.WRAP_CONTENT);
-        }
+        Dialogs.frame(this, root, activity, 560);
+    }
+
+    /** The M3 pop-out, then the real dismissal. */
+    @Override
+    public void dismiss() {
+        Dialogs.close(this);
+    }
+
+    @Override
+    public void dismissNow() {
+        super.dismiss();
     }
 
     // ----------------------------------------------------------------
@@ -137,7 +146,10 @@ public final class CreateInstanceDialog extends Dialog {
             }
         });
 
-        // The four option cards (desktop order).
+        // The four option cards (desktop order) — full-width rows.
+        LinearLayout.LayoutParams cardLp = Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        Ui.margins(cardLp, activity, 0, 8, 0, 0);
         page.addView(optionCard("Custom setup",
                 "Start from scratch by picking a loader and game version.",
                 R.drawable.ic_tune, theme, new View.OnClickListener() {
@@ -145,7 +157,7 @@ public final class CreateInstanceDialog extends Dialog {
                     public void onClick(View v) {
                         showCustomPage();
                     }
-                }));
+                }), new LinearLayout.LayoutParams(cardLp));
         page.addView(optionCard("Start from a mod or modpack",
                 "Choose a project and we'll use its latest version.",
                 R.drawable.ic_explore, theme, new View.OnClickListener() {
@@ -153,7 +165,7 @@ public final class CreateInstanceDialog extends Dialog {
                     public void onClick(View v) {
                         dismiss();
                     }
-                }));
+                }), new LinearLayout.LayoutParams(cardLp));
         page.addView(optionCard("Upload a modpack",
                 "Install a modpack from an .mrpack file on your device.",
                 R.drawable.ic_upload_file, theme, new View.OnClickListener() {
@@ -161,7 +173,7 @@ public final class CreateInstanceDialog extends Dialog {
                     public void onClick(View v) {
                         dismiss();
                     }
-                }));
+                }), new LinearLayout.LayoutParams(cardLp));
         page.addView(optionCard("Import instance",
                 "Import an instance from Prism, CurseForge, or similar.",
                 R.drawable.ic_inventory_2, theme, new View.OnClickListener() {
@@ -169,7 +181,7 @@ public final class CreateInstanceDialog extends Dialog {
                     public void onClick(View v) {
                         dismiss();
                     }
-                }));
+                }), new LinearLayout.LayoutParams(cardLp));
 
         return page;
     }
@@ -180,10 +192,6 @@ public final class CreateInstanceDialog extends Dialog {
         card.setBackground(Ui.ripple(activity, theme.surface, 20));
         int pad = Ui.dp(activity, 16);
         card.setPadding(pad, pad, pad, pad);
-        LinearLayout.LayoutParams cardLp = Ui.linear(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        Ui.margins(cardLp, activity, 0, 8, 0, 0);
-
         ImageView iconView = new ImageView(activity);
         iconView.setImageResource(icon);
         iconView.setColorFilter(theme.primary);
@@ -201,7 +209,6 @@ public final class CreateInstanceDialog extends Dialog {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         card.setOnClickListener(click);
-        card.setLayoutParams(cardLp);
         return card;
     }
 
@@ -252,12 +259,11 @@ public final class CreateInstanceDialog extends Dialog {
         // Icon actions.
         LinearLayout iconActions = Ui.row(activity, 0);
         iconActions.setGravity(Gravity.CENTER);
-        Button customize = new Button(activity);
-        customize.setText("Customize");
-        customize.setAllCaps(false);
+        TextView customize = Dialogs.pill(activity, "Customize",
+                theme.secondaryContainer, theme.onSecondaryContainer, 20);
         customize.setTextSize(12);
-        customize.setTextColor(theme.onSecondaryContainer);
-        customize.setBackground(Ui.ripple(activity, theme.secondaryContainer, 20));
+        customize.setPadding(Ui.dp(activity, 14), Ui.dp(activity, 8),
+                Ui.dp(activity, 14), Ui.dp(activity, 8));
         iconActions.addView(customize, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         customize.setOnClickListener(new View.OnClickListener() {
@@ -266,12 +272,11 @@ public final class CreateInstanceDialog extends Dialog {
                 openIconEditor();
             }
         });
-        Button randomize = new Button(activity);
-        randomize.setText("Randomize");
-        randomize.setAllCaps(false);
+        TextView randomize = Dialogs.pill(activity, "Randomize",
+                theme.secondaryContainer, theme.onSecondaryContainer, 20);
         randomize.setTextSize(12);
-        randomize.setTextColor(theme.onSecondaryContainer);
-        randomize.setBackground(Ui.ripple(activity, theme.secondaryContainer, 20));
+        randomize.setPadding(Ui.dp(activity, 14), Ui.dp(activity, 8),
+                Ui.dp(activity, 14), Ui.dp(activity, 8));
         LinearLayout.LayoutParams randLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         randLp.leftMargin = Ui.dp(activity, 8);
@@ -319,15 +324,17 @@ public final class CreateInstanceDialog extends Dialog {
         // Game version (opens the fullscreen picker).
         page.addView(Ui.text(activity, "Game version", 12, theme.onSurfaceVariant, false), Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        Button versionButton = new Button(activity);
-        versionButton.setAllCaps(false);
-        versionButton.setTextSize(13);
-        versionButton.setText(gameVersion.isEmpty() ? "Select version" : gameVersion);
-        versionButton.setTextColor(theme.primary);
-        versionButton.setBackground(Ui.outlinedField(activity, theme.surface, theme.outlineVariant, 12));
-        page.addView(versionButton, Ui.linear(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        versionButton.setOnClickListener(new View.OnClickListener() {
+        gameVersionButton = Ui.text(activity,
+                gameVersion.isEmpty() ? "Select version" : gameVersion,
+                13, theme.primary, true);
+        gameVersionButton.setGravity(Gravity.CENTER);
+        gameVersionButton.setPadding(Ui.dp(activity, 14), Ui.dp(activity, 12),
+                Ui.dp(activity, 14), Ui.dp(activity, 12));
+        gameVersionButton.setBackground(
+                Ui.outlinedField(activity, theme.surface, theme.outlineVariant, 12));
+        page.addView(gameVersionButton, Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 48)));
+        gameVersionButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 VersionPickerDialog picker = new VersionPickerDialog(activity,
@@ -370,10 +377,10 @@ public final class CreateInstanceDialog extends Dialog {
 
         LinearLayout actions = Ui.row(activity, 0);
         actions.setGravity(Gravity.END);
-        Button back = new Button(activity);
-        back.setText("Back");
-        back.setAllCaps(false);
-        back.setTextColor(theme.primary);
+        TextView back = Dialogs.pill(activity, "Back",
+                theme.surfaceHighest, theme.primary, 20);
+        back.setPadding(Ui.dp(activity, 16), Ui.dp(activity, 8),
+                Ui.dp(activity, 16), Ui.dp(activity, 8));
         back.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -382,14 +389,11 @@ public final class CreateInstanceDialog extends Dialog {
             }
         });
         actions.addView(back, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        Button create = new Button(activity);
-        create.setText("Create instance");
-        create.setAllCaps(false);
-        create.setTextColor(theme.onPrimary);
-        create.setBackground(Ui.ripple(activity, theme.primary, 24));
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 44)));
+        TextView create = Dialogs.pill(activity, "Create instance",
+                theme.primary, theme.onPrimary, 24);
         LinearLayout.LayoutParams createLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 44));
         createLp.leftMargin = Ui.dp(activity, 8);
         actions.addView(create, createLp);
         create.setOnClickListener(new View.OnClickListener() {
@@ -423,25 +427,9 @@ public final class CreateInstanceDialog extends Dialog {
     }
 
     private void refreshVersionButton() {
-        View root = getContentView();
-        if (root instanceof ViewGroup) {
-            ViewGroup content = (ViewGroup) root;
-            for (int i = 0; i < content.getChildCount(); i++) {
-                View child = content.getChildAt(i);
-                if (child instanceof Button
-                        && ((Button) child).getText().toString().startsWith("Select")
-                        || child instanceof Button
-                        && !((Button) child).getText().toString().isEmpty()
-                        && ((Button) child).getText().toString().equals(gameVersion)) {
-                    ((Button) child).setText(gameVersion.isEmpty() ? "Select version" : gameVersion);
-                }
-            }
+        if (gameVersionButton != null) {
+            gameVersionButton.setText(gameVersion.isEmpty() ? "Select version" : gameVersion);
         }
-    }
-
-    private View getContentView() {
-        View root = findViewById(android.R.id.content);
-        return root == null ? null : (View) root.getParent() == null ? root : root;
     }
 
     private void refreshDefaultVersion() {

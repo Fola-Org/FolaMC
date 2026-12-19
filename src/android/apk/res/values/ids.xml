@@ -7,5 +7,6 @@
     <item type="id" name="tag_nav_index" />
     <item type="id" name="tag_nav_icon" />
     <item type="id" name="tag_nav_label" />
+    <item type="id" name="tag_nav_pill" />
     <item type="id" name="tag_symbol_grid" />
 </resources>

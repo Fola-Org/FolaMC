@@ -108,13 +108,10 @@ public final class SkinsTab extends ScrollView {
         nameLp.gravity = Gravity.CENTER_HORIZONTAL;
         stage.addView(selectedName, nameLp);
 
-        android.widget.Button edit = new android.widget.Button(activity);
-        edit.setText("Edit skin");
-        edit.setAllCaps(false);
-        edit.setTextColor(theme.onSecondaryContainer);
-        edit.setBackground(Ui.ripple(activity, theme.secondaryContainer, 20));
+        TextView edit = ModeSelectView.pillButton(activity, "Edit skin",
+                theme.secondaryContainer, theme.onSecondaryContainer, 20);
         LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 44));
         editLp.gravity = Gravity.CENTER_HORIZONTAL;
         editLp.topMargin = Ui.dp(activity, 8);
         stage.addView(edit, editLp);
@@ -206,6 +203,9 @@ public final class SkinsTab extends ScrollView {
         addView(content, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         built = true;
+
+        // Stage, saved row, presets and banner rise in sequence.
+        Motion.stagger(content, 56);
     }
 
     public void reload() {

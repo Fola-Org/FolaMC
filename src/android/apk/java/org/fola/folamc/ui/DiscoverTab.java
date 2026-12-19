@@ -398,6 +398,7 @@ public final class DiscoverTab extends LinearLayout {
                 sortItems();
                 countView.setText(items.size() + " projects");
                 adapter.notifyDataSetChanged();
+                adapter.lastAnimatedRow = -1;
                 if (items.isEmpty()) {
                     paintEmpty();
                 }
@@ -472,13 +473,10 @@ public final class DiscoverTab extends LinearLayout {
                 : "Pull data from the catalog or try the other source.",
                 13, theme.onSurfaceVariant, false));
 
-        Button fetch = new Button(activity);
-        fetch.setText("Fetch again");
-        fetch.setAllCaps(false);
-        fetch.setTextColor(theme.onSecondaryContainer);
-        fetch.setBackground(Ui.ripple(activity, theme.secondaryContainer, 20));
+        TextView fetch = ModeSelectView.pillButton(activity, "Fetch again",
+                theme.secondaryContainer, theme.onSecondaryContainer, 20);
         LinearLayout.LayoutParams fetchLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 44));
         fetchLp.topMargin = Ui.dp(activity, 10);
         card.addView(fetch, fetchLp);
         fetch.setOnClickListener(new View.OnClickListener() {
@@ -548,6 +546,8 @@ public final class DiscoverTab extends LinearLayout {
 
     private final class CardAdapter extends BaseAdapter {
 
+        private int lastAnimatedRow = -1;
+
         @Override
         public int getCount() {
             return items.size();
@@ -577,6 +577,11 @@ public final class DiscoverTab extends LinearLayout {
                 card.setPadding(pad, pad, pad, pad);
             }
             bind(card, items.get(position));
+            // Rows rise in one after another (first layout pass only).
+            if (position > lastAnimatedRow) {
+                lastAnimatedRow = position;
+                Motion.riseIn(card, Math.min(position * 40, 320));
+            }
             return card;
         }
 
@@ -660,14 +665,11 @@ public final class DiscoverTab extends LinearLayout {
             // Right: the install action.
             LinearLayout right = Ui.column(activity, 0);
             right.setGravity(Gravity.CENTER_VERTICAL);
-            Button install = new Button(activity);
-            install.setText("Install");
-            install.setAllCaps(false);
+            TextView install = ModeSelectView.pillButton(activity, "Install",
+                    theme.primaryContainer, theme.onPrimaryContainer, 20);
             install.setTextSize(13);
-            install.setTextColor(theme.onPrimaryContainer);
-            install.setBackground(Ui.ripple(activity, theme.primaryContainer, 20));
             right.addView(install, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                    Ui.dp(activity, 108), Ui.dp(activity, 44)));
             install.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {

@@ -26,7 +26,7 @@ import org.json.JSONObject;
  * device-code flow (code card + polling), the Ely.By form, and the
  * premium-gated offline profile.
  */
-public final class AddAccountDialog extends Dialog {
+public final class AddAccountDialog extends Dialog implements Dialogs.Now {
 
     public static final String METHOD_MICROSOFT = "microsoft";
     public static final String METHOD_ELYBY = "elyby";
@@ -91,10 +91,18 @@ public final class AddAccountDialog extends Dialog {
         }
 
         setContentView(root);
-        Window window = getWindow();
-        if (window != null) {
-            window.setLayout(Ui.dp(activity, 480), ViewGroup.LayoutParams.WRAP_CONTENT);
-        }
+        Dialogs.frame(this, root, activity, 480);
+    }
+
+    /** The M3 pop-out, then the real dismissal. */
+    @Override
+    public void dismiss() {
+        Dialogs.close(this);
+    }
+
+    @Override
+    public void dismissNow() {
+        super.dismiss();
     }
 
     private void buildMicrosoft(final FolaTheme.Spec theme) {
@@ -121,13 +129,10 @@ public final class AddAccountDialog extends Dialog {
         Ui.margins(cardLp, activity, 0, 10, 0, 0);
         body.addView(codeCard, cardLp);
 
-        Button start = new Button(activity);
-        start.setText("Start device sign-in");
-        start.setAllCaps(false);
-        start.setTextColor(Color.WHITE);
-        start.setBackground(Ui.ripple(activity, FolaTheme.MS_PURPLE_CTA, 20));
+        TextView start = Dialogs.pill(activity, "Start device sign-in",
+                FolaTheme.MS_PURPLE_CTA, Color.WHITE, 20);
         body.addView(start, Ui.linear(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 48)));
         start.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -220,13 +225,10 @@ public final class AddAccountDialog extends Dialog {
         body.addView(elyOtp, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        Button signIn = new Button(activity);
-        signIn.setText("Sign in with Ely.by");
-        signIn.setAllCaps(false);
-        signIn.setTextColor(Color.WHITE);
-        signIn.setBackground(Ui.ripple(activity, FolaTheme.MS_PURPLE_CTA, 20));
+        TextView signIn = Dialogs.pill(activity, "Sign in with Ely.by",
+                FolaTheme.MS_PURPLE_CTA, Color.WHITE, 20);
         LinearLayout.LayoutParams lp = Ui.linear(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 48));
         Ui.margins(lp, activity, 0, 12, 0, 0);
         body.addView(signIn, lp);
         signIn.setOnClickListener(new View.OnClickListener() {
@@ -288,13 +290,10 @@ public final class AddAccountDialog extends Dialog {
         offlineName = field(theme);
         body.addView(offlineName, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        Button create = new Button(activity);
-        create.setText("Create offline profile");
-        create.setAllCaps(false);
-        create.setTextColor(Color.WHITE);
-        create.setBackground(Ui.ripple(activity, FolaTheme.MS_PURPLE_CTA, 20));
+        TextView create = Dialogs.pill(activity, "Create offline profile",
+                FolaTheme.MS_PURPLE_CTA, Color.WHITE, 20);
         LinearLayout.LayoutParams lp = Ui.linear(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 48));
         Ui.margins(lp, activity, 0, 12, 0, 0);
         body.addView(create, lp);
         create.setOnClickListener(new View.OnClickListener() {

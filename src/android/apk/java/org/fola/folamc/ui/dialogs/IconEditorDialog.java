@@ -24,7 +24,7 @@ import org.fola.folamc.ui.Ui;
  * tiles with the live preview, producing the {icon_bg, icon_symbol} pair
  * the InstanceConfig persists.
  */
-public final class IconEditorDialog extends Dialog {
+public final class IconEditorDialog extends Dialog implements Dialogs.Now {
 
     /** Receives the chosen pair. */
     public interface Listener {
@@ -153,25 +153,26 @@ public final class IconEditorDialog extends Dialog {
         // Actions.
         LinearLayout actions = Ui.row(activity, 0);
         actions.setGravity(Gravity.END);
-        Button cancel = new Button(activity);
-        cancel.setText("Cancel");
-        cancel.setAllCaps(false);
-        cancel.setTextColor(theme.primary);
+        TextView cancel = Dialogs.pill(activity, "Cancel",
+                theme.surfaceHighest, theme.primary, 20);
+        cancel.setPadding(Ui.dp(activity, 16), Ui.dp(activity, 8),
+                Ui.dp(activity, 16), Ui.dp(activity, 8));
         actions.addView(cancel, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 44)));
         cancel.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 dismiss();
             }
         });
-        Button save = new Button(activity);
-        save.setText("Save icon");
-        save.setAllCaps(false);
-        save.setTextColor(theme.onPrimary);
-        save.setBackground(Ui.ripple(activity, theme.primary, 20));
-        actions.addView(save, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView save = Dialogs.pill(activity, "Save icon",
+                theme.primary, theme.onPrimary, 20);
+        save.setPadding(Ui.dp(activity, 16), Ui.dp(activity, 8),
+                Ui.dp(activity, 16), Ui.dp(activity, 8));
+        LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 44));
+        saveLp.leftMargin = Ui.dp(activity, 8);
+        actions.addView(save, saveLp);
         save.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -185,11 +186,19 @@ public final class IconEditorDialog extends Dialog {
         root.addView(actions, actionLp);
 
         setContentView(root);
-        Window window = getWindow();
-        if (window != null) {
-            window.setLayout(Ui.dp(activity, 480), ViewGroup.LayoutParams.WRAP_CONTENT);
-        }
+        Dialogs.frame(this, root, activity, 480);
         refreshSymbols();
+    }
+
+    /** The M3 pop-out, then the real dismissal. */
+    @Override
+    public void dismiss() {
+        Dialogs.close(this);
+    }
+
+    @Override
+    public void dismissNow() {
+        super.dismiss();
     }
 
     private void refreshSwatches() {

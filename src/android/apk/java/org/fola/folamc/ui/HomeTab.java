@@ -5,7 +5,6 @@ import android.graphics.Color;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
@@ -106,13 +105,10 @@ public final class HomeTab extends FrameLayout {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // The hero action: the Create-instance split button + menu.
-        Button create = new Button(activity);
-        create.setText("Create instance");
-        create.setAllCaps(false);
-        create.setTextColor(theme.onPrimary);
-        create.setBackground(Ui.ripple(activity, theme.primary, 24));
+        TextView create = ModeSelectView.pillButton(activity, "Create instance",
+                theme.primary, theme.onPrimary, 26);
         LinearLayout.LayoutParams createLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                Ui.dp(activity, 220), Ui.dp(activity, 52));
         createLp.gravity = Gravity.CENTER_HORIZONTAL;
         createLp.topMargin = Ui.dp(activity, 16);
         content.addView(create, createLp);
@@ -200,13 +196,10 @@ public final class HomeTab extends FrameLayout {
         pitchLp.topMargin = Ui.dp(activity, 28);
         footer.addView(pitch, pitchLp);
 
-        Button importButton = new Button(activity);
-        importButton.setText("Import from launcher");
-        importButton.setAllCaps(false);
-        importButton.setTextColor(theme.onSecondaryContainer);
-        importButton.setBackground(Ui.ripple(activity, theme.secondaryContainer, 20));
+        TextView importButton = ModeSelectView.pillButton(activity, "Import from launcher",
+                theme.secondaryContainer, theme.onSecondaryContainer, 22);
         LinearLayout.LayoutParams importLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                Ui.dp(activity, 220), Ui.dp(activity, 48));
         importLp.gravity = Gravity.CENTER_HORIZONTAL;
         importLp.topMargin = Ui.dp(activity, 8);
         importLp.bottomMargin = Ui.dp(activity, 12);
@@ -219,6 +212,9 @@ public final class HomeTab extends FrameLayout {
         });
         content.addView(footer, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // The hero, cards and footer rise in sequence (M3E stagger).
+        Motion.stagger(content, 56);
 
         built = true;
     }
@@ -304,11 +300,18 @@ public final class HomeTab extends FrameLayout {
             if (cfg == null) {
                 continue;
             }
-            instancesRow.addView(instanceCard(cfg, theme));
+            // Fixed-width cards: a wrap-content row must never let
+            // match-parent children size against an unbounded spec.
+            instancesRow.addView(instanceCard(cfg, theme),
+                    new LinearLayout.LayoutParams(
+                            Ui.dp(activity, 196),
+                            ViewGroup.LayoutParams.WRAP_CONTENT));
             android.view.View gap = new android.view.View(activity);
             instancesRow.addView(gap, new LinearLayout.LayoutParams(
                     Ui.dp(activity, 12), 0));
         }
+        // Instance cards rise in one after another.
+        Motion.stagger(instancesRow, 60);
     }
 
     private LinearLayout instanceCard(JSONObject cfg, FolaTheme.Spec theme) {

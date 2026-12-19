@@ -344,7 +344,9 @@ public final class SkinRenderer extends View {
                 float faceCy = (corners[FACE_CORNERS[fi * 4][0]][1]
                         + corners[FACE_CORNERS[fi * 4 + 2][0]][1]) / 2f;
                 float faceCz = (corners[FACE_CORNERS[fi * 4][0]][2]
-                        + corners[FACE_CORNERS[fi * 4 + 4][0]][2]) / 2f;
+                        + corners[FACE_CORNERS[fi * 4 + 1][0]][2]
+                        + corners[FACE_CORNERS[fi * 4 + 2][0]][2]
+                        + corners[FACE_CORNERS[fi * 4 + 3][0]][2]) / 4f;
                 float[] faceCenter = rotatePoint(faceCx, faceCy, faceCz, centerY);
                 float toCamX = -faceCenter[0];
                 float toCamY = -faceCenter[1];

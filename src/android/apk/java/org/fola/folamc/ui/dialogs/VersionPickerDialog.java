@@ -32,7 +32,7 @@ import java.util.List;
  * release/snapshot filter chips (vanilla only), the cached Mojang list
  * with the kind labels, the check mark on the current choice.
  */
-public final class VersionPickerDialog extends Dialog {
+public final class VersionPickerDialog extends Dialog implements Dialogs.Now {
 
     /** Receives the chosen version id. */
     public interface Listener {
@@ -149,11 +149,28 @@ public final class VersionPickerDialog extends Dialog {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         setContentView(root);
+        // The fullscreen version picker keeps the desktop's cover-everything
+        // size, but rides inside the shared M3 modal motion.
+        Dialogs.frame(this, root, activity, 560);
         Window window = getWindow();
         if (window != null) {
-            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT);
+            int max = activity.getResources().getDisplayMetrics().heightPixels
+                    - Ui.dp(activity, 48);
+            android.view.WindowManager.LayoutParams lp = window.getAttributes();
+            lp.height = max;
+            window.setAttributes(lp);
         }
+    }
+
+    /** The M3 pop-out, then the real dismissal. */
+    @Override
+    public void dismiss() {
+        Dialogs.close(this);
+    }
+
+    @Override
+    public void dismissNow() {
+        super.dismiss();
     }
 
     private void addFilter(final String label, boolean startOn) {
