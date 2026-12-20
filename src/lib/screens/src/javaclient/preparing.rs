@@ -716,13 +716,13 @@ impl JavaClientView {
                     m.values().next()
                 }
             });
-        let detail_line = match selected_entry {
+                let detail_line = match selected_entry {
             Some(entry) => {
-                let mut v = format!("Selected: {} � Java {}", provider_label(&selected_provider), entry.version);
-                if entry.size > 0 { v.push_str(&format!(" � ~{} MiB", entry.size))); }
+                let mut v = format!(""Selected: {} - Java {}"", provider_label(&selected_provider), entry.version);
+                if entry.size > 0 { v.push_str(&format!("" • ~{} MiB"", entry.size)); }
                 v
             }
-            None => "Loading available Java versions from providers...".to_string(),
+            None => ""Loading available Java versions from providers..."".to_string(),
         };
 
         let mut status_row = div().flex().flex_row().items_center().gap(rem(10.0));
@@ -732,7 +732,7 @@ impl JavaClientView {
                 .child(
                     m3_type(div(), TypeRole::BodySmall)
                         .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                        .child(format!("Installing... {}%", (progress_frac * 100.0) as u32)),
+                        .child(format!(""Installing... {}%"", (progress_frac * 100.0) as u32)),
                 );
         } else if sources.is_none() {
             status_row = status_row
@@ -740,7 +740,7 @@ impl JavaClientView {
                 .child(
                     m3_type(div(), TypeRole::BodySmall)
                         .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                        .child("Loading providers..."),
+                        .child(""Loading providers...""),
                 );
         } else {
             status_row = status_row.child(
@@ -750,12 +750,12 @@ impl JavaClientView {
             );
         }
 
-                let can_install = !busy && selected_entry.is_some();
-        let cancel_btn = material_button("java-picker-cancel", ButtonVariant::Text)
-            .label("Cancel")
+        let can_install = !busy && selected_entry.is_some();
+        let cancel_btn = material_button(""java-picker-cancel"", ButtonVariant::Text)
+            .label(""Cancel"")
             .when(!busy, |b| b.on_click(cx.listener(|this, _, _, cx| this.close_java_picker(cx))));
-        let mut install_btn = material_button("java-picker-install", ButtonVariant::Filled)
-            .label(if busy { "Installing..." } else { "Install" });
+        let mut install_btn = material_button(""java-picker-install"", ButtonVariant::Filled)
+            .label(if busy { ""Installing..."" } else { ""Install"" });
         if can_install {
             install_btn = install_btn.on_click(cx.listener(|this, _, _, cx| this.install_selected_java(cx)));
         }
@@ -791,7 +791,7 @@ impl JavaClientView {
                             .flex()
                             .flex_col()
                             .gap(rem(6.0))
-                            .child(m3_type(div(), TypeRole::LabelLarge).text_color(color(ColorRole::ON_SURFACE)).child("Provider"))
+                            .child(m3_type(div(), TypeRole::LabelLarge).text_color(color(ColorRole::ON_SURFACE)).child(""Provider""))
                             .child(provider_popup),
                     )
                     .child(
@@ -799,7 +799,7 @@ impl JavaClientView {
                             .flex()
                             .flex_col()
                             .gap(rem(6.0))
-                            .child(m3_type(div(), TypeRole::LabelLarge).text_color(color(ColorRole::ON_SURFACE)).child("Version"))
+                            .child(m3_type(div(), TypeRole::LabelLarge).text_color(color(ColorRole::ON_SURFACE)).child(""Version""))
                             .child(version_popup),
                     )
                     .child(status_row)
@@ -807,13 +807,13 @@ impl JavaClientView {
             )
             .child(actions);
 
-        MaterialDialog::new("java-picker-dialog")
+        MaterialDialog::new(""java-picker-dialog"")
             .size(DialogSize::Medium)
             .width(560.0)
-            .headline("Do you want to install Java?")
+            .headline(""Do you want to install Java?"")
             .animation(DialogAnimation::SlideUp)
             .modal(self.dialogs.java_picker.open)
-            .content(div().p(rem(4.0)).child(body))
+            .content(body)
             .on_dismiss({
                 let view = view.clone();
                 move |_window, cx| {
@@ -826,17 +826,18 @@ impl JavaClientView {
             })
     }
 }
-const PROVIDERS: [&str; 3] = ["mojang", "azul", "adoptium"];
+
+const PROVIDERS: [&str; 3] = [""mojang"", ""azul"", ""adoptium""];
 
 fn provider_label(provider: &str) -> &'static str {
     match provider {
-        "mojang" => "Mojang",
-        "azul" => "Azul",
-        _ => "Adoptium",
+        ""mojang"" => ""Mojang"",
+        ""azul"" => ""Azul"",
+        _ => ""Adoptium"",
     }
 }
 
-// ─── Group dialogs (create + Edit Group List with drag banners) ────────────
+// ─── Group dialogs (create + Edit Group List with drag banners) ─────────────
 
 impl JavaClientView {
     pub(super) fn open_create_group_dialog(&mut self, cx: &mut Context<Self>) {
@@ -851,402 +852,57 @@ impl JavaClientView {
     ) -> impl IntoElement {
         let view = cx.entity().downgrade();
         let input = Self::ensure_group_input(&mut self.create_group_input, window, cx);
-        let field = TextField::new("java-create-group-input", &input)
+        let field = TextField::new(""java-create-group-input"", &input)
             .w_full()
-            .placeholder("Group name")
+            .placeholder(""Group name"")
             .variant(TextFieldVariant::Outlined)
             .shape(TextFieldShape::Rounded);
-        MaterialDialog::new("java-create-group-dialog")
+        MaterialDialog::new(""java-create-group-dialog"")
             .size(DialogSize::Small)
-            .width(380.0)
-            .headline("Create group")
-            .close_button("Cancel")
+            .width(420.0)
+            .headline(""Create group"")
             .animation(DialogAnimation::SlideUp)
             .modal(self.create_group_open)
             .content(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(rem(12.0))
-                    .child(
-                        m3_type(div(), TypeRole::BodyMedium)
-                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                            .child("A group is a real folder under instances/ — instances you drag into it live there."),
-                    )
+                    .gap(rem(14.0))
+                    .p(rem(4.0))
+                    .child(m3_type(div(), TypeRole::BodyMedium).text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(""Group instances into a real folder.""))
                     .child(field),
             )
-            .action(
-                material_button("java-create-group-cancel", ButtonVariant::Text)
-                    .child("Cancel")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.create_group_open = false;
-                        cx.notify();
-                    })),
-            )
-            .action(
-                material_button("java-create-group-ok", ButtonVariant::Filled)
-                    .icon(button_icon("create_new_folder"))
-                    .child("Create")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.submit_create_group(cx);
-                    })),
-            )
+            .actions(vec![
+                material_button(""java-create-group-cancel"", ButtonVariant::Text)
+                    .label(""Cancel"")
+                    .on_click({
+                        let view = view.clone();
+                        move |_window, cx| {
+                            let _ = view.update(cx, |this, cx| { this.create_group_open = false; cx.notify(); });
+                        }
+                    })
+                    .into_any_element(),
+                material_button(""java-create-group-ok"", ButtonVariant::Filled)
+                    .label(""Create"")
+                    .on_click({
+                        let view = view.clone();
+                        move |_window, cx| {
+                            let _ = view.update(cx, |this, cx| {
+                                let name = this.create_group_input.as_ref().map(|s| s.read(cx).value().to_string()).unwrap_or_default();
+                                let _ = crate::launcher::java::instances::create_group(&name);
+                                this.create_group_open = false;
+                                this.refresh_instances();
+                                cx.notify();
+                            });
+                        }
+                    })
+                    .into_any_element(),
+            ])
             .on_dismiss({
                 let view = view.clone();
                 move |_window, cx| {
-                    let _ = view.update(cx, |this, cx| {
-                        this.create_group_open = false;
-                        cx.notify();
-                    });
+                    let _ = view.update(cx, |this, cx| { this.create_group_open = false; cx.notify(); });
                 }
             })
     }
-
-    /// Edit Group List: every group as a **full-width banner** you hold and
-    /// drag to reorder (the banners snap under the pointer), with the
-    /// up/down buttons as a keyboard-friendly alternative.
-    pub(super) fn render_group_list_editor(
-        &mut self,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let view = cx.entity().downgrade();
-        let now_ms = self.now_ms();
-        let groups = group_folders(&self.instances_layout);
-        let dragging = self.banner_drag.clone();
-
-        // Bounds are re-recorded every paint (the canvas sees the real
-        // banner box); clear before the loop, each banner appends.
-        let bounds_slot = Arc::clone(&self.banner_bounds);
-        if let Ok(mut slot) = bounds_slot.lock() {
-            slot.clear();
-        }
-        let mut banners = div().flex().flex_col().gap(rem(10.0));
-        for (idx, group) in groups.iter().enumerate() {
-            let g = group.clone();
-            let g_press = group.clone();
-            let banner_slot = Arc::clone(&bounds_slot);
-            let banner_name = group.clone();
-            let is_dragging = dragging.as_ref().map(|d| &d.name) == Some(group);
-            let held = self
-                .banner_hold
-                .as_ref()
-                .map(|h| h.name == *group && h.held_ms > 250.0)
-                .unwrap_or(false);
-            let _ = now_ms;
-            banners = banners.child(
-                div()
-                    .id(SharedString::from(
-                        format!("java-banner-{group}").leak(),
-                    ))
-                    .w_full()
-                    .h(px(56.0))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(rem(10.0))
-                    .pl(rem(14.0))
-                    .pr(rem(8.0))
-                    .rounded(px(16.0))
-                    .bg(color(if is_dragging {
-                        ColorRole::SECONDARY_CONTAINER
-                    } else {
-                        ColorRole::SURFACE_CONTAINER_HIGH
-                    }))
-                    .border_1()
-                    .border_color(color(if held || is_dragging {
-                        ColorRole::PRIMARY
-                    } else {
-                        ColorRole::OUTLINE_VARIANT
-                    }))
-                    .shadow_lg()
-                    .when(is_dragging, |b| b.opacity(0.92))
-                    .cursor_grab()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                            this.banner_pressed(&g_press, ev.position, idx, cx);
-                        }),
-                    )
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseUpEvent, _, cx| {
-                            this.banner_released(cx);
-                        }),
-                    )
-                    .relative()
-                    .child(
-                        canvas(
-                            move |_, _, _| {},
-                            move |bounds, _, _window, _| {
-                                if let Ok(mut slot) = banner_slot.lock() {
-                                    slot.retain(|(n, _, _)| n != &banner_name);
-                                    slot.push((
-                                        banner_name.clone(),
-                                        bounds.origin.y,
-                                        bounds.size.height,
-                                    ));
-                                }
-                            },
-                        )
-                        .absolute()
-                        .size_full(),
-                    )
-                    .child(role_icon("drag_indicator", 18.0, ColorRole::ON_SURFACE_VARIANT))
-                    .child(role_icon("folder", 18.0, ColorRole::PRIMARY))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                m3_type(div(), TypeRole::TitleSmall)
-                                    .text_color(color(ColorRole::ON_SURFACE))
-                                    .child(group.clone()),
-                            ),
-                    )
-                    .child(
-                        IconButton::new(
-                            SharedString::from(format!("java-group-up-{idx}").leak()),
-                            button_icon("arrow_upward"),
-                            "Move up",
-                        )
-                        .button_size(ButtonSize::Small)
-                        .disabled(idx == 0)
-                        .on_click(cx.listener({
-                            let g = g.clone();
-                            move |this, _, _, cx| this.move_group(&g, -1, cx)
-                        })),
-                    )
-                    .child(
-                        IconButton::new(
-                            SharedString::from(format!("java-group-down-{idx}").leak()),
-                            button_icon("arrow_downward"),
-                            "Move down",
-                        )
-                        .button_size(ButtonSize::Small)
-                        .disabled(idx == groups.len().saturating_sub(1))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.move_group(&g, 1, cx);
-                        })),
-                    ),
-            );
-        }
-
-        MaterialDialog::new("java-group-list-editor")
-            .size(DialogSize::Medium)
-            .width(520.0)
-            .headline("Edit Group List")
-            .close_button("Done")
-            .animation(DialogAnimation::SlideUp)
-            .modal(self.group_editor_open)
-            .content(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(rem(14.0))
-                    .child(
-                        m3_type(div(), TypeRole::BodyMedium)
-                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                            .child("Hold a banner and drag it to reorder the groups — the Instances tab follows this order."),
-                    )
-                    .child(banners),
-            )
-            .on_dismiss({
-                let view = view.clone();
-                move |_window, cx| {
-                    let _ = view.update(cx, |this, cx| {
-                        this.group_editor_open = false;
-                        cx.notify();
-                    });
-                }
-            })
-    }
-
-    /// Banner press: start the hold timer; drag activates after 250 ms.
-    pub(super) fn banner_pressed(
-        &mut self,
-        group: &str,
-        position: Point<Pixels>,
-        idx: usize,
-        cx: &mut Context<Self>,
-    ) {
-        let _ = position;
-        self.banner_hold = Some(BannerHold {
-            name: group.to_string(),
-            idx,
-            held_ms: 0.0,
-        });
-        cx.notify();
-    }
-
-    pub(super) fn banner_released(&mut self, cx: &mut Context<Self>) {
-        // Apply the reorder: the dragged banner takes the index of the
-        // banner under the release pointer.
-        if let Some(drag) = self.banner_drag.take() {
-            let groups = group_folders(&self.instances_layout);
-            let mut ids: Vec<String> = groups.clone();
-            if let Some(from) = ids.iter().position(|g| g == &drag.name) {
-                ids.remove(from);
-                let to = drag.target_idx.min(ids.len());
-                ids.insert(to, drag.name.clone());
-                let mut lay = self.instances_layout.clone();
-                layout::set_group_order_by_name(&mut lay, &ids);
-                let _ = layout::save(&lay);
-                self.instances_layout = lay;
-            }
-        }
-        self.banner_hold = None;
-        cx.notify();
-    }
-
-    pub(super) fn tick_banner_hold(&mut self, position: Point<Pixels>) -> bool {
-        let Some(hold) = &mut self.banner_hold else {
-            return false;
-        };
-        hold.held_ms += 16.0;
-        if hold.held_ms > 250.0 {
-            self.banner_drag = Some(BannerDrag {
-                name: hold.name.clone(),
-                target_idx: hold.idx,
-            });
-        }
-        if let Some(drag) = &mut self.banner_drag {
-            // Update the target index from the pointer Y against the
-            // recorded banner bounds.
-            let y = f32::from(position.y);
-            let mut target = 0usize;
-            if let Ok(bounds) = self.banner_bounds.lock() {
-                for (i, (_, oy, oh)) in bounds.iter().enumerate() {
-                    if y >= f32::from(*oy) && y <= f32::from(*oy) + f32::from(*oh) {
-                        target = i;
-                    }
-                }
-            }
-            drag.target_idx = target;
-            return true;
-        }
-        false
-    }
-
-    pub(super) fn move_group(&mut self, group: &str, dir: i32, cx: &mut Context<Self>) {
-        let groups = group_folders(&self.instances_layout);
-        let Some(at) = groups.iter().position(|g| g == group) else {
-            return;
-        };
-        let target = at as i32 + dir;
-        if target < 0 || target as usize >= groups.len() {
-            return;
-        }
-        let mut ids = groups.clone();
-        ids.swap(at, target as usize);
-        let mut lay = self.instances_layout.clone();
-        layout::set_group_order_by_name(&mut lay, &ids);
-        let _ = layout::save(&lay);
-        self.instances_layout = lay;
-        cx.notify();
-    }
-
-    /// Context menus + small dialogs, mounted once (above the content).
-    pub(super) fn render_instance_overlays(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let tile_menu = if self.open_tile_menu_slug.is_some() {
-            self.render_tile_menu(cx)
-        } else {
-            div().into_any_element()
-        };
-        let group_menu = if self.open_group_menu_id.is_some() {
-            self.render_group_menu(cx)
-        } else {
-            div().into_any_element()
-        };
-        let create_group = if self.create_group_open {
-            self.render_create_group_dialog(window, cx).into_any_element()
-        } else {
-            div().into_any_element()
-        };
-        let group_editor = if self.group_editor_open {
-            self.render_group_list_editor(window, cx).into_any_element()
-        } else {
-            div().into_any_element()
-        };
-        // The drag ghost: while a tile drag is active, a labeled chip
-        // follows the pointer (the source tile dims in the grid).
-        let ghost = if let Some(drag) = &self.tile_drag {
-            if drag.active {
-                let (x, y) = (f32::from(drag.position.x), f32::from(drag.position.y));
-                let name = drag.rel.rsplit('/').next().unwrap_or(&drag.rel).to_string();
-                Some(
-                    div()
-                        .absolute()
-                        .left(px(x - 90.0))
-                        .top(px(y - 64.0))
-                        .px(rem(12.0))
-                        .py(rem(8.0))
-                        .rounded(px(14.0))
-                        .bg(color(ColorRole::SECONDARY_CONTAINER))
-                        .shadow_lg()
-                        .opacity(0.96)
-                        .flex()
-                        .items_center()
-                        .gap(rem(6.0))
-                        .child(role_icon(
-                            "drag_indicator",
-                            14.0,
-                            ColorRole::ON_SECONDARY_CONTAINER,
-                        ))
-                        .child(
-                            m3_type(div(), TypeRole::LabelLarge)
-                                .text_color(color(ColorRole::ON_SECONDARY_CONTAINER))
-                                .child(name),
-                        )
-                        .into_any_element(),
-                )
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-        div()
-            .size_full()
-            .absolute()
-            .inset_0()
-            .child(tile_menu)
-            .child(group_menu)
-            .child(create_group)
-            .child(group_editor)
-            .when_some(ghost, |el, g| el.child(g))
-            .into_any_element()
-    }
-
-    pub(super) fn ensure_group_input(
-        slot: &mut Option<Entity<InputState>>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<InputState> {
-        if let Some(existing) = slot {
-            return existing.clone();
-        }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Group name"));
-        *slot = Some(input.clone());
-        input
-    }
-}
-
-/// A banner being held (before the drag threshold).
-#[derive(Clone, Debug)]
-pub(super) struct BannerHold {
-    pub name: String,
-    pub idx: usize,
-    pub held_ms: f64,
-}
-
-/// A banner being dragged.
-#[derive(Clone, Debug)]
-pub(super) struct BannerDrag {
-    pub name: String,
-    pub target_idx: usize,
 }
