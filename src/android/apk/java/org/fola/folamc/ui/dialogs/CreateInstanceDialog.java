@@ -529,7 +529,8 @@ public final class CreateInstanceDialog extends Dialog implements Dialogs.Now {
         customPage.setVisibility(View.VISIBLE);
     }
 
-    /** The desktop's submit_custom_instance rules. */
+    /** The desktop's submit_custom_instance rules — the flow now stops at
+     *  the destination dialog (§3.1) before creating, then prepares. */
     private void submit() {
         final String name = nameField.getText().toString().trim();
         final String loader = LOADERS[loaderIndex];
@@ -537,41 +538,72 @@ public final class CreateInstanceDialog extends Dialog implements Dialogs.Now {
         if (version.isEmpty()) {
             version = FALLBACK_VERSIONS[0];
         }
-        String finalLoaderVersion = loaderVersion == null || loaderVersion.isEmpty()
+        final String finalLoaderVersion = loaderVersion == null || loaderVersion.isEmpty()
                 ? "Latest" : loaderVersion;
         final String instanceName = name.isEmpty() ? loader + " " + version : name;
         final String finalVersion = version;
+        final String finalLoader = loader;
 
-        statusLine.setText("Creating\u2026");
-        FolaApp.get().call(new FolaApp.LauncherCall<String>() {
+        statusLine.setText("Choose the destination\u2026");
+        new DestinationDialog(activity, new DestinationDialog.Picked() {
             @Override
-            public String run() throws Exception {
-                JSONObject cfg = new JSONObject();
-                cfg.put("name", instanceName);
-                cfg.put("engine", "java");
-                cfg.put("loader", loader);
-                cfg.put("game_version", finalVersion);
-                cfg.put("loader_version", finalLoaderVersion);
-                cfg.put("icon_bg", "#" + Integer.toHexString(0xFFFFFF & iconBg));
-                cfg.put("icon_symbol", iconSymbol);
-                return Launcher.instanceCreate(cfg.toString());
-            }
-        }, new FolaApp.Ui<String>() {
-            @Override
-            public void onUi(String raw) {
-                try {
-                    JSONObject parsed = raw == null ? new JSONObject() : new JSONObject(raw);
-                    if (parsed.optBoolean("ok")) {
-                        dismiss();
-                        shell.refreshAccounts();
-                    } else {
-                        statusLine.setText(parsed.optString("error",
-                                "Could not create the instance."));
+            public void onPicked(final String group) {
+                FolaApp.get().call(new FolaApp.LauncherCall<String>() {
+                    @Override
+                    public String run() throws Exception {
+                        JSONObject cfg = new JSONObject();
+                        cfg.put("name", instanceName);
+                        cfg.put("engine", "java");
+                        cfg.put("loader", finalLoader);
+                        cfg.put("game_version", finalVersion);
+                        cfg.put("loader_version", finalLoaderVersion);
+                        cfg.put("icon_bg", "#" + Integer.toHexString(0xFFFFFF & iconBg));
+                        cfg.put("icon_symbol", iconSymbol);
+                        return Launcher.instanceCreateInGroup(cfg.toString(),
+                                group == null ? "null" : JSONObject.quote(group));
                     }
-                } catch (Exception e) {
-                    statusLine.setText("Could not create the instance.");
-                }
+                }, new FolaApp.Ui<String>() {
+                    @Override
+                    public void onUi(String raw) {
+                        JSONObject parsed = raw == null
+                                ? new JSONObject() : parse(raw);
+                        if (parsed.optBoolean("ok")) {
+                            dismissNow();
+                            shell.refreshInstances();
+                            // The desktop order: create → prepare → picker.
+                            shell.prepareInstance(parsed.optString("rel", ""),
+                                    cfgForPrepare(finalLoader, finalLoaderVersion,
+                                            finalVersion));
+                        } else {
+                            statusLine.setText(parsed.optString("error",
+                                    "Could not create the instance."));
+                        }
+                    }
+                });
             }
-        });
+        }).show();
+    }
+
+    /** The instance shape prepareInstance reads (loader/version fields). */
+    private static JSONObject cfgForPrepare(String loader, String loaderVersion,
+                                            String gameVersion) {
+        JSONObject cfg = new JSONObject();
+        try {
+            cfg.put("loader", loader);
+            cfg.put("loader_version", loaderVersion);
+            cfg.put("game_version", gameVersion);
+        } catch (Exception ignored) {
+            // the dialog surfaces the error from the create call anyway
+        }
+        return cfg;
+    }
+
+    /** Null-safe {"error": ...} parse for the UI callbacks. */
+    private static JSONObject parse(String raw) {
+        try {
+            return new JSONObject(raw);
+        } catch (Exception e) {
+            return new JSONObject();
+        }
     }
 }

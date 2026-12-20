@@ -2,6 +2,7 @@ package android.view;
 
 /** Harness shim: gravity bit constants. */
 public final class Gravity {
+    public static final int NO_GRAVITY = 0;
     public static final int CENTER = 17;
     public static final int CENTER_HORIZONTAL = 1;
     public static final int CENTER_VERTICAL = 16;

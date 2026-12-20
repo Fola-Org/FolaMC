@@ -1066,6 +1066,143 @@ public final class SettingsLayer extends FrameLayout {
                         saveField("java", "auto_pick_runtime", Boolean.valueOf(value));
                     }
                 }));
+
+        // ── JavaManager (nightly-1 parity): the managed installs live in
+        //    folamc/JavaManager/ (downloaded.json / javasource.json, the
+        //    Mojang / Azul / Adoptium providers).
+        LinearLayout manager = block("JavaManager", null);
+        sectionBody.addView(manager);
+
+        final LinearLayout javas = Ui.column(activity, 0);
+        manager.addView(javas, Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        loadJavaManager(javas);
+
+        LinearLayout actions = Ui.row(activity);
+        actions.setPadding(0, Ui.dp(activity, 10), 0, Ui.dp(activity, 10));
+        TextView install = org.fola.folamc.ui.ModeSelectView.pillButton(activity,
+                "Install Java\u2026", theme.primary, theme.onPrimary, 22);
+        actions.addView(install, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        install.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                new org.fola.folamc.ui.dialogs.JavaPickerDialog(activity, null, null,
+                        new Runnable() {
+                            @Override
+                            public void run() {
+                                loadJavaManager(javas);
+                            }
+                        }).show();
+            }
+        });
+        TextView refresh = org.fola.folamc.ui.ModeSelectView.pillButton(activity,
+                "Refresh sources", theme.secondaryContainer,
+                theme.onSecondaryContainer, 22);
+        LinearLayout.LayoutParams refreshLp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        refreshLp.leftMargin = Ui.dp(activity, 10);
+        actions.addView(refresh, refreshLp);
+        refresh.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                FolaApp.get().call(new FolaApp.LauncherCall<String>() {
+                    @Override
+                    public String run() {
+                        return Launcher.javaSourcesRefresh();
+                    }
+                }, new FolaApp.Ui<String>() {
+                    @Override
+                    public void onUi(String raw) {
+                        loadJavaManager(javas);
+                    }
+                });
+            }
+        });
+        manager.addView(actions, Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    /** The JavaManager list: provider, version, size, uninstall per row. */
+    private void loadJavaManager(final LinearLayout javas) {
+        FolaApp.get().call(new FolaApp.LauncherCall<JSONArray>() {
+            @Override
+            public JSONArray run() throws Exception {
+                return new JSONObject(Launcher.javaDownloaded()).optJSONArray("javas");
+            }
+        }, new FolaApp.Ui<JSONArray>() {
+            @Override
+            public void onUi(JSONArray javasList) {
+                final FolaTheme.Spec theme = FolaApp.get().theme();
+                javas.removeAllViews();
+                if (javasList == null || javasList.length() == 0) {
+                    TextView empty = Ui.text(activity,
+                            "No managed Javas yet \u2014 Install Java\u2026 downloads one "
+                                    + "into folamc/JavaManager/.",
+                            13, theme.onSurfaceVariant, false);
+                    javas.addView(empty, Ui.linear(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT));
+                    return;
+                }
+                for (int i = 0; i < javasList.length(); i++) {
+                    final JSONObject entry = javasList.optJSONObject(i);
+                    if (entry == null) {
+                        continue;
+                    }
+                    LinearLayout jrow = Ui.row(activity);
+                    jrow.setPadding(0, Ui.dp(activity, 10), 0, Ui.dp(activity, 10));
+                    LinearLayout texts = Ui.column(activity, 0);
+                    LinearLayout.LayoutParams textsLp = new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                    texts.addView(Ui.text(activity,
+                            providerLabel(entry.optString("provider", "")) + "  "
+                                    + entry.optString("version", ""),
+                            14, theme.onBackground, true));
+                    texts.addView(Ui.text(activity,
+                            entry.optLong("size_mib", 0) + " MiB in folamc/JavaManager/",
+                            11, theme.onSurfaceFaint, false));
+                    jrow.addView(texts, textsLp);
+                    jrow.addView(Ui.iconButton(activity, R.drawable.ic_close,
+                            theme.error, "Uninstall " + entry.optString("version", ""),
+                            new View.OnClickListener() {
+                                @Override
+                                public void onClick(View v) {
+                                    FolaApp.get().call(new FolaApp.LauncherCall<String>() {
+                                        @Override
+                                        public String run() {
+                                            return Launcher.javaUninstall(
+                                                    entry.optString("provider", ""),
+                                                    entry.optString("version", ""));
+                                        }
+                                    }, new FolaApp.Ui<String>() {
+                                        @Override
+                                        public void onUi(String raw) {
+                                            loadJavaManager(javas);
+                                        }
+                                    });
+                                }
+                            }), new LinearLayout.LayoutParams(
+                            Ui.dp(activity, 44), Ui.dp(activity, 44)));
+                    javas.addView(jrow, Ui.linear(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT));
+                }
+            }
+        });
+    }
+
+    private static String providerLabel(String provider) {
+        if ("mojang".equals(provider)) {
+            return "Mojang";
+        }
+        if ("azul".equals(provider)) {
+            return "Azul";
+        }
+        if ("adoptium".equals(provider)) {
+            return "Adoptium";
+        }
+        return provider;
     }
 
     private void buildMinecraft() {

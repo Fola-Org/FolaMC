@@ -17,6 +17,21 @@ import java.util.Map;
  */
 public class View {
 
+    public View findViewWithTag(int tag) {
+        return null;
+    }
+
+    private float rotation;
+
+    public void setRotation(float degrees) {
+        this.rotation = degrees;
+    }
+
+    public float getRotation() {
+        return rotation;
+    }
+
+
     public interface OnClickListener {
         void onClick(View v);
     }

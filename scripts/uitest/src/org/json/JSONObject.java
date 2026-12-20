@@ -6,6 +6,7 @@ import java.util.Map;
 /** Harness shim: the JSONObject subset the launcher UI parses. */
 public class JSONObject {
 
+
     final Map<String, Object> map = new LinkedHashMap<String, Object>();
 
     public JSONObject() {
@@ -218,7 +219,7 @@ public class JSONObject {
         return out.toString();
     }
 
-    static String quote(String raw) {
+    public static String quote(String raw) {
         StringBuilder out = new StringBuilder("\"");
         for (int i = 0; i < raw.length(); i++) {
             char c = raw.charAt(i);

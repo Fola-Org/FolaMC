@@ -33,6 +33,12 @@ public abstract class Activity extends Context {
     protected void onCreate(Bundle savedInstanceState) {
     }
 
+
+    public static final int RESULT_OK = -1;
+
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+    }
+
     public void onBackPressed() {
     }
 

@@ -50,7 +50,7 @@ public final class MainActivity extends Activity {
             @Override
             public void run() {
                 try {
-                    // Pin the launcher data folder (dayz-mc) to the app's
+                    // Pin the launcher data folder (folamc/) to the app's
                     // private storage before anything touches it.
                     Launcher.init(getFilesDir().getAbsolutePath());
                 } catch (Throwable ignored) {
@@ -203,5 +203,285 @@ public final class MainActivity extends Activity {
 
     public DeviceProfile profile() {
         return profile;
+    }
+
+    // ----------------------------------------------------------------
+    // Add-more import (§8): the document picker hands the picked content
+    // to the bridge, which copies it into the instance's category folders
+    // (never overwriting). Files come through ACTION_OPEN_DOCUMENT; a
+    // world comes through ACTION_OPEN_DOCUMENT_TREE (the whole folder).
+
+    private static final int REQUEST_PICK_FILES = 41;
+    private static final int REQUEST_PICK_TREE = 42;
+
+    private String importRel;
+    private String importCategory;
+
+    /** Open the picker for one instance's Add-more import. */
+    public void pickInstanceImport(String rel, String category, boolean folder) {
+        importRel = rel;
+        importCategory = category;
+        try {
+            android.content.Intent intent = new android.content.Intent(
+                    folder
+                            ? android.content.Intent.ACTION_OPEN_DOCUMENT_TREE
+                            : android.content.Intent.ACTION_OPEN_DOCUMENT);
+            if (!folder) {
+                intent.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+                intent.putExtra(android.content.Intent.EXTRA_ALLOW_MULTIPLE, true);
+            }
+            startActivityForResult(intent,
+                    folder ? REQUEST_PICK_TREE : REQUEST_PICK_FILES);
+        } catch (Throwable noPicker) {
+            if (main != null) {
+                main.showNotice("No document picker on this device.");
+            }
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode,
+                                    android.content.Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        final String rel = importRel;
+        final String category = importCategory;
+        importRel = null;
+        importCategory = null;
+        if ((requestCode != REQUEST_PICK_FILES && requestCode != REQUEST_PICK_TREE)
+                || resultCode != RESULT_OK || data == null || rel == null) {
+            return;
+        }
+        final java.util.ArrayList<android.net.Uri> uris =
+                new java.util.ArrayList<android.net.Uri>();
+        if (requestCode == REQUEST_PICK_TREE && data.getData() != null) {
+            uris.add(data.getData());
+        } else if (data.getClipData() != null) {
+            android.content.ClipData clip = data.getClipData();
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                android.net.Uri uri = clip.getItemAt(i).getUri();
+                if (uri != null) {
+                    uris.add(uri);
+                }
+            }
+        } else if (data.getData() != null) {
+            uris.add(data.getData());
+        }
+        if (uris.isEmpty()) {
+            return;
+        }
+        FolaApp.get().worker(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    java.util.ArrayList<String> paths =
+                            new java.util.ArrayList<String>();
+                    java.io.File staged = new java.io.File(getCacheDir(), "imported");
+                    staged.mkdirs();
+                    for (int i = 0; i < uris.size(); i++) {
+                        java.io.File copy = stage(staged, uris.get(i), i,
+                                requestCode == REQUEST_PICK_TREE);
+                        if (copy != null) {
+                            paths.add(copy.getAbsolutePath());
+                        }
+                    }
+                    if (paths.isEmpty()) {
+                        if (main != null) {
+                            main.showNotice("Nothing could be read from the picker.");
+                        }
+                        return;
+                    }
+                    org.json.JSONArray arr = new org.json.JSONArray();
+                    for (String path : paths) {
+                        arr.put(path);
+                    }
+                    String raw = Launcher.instanceImportContent(rel, category,
+                            arr.toString());
+                    org.json.JSONObject parsed = new org.json.JSONObject(raw);
+                    final String notice = parsed.optBoolean("ok")
+                            ? "Imported " + parsed.optInt("imported", 0) + " item"
+                            + (parsed.optInt("imported", 0) == 1 ? "" : "s") + "."
+                            : parsed.optString("error", "The import failed.");
+                    if (main != null) {
+                        main.showNotice(notice);
+                        main.refreshInstances();
+                    }
+                } catch (Throwable t) {
+                    if (main != null) {
+                        main.showNotice("The import failed: " + t.getMessage());
+                    }
+                }
+            }
+        });
+    }
+
+    /**
+     * Copy one picked Uri into the cache. Files stream straight in; a
+     * document tree copies its documents recursively (the world's files).
+     * Names come from the provider when it exposes them (OpenableColumns),
+     * falling back to pick-N.
+     */
+    private java.io.File stage(java.io.File staged, android.net.Uri uri,
+                               int index, boolean tree) throws Exception {
+        String name = displayName(uri);
+        java.io.File out = new java.io.File(staged, uniqueName(staged,
+                name == null || name.isEmpty()
+                        ? "pick-" + index : name));
+        if (tree) {
+            java.io.File dir = new java.io.File(staged, uniqueName(staged,
+                    name == null || name.isEmpty() ? "world-" + index : name));
+            copyTree(uri, dir, 0);
+            return dir;
+        }
+        java.io.InputStream in = null;
+        java.io.OutputStream outStream = null;
+        try {
+            in = getContentResolver().openInputStream(uri);
+            if (in == null) {
+                return null;
+            }
+            outStream = new java.io.FileOutputStream(out);
+            byte[] buffer = new byte[16384];
+            int read;
+            while ((read = in.read(buffer)) > 0) {
+                outStream.write(buffer, 0, read);
+            }
+            return out;
+        } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (Exception ignored) {
+                    // the copy already finished or failed cleanly
+                }
+            }
+            if (outStream != null) {
+                try {
+                    outStream.close();
+                } catch (Exception ignored) {
+                    // same
+                }
+            }
+        }
+    }
+
+    /** Never overwrite a staged name: "name (2)", "name (3)"…. */
+    private static String uniqueName(java.io.File dir, String name) {
+        java.io.File candidate = new java.io.File(dir, name);
+        if (!candidate.exists()) {
+            return name;
+        }
+        String stem = name;
+        String ext = "";
+        int dot = name.lastIndexOf('.');
+        if (dot > 0) {
+            stem = name.substring(0, dot);
+            ext = name.substring(dot);
+        }
+        for (int n = 2; ; n++) {
+            String numbered = stem + " (" + n + ")" + ext;
+            if (!new java.io.File(dir, numbered).exists()) {
+                return numbered;
+            }
+        }
+    }
+
+    /** The provider's display name (OpenableColumns), null when absent. */
+    private String displayName(android.net.Uri uri) {
+        try {
+            android.database.Cursor cursor = getContentResolver().query(
+                    uri, null, null, null, null);
+            if (cursor == null) {
+                return null;
+            }
+            try {
+                int index = cursor.getColumnIndex(
+                        android.provider.OpenableColumns.DISPLAY_NAME);
+                if (index >= 0 && cursor.moveToFirst()) {
+                    return cursor.getString(index);
+                }
+            } finally {
+                cursor.close();
+            }
+        } catch (Throwable ignored) {
+            // the provider does not expose a name — the fallback kicks in
+        }
+        return null;
+    }
+
+    /**
+     * Copy a picked document tree into {@code dir} (the world folder).
+     * Providers without tree support copy nothing and the import reports
+     * it — the desktop path still covers folder imports.
+     */
+    private void copyTree(android.net.Uri treeUri, java.io.File dir, int depth)
+            throws Exception {
+        if (depth > 8) {
+            return;
+        }
+        android.net.Uri children = android.provider.DocumentsContract
+                .buildChildDocumentsUriUsingTree(treeUri,
+                        android.provider.DocumentsContract.getTreeDocumentId(treeUri));
+        android.database.Cursor cursor = getContentResolver().query(
+                children, null, null, null, null);
+        if (cursor == null) {
+            return;
+        }
+        try {
+            while (cursor.moveToNext()) {
+                String docId = cursor.getString(cursor.getColumnIndex(
+                        android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID));
+                String name = cursor.getString(cursor.getColumnIndex(
+                        android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME));
+                String mime = cursor.getString(cursor.getColumnIndex(
+                        android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE));
+                if (docId == null) {
+                    continue;
+                }
+                android.net.Uri docUri = android.provider.DocumentsContract
+                        .buildDocumentUriUsingTree(treeUri, docId);
+                if (android.provider.DocumentsContract.Document.MIME_TYPE_DIR
+                        .equals(mime)) {
+                    java.io.File sub = new java.io.File(dir,
+                            name == null ? "folder" : name);
+                    sub.mkdirs();
+                    copyTree(docUri, sub, depth + 1);
+                } else {
+                    java.io.File file = new java.io.File(dir,
+                            name == null ? "file" : name);
+                    java.io.InputStream in = null;
+                    java.io.OutputStream out = null;
+                    try {
+                        in = getContentResolver().openInputStream(docUri);
+                        if (in == null) {
+                            continue;
+                        }
+                        out = new java.io.FileOutputStream(file);
+                        byte[] buffer = new byte[16384];
+                        int read;
+                        while ((read = in.read(buffer)) > 0) {
+                            out.write(buffer, 0, read);
+                        }
+                    } finally {
+                        if (in != null) {
+                            try {
+                                in.close();
+                            } catch (Exception ignored) {
+                                // copy finished or failed cleanly
+                            }
+                        }
+                        if (out != null) {
+                            try {
+                                out.close();
+                            } catch (Exception ignored) {
+                                // same
+                            }
+                        }
+                    }
+                }
+            }
+        } finally {
+            cursor.close();
+        }
     }
 }

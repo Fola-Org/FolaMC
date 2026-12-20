@@ -22,6 +22,9 @@ import org.fola.folamc.ui.Motion;
 import org.fola.folamc.ui.SplashView;
 import org.fola.folamc.ui.dialogs.AddAccountDialog;
 import org.fola.folamc.ui.dialogs.CreateInstanceDialog;
+import org.fola.folamc.ui.dialogs.DestinationDialog;
+import org.fola.folamc.ui.dialogs.JavaPickerDialog;
+import org.fola.folamc.ui.dialogs.PreparingDialog;
 import org.fola.folamc.ui.dialogs.IconEditorDialog;
 import org.fola.folamc.ui.dialogs.VersionPickerDialog;
 import org.fola.folamc.ui.settings.SettingsLayer;
@@ -214,21 +217,28 @@ public final class Render {
         mount(modeRoot, modeSelect, size);
         snapshot(modeRoot, new File(dir, "03-mode-select.png"));
 
-        // main shell + the five tabs
+        // main shell + the six tabs (Instances at index 1, nightly-6 parity)
         MainView main = new MainView(activity, deviceProfile);
         main.setSelected(0, false);
         mount(root(size), main, size);
         snapshot(main, new File(dir, "04-home.png"));
         main.setSelected(1, false);
         flush();
-        snapshot(main, new File(dir, "05-discover.png"));
+        snapshot(main, new File(dir, "05-instances.png"));
+        main.openInstanceDetails("modded-packs/sky-factory-5");
+        flush();
+        snapshot(main, new File(dir, "06-instance-details-mods.png"));
+        main.closeDetailsTab();
         main.setSelected(2, false);
         flush();
-        snapshot(main, new File(dir, "06-skins.png"));
+        snapshot(main, new File(dir, "07-discover.png"));
         main.setSelected(3, false);
-        snapshot(main, new File(dir, "07-gallery.png"));
+        flush();
+        snapshot(main, new File(dir, "08-skins.png"));
         main.setSelected(4, false);
-        snapshot(main, new File(dir, "08-servers.png"));
+        snapshot(main, new File(dir, "09-gallery.png"));
+        main.setSelected(5, false);
+        snapshot(main, new File(dir, "10-servers.png"));
 
         // settings picker + sections (phone flow; tablets keep master-detail)
         main.openSettings(SettingsLayer.SECTION_PICKER);
@@ -255,7 +265,7 @@ public final class Render {
         for (int i = 0; i < sections.length; i++) {
             main.openSettings(sections[i]);
             flush();
-            snapshot(main, new File(dir, String.format("10-settings-%02d-%s.png",
+            snapshot(main, new File(dir, String.format("11-settings-%02d-%s.png",
                     i, sectionNames[i])));
         }
         main.closeSettings();
@@ -265,13 +275,13 @@ public final class Render {
         main.setSelected(0, false);
         flush();
         snapshotDialog(dir, size, new CreateInstanceDialog(activity, main),
-                "11-dialog-create.png");
+                "12-dialog-create.png");
         snapshotDialog(dir, size,
                 new AddAccountDialog(activity, main, AddAccountDialog.METHOD_MICROSOFT),
-                "12-dialog-add-account-ms.png");
+                "13-dialog-add-account-ms.png");
         snapshotDialog(dir, size,
                 new AddAccountDialog(activity, main, AddAccountDialog.METHOD_OFFLINE),
-                "13-dialog-add-account-offline.png");
+                "14-dialog-add-account-offline.png");
         snapshotDialog(dir, size,
                 new IconEditorDialog(activity, 0xFF6750A4, "deployed_code",
                         new IconEditorDialog.Listener() {
@@ -279,7 +289,7 @@ public final class Render {
                             public void onIconChosen(int backgroundHex, String symbol) {
                             }
                         }),
-                "14-dialog-icon-editor.png");
+                "15-dialog-icon-editor.png");
         snapshotDialog(dir, size,
                 new VersionPickerDialog(activity, true, "",
                         new VersionPickerDialog.Listener() {
@@ -287,12 +297,42 @@ public final class Render {
                             public void onVersionPicked(String versionId) {
                             }
                         }),
-                "15-dialog-version-picker.png");
+                "16-dialog-version-picker.png");
+        // nightly-6 parity: the prepare flow, the java picker, the
+        // destination dialog (§3.1 / §5 / §8 of the instance plans).
+        snapshotDialog(dir, size,
+                new PreparingDialog(activity, "vanilla-new-instance",
+                        "Vanilla", "Latest", "26.4",
+                        new PreparingDialog.Done() {
+                            @Override
+                            public void onPrepared(String rel, String gameVersion) {
+                            }
+                        }),
+                "17-dialog-preparing.png");
+        snapshotDialog(dir, size,
+                new JavaPickerDialog(activity, "vanilla-new-instance", "26.4",
+                        new Runnable() {
+                            @Override
+                            public void run() {
+                            }
+                        }),
+                "18-dialog-java-picker.png");
+        snapshotDialog(dir, size,
+                new DestinationDialog(activity, new DestinationDialog.Picked() {
+                    @Override
+                    public void onPicked(String group) {
+                    }
+                }),
+                "19-dialog-destination.png");
     }
 
     private void flush() {
-        // The fixtures deliver results inline (Handler shim posts run now);
-        // this hook exists for any delayed work the shims grow.
+        // The fixtures deliver results inline (Handler shim posts run now),
+        // and the launcher worker pool drains before the snapshot — the
+        // details view's two-hop call (worker → UI paint) needs both.
+        drainWorkers();
+        Handler.flush();
+        drainWorkers();
         Handler.flush();
     }
 

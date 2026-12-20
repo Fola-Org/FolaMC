@@ -11,9 +11,10 @@ package org.fola.folamc;
  * the bridge — they come back as {"error": "..."} objects the UI renders
  * inline, exactly like the desktop's dialog status lines.
  *
- * Call {@link #init(String)} once from the main thread before anything
- * else, with the app's private storage dir — it pins the launcher's
- * dayz-mc data folder there.
+     * Call {@link #init(String)} once from the main thread before anything
+     * else, with the app's private storage dir — it pins the launcher's
+     * folamc data folder there (a legacy dayz-mc/ folder migrates on
+     * first start).
  */
 public final class Launcher {
 
@@ -124,7 +125,109 @@ public final class Launcher {
     /** Delete a client jar by file name. */
     public static native String clientJarDelete(String name);
 
-    // ── system ───────────────────────────────────────────────────────────
+    // ── instances tab: tiles, groups, layout ──────────────────────────────
+
+    /**
+     * Every Java instance tile (top-level + group folders), newest first:
+     * {tiles:[{rel, group, cfg}]}. {@code rel} is the folder address
+     * ("&lt;group&gt;/&lt;slug&gt;" or "&lt;slug&gt;") every other shim keys on.
+     */
+    public static native String instancesListTiles();
+
+    /** The whole instances-layout.json: {groups, order, group_of}. */
+    public static native String layoutGet();
+
+    /** Create a group folder; {"ok":true,"notice":...} or {"error":...}. */
+    public static native String groupCreate(String name);
+
+    /** Delete a group; its instances move to the root (No group). */
+    public static native String groupDelete(String name);
+
+    /** Collapse/expand a group in the persisted layout. */
+    public static native String groupToggleCollapse(String name);
+
+    /** Persist the group order; takes a JSON array of group names. */
+    public static native String groupReorder(String namesJson);
+
+    /** Move an instance folder into a group (null / "null" = No group). */
+    public static native String tileMoveToGroup(String rel, String groupJson);
+
+    /** Delete an instance folder entirely. */
+    public static native String tileDelete(String rel);
+
+    /** Auto-snap the tile order: move {@code slug} onto {@code target}. */
+    public static native String tileMoveBefore(String slug, String target);
+
+    /** Create an instance inside an optional group; answers {"rel": ...}. */
+    public static native String instanceCreateInGroup(String cfgJson, String groupJson);
+
+    // ── preparing + java picker + JavaManager ─────────────────────────────
+
+    /**
+     * Kick off the "Preparing …" pipeline on a worker thread (the desktop
+     * start_vanilla/start_modded_prepare flows); poll
+     * {@link #prepareStatus()}.
+     */
+    public static native String instancePrepareStart(
+            String rel, String loader, String loaderVersion, String gameVersion);
+
+    /**
+     * The preparing dialog's polled snapshot: {rel, flow, running, done,
+     * error, steps:[{label, state, fraction}]}.
+     */
+    public static native String prepareStatus();
+
+    /**
+     * Whether the "Do you want to install java" dialog shows:
+     * {rel, game_version, wanted_major, show} — hidden when an installed
+     * Java already covers the wanted major.
+     */
+    public static native String javaPickerCheck(String rel, String gameVersion);
+
+    /** {stale, providers, recommended:[{provider, version, size_mib, link}]}. */
+    public static native String javaSourcesGet();
+
+    /** Re-fetch the provider offers (blocking). */
+    public static native String javaSourcesRefresh();
+
+    /** {javas:[{provider, version, size_mib, location, exe}]} for Settings. */
+    public static native String javaDownloaded();
+
+    /** Install a provider's recommended Java (worker thread); poll
+     * {@link #javaInstallStatus()}. */
+    public static native String javaInstallStart(String provider);
+
+    /** {running, provider, version, fraction, done, total, result, error}. */
+    public static native String javaInstallStatus();
+
+    /** Record (or clear, null) the managed Java an instance runs on. */
+    public static native String instanceSetJava(String rel, String pathJson);
+
+    /** Drop one managed Java install. */
+    public static native String javaUninstall(String provider, String version);
+
+    // ── instance details: content tabs, import, console ───────────────────
+
+    /**
+     * The §7 scans for one instance: {mc_exists, mods, resourcepacks,
+     * shaderpacks, world, screenshots, content, console} — every list a
+     * {name, is_dir, bytes, category} array, console the {file, lines,
+     * bytes} tail of this instance's own logs/latest.log.
+     */
+    public static native String instanceDetails(String rel);
+
+    /**
+     * Copy picked paths into the instance's category folders, never
+     * overwriting ("name (2).ext"); Content routes by what was picked.
+     */
+    public static native String instanceImportContent(
+            String rel, String category, String pathsJson);
+
+    /** Remove one listed entry (file or folder) from a category. */
+    public static native String instanceDeleteEntry(
+            String rel, String category, String name);
+
+    // ── system ────────────────────────────────────────────────────────────
 
     /** {instances, assets, catalog, total} byte sizes for Resources. */
     public static native String storageScan();

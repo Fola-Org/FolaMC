@@ -194,4 +194,181 @@ public final class Launcher {
     public static String cacheClear(String kind) {
         return "{\"ok\":true}";
     }
+
+    // ── the Instances tab + details + JavaManager (nightly-6 parity) ──────
+
+    private static String cfg(String name, String loader, String version,
+                              String created, String bg, boolean prepared) {
+        return "{\"name\":\"" + name + "\",\"engine\":\"java\",\"loader\":\"" + loader
+                + "\",\"game_version\":\"" + version + "\",\"loader_version\":\"Latest\","
+                + "\"created_at\":\"" + created + "\",\"icon_bg\":\"" + bg + "\","
+                + "\"icon_symbol\":\"deployed_code\",\"prepared\":" + prepared
+                + ",\"processors_pending\":false}";
+    }
+
+    public static String instancesListTiles() {
+        return "{\"tiles\":["
+                + "{\"rel\":\"modded-packs/sky-factory-5\",\"group\":\"Modded packs\",\"cfg\":"
+                + cfg("Sky Factory 5", "Fabric", "1.21.4", "2026-12-18T10:00:00Z", "#28418F", true) + "},"
+                + "{\"rel\":\"create/create-above-and-beyond\",\"group\":\"Create\",\"cfg\":"
+                + cfg("Create: Above & Beyond", "Forge", "1.20.1", "2026-11-30T09:00:00Z", "#7A261E", false) + "},"
+                + "{\"rel\":\"vanilla-survival\",\"group\":null,\"cfg\":"
+                + cfg("Vanilla survival", "Vanilla", "26.4", "2026-10-04T12:00:00Z", "#2E7D32", true) + "},"
+                + "{\"rel\":\"modded-packs/all-of-fabric-9\",\"group\":\"Modded packs\",\"cfg\":"
+                + cfg("All of Fabric 9", "Fabric", "1.21.1", "2026-09-14T08:00:00Z", "#6750A4", true) + "}"
+                + "]}";
+    }
+
+    public static String layoutGet() {
+        return "{\"groups\":["
+                + "{\"id\":\"modded-packs\",\"name\":\"Modded packs\",\"collapsed\":false},"
+                + "{\"id\":\"create\",\"name\":\"Create\",\"collapsed\":false}"
+                + "],\"order\":[\"sky-factory-5\",\"all-of-fabric-9\",\"create-above-and-beyond\","
+                + "\"vanilla-survival\"],\"group_of\":{"
+                + "\"sky-factory-5\":\"modded-packs\",\"all-of-fabric-9\":\"modded-packs\","
+                + "\"create-above-and-beyond\":\"create\"}}";
+    }
+
+    public static String groupCreate(String name) {
+        return "{\"ok\":true,\"notice\":\"Group " + name + " created\"}";
+    }
+
+    public static String groupDelete(String name) {
+        return "{\"ok\":true,\"notice\":\"Group " + name
+                + " deleted — its tiles moved to No group\"}";
+    }
+
+    public static String groupToggleCollapse(String name) {
+        return "{\"ok\":true}";
+    }
+
+    public static String groupReorder(String namesJson) {
+        return "{\"ok\":true}";
+    }
+
+    public static String tileMoveToGroup(String rel, String groupJson) {
+        return "{\"ok\":true,\"notice\":\"Moved into the group\"}";
+    }
+
+    public static String tileDelete(String rel) {
+        return "{\"ok\":true,\"notice\":\"Deleted\"}";
+    }
+
+    public static String tileMoveBefore(String slug, String target) {
+        return "{\"ok\":true}";
+    }
+
+    public static String instanceCreateInGroup(String cfgJson, String groupJson) {
+        return "{\"ok\":true,\"rel\":\"vanilla-new-instance\"}";
+    }
+
+    public static String instancePrepareStart(String rel, String loader,
+                                              String loaderVersion, String gameVersion) {
+        return "{\"ok\":true,\"started\":true}";
+    }
+
+    public static String prepareStatus() {
+        return "{\"rel\":\"vanilla-new-instance\",\"flow\":\"vanilla\","
+                + "\"game_version\":\"26.4\",\"running\":true,\"done\":false,\"error\":null,"
+                + "\"steps\":["
+                + "{\"label\":\"Download Minecraft 26.4 jar\",\"state\":\"done\",\"fraction\":1.0},"
+                + "{\"label\":\"Download the Minecraft index\",\"state\":\"running\",\"fraction\":0.5},"
+                + "{\"label\":\"Download assets into objects\",\"state\":\"pending\",\"fraction\":0.0}"
+                + "]}";
+    }
+
+    public static String javaPickerCheck(String rel, String gameVersion) {
+        return "{\"rel\":\"" + rel + "\",\"game_version\":\"" + gameVersion + "\","
+                + "\"wanted_major\":21,\"show\":true}";
+    }
+
+    public static String javaSourcesGet() {
+        return javaSources();
+    }
+
+    public static String javaSourcesRefresh() {
+        return javaSources();
+    }
+
+    private static String javaSources() {
+        return "{\"stale\":false,\"providers\":[\"mojang\",\"azul\",\"adoptium\"],"
+                + "\"recommended\":["
+                + "{\"provider\":\"mojang\",\"version\":\"21.0.5\",\"size_mib\":190,"
+                + "\"link\":\"https://example/mojang\"},"
+                + "{\"provider\":\"azul\",\"version\":\"21.0.3\",\"size_mib\":185,"
+                + "\"link\":\"https://example/azul\"},"
+                + "{\"provider\":\"adoptium\",\"version\":\"21.0.2\",\"size_mib\":188,"
+                + "\"link\":\"https://example/adoptium\"}"
+                + "]}";
+    }
+
+    public static String javaDownloaded() {
+        return "{\"javas\":[{\"provider\":\"azul\",\"version\":\"21.0.3\","
+                + "\"size_mib\":185,\"location\":\"java/azul-21.0.3\","
+                + "\"exe\":\"/data/…/JavaManager/java/azul-21.0.3/bin/java\"}]}";
+    }
+
+    public static String javaInstallStart(String provider) {
+        return "{\"ok\":true,\"started\":true}";
+    }
+
+    public static String javaInstallStatus() {
+        return "{\"running\":false,\"provider\":\"azul\",\"version\":\"21.0.3\","
+                + "\"fraction\":1.0,\"done\":1,\"total\":1,"
+                + "\"result\":{\"version\":\"21.0.3\",\"exe\":\"/data/…/bin/java\"},"
+                + "\"error\":null}";
+    }
+
+    public static String instanceSetJava(String rel, String pathJson) {
+        return "{\"ok\":true}";
+    }
+
+    public static String javaUninstall(String provider, String version) {
+        return "{\"ok\":true,\"removed\":true}";
+    }
+
+    private static String entry(String name, boolean isDir, long bytes, String category) {
+        return "{\"name\":\"" + name + "\",\"is_dir\":" + isDir + ",\"bytes\":" + bytes
+                + ",\"category\":\"" + category + "\"}";
+    }
+
+    public static String instanceDetails(String rel) {
+        return "{\"mc_exists\":true,"
+                + "\"mods\":["
+                + entry("sodium-0.6.0.jar", false, 1_920_000, "Mod") + ","
+                + entry("create-6.0.jar", false, 24_100_000, "Mod") + ","
+                + entry("iris-1.8.jar", false, 3_010_000, "Mod")
+                + "],"
+                + "\"resourcepacks\":[" + entry("Faithful-32x.zip", false, 18_400_000, "Resource pack") + "],"
+                + "\"shaderpacks\":[" + entry("Complementary.r5.zip", false, 6_200_000, "Shader pack") + "],"
+                + "\"world\":["
+                + entry("Survival", true, 184_000_000, "World") + ","
+                + entry("Creative", true, 96_000_000, "World")
+                + "],"
+                + "\"screenshots\":["
+                + entry("2026-12-19_21.04.11.png", false, 2_400_000, "Screenshot") + ","
+                + entry("2026-12-19_21.10.52.png", false, 1_900_000, "Screenshot")
+                + "],"
+                + "\"content\":["
+                + entry("sodium-0.6.0.jar", false, 1_920_000, "Mod") + ","
+                + entry("Faithful-32x.zip", false, 18_400_000, "Resource pack") + ","
+                + entry("Survival", true, 184_000_000, "World")
+                + "],"
+                + "\"console\":{\"file\":\"latest.log\",\"bytes\":53119,\"lines\":["
+                + "\"[21:12:02] [Render thread/INFO]: Sound engine started\","
+                + "\"[21:12:02] [Render thread/INFO]: Created: 1024x512x4 minecraft:textures/atlas/blocks.png\","
+                + "\"[21:12:03] [Render thread/INFO]: Opened the save Survival\","
+                + "\"[21:12:04] [Server thread/INFO]: Preparing start region for level minecraft:overworld\","
+                + "\"[21:12:05] [Render thread/INFO]: Loaded 1294 advancements\""
+                + "]}}";
+    }
+
+    public static String instanceImportContent(String rel, String category,
+                                               String pathsJson) {
+        return "{\"ok\":true,\"imported\":1}";
+    }
+
+    public static String instanceDeleteEntry(String rel, String category, String name) {
+        return "{\"ok\":true,\"notice\":\"Deleted " + name + "\"}";
+    }
 }

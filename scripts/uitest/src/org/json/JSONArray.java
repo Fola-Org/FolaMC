@@ -21,6 +21,10 @@ public class JSONArray {
         return values.size();
     }
 
+    public JSONObject getJSONObject(int index) {
+        return optJSONObject(index);
+    }
+
     public JSONObject optJSONObject(int index) {
         Object value = index >= 0 && index < values.size() ? values.get(index) : null;
         return value instanceof JSONObject ? (JSONObject) value : null;

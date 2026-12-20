@@ -185,9 +185,7 @@ public final class DiscoverTab extends LinearLayout {
             chip.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    category = index;
-                    paintCategoryChips();
-                    reload();
+                    selectCategory(index);
                 }
             });
             categoryRow.addView(chip, new LinearLayout.LayoutParams(
@@ -354,6 +352,21 @@ public final class DiscoverTab extends LinearLayout {
     /** True when this category has data (Modpacks + Mods, like the desktop). */
     private boolean categoryIsLive() {
         return category == 0 || category == 1;
+    }
+
+    /**
+     * Jump to one category tab (the details view's Add-more Browse, §8).
+     * The catalog serves Mod and Modpack today; the placeholder tabs are
+     * stated as such by the desktop too.
+     */
+    public void openCategory(int index) {
+        selectCategory(index);
+    }
+
+    private void selectCategory(int index) {
+        category = index;
+        paintCategoryChips();
+        reload();
     }
 
     public void reload() {

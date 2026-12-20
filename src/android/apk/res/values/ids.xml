@@ -9,4 +9,11 @@
     <item type="id" name="tag_nav_label" />
     <item type="id" name="tag_nav_pill" />
     <item type="id" name="tag_symbol_grid" />
+    <!-- nightly-6: the Instances tab's tile/group menus + the details view's
+         Add-more rows and the destination dialog's radio glyphs. -->
+    <item type="id" name="tag_radio" />
+    <item type="id" name="tag_destination_label" />
+    <item type="id" name="tag_provider" />
+    <item type="id" name="tag_progress_track" />
+    <item type="id" name="tag_progress_bar" />
 </resources>

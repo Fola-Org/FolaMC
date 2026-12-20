@@ -23,8 +23,12 @@ use launcher_core::config;
 use launcher_core::data;
 use launcher_core::deps;
 use launcher_core::downloads;
+use launcher_core::java::assets;
 use launcher_core::java::catalog;
 use launcher_core::java::instances::{self, InstanceConfig};
+use launcher_core::java::javamanager;
+use launcher_core::java::layout;
+use launcher_core::java::loaders;
 
 use serde_json::{json, Value};
 
@@ -505,6 +509,980 @@ pub fn cache_clear(kind: &str) -> String {
     })
 }
 
+// ---------------------------------------------------------------------------
+// Instances tab — tiles, folder groups and the persisted layout
+// (desktop parity with `preparing.rs`'s tab, nightly-1/3)
+// ---------------------------------------------------------------------------
+
+/// Guard a `rel`/`name` path piece: no parent hops, no separators, non-empty.
+fn valid_piece(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains('/')
+        && !name.contains('\\')
+}
+
+fn rel_is_valid(rel: &str) -> bool {
+    rel.split('/').all(valid_piece)
+}
+
+fn instances_base() -> anyhow::Result<std::path::PathBuf> {
+    let base = config::java_instances_dir()?;
+    std::fs::create_dir_all(&base)?;
+    Ok(base)
+}
+
+/// One instance tile: the folder address (`rel`), the group folder it sits
+/// in (None = the bottom "No group" section) and the instance config.
+fn tile_json(rel: &str, group: Option<&str>, cfg: &InstanceConfig) -> Value {
+    json!({
+        "rel": rel,
+        "group": group,
+        "cfg": serde_json::to_value(cfg).unwrap_or(Value::Null),
+    })
+}
+
+/// `Launcher.instancesListTiles()` — every Java instance tile, the exact
+/// scan the desktop Instances tab does: top-level instance folders plus
+/// every group folder's children (`rel` = `<group>/<slug>` or `<slug>`),
+/// newest first.
+pub fn instances_list_tiles() -> String {
+    let mut tiles: Vec<Value> = Vec::new();
+    if let Ok(base) = instances_base() {
+        if let Ok(entries) = std::fs::read_dir(&base) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_dir() {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().to_string();
+                if path.join("instance.json").is_file() {
+                    if let Ok(cfg) =
+                        serde_json::from_str::<InstanceConfig>(&std::fs::read_to_string(
+                            path.join("instance.json"),
+                        )
+                        .unwrap_or_default())
+                    {
+                        tiles.push(tile_json(&name, None, &cfg));
+                    }
+                    continue;
+                }
+                // A group folder: every child with an instance.json is a tile.
+                if let Ok(children) = std::fs::read_dir(&path) {
+                    for child in children.flatten() {
+                        let cpath = child.path();
+                        if !cpath.is_dir() || !cpath.join("instance.json").is_file() {
+                            continue;
+                        }
+                        let cname = child.file_name().to_string_lossy().to_string();
+                        if let Ok(cfg) = serde_json::from_str::<InstanceConfig>(
+                            &std::fs::read_to_string(cpath.join("instance.json"))
+                                .unwrap_or_default(),
+                        ) {
+                            tiles.push(tile_json(
+                                &format!("{name}/{cname}"),
+                                Some(&name),
+                                &cfg,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Newest first, the desktop's tile order before the layout re-orders.
+    tiles.sort_by(|a, b| {
+        let created = |v: &Value| {
+            v["cfg"]["created_at"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        };
+        created(b).cmp(&created(a))
+    });
+    json!({ "tiles": tiles }).to_string()
+}
+
+/// `Launcher.layoutGet()` — the whole `instances-layout.json` document
+/// (groups with collapse state, tile order, slug → group membership).
+pub fn layout_get() -> String {
+    serde_json::to_string(&layout::load()).unwrap_or_else(|e| err(e))
+}
+
+fn save_layout(l: &layout::InstanceLayout) -> anyhow::Result<()> {
+    layout::save(l)
+}
+
+/// `Launcher.groupCreate(name)` — a group folder on disk + the persisted
+/// order entry. Empty / `..` / separator / duplicate names are rejected.
+pub fn group_create(name: &str) -> String {
+    ok_or(|| {
+        let name = name.trim();
+        anyhow::ensure!(valid_piece(name), "invalid group name");
+        let base = instances_base()?;
+        let dir = base.join(name);
+        anyhow::ensure!(!dir.exists(), "Group {name} already exists");
+        std::fs::create_dir_all(&dir)?;
+        let mut lay = layout::load();
+        layout::add_group_named(&mut lay, name);
+        save_layout(&lay)?;
+        Ok(json!({ "ok": true, "notice": format!("Group {name} created") }).to_string())
+    })
+}
+
+/// `Launcher.groupDelete(name)` — the group's instances move to the root
+/// ("No group"), the empty folder goes away, the layout entry with it.
+pub fn group_delete(name: &str) -> String {
+    ok_or(|| {
+        anyhow::ensure!(valid_piece(name), "invalid group name");
+        let base = instances_base()?;
+        let dir = base.join(name);
+        anyhow::ensure!(dir.is_dir(), "no such group: {name}");
+        anyhow::ensure!(
+            !dir.join("instance.json").is_file(),
+            "{name} is an instance, not a group"
+        );
+        if let Ok(children) = std::fs::read_dir(&dir) {
+            for child in children.flatten() {
+                let child_name = child.file_name().to_string_lossy().to_string();
+                let target = base.join(&child_name);
+                if !target.exists() {
+                    let _ = std::fs::rename(child.path(), target);
+                }
+            }
+        }
+        std::fs::remove_dir(&dir)?;
+        let mut lay = layout::load();
+        layout::delete_group_by_name(&mut lay, name);
+        save_layout(&lay)?;
+        Ok(json!({ "ok": true, "notice": format!("Group {name} deleted — its tiles moved to No group") }).to_string())
+    })
+}
+
+/// `Launcher.groupToggleCollapse(name)` — collapse/expand in the layout.
+pub fn group_toggle_collapse(name: &str) -> String {
+    ok_or(|| {
+        anyhow::ensure!(valid_piece(name), "invalid group name");
+        let mut lay = layout::load();
+        layout::toggle_group_by_name(&mut lay, name);
+        save_layout(&lay)?;
+        Ok(json!({ "ok": true }).to_string())
+    })
+}
+
+/// `Launcher.groupReorder(namesJson)` — the persisted group order becomes
+/// exactly `names` (the touch Move up / Move down equivalent).
+pub fn group_reorder(names_json: &str) -> String {
+    ok_or(|| {
+        let names: Vec<String> = serde_json::from_str(names_json)?;
+        anyhow::ensure!(names.iter().all(|n| valid_piece(n)), "invalid group name");
+        let mut lay = layout::load();
+        layout::set_group_order_by_name(&mut lay, &names);
+        save_layout(&lay)?;
+        Ok(json!({ "ok": true }).to_string())
+    })
+}
+
+/// `Launcher.tileMoveToGroup(rel, groupJson)` — move an instance folder
+/// into a group folder (or back to the root). The desktop's rules: a
+/// collision refuses with its notice text, the source group folder stays
+/// (an empty group is legal).
+pub fn tile_move_to_group(rel: &str, group_json: &str) -> String {
+    ok_or(|| {
+        anyhow::ensure!(rel_is_valid(rel), "invalid instance path {rel:?}");
+        let group: Option<String> = if group_json.trim().is_empty()
+            || group_json.trim() == "null"
+        {
+            None
+        } else {
+            Some(serde_json::from_str::<String>(group_json)?.trim().to_string())
+        };
+        if let Some(g) = &group {
+            anyhow::ensure!(valid_piece(g), "invalid group name");
+        }
+        let base = instances_base()?;
+        let name = rel.rsplit('/').next().unwrap_or(rel).to_string();
+        let from = base.join(rel);
+        let to = match &group {
+            Some(g) => base.join(g).join(&name),
+            None => base.join(&name),
+        };
+        anyhow::ensure!(from.is_dir(), "no such instance: {rel}");
+        anyhow::ensure!(
+            from != to && !to.exists(),
+            "{name} already exists in {}",
+            group.clone().unwrap_or_else(|| "No group".into())
+        );
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::rename(&from, &to)?;
+        let notice = match &group {
+            Some(g) => format!("Moved {name} into {g}"),
+            None => format!("Moved {name} to No group"),
+        };
+        Ok(json!({ "ok": true, "notice": notice }).to_string())
+    })
+}
+
+/// `Launcher.tileDelete(rel)` — remove the instance folder entirely.
+pub fn tile_delete(rel: &str) -> String {
+    ok_or(|| {
+        anyhow::ensure!(rel_is_valid(rel), "invalid instance path {rel:?}");
+        let base = instances_base()?;
+        let dir = base.join(rel);
+        anyhow::ensure!(dir.is_dir(), "no such instance: {rel}");
+        let name = rel.rsplit('/').next().unwrap_or(rel).to_string();
+        std::fs::remove_dir_all(&dir)?;
+        Ok(json!({ "ok": true, "notice": format!("Deleted {name}") }).to_string())
+    })
+}
+
+/// `Launcher.tileMoveBefore(slug, target)` — the auto-snap tile reorder
+/// (the layout's display order, persisted).
+pub fn tile_move_before(slug: &str, target: &str) -> String {
+    ok_or(|| {
+        anyhow::ensure!(valid_piece(slug) && valid_piece(target), "invalid slug");
+        let mut lay = layout::load();
+        layout::move_before(&mut lay, slug, target);
+        save_layout(&lay)?;
+        Ok(json!({ "ok": true }).to_string())
+    })
+}
+
+/// `Launcher.instanceCreateInGroup(cfgJson, groupJson)` — create the
+/// instance inside an optional group folder; answers the `rel` address
+/// every other shim keys on.
+pub fn instance_create_in_group(cfg_json: &str, group_json: &str) -> String {
+    ok_or(|| {
+        let cfg: InstanceConfig = serde_json::from_str(cfg_json)?;
+        let group: Option<String> = if group_json.trim().is_empty()
+            || group_json.trim() == "null"
+        {
+            None
+        } else {
+            Some(serde_json::from_str::<String>(group_json)?.trim().to_string())
+        };
+        if let Some(g) = &group {
+            anyhow::ensure!(valid_piece(g), "invalid group name");
+        }
+        let rel = instances::create_java_instance_in_group(&cfg, group.as_deref())?;
+        Ok(json!({ "ok": true, "rel": rel }).to_string())
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Preparing — the create/prepare pipelines and the Java picker
+// (desktop parity with `preparing.rs`'s dialog set, nightly-1)
+// ---------------------------------------------------------------------------
+
+/// One preparing step as the dialog renders it.
+#[derive(Clone)]
+struct StepSnapshot {
+    label: String,
+    /// "pending" | "running" | "done" | "failed"
+    state: String,
+    fraction: f32,
+}
+
+/// The preparing dialog's whole state, polled by the UI while the OS
+/// thread runs the pipeline (the desktop's `PreparingState` + tick loop).
+#[derive(Clone)]
+struct PrepareSnapshot {
+    rel: String,
+    /// "vanilla" | "modded"
+    flow: String,
+    game_version: String,
+    loader_version: String,
+    running: bool,
+    done: bool,
+    error: Option<String>,
+    steps: Vec<StepSnapshot>,
+    /// Vanilla progress handle (`flow == "vanilla"`).
+    vanilla: Option<assets::ProgressHandle>,
+    /// Loader progress handle (`flow == "modded"`).
+    loader: Option<loaders::LoaderProgress>,
+}
+
+static PREPARE: std::sync::Mutex<Option<PrepareSnapshot>> =
+    std::sync::Mutex::new(None);
+
+fn step(label: &str, state: &str, fraction: f32) -> StepSnapshot {
+    StepSnapshot {
+        label: label.to_string(),
+        state: state.to_string(),
+        fraction,
+    }
+}
+
+/// The step list the desktop's `PreparingState::reset` seeds.
+fn seed_steps(
+    flow: &str,
+    game_version: &str,
+    loader_version: &str,
+) -> Vec<StepSnapshot> {
+    let lv = if loader_version.is_empty() {
+        "latest".to_string()
+    } else {
+        loader_version.to_string()
+    };
+    if flow == "vanilla" {
+        vec![
+            step(&format!("Download Minecraft {game_version} jar"), "running", 0.0),
+            step("Download the Minecraft index", "pending", 0.0),
+            step("Download assets into objects", "pending", 0.0),
+        ]
+    } else {
+        vec![
+            step(&format!("Check the Minecraft {game_version} jar"), "pending", 0.0),
+            step(&format!("Check the Minecraft {game_version} index"), "pending", 0.0),
+            step(&format!("Download {} {lv} jar", flow), "running", 0.0),
+        ]
+    }
+}
+
+/// Read the progress handles into the step list — the desktop's
+/// `sync_steps` logic, run inside the status getter (no ticker thread).
+fn sync_prepare_steps(snap: &mut PrepareSnapshot) {
+    match snap.flow.as_str() {
+        "vanilla" => {
+            let Some(handle) = &snap.vanilla else { return };
+            let s = handle.snapshot();
+            if !s.jar_done {
+                return;
+            }
+            snap.steps[0].state = "done".into();
+            snap.steps[1].state = if s.index_done { "done".into() } else { "running".into() };
+            snap.steps[1].fraction = 0.5;
+            let frac = if s.objects_total == 0 {
+                if s.index_done { 1.0 } else { 0.0 }
+            } else {
+                (s.objects_done as f32 / s.objects_total as f32).clamp(0.0, 1.0)
+            };
+            if s.index_done && frac >= 1.0 {
+                snap.steps[2].state = "done".into();
+                snap.steps[2].fraction = 1.0;
+            } else if s.index_done {
+                snap.steps[2].state = "running".into();
+                snap.steps[2].fraction = frac;
+            } else {
+                snap.steps[2].state = "pending".into();
+            }
+        }
+        _ => {
+            let Some(progress) = &snap.loader else { return };
+            let (done, total) = progress.snapshot();
+            if total == 0 {
+                return;
+            }
+            let frac = (done as f32 / total as f32).clamp(0.0, 1.0);
+            snap.steps[0].state = "done".into();
+            snap.steps[1].state = "done".into();
+            if frac >= 1.0 {
+                snap.steps[2].state = "done".into();
+                snap.steps[2].fraction = 1.0;
+            } else {
+                snap.steps[2].state = "running".into();
+                snap.steps[2].fraction = frac;
+            }
+        }
+    }
+}
+
+fn prepare_status_locked(mut snap: PrepareSnapshot) -> Value {
+    if snap.running {
+        sync_prepare_steps(&mut snap);
+    }
+    let steps: Vec<Value> = snap
+        .steps
+        .iter()
+        .map(|s| json!({ "label": s.label, "state": s.state, "fraction": s.fraction }))
+        .collect();
+    json!({
+        "rel": snap.rel,
+        "flow": snap.flow,
+        "game_version": snap.game_version,
+        "loader_version": snap.loader_version,
+        "running": snap.running,
+        "done": snap.done,
+        "error": snap.error,
+        "steps": steps,
+    })
+}
+
+/// The background half of the prepare flow — the desktop's
+/// `start_vanilla_prepare` / `start_modded_prepare` pipelines verbatim,
+/// minus the GPUI executor (an OS thread runs it; the UI polls
+/// [`prepare_status`]).
+fn run_prepare(
+    rel: String,
+    loader: loaders::LoaderKind,
+    loader_version: String,
+    game_version: String,
+) {
+    let is_vanilla = loader == loaders::LoaderKind::Vanilla;
+    let flow = if is_vanilla {
+        "vanilla".to_string()
+    } else {
+        loader.label().to_string()
+    };
+    let vanilla_handle = assets::ProgressHandle::new();
+    let loader_progress = loaders::LoaderProgress::new();
+    {
+        let mut guard = PREPARE.lock().unwrap_or_else(|p| p.into_inner());
+        *guard = Some(PrepareSnapshot {
+            rel: rel.clone(),
+            flow,
+            game_version: game_version.clone(),
+            loader_version: loader_version.clone(),
+            running: true,
+            done: false,
+            error: None,
+            steps: seed_steps(
+                if is_vanilla { "vanilla" } else { loader.label() },
+                &game_version,
+                &loader_version,
+            ),
+            vanilla: is_vanilla.then(|| vanilla_handle.clone()),
+            loader: (!is_vanilla).then(|| loader_progress.clone()),
+        });
+    }
+    std::thread::spawn(move || {
+        // The desktop's start_vanilla_prepare / start_modded_prepare
+        // pipelines, minus the GPUI executor.
+        let result: anyhow::Result<Option<std::path::PathBuf>> = if is_vanilla {
+            assets::prepare_vanilla_blocking(&game_version, true, &vanilla_handle)
+                .map(|report| Some(report.jar_path))
+        } else {
+            (|| -> anyhow::Result<Option<std::path::PathBuf>> {
+                if assets::needs_client_jar(&game_version) {
+                    downloads::download_client_jar_blocking(&game_version)
+                        .map_err(|e| anyhow::anyhow!(e))?;
+                }
+                if assets::needs_index(&game_version) {
+                    let rt = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()?;
+                    rt.block_on(assets::download_index(&game_version))?;
+                }
+                loaders::install_loader_blocking(
+                    loader,
+                    &loader_version,
+                    &game_version,
+                    &loader_progress,
+                )?;
+                Ok(None)
+            })()
+        };
+        let mut guard = PREPARE.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(snap) = guard.as_mut() {
+            snap.running = false;
+            snap.done = true;
+            match result {
+                Ok(_jar) => {
+                    for s in snap.steps.iter_mut() {
+                        s.state = "done".into();
+                        s.fraction = 1.0;
+                    }
+                    let _ = instances::update_instance_by_rel(&rel, |cfg| {
+                        cfg.prepared = true;
+                        cfg.processors_pending =
+                            !is_vanilla && loader.defers_processors();
+                    });
+                }
+                Err(e) => {
+                    snap.error = Some(e.to_string());
+                }
+            }
+        }
+    });
+}
+
+/// `Launcher.instancePrepareStart(rel, loader, loaderVersion, gameVersion)`
+/// — kick off the prepare pipeline on a worker thread; the UI polls
+/// [`prepare_status`].
+pub fn instance_prepare_start(
+    rel: &str,
+    loader: &str,
+    loader_version: &str,
+    game_version: &str,
+) -> String {
+    ok_or(|| {
+        anyhow::ensure!(rel_is_valid(rel), "invalid instance path {rel:?}");
+        anyhow::ensure!(!game_version.is_empty(), "no game version");
+        let kind = loaders::LoaderKind::from_label(loader);
+        let rel = rel.to_string();
+        let lv = loader_version.to_string();
+        let gv = game_version.to_string();
+        run_prepare(rel, kind, lv, gv);
+        Ok(json!({ "ok": true, "started": true }).to_string())
+    })
+}
+
+/// `Launcher.prepareStatus()` — the dialog's polled snapshot.
+pub fn prepare_status() -> String {
+    let guard = PREPARE.lock().unwrap_or_else(|p| p.into_inner());
+    match guard.as_ref() {
+        None => json!({ "running": false, "done": false, "steps": [] }).to_string(),
+        Some(snap) => prepare_status_locked(snap.clone()).to_string(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Java picker + JavaManager (desktop parity, nightly-1)
+// ---------------------------------------------------------------------------
+
+/// The java-install progress the picker polls (desktop
+/// `pick_java_provider`'s fraction pair).
+struct JavaInstallSnapshot {
+    provider: String,
+    version: String,
+    running: bool,
+    done: u64,
+    total: u64,
+    result: Option<Value>,
+    error: Option<String>,
+}
+
+static JAVA_INSTALL: std::sync::Mutex<Option<JavaInstallSnapshot>> =
+    std::sync::Mutex::new(None);
+
+/// The recommended offer per provider — the desktop picks the first map
+/// entry (`pick_java_provider`'s `.iter().next()`).
+fn recommended_offers(sources: &javamanager::JavaSources) -> Vec<Value> {
+    javamanager::PROVIDERS
+        .iter()
+        .filter_map(|provider| {
+            sources
+                .java
+                .source
+                .get(*provider)
+                .and_then(|m| m.iter().next())
+                .map(|(version, entry)| {
+                    json!({
+                        "provider": provider,
+                        "version": version,
+                        "size_mib": entry.size,
+                        "link": entry.download_link,
+                    })
+                })
+        })
+        .collect()
+}
+
+/// `Launcher.javaPickerCheck(rel, gameVersion)` — whether the "Do you want
+/// to install java" dialog should show (the desktop's
+/// `open_java_picker_with_version` gate: an installed Java covering the
+/// wanted major hides it).
+pub fn java_picker_check(rel: &str, game_version: &str) -> String {
+    let wanted_major = catalog::java_major_for_version(game_version)
+        .or_else(|| javamanager::java_major(game_version).map(|m| m as u32))
+        .or(Some(17));
+    let covered = wanted_major
+        .and_then(javamanager::find_installed_with_major)
+        .is_some();
+    json!({
+        "rel": rel,
+        "game_version": game_version,
+        "wanted_major": wanted_major,
+        "show": !covered,
+    })
+    .to_string()
+}
+
+/// `Launcher.javaSourcesGet()` — the cached provider offers + staleness.
+pub fn java_sources_get() -> String {
+    let sources = javamanager::load_sources().unwrap_or_default();
+    json!({
+        "stale": javamanager::sources_stale(),
+        "providers": javamanager::PROVIDERS,
+        "recommended": recommended_offers(&sources),
+    })
+    .to_string()
+}
+
+/// `Launcher.javaSourcesRefresh()` — re-fetch the provider offers
+/// (blocking; the UI calls it on a worker thread).
+pub fn java_sources_refresh() -> String {
+    ok_or(|| {
+        let sources = javamanager::refresh_sources_blocking()?;
+        Ok(json!({
+            "stale": javamanager::sources_stale(),
+            "providers": javamanager::PROVIDERS,
+            "recommended": recommended_offers(&sources),
+        })
+        .to_string())
+    })
+}
+
+/// `Launcher.javaDownloaded()` — the JavaManager installs (Settings ▸ Java
+/// installation): provider, version, size, exe path.
+pub fn java_downloaded() -> String {
+    let installed = javamanager::load_downloaded().unwrap_or_default();
+    let mut javas: Vec<Value> = Vec::new();
+    for (provider, versions) in &installed.java.installed {
+        for (version, entry) in versions {
+            let exe = javamanager::installed_java_exe(provider, version)
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
+            javas.push(json!({
+                "provider": provider,
+                "version": version,
+                "size_mib": entry.size,
+                "location": entry.location,
+                "exe": exe,
+            }));
+        }
+    }
+    json!({ "javas": javas }).to_string()
+}
+
+/// `Launcher.javaInstallStart(provider)` — install the provider's
+/// recommended Java on a worker thread with progress; the UI polls
+/// [`java_install_status`].
+pub fn java_install_start(provider: &str) -> String {
+    ok_or(|| {
+        anyhow::ensure!(
+            javamanager::PROVIDERS.contains(&provider),
+            "unknown provider: {provider}"
+        );
+        let sources = javamanager::load_sources()?;
+        let (version, entry) = sources
+            .java
+            .source
+            .get(provider)
+            .and_then(|m| m.iter().next())
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .ok_or_else(|| anyhow::anyhow!("no {provider} offer in the cached sources"))?;
+        {
+            let mut guard = JAVA_INSTALL.lock().unwrap_or_else(|p| p.into_inner());
+            *guard = Some(JavaInstallSnapshot {
+                provider: provider.to_string(),
+                version: version.clone(),
+                running: true,
+                done: 0,
+                total: 0,
+                result: None,
+                error: None,
+            });
+        }
+        let link = entry.download_link.clone();
+        let provider = provider.to_string();
+        std::thread::spawn(move || {
+            let out = javamanager::install_with_progress(&provider, &version, &link, {
+                |done, total| {
+                    let mut guard = JAVA_INSTALL.lock().unwrap_or_else(|p| p.into_inner());
+                    if let Some(s) = guard.as_mut() {
+                        s.done = done;
+                        s.total = total;
+                    }
+                }
+            });
+            let mut guard = JAVA_INSTALL.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(s) = guard.as_mut() {
+                s.running = false;
+                match out {
+                    Ok(entry) => {
+                        s.result = Some(json!({
+                            "version": entry.version,
+                            "exe": javamanager::installed_java_exe(&provider, &entry.version)
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_default(),
+                        }));
+                    }
+                    Err(e) => s.error = Some(e.to_string()),
+                }
+            }
+        });
+        Ok(json!({ "ok": true, "started": true }).to_string())
+    })
+}
+
+/// `Launcher.javaInstallStatus()` — the picker's polled install state.
+pub fn java_install_status() -> String {
+    let guard = JAVA_INSTALL.lock().unwrap_or_else(|p| p.into_inner());
+    match guard.as_ref() {
+        None => json!({ "running": false }).to_string(),
+        Some(s) => {
+            let fraction = if s.total == 0 {
+                0.0
+            } else {
+                (s.done as f32 / s.total as f32).clamp(0.0, 1.0)
+            };
+            json!({
+                "running": s.running,
+                "provider": s.provider,
+                "version": s.version,
+                "fraction": fraction,
+                "done": s.done,
+                "total": s.total,
+                "result": s.result,
+                "error": s.error,
+            })
+            .to_string()
+        }
+    }
+}
+
+/// `Launcher.instanceSetJava(rel, pathJson)` — record (or clear, `null`)
+/// the managed Java the instance runs on.
+pub fn instance_set_java(rel: &str, path_json: &str) -> String {
+    ok_or(|| {
+        anyhow::ensure!(rel_is_valid(rel), "invalid instance path {rel:?}");
+        let path: Option<String> = if path_json.trim().is_empty()
+            || path_json.trim() == "null"
+        {
+            None
+        } else {
+            Some(serde_json::from_str::<String>(path_json)?)
+        };
+        instances::update_instance_by_rel(rel, |cfg| {
+            cfg.java_path = path.clone();
+        })?;
+        Ok(json!({ "ok": true }).to_string())
+    })
+}
+
+/// `Launcher.javaUninstall(provider, version)` — drop a managed install.
+pub fn java_uninstall(provider: &str, version: &str) -> String {
+    ok_or(|| {
+        let removed = javamanager::uninstall(provider, version)?;
+        Ok(json!({ "ok": true, "removed": removed }).to_string())
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Instance details — content tabs, import, console tail (desktop parity
+// with `details.rs`, nightly-5)
+// ---------------------------------------------------------------------------
+
+/// The instance's `minecraft/` folder, or None when it does not exist yet.
+fn instance_mc_dir(rel: &str) -> Option<std::path::PathBuf> {
+    let dir = instances_base().ok()?.join(rel).join("minecraft");
+    dir.is_dir().then_some(dir)
+}
+
+/// One listed content entry (desktop `ContentEntry`).
+fn entry_json(name: &str, is_dir: bool, bytes: u64, category: &str) -> Value {
+    json!({ "name": name, "is_dir": is_dir, "bytes": bytes, "category": category })
+}
+
+/// Every direct child of `dir` (files + folders), name-sorted — the
+/// desktop's `scan_dir`. A missing folder lists nothing.
+fn scan_dir(dir: &std::path::Path, category: &str) -> Vec<Value> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Value> = entries
+        .flatten()
+        .map(|entry| {
+            let meta = entry.metadata().ok();
+            entry_json(
+                &entry.file_name().to_string_lossy(),
+                meta.as_ref().map(|m| m.is_dir()).unwrap_or(false),
+                meta.as_ref().map(|m| m.len()).unwrap_or(0),
+                category,
+            )
+        })
+        .collect();
+    out.sort_by_key(|e| e["name"].as_str().unwrap_or_default().to_lowercase());
+    out
+}
+
+/// The on-disk folder a category lists.
+fn category_dir(mc: &std::path::Path, category: &str) -> Option<std::path::PathBuf> {
+    let sub = match category {
+        "mods" => "mods",
+        "resourcepacks" => "resourcepacks",
+        "shaderpacks" => "shaderpacks",
+        "world" => "saves",
+        "screenshots" => "screenshots",
+        _ => return None,
+    };
+    Some(mc.join(sub))
+}
+
+/// `Launcher.instanceDetails(rel)` — the §7 scans: direct children per
+/// category, the vanilla Content overview merged (mods + datapacks +
+/// resourcepacks + shaderpacks + saves, the desktop's
+/// `scan_content_overview`), and the Console tail of this instance's own
+/// `minecraft/logs/latest.log` (newest first, the desktop's 160 lines).
+pub fn instance_details(rel: &str) -> String {
+    ok_or(|| {
+        anyhow::ensure!(rel_is_valid(rel), "invalid instance path {rel:?}");
+        let mc = instance_mc_dir(rel);
+        let scan = |key: &str, label: &str| -> Vec<Value> {
+            mc.as_deref()
+                .and_then(|mc| category_dir(mc, key))
+                .map(|dir| scan_dir(&dir, label))
+                .unwrap_or_default()
+        };
+        let mut content: Vec<Value> = Vec::new();
+        if let Some(mc) = &mc {
+            for (sub, label) in [
+                ("mods", "Mod"),
+                ("datapacks", "Datapack"),
+                ("resourcepacks", "Resource pack"),
+                ("shaderpacks", "Shader pack"),
+                ("saves", "World"),
+            ] {
+                content.extend(scan_dir(&mc.join(sub), label));
+            }
+            content.sort_by_key(|e| e["name"].as_str().unwrap_or_default().to_lowercase());
+        }
+        let console: Value = mc
+            .as_deref()
+            .and_then(|mc| {
+                let log = mc.join("logs").join("latest.log");
+                let meta = std::fs::metadata(&log).ok()?;
+                let raw = std::fs::read_to_string(&log).ok()?;
+                let lines: Vec<String> = raw
+                    .lines()
+                    .rev()
+                    .take(160)
+                    .map(str::to_string)
+                    .collect();
+                Some(json!({
+                    "file": "latest.log",
+                    "lines": lines,
+                    "bytes": meta.len(),
+                }))
+            })
+            .unwrap_or(Value::Null);
+        Ok(json!({
+            "mc_exists": mc.is_some(),
+            "mods": scan("mods", "Mod"),
+            "resourcepacks": scan("resourcepacks", "Resource pack"),
+            "shaderpacks": scan("shaderpacks", "Shader pack"),
+            "world": scan("world", "World"),
+            "screenshots": scan("screenshots", "Screenshot"),
+            "content": content,
+            "console": console,
+        })
+        .to_string())
+    })
+}
+
+/// The import routing of the desktop's `import_paths_blocking`: where a
+/// picked path lands per category (`.jar` → mods, `.zip` → resourcepacks,
+/// folders → saves; Content routes by what was picked).
+fn import_dest(mc: &std::path::Path, category: &str, path: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
+    Ok(match category {
+        "world" => mc.join("saves"),
+        "mods" => mc.join("mods"),
+        "resourcepacks" => mc.join("resourcepacks"),
+        "shaderpacks" => mc.join("shaderpacks"),
+        "content" => {
+            if path.is_dir() {
+                mc.join("saves")
+            } else {
+                match path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.to_lowercase())
+                    .as_deref()
+                {
+                    Some("jar") => mc.join("mods"),
+                    Some("zip") => mc.join("resourcepacks"),
+                    _ => mc.join("resourcepacks"),
+                }
+            }
+        }
+        _ => anyhow::bail!("this category does not support adding content"),
+    })
+}
+
+fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) -> anyhow::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if from.is_dir() {
+            copy_dir_recursive(&from, &to)?;
+        } else {
+            std::fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
+}
+
+/// `Launcher.instanceImportContent(rel, category, pathsJson)` — copy the
+/// picked paths into the instance's category folders, never overwriting
+/// ("name (2).ext", "name (3)"…, the desktop's rule). Blocking: the UI
+/// calls it on a worker thread.
+pub fn instance_import_content(rel: &str, category: &str, paths_json: &str) -> String {
+    ok_or(|| {
+        anyhow::ensure!(rel_is_valid(rel), "invalid instance path {rel:?}");
+        let paths: Vec<String> = serde_json::from_str(paths_json)?;
+        anyhow::ensure!(
+            !matches!(category, "screenshots" | "console"),
+            "this category does not support adding content"
+        );
+        let mc = instance_mc_dir(rel)
+            .unwrap_or_else(|| instances_base().unwrap().join(rel).join("minecraft"));
+        let mut count = 0usize;
+        for raw in &paths {
+            let path = std::path::PathBuf::from(raw);
+            anyhow::ensure!(path.exists(), "picked path is gone: {raw}");
+            let dest_dir = import_dest(&mc, category, &path)?;
+            std::fs::create_dir_all(&dest_dir)?;
+            let file_name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "content".into());
+            let stem = path.file_stem().map(|s| s.to_string_lossy().to_string());
+            let ext = path
+                .extension()
+                .map(|e| format!(".{}", e.to_string_lossy()));
+            let mut target = dest_dir.join(&file_name);
+            // The plan §8 rule: "name (2).ext", "name (3)"… (note the
+            // desktop's code starts its counter at (1); this bridge
+            // follows the plan text instead).
+            let mut n = 2u32;
+            while target.exists() {
+                let name = match (&stem, &ext) {
+                    (Some(stem), Some(ext)) => format!("{stem} ({n}){ext}"),
+                    _ => format!("{file_name} ({n})"),
+                };
+                target = dest_dir.join(name);
+                n += 1;
+            }
+            if path.is_dir() {
+                copy_dir_recursive(&path, &target)?;
+            } else {
+                std::fs::copy(&path, &target)?;
+            }
+            count += 1;
+        }
+        Ok(json!({ "ok": true, "imported": count }).to_string())
+    })
+}
+
+/// `Launcher.instanceDeleteEntry(rel, category, name)` — remove one listed
+/// entry (file or folder) under the category's folder, traversal-guarded.
+pub fn instance_delete_entry(rel: &str, category: &str, name: &str) -> String {
+    ok_or(|| {
+        anyhow::ensure!(rel_is_valid(rel), "invalid instance path {rel:?}");
+        anyhow::ensure!(valid_piece(name), "invalid entry name");
+        let mc = instance_mc_dir(rel).ok_or_else(|| anyhow::anyhow!("no minecraft folder"))?;
+        let dir = category_dir(&mc, category)
+            .ok_or_else(|| anyhow::anyhow!("this category is view-only"))?;
+        let target = dir.join(name);
+        anyhow::ensure!(
+            target.is_file() || target.is_dir(),
+            "no such entry: {name}"
+        );
+        if target.is_dir() {
+            std::fs::remove_dir_all(&target)?;
+        } else {
+            std::fs::remove_file(&target)?;
+        }
+        Ok(json!({ "ok": true, "notice": format!("Deleted {name}") }).to_string())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -592,6 +1570,236 @@ mod tests {
             let applied: Value =
                 serde_json::from_str(&settings_apply(&raw)).unwrap();
             assert_eq!(applied["ok"], true);
+        });
+    }
+
+    // ── Instances tab: tiles, groups, layout ──────────────────────────────
+
+    /// One instance JSON the bridge's create shims accept.
+    fn instance_cfg(name: &str) -> String {
+        json!({
+            "name": name,
+            "engine": "java",
+            "loader": "Vanilla",
+            "game_version": "26.3",
+            "loader_version": "Latest",
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn tiles_scan_sees_group_folders() {
+        with_test_data_dir(|| {
+            let created: Value =
+                serde_json::from_str(&instance_create(&instance_cfg("Alpha"))).unwrap();
+            assert_eq!(created["ok"], true);
+            let grouped: Value = serde_json::from_str(&instance_create_in_group(
+                &instance_cfg("Beta"),
+                "\"Packs\"",
+            ))
+            .unwrap();
+            assert_eq!(grouped["ok"], true);
+            assert_eq!(grouped["rel"], "Packs/beta");
+
+            let tiles: Value = serde_json::from_str(&instances_list_tiles()).unwrap();
+            let list = tiles["tiles"].as_array().unwrap();
+            assert_eq!(list.len(), 2, "top-level + grouped instance: {list:?}");
+            assert_eq!(list[0]["rel"], "Packs/beta");
+            assert_eq!(list[0]["group"], "Packs");
+            assert_eq!(list[1]["group"], Value::Null);
+        });
+    }
+
+    #[test]
+    fn group_lifecycle_through_the_bridge() {
+        with_test_data_dir(|| {
+            assert_eq!(
+                serde_json::from_str::<Value>(&group_create("  ")).unwrap()["error"]
+                    .as_str()
+                    .is_some(),
+                true,
+                "empty names are rejected"
+            );
+            let made: Value = serde_json::from_str(&group_create("Packs")).unwrap();
+            assert_eq!(made["ok"], true);
+            // A duplicate name refuses.
+            assert!(serde_json::from_str::<Value>(&group_create("Packs"))
+                .unwrap()
+                .get("error")
+                .is_some());
+
+            let laid: Value = serde_json::from_str(&layout_get()).unwrap();
+            assert_eq!(laid["groups"][0]["name"], "Packs");
+
+            assert_eq!(
+                serde_json::from_str::<Value>(&group_toggle_collapse("Packs")).unwrap()
+                    ["ok"],
+                true
+            );
+            let laid: Value = serde_json::from_str(&layout_get()).unwrap();
+            assert_eq!(laid["groups"][0]["collapsed"], true);
+
+            assert_eq!(
+                serde_json::from_str::<Value>(&group_delete("Packs")).unwrap()["ok"],
+                true
+            );
+            let laid: Value = serde_json::from_str(&layout_get()).unwrap();
+            assert!(laid["groups"].as_array().unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    fn tile_moves_between_groups_on_disk() {
+        with_test_data_dir(|| {
+            let _ = group_create("Packs");
+            let made: Value = serde_json::from_str(&instance_create(&instance_cfg(
+                "Solo",
+            )))
+            .unwrap();
+            let slug = std::path::Path::new(made["path"].as_str().unwrap())
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .to_string();
+            let moved: Value = serde_json::from_str(&tile_move_to_group(
+                &slug,
+                "\"Packs\"",
+            ))
+            .unwrap();
+            assert_eq!(moved["ok"], true);
+            let tiles: Value = serde_json::from_str(&instances_list_tiles()).unwrap();
+            assert_eq!(tiles["tiles"][0]["rel"], format!("Packs/{slug}"));
+            // Back to No group.
+            let moved: Value = serde_json::from_str(&tile_move_to_group(
+                &format!("Packs/{slug}"),
+                "null",
+            ))
+            .unwrap();
+            assert_eq!(moved["ok"], true);
+            // A collision refuses with the desktop's notice text: moving
+            // "Packs/<slug>" onto itself (the same address) hits the
+            // from == to guard with the group's name in the message.
+            let _ = tile_move_to_group(&slug, "\"Packs\"");
+            let again: Value = serde_json::from_str(&tile_move_to_group(
+                &format!("Packs/{slug}"),
+                "\"Packs\"",
+            ))
+            .unwrap();
+            assert_eq!(
+                again["error"],
+                format!("{slug} already exists in Packs")
+            );
+        });
+    }
+
+    #[test]
+    fn prepare_status_shape_before_any_flow() {
+        with_test_data_dir(|| {
+            let status: Value = serde_json::from_str(&prepare_status()).unwrap();
+            assert_eq!(status["running"], false);
+            assert_eq!(status["done"], false);
+            assert!(status["steps"].as_array().unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    fn java_picker_check_gates_on_installed_major() {
+        with_test_data_dir(|| {
+            let check: Value =
+                serde_json::from_str(&java_picker_check("a/b", "26.3")).unwrap();
+            assert!(check["wanted_major"].is_u64(), "{check:?}");
+            assert_eq!(check["show"], true, "nothing installed yet");
+            assert_eq!(
+                serde_json::from_str::<Value>(&java_sources_get()).unwrap()["providers"],
+                json!(["mojang", "azul", "adoptium"])
+            );
+            let downloaded: Value =
+                serde_json::from_str(&java_downloaded()).unwrap();
+            assert!(downloaded["javas"].as_array().unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    fn details_scans_and_never_overwrite_import() {
+        with_test_data_dir(|| {
+            let made: Value =
+                serde_json::from_str(&instance_create(&instance_cfg("Det"))).unwrap();
+            let rel = std::path::Path::new(made["path"].as_str().unwrap())
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .to_string();
+            let mc = instances_base().unwrap().join(&rel).join("minecraft");
+            std::fs::create_dir_all(mc.join("mods")).unwrap();
+            std::fs::write(mc.join("mods").join("a.jar"), b"one").unwrap();
+
+            // Import: .jar routes to mods, and a second import of the same
+            // name never overwrites ("a (2).jar").
+            let src_dir = std::env::temp_dir().join("folamc-jni-import-src");
+            std::fs::create_dir_all(&src_dir).unwrap();
+            let src = src_dir.join("a.jar");
+            std::fs::write(&src, b"two").unwrap();
+            let imported: Value = serde_json::from_str(&instance_import_content(
+                &rel,
+                "content",
+                &json!([src.to_string_lossy()]).to_string(),
+            ))
+            .unwrap();
+            assert_eq!(imported["imported"], 1);
+            assert!(mc.join("mods").join("a.jar").is_file(), "the original stays");
+            assert!(
+                mc.join("mods").join("a (2).jar").is_file(),
+                "mods listing: {:?}",
+                std::fs::read_dir(mc.join("mods"))
+                    .map(|d| d
+                        .flatten()
+                        .map(|e| e.file_name().to_string_lossy().to_string())
+                        .collect::<Vec<_>>())
+                    .unwrap_or_default()
+            );
+
+            let details: Value =
+                serde_json::from_str(&instance_details(&rel)).unwrap();
+            assert_eq!(details["mc_exists"], true);
+            let mods = details["mods"].as_array().unwrap();
+            assert_eq!(mods.len(), 2);
+            assert_eq!(mods[0]["category"], "Mod");
+            assert_eq!(details["console"], Value::Null, "no log yet");
+
+            // Deleting one entry leaves the other.
+            let deleted: Value = serde_json::from_str(&instance_delete_entry(
+                &rel,
+                "mods",
+                "a.jar",
+            ))
+            .unwrap();
+            assert_eq!(deleted["ok"], true);
+            let details: Value =
+                serde_json::from_str(&instance_details(&rel)).unwrap();
+            assert_eq!(details["mods"].as_array().unwrap().len(), 1);
+        });
+    }
+
+    #[test]
+    fn console_tail_reads_this_instances_log() {
+        with_test_data_dir(|| {
+            let made: Value =
+                serde_json::from_str(&instance_create(&instance_cfg("Log"))).unwrap();
+            let rel = std::path::Path::new(made["path"].as_str().unwrap())
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .to_string();
+            let mc = instances_base().unwrap().join(&rel).join("minecraft");
+            std::fs::create_dir_all(mc.join("logs")).unwrap();
+            let lines: Vec<String> = (0..200).map(|i| format!("line {i}")).collect();
+            std::fs::write(mc.join("logs").join("latest.log"), lines.join("\n"))
+                .unwrap();
+            let details: Value =
+                serde_json::from_str(&instance_details(&rel)).unwrap();
+            let tail = details["console"]["lines"].as_array().unwrap();
+            assert_eq!(tail.len(), 160);
+            assert_eq!(tail[0], "line 199", "newest first");
         });
     }
 }

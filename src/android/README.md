@@ -5,7 +5,7 @@ The repository's Android side has two parts:
 | Piece | What it is | Output |
 | --- | --- | --- |
 | `lib/mobile-java/` | the `dayzmc-mobile-java` crate: the mobile Java engine + the launcher bridge — it links `launcher-core` (the exact launcher logic the desktop app uses) and serves it over JNI | `libdayzmc_mobile_java.{a,so,rlib}` |
-| `apk/` | the full launcher app: splash → login → engine select → the five tabs, settings, dialogs — framework-only (no Gradle, no AndroidX), UI sized by device | the installable `FolaMC-<version>-<abi>.apk` |
+| `apk/` | the full launcher app: splash → login → engine select → the six tabs (Home, **Instances**, Discover, Skins, Gallery, Servers), settings, dialogs — framework-only (no Gradle, no AndroidX), UI sized by device | the installable `FolaMC-<version>-<abi>.apk` |
 
 Picking target `3` in `build.sh` produces the **signed .apk installer**:
 
@@ -67,7 +67,7 @@ duplicates in `src/android/`); the Material-style icon set lives in
 ## The launcher app (P1)
 
 The app is the Android re-housing of the desktop launcher — **the launcher
-logic is not duplicated**: `launcher-core` (settings.json, the `dayz-mc`
+logic is not duplicated**: `launcher-core` (settings.json, the `folamc`
 Users account store, instances, the catalog caches, the Microsoft/Ely.By
 auth flows) is compiled into `libdayzmc_mobile_java.so` and served to the
 Java UI over the `Launcher` JNI bridge (JSON in/out, blocking calls on
@@ -80,12 +80,13 @@ Screens, mirroring `src/ui/root.rs` and the Java client:
 | Splash | the icon pop + content slide (the desktop timings), auto-advance |
 | Login | the two-page Microsoft card (Welcome → device-code, the purple identity), device-code polling over JNI, "Not now", Continue-as |
 | Mode select | the Rust vs Java engine cards (the desktop colors), stacked on phones |
-| Main | topbar (account chip + status dot + dropdown, Move-to-Rust, settings, exit) + the five destinations |
-| Home | hero + create-instance split action, the mobile-engine card (the P0 probe as a status line), the "Your instances" row, the animated 11-shape background (`home_bg.rs` ported, same xorshift seed) |
+| Main | topbar (account chip + status dot + dropdown, Move-to-Rust, settings, exit) + the six destinations |
+| Home | hero + create-instance split action, the mobile-engine card (the P0 probe as a status line), the "Your instances" row (grouped instances included; a plain card tap opens the details view), the animated 11-shape background (`home_bg.rs` ported, same xorshift seed) |
+| Instances | one section per group folder (collapsible headers, persisted order + collapse through `instances-layout.json`) + the bottom "No group" section, the tile grid flowing with the device, Create group, tile/group long-press menus (Move to group, reorder, delete — the touch stand-in for the desktop's pointer drag), and a plain tile click opening the **instance details view**: Prepare while unprepared / Play once prepared, the per-type content tabs (Vanilla: Content/Screenshots/Resourcepacks/World/Console; Modded: Mods/…+Shaderpacks), per-entry delete, "Add more…" (category-aware Browse + Import from file…, never overwriting — `name (2).ext`), and the Console tail of that instance's own `logs/latest.log` |
 | Discover | Modrinth/CurseForge chips, category tabs, 180 ms-debounced search, the five sort options, view sizes, recycled cards with real Install → instances |
 | Skins | the `skin3d.rs` renderer ported to Canvas — same box model/UVs/winding/shading/painter's order — drag-rotate, pinch-zoom, 4 s idle turntable; nine presets + PNG picker |
 | Gallery / Servers | the desktop placeholder copy |
-| Settings | all three nav groups and eleven sections, bound to settings.json with instant save: accounts (Microsoft device-code / Ely.By / premium-gated offline), live Material themes, launch settings, advanced switches, Resources (real storage scan + cache clear), Java installation/options (memory switches + sliders, PermGen, window, args), Mobile options + the eight Zalith renderers, Troubleshooting (re-fetch, re-scan, repair, system info) |
+| Settings | all three nav groups and eleven sections, bound to settings.json with instant save: accounts (Microsoft device-code / Ely.By / premium-gated offline), live Material themes, launch settings, advanced switches, Resources (real storage scan + cache clear), **Java installation = the JavaManager surface** (the managed installs under `folamc/JavaManager/`, Install Java… with the Mojang / Azul / Adoptium picker, Refresh sources, uninstall), Java options (memory switches + sliders, PermGen, window, args), Mobile options + the eight Zalith renderers, Troubleshooting (re-fetch, re-scan, repair, system info) |
 
 **Size by device** — `DeviceProfile` re-derives on every configuration
 change: phones get a bottom navigation bar + FAB; tablets (`sw ≥ 600dp`)
@@ -101,9 +102,15 @@ reach.
 raw JNI table as `jni.rs`, no `jni` crate): settings get/apply, account
 state/switch/sign-out/refresh, the
 device-code flow (start + one-shot poll), Ely.By + offline sign-in,
-instance list/create/import, the catalog surface (state, versions,
-loaders, fetch-all, search, items, the shared icon cache), client jars,
-storage scan, cache clear, folder repair, and the java-runtime note.
+instance tiles/create-in-group/import, the instances layout
+(groups, collapse, reorder), the preparing pipelines (start + polled
+status — the "Preparing …" steps), the Java picker + JavaManager
+(sources, recommended offers, install with progress, uninstall, the
+per-instance `java_path`), the instance details scans (content,
+screenshots, worlds, console tail) with the never-overwrite import and
+per-entry delete, the catalog surface (state, versions, loaders,
+fetch-all, search, items, the shared icon cache), client jars, storage
+scan, cache clear, folder repair, and the java-runtime note.
 The engine probe (`Engine.nativeVersion/nativeProbe`) lives on as the
 Home engine card. The launcher version the topbar shows — and the APK's
 versionName — both come from `src/version.rs` (`DEFAULT_VERSION`, the

@@ -14,6 +14,8 @@ import org.fola.folamc.Launcher;
 import org.fola.folamc.R;
 import org.fola.folamc.ui.dialogs.AddAccountDialog;
 import org.fola.folamc.ui.dialogs.CreateInstanceDialog;
+import org.fola.folamc.ui.dialogs.JavaPickerDialog;
+import org.fola.folamc.ui.dialogs.PreparingDialog;
 import org.fola.folamc.ui.settings.SettingsLayer;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -52,6 +54,7 @@ public final class MainView extends FrameLayout {
 
     private static final Destination[] DESTINATIONS = {
             new Destination("home", "Home", R.drawable.ic_home),
+            new Destination("instances", "Instances", R.drawable.ic_folder),
             new Destination("discover", "Discover", R.drawable.ic_explore),
             new Destination("skins", "Skins", R.drawable.ic_checkroom),
             new Destination("gallery", "Gallery", R.drawable.ic_photo_library),
@@ -70,6 +73,7 @@ public final class MainView extends FrameLayout {
 
     // Tabs (built lazily, kept for state).
     private HomeTab homeTab;
+    private InstancesTab instancesTab;
     private DiscoverTab discoverTab;
     private SkinsTab skinsTab;
     private View galleryTab;
@@ -77,6 +81,7 @@ public final class MainView extends FrameLayout {
 
     private SettingsLayer settingsLayer;
     private boolean settingsOpen;
+    private TextView shellNotice;
 
     public MainView(Activity activity, DeviceProfile profile) {
         super(activity);
@@ -591,18 +596,25 @@ public final class MainView extends FrameLayout {
                 homeTab.reload();
                 return homeTab;
             case 1:
+                if (instancesTab == null) {
+                    instancesTab = new InstancesTab(activity, this,
+                            profile.useNavigationRail());
+                }
+                instancesTab.reload();
+                return instancesTab;
+            case 2:
                 if (discoverTab == null) {
                     discoverTab = new DiscoverTab(activity, this);
                 }
                 discoverTab.reload();
                 return discoverTab;
-            case 2:
+            case 3:
                 if (skinsTab == null) {
                     skinsTab = new SkinsTab(activity);
                 }
                 skinsTab.reload();
                 return skinsTab;
-            case 3:
+            case 4:
                 if (galleryTab == null) {
                     galleryTab = PlaceholderTab.create(activity, "Gallery",
                             "Screenshots and clips from your instances will show up here.",
@@ -616,6 +628,137 @@ public final class MainView extends FrameLayout {
                             R.drawable.ic_dns);
                 }
                 return serversTab;
+        }
+    }
+
+    // ----------------------------------------------------------------
+    // Instance details + the create/prepare pipeline (nightly-5 parity)
+
+    /**
+     * A tile click (or a Home card) opens the details view on the
+     * Instances tab — the desktop's nav-1 swap.
+     */
+    public void openInstanceDetails(String rel) {
+        setSelected(1, true);
+        if (instancesTab == null) {
+            instancesTab = new InstancesTab(activity, this,
+                    profile.useNavigationRail());
+        }
+        if (instancesTab.getViewDetails() != null) {
+            // Already showing a details view — go back to the list first.
+            instancesTab.closeDetails();
+        }
+        if (!instancesTab.openDetailsByRel(rel)) {
+            showNotice("Could not open " + rel);
+        }
+    }
+
+    /**
+     * The create → prepare → java-picker order (desktop plan §5/§6): the
+     * preparing dialog runs the pipeline, then the picker asks for java.
+     */
+    public void prepareInstance(String rel, JSONObject cfg) {
+        String loader = cfg.optString("loader", "Vanilla");
+        String loaderVersion = cfg.optString("loader_version", "Latest");
+        String gameVersion = cfg.optString("game_version", "");
+        new PreparingDialog(activity, rel, loader, loaderVersion, gameVersion,
+                new PreparingDialog.Done() {
+                    @Override
+                    public void onPrepared(String preparedRel, String preparedVersion) {
+                        refreshInstances();
+                        try {
+                            JSONObject check = new JSONObject(
+                                    Launcher.javaPickerCheck(preparedRel, preparedVersion));
+                            if (!check.optBoolean("show", false)) {
+                                showNotice("An installed Java already covers "
+                                        + "Minecraft " + preparedVersion + ".");
+                                return;
+                            }
+                            new JavaPickerDialog(activity, preparedRel, preparedVersion,
+                                    new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            refreshInstances();
+                                        }
+                                    }).show();
+                        } catch (Exception e) {
+                            showNotice("Could not check the Java providers.");
+                        }
+                    }
+                }).show();
+    }
+
+    /**
+     * Add-more import (§8): the activity hosts the document picker; the
+     * picked files (or the picked world folder) land in the cache first,
+     * the bridge copies them into the instance.
+     */
+    public void pickImport(String rel, String category, boolean folder) {
+        if (host() != null) {
+            host().pickInstanceImport(rel, category, folder);
+        }
+    }
+
+    /** Add-more Browse (§8): jump Discover to the serving category tab. */
+    public void browseFor(String tab) {
+        setSelected(2, true);
+        if (discoverTab == null) {
+            discoverTab = new DiscoverTab(activity, this);
+        }
+        discoverTab.openCategory("mods".equals(tab) ? 1 : 0);
+    }
+
+    /** The bridge's notice lines, surfaced at the shell's bottom edge. */
+    public void showNotice(String text) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        FolaTheme.Spec theme = FolaApp.get().theme();
+        if (shellNotice == null) {
+            shellNotice = Ui.text(activity, text, 13, theme.onBackground, false);
+            shellNotice.setBackground(Ui.rounded(activity, theme.surfaceHigh, Ui.R_ROW));
+            int pad = Ui.dp(activity, 12);
+            shellNotice.setPadding(pad, Ui.dp(activity, 8), pad, Ui.dp(activity, 8));
+            FrameLayout.LayoutParams noticeLp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            noticeLp.bottomMargin = Ui.dp(activity, 92);
+            addView(shellNotice, noticeLp);
+        }
+        shellNotice.setText(text);
+        shellNotice.setVisibility(VISIBLE);
+        shellNotice.bringToFront();
+        shellNotice.removeCallbacks(hideShellNotice);
+        shellNotice.postDelayed(hideShellNotice, 3200);
+    }
+
+    private final Runnable hideShellNotice = new Runnable() {
+        @Override
+        public void run() {
+            if (shellNotice != null) {
+                shellNotice.setVisibility(GONE);
+            }
+        }
+    };
+
+    /** The instances refresh hook for the prepare/group flows. */
+    public void refreshInstances() {
+        if (instancesTab != null) {
+            instancesTab.reload();
+        }
+        refreshHome();
+    }
+
+    /** Back from the details view to the Instances list (the render harness). */
+    public void closeDetailsTab() {
+        if (instancesTab != null && instancesTab.getViewDetails() != null) {
+            instancesTab.closeDetails();
+        }
+    }
+
+    public void refreshHome() {
+        if (homeTab != null) {
+            homeTab.reload();
         }
     }
 

@@ -272,20 +272,21 @@ public final class HomeTab extends FrameLayout {
         FolaApp.get().call(new FolaApp.LauncherCall<JSONArray>() {
             @Override
             public JSONArray run() throws Exception {
-                return new JSONArray(Launcher.instancesList());
+                return new JSONObject(Launcher.instancesListTiles())
+                        .optJSONArray("tiles");
             }
         }, new FolaApp.Ui<JSONArray>() {
             @Override
-            public void onUi(JSONArray instances) {
-                paintInstances(instances);
+            public void onUi(JSONArray tiles) {
+                paintInstances(tiles);
             }
         });
     }
 
-    private void paintInstances(JSONArray instances) {
+    private void paintInstances(JSONArray tiles) {
         final FolaTheme.Spec theme = FolaApp.get().theme();
         instancesRow.removeAllViews();
-        int count = instances == null ? 0 : instances.length();
+        int count = tiles == null ? 0 : tiles.length();
         instancesCount.setText("(" + count + ")");
         if (count == 0) {
             TextView empty = Ui.text(activity,
@@ -296,13 +297,13 @@ public final class HomeTab extends FrameLayout {
             return;
         }
         for (int i = 0; i < count; i++) {
-            JSONObject cfg = instances.optJSONObject(i);
-            if (cfg == null) {
+            JSONObject tile = tiles.optJSONObject(i);
+            if (tile == null) {
                 continue;
             }
             // Fixed-width cards: a wrap-content row must never let
             // match-parent children size against an unbounded spec.
-            instancesRow.addView(instanceCard(cfg, theme),
+            instancesRow.addView(instanceCard(tile, theme),
                     new LinearLayout.LayoutParams(
                             Ui.dp(activity, 196),
                             ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -314,7 +315,11 @@ public final class HomeTab extends FrameLayout {
         Motion.stagger(instancesRow, 60);
     }
 
-    private LinearLayout instanceCard(JSONObject cfg, FolaTheme.Spec theme) {
+    /** One instance card (plan §6): a plain click opens the details view. */
+    private LinearLayout instanceCard(final JSONObject tile, FolaTheme.Spec theme) {
+        final String rel = tile.optString("rel", "");
+        final JSONObject cfg = tile.optJSONObject("cfg") == null
+                ? new JSONObject() : tile.optJSONObject("cfg");
         LinearLayout card = Ui.column(activity, 0);
         card.setBackground(Ui.rounded(activity, theme.surface, 16));
         int pad = Ui.dp(activity, 12);
@@ -327,13 +332,13 @@ public final class HomeTab extends FrameLayout {
 
         FrameLayout iconTile = new FrameLayout(activity);
         iconTile.setBackground(Ui.rounded(activity, bg, 13));
-        int tile = Ui.dp(activity, 36);
+        int tileSize = Ui.dp(activity, 36);
         android.widget.ImageView symbol = new android.widget.ImageView(activity);
         symbol.setImageResource(R.drawable.ic_deployed_code);
         symbol.setColorFilter(0xFF211A2E);
         iconTile.addView(symbol, new FrameLayout.LayoutParams(
                 Ui.dp(activity, 19), Ui.dp(activity, 19), Gravity.CENTER));
-        card.addView(iconTile, new LinearLayout.LayoutParams(tile, tile));
+        card.addView(iconTile, new LinearLayout.LayoutParams(tileSize, tileSize));
 
         TextView name = Ui.text(activity, cfg.optString("name", "Instance"),
                 14, theme.onBackground, true);
@@ -352,6 +357,15 @@ public final class HomeTab extends FrameLayout {
         String created = "Created " + Ui.relativeTime(cfg.optString("created_at", ""));
         card.addView(Ui.text(activity, created, 11, theme.onSurfaceFaint, false),
                 Ui.linear(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // §6: the card's body opens the details view (the desktop's rule).
+        card.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                shell.openInstanceDetails(rel);
+            }
+        });
+        Motion.press(card);
 
         return card;
     }

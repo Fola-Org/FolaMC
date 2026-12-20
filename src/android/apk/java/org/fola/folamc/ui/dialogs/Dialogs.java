@@ -19,7 +19,7 @@ import org.fola.folamc.ui.Ui;
  * on dismissal. Plus the shared pill-button factory so no dialog paints
  * the platform Button chrome.
  */
-final class Dialogs {
+public final class Dialogs {
 
     private Dialogs() {
     }
@@ -33,8 +33,8 @@ final class Dialogs {
      * Dress {@code root} as the M3 modal card and center the window on a
      * dimmed scrim. Call inside build(), right after setContentView().
      */
-    static void frame(final Dialog dialog, final LinearLayout root,
-                      final Activity activity, int widthDp) {
+    public static void frame(final Dialog dialog, final LinearLayout root,
+                             final Activity activity, int widthDp) {
         FolaTheme.Spec theme = FolaApp.get().theme();
         root.setBackground(Ui.rounded(activity, theme.surfaceHigh, 28));
         int pad = Ui.dp(activity, 22);
@@ -66,7 +66,7 @@ final class Dialogs {
     }
 
     /** The dismissal: scale/fade the card away, then really dismiss. */
-    static void close(final Dialog dialog) {
+    public static void close(final Dialog dialog) {
         Window window = dialog.getWindow();
         final android.view.View decor = window != null ? window.getDecorView() : null;
         if (decor == null || Boolean.TRUE.equals(decor.getTag())) {
@@ -89,14 +89,14 @@ final class Dialogs {
     }
 
     /** A tonal pill button (the dialogs never paint platform chrome). */
-    static TextView pill(Activity activity, String label,
-                         int background, int ink, int radiusDp) {
+    public static TextView pill(Activity activity, String label,
+                                int background, int ink, int radiusDp) {
         return org.fola.folamc.ui.ModeSelectView.pillButton(activity, label, background, ink, radiusDp);
     }
 
     /** A tonal pill button with a fixed height. */
-    static TextView pill(Activity activity, String label,
-                         int background, int ink, int radiusDp, int heightDp) {
+    public static TextView pill(Activity activity, String label,
+                                int background, int ink, int radiusDp, int heightDp) {
         TextView button = pill(activity, label, background, ink, radiusDp);
         button.setMinimumHeight(Ui.dp(activity, heightDp));
         return button;

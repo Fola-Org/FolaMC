@@ -393,6 +393,337 @@ pub extern "C" fn Java_org_fola_folamc_Launcher_clientJarDelete(
     guarded(env, "clientJarDelete", move || launcher_jni::client_jar_delete(&n))
 }
 
+// ── instances tab: tiles, groups, layout ───────────────────────────────
+
+/// `Launcher.instancesListTiles()`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_instancesListTiles(
+    env: JNIEnv,
+    _class: JClass,
+) -> JString {
+    guarded(env, "instancesListTiles", launcher_jni::instances_list_tiles)
+}
+
+/// `Launcher.layoutGet()`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_layoutGet(
+    env: JNIEnv,
+    _class: JClass,
+) -> JString {
+    guarded(env, "layoutGet", launcher_jni::layout_get)
+}
+
+/// `Launcher.groupCreate(name)`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_groupCreate(
+    env: JNIEnv,
+    _class: JClass,
+    name: JString,
+) -> JString {
+    let n = unsafe { jstring_to_string(env, name) };
+    guarded(env, "groupCreate", move || launcher_jni::group_create(&n))
+}
+
+/// `Launcher.groupDelete(name)`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_groupDelete(
+    env: JNIEnv,
+    _class: JClass,
+    name: JString,
+) -> JString {
+    let n = unsafe { jstring_to_string(env, name) };
+    guarded(env, "groupDelete", move || launcher_jni::group_delete(&n))
+}
+
+/// `Launcher.groupToggleCollapse(name)`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_groupToggleCollapse(
+    env: JNIEnv,
+    _class: JClass,
+    name: JString,
+) -> JString {
+    let n = unsafe { jstring_to_string(env, name) };
+    guarded(env, "groupToggleCollapse", move || {
+        launcher_jni::group_toggle_collapse(&n)
+    })
+}
+
+/// `Launcher.groupReorder(namesJson)`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_groupReorder(
+    env: JNIEnv,
+    _class: JClass,
+    names: JString,
+) -> JString {
+    let n = unsafe { jstring_to_string(env, names) };
+    guarded(env, "groupReorder", move || launcher_jni::group_reorder(&n))
+}
+
+/// `Launcher.tileMoveToGroup(rel, groupJson)`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_tileMoveToGroup(
+    env: JNIEnv,
+    _class: JClass,
+    rel: JString,
+    group: JString,
+) -> JString {
+    let (r, g) = unsafe {
+        (
+            jstring_to_string(env, rel),
+            jstring_to_string(env, group),
+        )
+    };
+    guarded(env, "tileMoveToGroup", move || {
+        launcher_jni::tile_move_to_group(&r, &g)
+    })
+}
+
+/// `Launcher.tileDelete(rel)`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_tileDelete(
+    env: JNIEnv,
+    _class: JClass,
+    rel: JString,
+) -> JString {
+    let r = unsafe { jstring_to_string(env, rel) };
+    guarded(env, "tileDelete", move || launcher_jni::tile_delete(&r))
+}
+
+/// `Launcher.tileMoveBefore(slug, target)`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_tileMoveBefore(
+    env: JNIEnv,
+    _class: JClass,
+    slug: JString,
+    target: JString,
+) -> JString {
+    let (s, t) = unsafe {
+        (
+            jstring_to_string(env, slug),
+            jstring_to_string(env, target),
+        )
+    };
+    guarded(env, "tileMoveBefore", move || {
+        launcher_jni::tile_move_before(&s, &t)
+    })
+}
+
+/// `Launcher.instanceCreateInGroup(cfgJson, groupJson)`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_instanceCreateInGroup(
+    env: JNIEnv,
+    _class: JClass,
+    cfg: JString,
+    group: JString,
+) -> JString {
+    let (c, g) = unsafe {
+        (
+            jstring_to_string(env, cfg),
+            jstring_to_string(env, group),
+        )
+    };
+    guarded(env, "instanceCreateInGroup", move || {
+        launcher_jni::instance_create_in_group(&c, &g)
+    })
+}
+
+// ── preparing + the java picker + JavaManager ──────────────────────────
+
+/// `Launcher.instancePrepareStart(rel, loader, loaderVersion, gameVersion)`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_instancePrepareStart(
+    env: JNIEnv,
+    _class: JClass,
+    rel: JString,
+    loader: JString,
+    loader_version: JString,
+    game_version: JString,
+) -> JString {
+    let (r, l, lv, gv) = unsafe {
+        (
+            jstring_to_string(env, rel),
+            jstring_to_string(env, loader),
+            jstring_to_string(env, loader_version),
+            jstring_to_string(env, game_version),
+        )
+    };
+    guarded(env, "instancePrepareStart", move || {
+        launcher_jni::instance_prepare_start(&r, &l, &lv, &gv)
+    })
+}
+
+/// `Launcher.prepareStatus()`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_prepareStatus(
+    env: JNIEnv,
+    _class: JClass,
+) -> JString {
+    guarded(env, "prepareStatus", launcher_jni::prepare_status)
+}
+
+/// `Launcher.javaPickerCheck(rel, gameVersion)`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_javaPickerCheck(
+    env: JNIEnv,
+    _class: JClass,
+    rel: JString,
+    game_version: JString,
+) -> JString {
+    let (r, g) = unsafe {
+        (
+            jstring_to_string(env, rel),
+            jstring_to_string(env, game_version),
+        )
+    };
+    guarded(env, "javaPickerCheck", move || {
+        launcher_jni::java_picker_check(&r, &g)
+    })
+}
+
+/// `Launcher.javaSourcesGet()`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_javaSourcesGet(
+    env: JNIEnv,
+    _class: JClass,
+) -> JString {
+    guarded(env, "javaSourcesGet", launcher_jni::java_sources_get)
+}
+
+/// `Launcher.javaSourcesRefresh()`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_javaSourcesRefresh(
+    env: JNIEnv,
+    _class: JClass,
+) -> JString {
+    guarded(env, "javaSourcesRefresh", launcher_jni::java_sources_refresh)
+}
+
+/// `Launcher.javaDownloaded()`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_javaDownloaded(
+    env: JNIEnv,
+    _class: JClass,
+) -> JString {
+    guarded(env, "javaDownloaded", launcher_jni::java_downloaded)
+}
+
+/// `Launcher.javaInstallStart(provider)`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_javaInstallStart(
+    env: JNIEnv,
+    _class: JClass,
+    provider: JString,
+) -> JString {
+    let p = unsafe { jstring_to_string(env, provider) };
+    guarded(env, "javaInstallStart", move || {
+        launcher_jni::java_install_start(&p)
+    })
+}
+
+/// `Launcher.javaInstallStatus()`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_javaInstallStatus(
+    env: JNIEnv,
+    _class: JClass,
+) -> JString {
+    guarded(env, "javaInstallStatus", launcher_jni::java_install_status)
+}
+
+/// `Launcher.instanceSetJava(rel, pathJson)`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_instanceSetJava(
+    env: JNIEnv,
+    _class: JClass,
+    rel: JString,
+    path: JString,
+) -> JString {
+    let (r, p) = unsafe {
+        (
+            jstring_to_string(env, rel),
+            jstring_to_string(env, path),
+        )
+    };
+    guarded(env, "instanceSetJava", move || {
+        launcher_jni::instance_set_java(&r, &p)
+    })
+}
+
+/// `Launcher.javaUninstall(provider, version)`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_javaUninstall(
+    env: JNIEnv,
+    _class: JClass,
+    provider: JString,
+    version: JString,
+) -> JString {
+    let (p, v) = unsafe {
+        (
+            jstring_to_string(env, provider),
+            jstring_to_string(env, version),
+        )
+    };
+    guarded(env, "javaUninstall", move || {
+        launcher_jni::java_uninstall(&p, &v)
+    })
+}
+
+// ── instance details: content tabs, import, console ────────────────────
+
+/// `Launcher.instanceDetails(rel)`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_instanceDetails(
+    env: JNIEnv,
+    _class: JClass,
+    rel: JString,
+) -> JString {
+    let r = unsafe { jstring_to_string(env, rel) };
+    guarded(env, "instanceDetails", move || {
+        launcher_jni::instance_details(&r)
+    })
+}
+
+/// `Launcher.instanceImportContent(rel, category, pathsJson)`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_instanceImportContent(
+    env: JNIEnv,
+    _class: JClass,
+    rel: JString,
+    category: JString,
+    paths: JString,
+) -> JString {
+    let (r, c, p) = unsafe {
+        (
+            jstring_to_string(env, rel),
+            jstring_to_string(env, category),
+            jstring_to_string(env, paths),
+        )
+    };
+    guarded(env, "instanceImportContent", move || {
+        launcher_jni::instance_import_content(&r, &c, &p)
+    })
+}
+
+/// `Launcher.instanceDeleteEntry(rel, category, name)`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_instanceDeleteEntry(
+    env: JNIEnv,
+    _class: JClass,
+    rel: JString,
+    category: JString,
+    name: JString,
+) -> JString {
+    let (r, c, n) = unsafe {
+        (
+            jstring_to_string(env, rel),
+            jstring_to_string(env, category),
+            jstring_to_string(env, name),
+        )
+    };
+    guarded(env, "instanceDeleteEntry", move || {
+        launcher_jni::instance_delete_entry(&r, &c, &n)
+    })
+}
+
 // ── system ─────────────────────────────────────────────────────────────
 
 /// `Launcher.storageScan()`.

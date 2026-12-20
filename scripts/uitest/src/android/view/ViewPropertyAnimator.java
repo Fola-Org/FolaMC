@@ -21,6 +21,10 @@ public class ViewPropertyAnimator {
         return this;
     }
 
+    public ViewPropertyAnimator rotation(float degrees) {
+        return this;
+    }
+
     public ViewPropertyAnimator alpha(float value) {
         target.setAlpha(value);
         return this;

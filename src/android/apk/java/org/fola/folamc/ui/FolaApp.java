@@ -74,7 +74,7 @@ public final class FolaApp {
 
     /** Keep in sync with DEFAULT_VERSION in src/version.rs (the source
      * the JNI versionInfo() answer and the APK versionName come from). */
-    private String version = "0.1.0_1a";
+    private String version = "0.1.0_2a";
     private FolaTheme.Spec theme = FolaTheme.dark();
     private JSONObject settings = new JSONObject();
     private JSONObject accounts = new JSONObject();
@@ -121,7 +121,7 @@ public final class FolaApp {
             public String run() throws Exception {
                 String raw = Launcher.versionInfo();
                 JSONObject parsed = new JSONObject(raw);
-                return parsed.optString("launcher", "0.1.0_1a");
+                return parsed.optString("launcher", "0.1.0_2a");
             }
         }, new Ui<String>() {
             @Override
