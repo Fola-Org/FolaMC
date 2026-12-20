@@ -441,10 +441,10 @@ impl JavaClientView {
         }
 
                 let sources = jm::load_sources().ok();
-        let default_provider = \"mojang\".to_string();
+        let default_provider = "mojang".to_string();
         let default_version = sources
             .as_ref()
-            .and_then(|s| s.java.source.get(\"mojang\"))
+            .and_then(|s| s.java.source.get("mojang"))
             .and_then(|m| m.keys().next().cloned())
             .unwrap_or_default();
         self.dialogs.java_picker = JavaPickerState {
@@ -586,12 +586,12 @@ impl JavaClientView {
                             });
                         }
                         this.refresh_instances();
-                        this.set_notice(format!(\"Java {} installed\", entry.version), false, cx);
+                        this.set_notice(format!("Java {} installed", entry.version), false, cx);
                         this.dialogs.java_picker.open = false;
                     }
                     Err(e) => {
-                        tracing::error!(\"Java install failed: {e}\");
-                        this.set_notice(format!(\"Java install failed: {e}\"), true, cx);
+                        tracing::error!("Java install failed: {e}");
+                        this.set_notice(format!("Java install failed: {e}"), true, cx);
                     }
                 }
                 cx.notify();
