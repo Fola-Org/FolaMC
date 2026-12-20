@@ -68,6 +68,8 @@ image = { version = "0.25", default-features = false, features = ["png", "gif"] 
 
 
 [profile.release]
+# The launcher's own crates (the workspace members this profile body governs)
+# stay at full speed: this is the hot UI / download / Java-manager code.
 opt-level = 3
 lto = "thin"
 # codegen-units = 1 gives a marginally smaller binary but serializes the
@@ -76,7 +78,48 @@ lto = "thin"
 codegen-units = 16
 strip = "symbols"
 
-# The final binary still links with thin LTO (the profile applies to the
-# whole graph); per-crate development iterations get the parallel path.
+# The other ~820 crates in Cargo.lock (windows bindings, objc2, serde impls,
+# ...) are cold at runtime but were all compiling at opt-level 3, which is
+# where the 25-minute release build spent its wall time. The "*" wildcard
+# only touches dependencies, never workspace members, so it is safe to
+# drop them to opt-level 1: they still get the workspace's thin-LTO link,
+# and the runtime-hot islands below are pinned back to 3.
 [profile.release.package."*"]
+opt-level = 1
+# Keep the parallel per-crate codegen from nightly-4's split.
 codegen-units = 16
+
+# Runtime-hot dependency islands, pinned back to opt-level 3:
+# - image decoding (skin PNGs, animated GIF icons) ...
+[profile.release.package.image]
+opt-level = 3
+[profile.release.package.png]
+opt-level = 3
+[profile.release.package.fdeflate]
+opt-level = 3
+[profile.release.package.zune-jpeg]
+opt-level = 3
+# - download integrity / archive extraction (launcher-core's downloader) ...
+[profile.release.package.sha2]
+opt-level = 3
+[profile.release.package.md-5]
+opt-level = 3
+[profile.release.package.crc32fast]
+opt-level = 3
+[profile.release.package.adler2]
+opt-level = 3
+[profile.release.package.miniz_oxide]
+opt-level = 3
+[profile.release.package.flate2]
+opt-level = 3
+# - the render loop's GPU driver layer ...
+[profile.release.package.wgpu]
+opt-level = 3
+# - the tokio runtime the preparing flows drive downloads on ...
+[profile.release.package.tokio]
+opt-level = 3
+
+# Proc-macros and build scripts (syn, serde_derive, ...) only run at build
+# time and never ship in the binary — the "*" wildcard above already drops
+# them to opt-level 1, the sweet spot: fast to compile, still fast enough
+# to run for every crate they generate code for.
