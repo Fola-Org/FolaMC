@@ -1,13 +1,13 @@
-//! The "Preparing …" dialogs — the download flows that run when an
-//! instance is created — and the Instances tab (real folder groups).
+//! The "Preparing..." dialogs - the download flows that run when an
+//! instance is created - and the Instances tab (real folder groups).
 //!
-//! Groups are **real folders**: `launcher/java/instances/<group>/<instance>`
-//! (a groupless instance sits directly under `instances/`). The group's
+//! Groups are **real folders**: launcher/java/instances/<group>/<instance>
+//! (a groupless instance sits directly under instances/). The group's
 //! name is its folder name, so moving an instance between groups is a
 //! folder move and the layout survives on disk by itself.
 //!
 //! Dialogs:
-//! - **Preparing Minecraft** (Vanilla): client jar → asset index → objects.
+//! - **Preparing Minecraft** (Vanilla): client jar -> asset index -> objects.
 //! - **Preparing Fabric / NeoForge / Forge / Quilt**: vanilla checks, then
 //!   the loader jar + companion libraries (+ installer for the Forge
 //!   family), then the same finalize step.
@@ -238,7 +238,7 @@ fn tokio_rt() -> anyhow::Result<tokio::runtime::Runtime> {
         .build()?)
 }
 
-// ─── Entry points (on JavaClientView) ──────────────────────────────────────
+// Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Entry points (on JavaClientView) Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
 impl JavaClientView {
     /// Start the vanilla flow for a freshly created instance. `rel_dir` is
@@ -383,7 +383,7 @@ impl JavaClientView {
     }
 }
 
-// ─── Java picker state ─────────────────────────────────────────────────────
+// Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Java picker state Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
 /// The finalize "Do you want to install Java?" dialog state.
 pub(super) struct JavaPickerState {
@@ -718,11 +718,11 @@ impl JavaClientView {
             });
                 let detail_line = match selected_entry {
             Some(entry) => {
-                let mut v = format!(""Selected: {} - Java {}"", provider_label(&selected_provider), entry.version);
-                if entry.size > 0 { v.push_str(&format!("" • ~{} MiB"", entry.size)); }
+                let mut v = format!("Selected: {} - Java {}", provider_label(&selected_provider), entry.version);
+                if entry.size > 0 { v.push_str(&format!(" Ã¢â‚¬Â¢ ~{} MiB", entry.size)); }
                 v
             }
-            None => ""Loading available Java versions from providers..."".to_string(),
+            None => "Loading available Java versions from providers...".to_string(),
         };
 
         let mut status_row = div().flex().flex_row().items_center().gap(rem(10.0));
@@ -732,7 +732,7 @@ impl JavaClientView {
                 .child(
                     m3_type(div(), TypeRole::BodySmall)
                         .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                        .child(format!(""Installing... {}%"", (progress_frac * 100.0) as u32)),
+                        .child(format!("Installing... {}%", (progress_frac * 100.0) as u32)),
                 );
         } else if sources.is_none() {
             status_row = status_row
@@ -740,7 +740,7 @@ impl JavaClientView {
                 .child(
                     m3_type(div(), TypeRole::BodySmall)
                         .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                        .child(""Loading providers...""),
+                        .child("Loading providers..."),
                 );
         } else {
             status_row = status_row.child(
@@ -751,11 +751,11 @@ impl JavaClientView {
         }
 
         let can_install = !busy && selected_entry.is_some();
-        let cancel_btn = material_button(""java-picker-cancel"", ButtonVariant::Text)
-            .label(""Cancel"")
+        let cancel_btn = material_button("java-picker-cancel", ButtonVariant::Text)
+            .label("Cancel")
             .when(!busy, |b| b.on_click(cx.listener(|this, _, _, cx| this.close_java_picker(cx))));
-        let mut install_btn = material_button(""java-picker-install"", ButtonVariant::Filled)
-            .label(if busy { ""Installing..."" } else { ""Install"" });
+        let mut install_btn = material_button("java-picker-install", ButtonVariant::Filled)
+            .label(if busy { "Installing..." } else { "Install" });
         if can_install {
             install_btn = install_btn.on_click(cx.listener(|this, _, _, cx| this.install_selected_java(cx)));
         }
@@ -791,7 +791,7 @@ impl JavaClientView {
                             .flex()
                             .flex_col()
                             .gap(rem(6.0))
-                            .child(m3_type(div(), TypeRole::LabelLarge).text_color(color(ColorRole::ON_SURFACE)).child(""Provider""))
+                            .child(m3_type(div(), TypeRole::LabelLarge).text_color(color(ColorRole::ON_SURFACE)).child("Provider"))
                             .child(provider_popup),
                     )
                     .child(
@@ -799,7 +799,7 @@ impl JavaClientView {
                             .flex()
                             .flex_col()
                             .gap(rem(6.0))
-                            .child(m3_type(div(), TypeRole::LabelLarge).text_color(color(ColorRole::ON_SURFACE)).child(""Version""))
+                            .child(m3_type(div(), TypeRole::LabelLarge).text_color(color(ColorRole::ON_SURFACE)).child("Version"))
                             .child(version_popup),
                     )
                     .child(status_row)
@@ -807,10 +807,10 @@ impl JavaClientView {
             )
             .child(actions);
 
-        MaterialDialog::new(""java-picker-dialog"")
+        MaterialDialog::new("java-picker-dialog")
             .size(DialogSize::Medium)
             .width(560.0)
-            .headline(""Do you want to install Java?"")
+            .headline("Do you want to install Java?")
             .animation(DialogAnimation::SlideUp)
             .modal(self.dialogs.java_picker.open)
             .content(body)
@@ -827,17 +827,17 @@ impl JavaClientView {
     }
 }
 
-const PROVIDERS: [&str; 3] = [""mojang"", ""azul"", ""adoptium""];
+const PROVIDERS: [&str; 3] = ["mojang", "azul", "adoptium"];
 
 fn provider_label(provider: &str) -> &'static str {
     match provider {
-        ""mojang"" => ""Mojang"",
-        ""azul"" => ""Azul"",
-        _ => ""Adoptium"",
+        "mojang" => "Mojang",
+        "azul" => "Azul",
+        _ => "Adoptium",
     }
 }
 
-// ─── Group dialogs (create + Edit Group List with drag banners) ─────────────
+// Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Group dialogs (create + Edit Group List with drag banners) Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
 impl JavaClientView {
     pub(super) fn open_create_group_dialog(&mut self, cx: &mut Context<Self>) {
@@ -852,15 +852,15 @@ impl JavaClientView {
     ) -> impl IntoElement {
         let view = cx.entity().downgrade();
         let input = Self::ensure_group_input(&mut self.create_group_input, window, cx);
-        let field = TextField::new(""java-create-group-input"", &input)
+        let field = TextField::new("java-create-group-input", &input)
             .w_full()
-            .placeholder(""Group name"")
+            .placeholder("Group name")
             .variant(TextFieldVariant::Outlined)
             .shape(TextFieldShape::Rounded);
-        MaterialDialog::new(""java-create-group-dialog"")
+        MaterialDialog::new("java-create-group-dialog")
             .size(DialogSize::Small)
             .width(420.0)
-            .headline(""Create group"")
+            .headline("Create group")
             .animation(DialogAnimation::SlideUp)
             .modal(self.create_group_open)
             .content(
@@ -869,12 +869,12 @@ impl JavaClientView {
                     .flex_col()
                     .gap(rem(14.0))
                     .p(rem(4.0))
-                    .child(m3_type(div(), TypeRole::BodyMedium).text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(""Group instances into a real folder.""))
+                    .child(m3_type(div(), TypeRole::BodyMedium).text_color(color(ColorRole::ON_SURFACE_VARIANT)).child("Group instances into a real folder."))
                     .child(field),
             )
             .actions(vec![
-                material_button(""java-create-group-cancel"", ButtonVariant::Text)
-                    .label(""Cancel"")
+                material_button("java-create-group-cancel", ButtonVariant::Text)
+                    .label("Cancel")
                     .on_click({
                         let view = view.clone();
                         move |_window, cx| {
@@ -882,8 +882,8 @@ impl JavaClientView {
                         }
                     })
                     .into_any_element(),
-                material_button(""java-create-group-ok"", ButtonVariant::Filled)
-                    .label(""Create"")
+                material_button("java-create-group-ok", ButtonVariant::Filled)
+                    .label("Create")
                     .on_click({
                         let view = view.clone();
                         move |_window, cx| {
