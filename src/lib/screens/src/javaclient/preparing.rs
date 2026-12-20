@@ -1766,7 +1766,7 @@ impl JavaClientView {
             .headline(title)
             .animation(DialogAnimation::SlideUp)
             .modal(self.dialogs.preparing.open)
-            .content(body)
+            .content(dialog_content(body))
             .on_dismiss({
                 let view = view.clone();
                 move |_window, cx| {
@@ -1853,6 +1853,7 @@ fn m3_circular_download(size: f32, now_ms: f64, fraction: f32) -> impl IntoEleme
 /// indicator; indeterminate (shimmer) when `fraction` is ~0.
 fn m3_linear_indicator(fraction: f32, now_ms: f64) -> AnyElement {
     let track = div()
+        .relative()
         .w_full()
         .h(px(6.0))
         .rounded_full()
@@ -2071,7 +2072,7 @@ impl JavaClientView {
             .action(install_btn)
             .animation(DialogAnimation::SlideUp)
             .modal(self.dialogs.java_picker.open)
-            .content(body)
+            .content(dialog_content(body))
             .on_dismiss({
                 let view = view.clone();
                 move |_window, cx| {
@@ -2118,7 +2119,7 @@ impl JavaClientView {
             .close_button("Cancel")
             .animation(DialogAnimation::SlideUp)
             .modal(self.create_group_open)
-            .content(
+            .content(dialog_content(
                 div()
                     .flex()
                     .flex_col()
@@ -2129,7 +2130,7 @@ impl JavaClientView {
                             .child("A group is a real folder under instances/ — instances you drag into it live there."),
                     )
                     .child(field),
-            )
+            ))
             .action(
                 material_button("java-create-group-cancel", ButtonVariant::Text)
                     .child("Cancel")
@@ -2294,7 +2295,7 @@ impl JavaClientView {
             .close_button("Done")
             .animation(DialogAnimation::SlideUp)
             .modal(self.group_editor_open)
-            .content(
+            .content(dialog_content(
                 div()
                     .flex()
                     .flex_col()
@@ -2305,7 +2306,7 @@ impl JavaClientView {
                             .child("Hold a banner and drag it to reorder the groups — the Instances tab follows this order."),
                     )
                     .child(banners),
-            )
+            ))
             .on_dismiss({
                 let view = view.clone();
                 move |_window, cx| {

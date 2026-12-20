@@ -72,6 +72,21 @@ pub(super) use folamc_ui_kit::gui::widgets::{
 
 pub(super) use folamc_ui_kit::gui::widgets::m3_type;
 
+/// Wrap a `MaterialDialog` body with the 24dp Material horizontal inset.
+/// The kit's non-divider content slot lays children flush against the
+/// surface edge, so dialog bodies opt into the same padding as the
+/// headline and actions.
+pub(super) fn dialog_content(content: impl IntoElement) -> impl IntoElement {
+    div()
+        .w_full()
+        .min_w_0()
+        .px(rem(24.0))
+        .pb(rem(4.0))
+        .flex()
+        .flex_col()
+        .child(content)
+}
+
 // The Instances tab's layout state (groups, tile order) is a sibling
 // module so the Home card list and the tab share one loader.
 

@@ -889,7 +889,7 @@ impl JavaClientView {
             .close_button("Close")
             .animation(DialogAnimation::SlideUp)
             .modal(self.dialogs.add_account_open)
-            .content(body)
+            .content(dialog_content(body))
             .on_dismiss(move |_window, cx| {
                 let _ = view.update(cx, |this, cx| this.close_add_account_dialog(cx));
             })
@@ -1769,18 +1769,20 @@ impl JavaClientView {
             .animation(DialogAnimation::SlideUp)
             .modal(self.dialogs.destination_open)
             .content(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(rem(12.0))
-                    .child(
-                        m3_type(div(), TypeRole::BodyMedium)
-                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                            .child(format!(
-                                "Where should {pending_name} live? You can move it later by dragging its tile."
-                            )),
-                    )
-                    .child(rows),
+                dialog_content(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(rem(12.0))
+                        .child(
+                            m3_type(div(), TypeRole::BodyMedium)
+                                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                .child(format!(
+                                    "Where should {pending_name} live? You can move it later by dragging its tile."
+                                )),
+                        )
+                        .child(rows),
+                ),
             )
             .action(
                 material_button("java-dest-cancel", ButtonVariant::Text)
@@ -2078,7 +2080,7 @@ impl JavaClientView {
             .close_button("Close")
             .animation(DialogAnimation::SlideUp)
             .modal(self.dialogs.create_open)
-            .content(body)
+            .content(dialog_content(body))
             .on_dismiss({
                 let view = view.clone();
                 move |_window, cx| {
@@ -2992,7 +2994,7 @@ impl JavaClientView {
             .close_button("Close")
             .animation(DialogAnimation::SlideUp)
             .modal(self.dialogs.icon_editor_open)
-            .content(body)
+            .content(dialog_content(body))
             .action(
                 material_button("java-editor-cancel", ButtonVariant::Text)
                     .icon(button_icon("close"))
@@ -3160,7 +3162,7 @@ impl JavaClientView {
             .close_button("Close")
             .animation(DialogAnimation::SlideUp)
             .modal(self.dialogs.import_open)
-            .content(body)
+            .content(dialog_content(body))
             .action(
                 material_button("java-import-back", ButtonVariant::Text)
                     .icon(button_icon("arrow_back"))
