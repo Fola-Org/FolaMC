@@ -238,7 +238,7 @@ fn tokio_rt() -> anyhow::Result<tokio::runtime::Runtime> {
         .build()?)
 }
 
-// Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Entry points (on JavaClientView) Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+//  Entry points (on JavaClientView) 
 
 impl JavaClientView {
     /// Start the vanilla flow for a freshly created instance. `rel_dir` is
@@ -383,7 +383,7 @@ impl JavaClientView {
     }
 }
 
-// Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Java picker state Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+//  Java picker state 
 
 /// The finalize "Do you want to install Java?" dialog state.
 pub(super) struct JavaPickerState {
@@ -410,7 +410,7 @@ impl JavaPickerState {
             sources: None,
             installing_provider: None,
             install_fraction: 0.0,
-            selected_provider: \"mojang\".to_string(),
+            selected_provider: "mojang".to_string(),
             selected_version: String::new(),
         }
     }
@@ -719,7 +719,7 @@ impl JavaClientView {
                 let detail_line = match selected_entry {
             Some(entry) => {
                 let mut v = format!("Selected: {} - Java {}", provider_label(&selected_provider), entry.version);
-                if entry.size > 0 { v.push_str(&format!(" Ã¢â‚¬Â¢ ~{} MiB", entry.size)); }
+                if entry.size > 0 { v.push_str(&format!(" - ~{} MiB", entry.size)); }
                 v
             }
             None => "Loading available Java versions from providers...".to_string(),
@@ -837,7 +837,7 @@ fn provider_label(provider: &str) -> &'static str {
     }
 }
 
-// Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Group dialogs (create + Edit Group List with drag banners) Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+//  Group dialogs (create + Edit Group List with drag banners) 
 
 impl JavaClientView {
     pub(super) fn open_create_group_dialog(&mut self, cx: &mut Context<Self>) {
