@@ -9,12 +9,10 @@ use gpui_kit::*;
 use gpui_kit_material::shapes::{ShapeFrame, ShapeKind};
 use std::time::Duration;
 
-use folamc_ui_kit::assets::{engine_icon, Engine};
 use crate::launcher::data;
-use folamc_ui_kit::m3pill::{
-    m3_pill, rgba_hex as m3_rgba_hex, M3PillState, M3PillVariant,
-};
 use crate::nav::RootNav;
+use folamc_ui_kit::assets::{engine_icon, Engine};
+use folamc_ui_kit::m3pill::{m3_pill, rgba_hex as m3_rgba_hex, M3PillState, M3PillVariant};
 
 fn rgba_hex(hex: u32, alpha: f32) -> Rgba {
     let a = (alpha.clamp(0.0, 1.0) * 255.0) as u32;

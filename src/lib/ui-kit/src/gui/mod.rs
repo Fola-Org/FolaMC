@@ -13,4 +13,3 @@ pub mod widgets;
 pub mod symbols;
 
 pub use symbols::{button_icon, hex_rgba, role_icon, symbol};
-

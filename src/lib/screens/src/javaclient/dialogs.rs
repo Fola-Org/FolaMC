@@ -19,8 +19,8 @@ use crate::launcher::java::catalog::{CatalogItem, CatalogSource};
 use crate::launcher::java::instances::{self, InstanceConfig};
 
 const ICON_BACKGROUNDS: [u32; 12] = [
-    0xF25C6A, 0xF28C4B, 0xF5D35A, 0x9BE564, 0x4FCB6B, 0x4A7CF3, 0x7A5AF8, 0xB46CF4,
-    0xF06FCF, 0x39C6C9, 0x8C8C8C, 0xFFB74D,
+    0xF25C6A, 0xF28C4B, 0xF5D35A, 0x9BE564, 0x4FCB6B, 0x4A7CF3, 0x7A5AF8, 0xB46CF4, 0xF06FCF,
+    0x39C6C9, 0x8C8C8C, 0xFFB74D,
 ];
 
 const ICON_SYMBOLS: [&str; 24] = [
@@ -592,11 +592,9 @@ impl JavaClientView {
                                 }
                                 if let Some(code) = msg.strip_prefix("CODE:") {
                                     if let Some((user_code, _uri)) = code.split_once(':') {
-                                        this.dialogs.add_account_code =
-                                            Some(user_code.to_string());
-                                        this.dialogs.add_account_status = Some(
-                                            "Enter the code at microsoft.com/link".into(),
-                                        );
+                                        this.dialogs.add_account_code = Some(user_code.to_string());
+                                        this.dialogs.add_account_status =
+                                            Some("Enter the code at microsoft.com/link".into());
                                     }
                                 } else if let Some(status) = msg.strip_prefix("STATUS:") {
                                     this.dialogs.add_account_status = Some(status.to_string());
@@ -606,11 +604,7 @@ impl JavaClientView {
                                     this.dialogs.add_account_code = None;
                                     this.dialogs.add_account_status = None;
                                     this.dialogs.add_account_error = false;
-                                    this.set_notice(
-                                        format!("Signed in as {name}"),
-                                        false,
-                                        cx,
-                                    );
+                                    this.set_notice(format!("Signed in as {name}"), false, cx);
                                     // The flow only runs from the Add-account
                                     // dialog — close it so the user lands
                                     // back on Settings ▸ Account with the
@@ -690,8 +684,7 @@ impl JavaClientView {
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
         if self.dialogs.ely_pass_input.is_none() {
-            let input =
-                cx.new(|cx| InputState::new(window, cx).placeholder("Ely.By password"));
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder("Ely.By password"));
             self.dialogs.ely_pass_input = Some(input);
         }
         self.dialogs.ely_pass_input.clone().unwrap()
@@ -703,9 +696,8 @@ impl JavaClientView {
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
         if self.dialogs.ely_otp_input.is_none() {
-            let input = cx.new(|cx| {
-                InputState::new(window, cx).placeholder("Two-factor code (optional)")
-            });
+            let input =
+                cx.new(|cx| InputState::new(window, cx).placeholder("Two-factor code (optional)"));
             self.dialogs.ely_otp_input = Some(input);
         }
         self.dialogs.ely_otp_input.clone().unwrap()
@@ -779,8 +771,7 @@ impl JavaClientView {
                             &session.uuid,
                         ) {
                             tracing::error!("Could not save the Ely.By session: {e}");
-                            this.dialogs.status =
-                                Some(format!("Could not save the session: {e}"));
+                            this.dialogs.status = Some(format!("Could not save the session: {e}"));
                             this.dialogs.status_error = true;
                         } else {
                             let _ = crate::launcher::data::switch_active_account(&name);
@@ -796,8 +787,7 @@ impl JavaClientView {
                     }
                     Err(e) => {
                         tracing::error!("Ely.By sign-in failed: {e}");
-                        this.dialogs.status =
-                            Some(format!("Ely.By sign-in failed: {e}"));
+                        this.dialogs.status = Some(format!("Ely.By sign-in failed: {e}"));
                         this.dialogs.status_error = true;
                     }
                 }
@@ -818,8 +808,7 @@ impl JavaClientView {
             .map(|i| i.read(cx).value().trim().to_string())
             .unwrap_or_default();
         if name.is_empty() {
-            self.dialogs.status =
-                Some("Enter a username for the offline profile.".to_string());
+            self.dialogs.status = Some("Enter a username for the offline profile.".to_string());
             self.dialogs.status_error = true;
             cx.notify();
             return;
@@ -964,10 +953,7 @@ impl JavaClientView {
             input.update(cx, |state, cx| state.set_masked(true, window, cx));
         }
         let busy = self.dialogs.ely_busy;
-        let status = status_line(
-            self.dialogs.status.clone(),
-            self.dialogs.status_error,
-        );
+        let status = status_line(self.dialogs.status.clone(), self.dialogs.status_error);
 
         let mut body = div()
             .flex()
@@ -1029,10 +1015,7 @@ impl JavaClientView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let has_premium = crate::launcher::data::has_premium_account();
-        let status = status_line(
-            self.dialogs.status.clone(),
-            self.dialogs.status_error,
-        );
+        let status = status_line(self.dialogs.status.clone(), self.dialogs.status_error);
 
         if !has_premium {
             // Locked notice (premium unlock, same rule as before).
@@ -1142,7 +1125,9 @@ impl JavaClientView {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { crate::launcher::auth::refresh_session_blocking(&refresh_token) })
+                .spawn(
+                    async move { crate::launcher::auth::refresh_session_blocking(&refresh_token) },
+                )
                 .await;
             let _ = this.update(cx, |this, cx| {
                 match result {
@@ -1158,11 +1143,7 @@ impl JavaClientView {
                                 &new_session.ms_refresh_token,
                                 &new_session.uuid,
                             );
-                            this.set_notice(
-                                format!("Profile refreshed as {name}"),
-                                false,
-                                cx,
-                            );
+                            this.set_notice(format!("Profile refreshed as {name}"), false, cx);
                         }
                     }
                     Err(e) => {
@@ -1247,9 +1228,7 @@ impl JavaClientView {
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
         if self.dialogs.version_search_input.is_none() {
-            let input = cx.new(|cx| {
-                InputState::new(window, cx).placeholder("Search versions...")
-            });
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search versions..."));
             cx.observe(&input, |this, input, cx| {
                 let value = input.read(cx).value().to_string();
                 if this.dialogs.version_search_query != value {
@@ -1270,9 +1249,7 @@ impl JavaClientView {
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
         if self.dialogs.import_path_input.is_none() {
-            let input = cx.new(|cx| {
-                InputState::new(window, cx).placeholder("Path to launcher...")
-            });
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder("Path to launcher..."));
             self.dialogs.import_path_input = Some(input);
         }
         self.dialogs.import_path_input.clone().unwrap()
@@ -1445,9 +1422,8 @@ impl JavaClientView {
             "#{:06X}",
             ICON_BACKGROUNDS[self.dialogs.icon_bg_idx % ICON_BACKGROUNDS.len()]
         ));
-        cfg.icon_symbol = Some(
-            ICON_SYMBOLS[self.dialogs.icon_symbol_idx % ICON_SYMBOLS.len()].to_string(),
-        );
+        cfg.icon_symbol =
+            Some(ICON_SYMBOLS[self.dialogs.icon_symbol_idx % ICON_SYMBOLS.len()].to_string());
         cfg.icon_image = self
             .dialogs
             .icon_image
@@ -1456,10 +1432,7 @@ impl JavaClientView {
         // §3.1: before completing creation, ask where the instance should
         // live — an existing group, a new one, or No group. The dialog
         // takes over; the actual create + prepare run on confirm.
-        self.dialogs.destination_pending = Some(DestinationPending {
-            cfg,
-            modpack: None,
-        });
+        self.dialogs.destination_pending = Some(DestinationPending { cfg, modpack: None });
         self.open_destination_dialog(cx);
     }
 
@@ -1580,9 +1553,9 @@ impl JavaClientView {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move {
-                    instances::create_java_instance_in_group(&cfg, group.as_deref())
-                })
+                .spawn(
+                    async move { instances::create_java_instance_in_group(&cfg, group.as_deref()) },
+                )
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.dialogs.creating = false;
@@ -1599,18 +1572,13 @@ impl JavaClientView {
                                 this.set_notice(format!("Installed modpack: {name}"), false, cx);
                             }
                             None => {
-                                this.set_notice(
-                                    format!("Created instance {name}"),
-                                    false,
-                                    cx,
-                                );
+                                this.set_notice(format!("Created instance {name}"), false, cx);
                                 // The prepare flow takes over: the
                                 // "Preparing …" dialog downloads the game's
                                 // parts, then the Java picker finalizes.
-                                let loader =
-                                    crate::launcher::java::loaders::LoaderKind::from_label(
-                                        &loader_label,
-                                    );
+                                let loader = crate::launcher::java::loaders::LoaderKind::from_label(
+                                    &loader_label,
+                                );
                                 if loader == crate::launcher::java::loaders::LoaderKind::Vanilla {
                                     this.start_vanilla_prepare(rel, version.clone(), cx);
                                 } else {
@@ -1643,14 +1611,10 @@ impl JavaClientView {
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
         if self.dialogs.destination_new_group_input.is_none() {
-            let input =
-                cx.new(|cx| InputState::new(window, cx).placeholder("Group name"));
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder("Group name"));
             self.dialogs.destination_new_group_input = Some(input);
         }
-        self.dialogs
-            .destination_new_group_input
-            .clone()
-            .unwrap()
+        self.dialogs.destination_new_group_input.clone().unwrap()
     }
 
     /// The destination-selection dialog (§3.1): every existing group, the
@@ -1812,7 +1776,11 @@ impl JavaClientView {
                         }
                     });
                 }
-            });
+            })
+            // While "Creating..." is in flight the scrim stays locked: a
+            // stray click outside the dialog must not abort a running
+            // creation (same progress-preservation rule as preparing).
+            .dismiss_on_scrim(!creating);
         if creating {
             dialog = dialog.action(
                 material_button("java-dest-busy", ButtonVariant::Tonal)
@@ -1919,12 +1887,7 @@ impl JavaClientView {
         cx: &mut Context<Self>,
     ) {
         self.dialogs.loader = LoaderKind::from_catalog_loader(item.primary_loader());
-        let available: Vec<String> = self
-            .catalog
-            .versions
-            .iter()
-            .map(|v| v.id.clone())
-            .collect();
+        let available: Vec<String> = self.catalog.versions.iter().map(|v| v.id.clone()).collect();
         if let Some(found) = item
             .versions
             .iter()
@@ -2114,11 +2077,7 @@ impl JavaClientView {
         dialog
     }
 
-    fn render_choose_page(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_choose_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let search_input = self.ensure_search_input(window, cx);
         let page_t = self.dialogs.page_t.sample(self.now_ms());
         let page_p = page_t.clamp(0.0, 1.0);
@@ -2156,8 +2115,7 @@ impl JavaClientView {
                 // reports the total separately.
                 let (all, total_matches) = self.catalog.search_all(&trimmed);
                 self.dialogs.search_results_total = total_matches;
-                self.dialogs.search_results =
-                    all.into_iter().map(Rc::new).collect();
+                self.dialogs.search_results = all.into_iter().map(Rc::new).collect();
                 self.dialogs.search_results_query = trimmed.clone();
                 self.dialogs.search_results_dirty = false;
             }
@@ -2353,11 +2311,7 @@ impl JavaClientView {
                                 ColorRole::ON_SURFACE_VARIANT,
                             )),
                     );
-                    list = list.child(
-                        div()
-                            .opacity(raw_p.clamp(0.0, 1.0))
-                            .child(row),
-                    );
+                    list = list.child(div().opacity(raw_p.clamp(0.0, 1.0)).child(row));
                 }
                 container = container.child(list);
             }
@@ -2433,13 +2387,21 @@ impl JavaClientView {
                     .flex_row()
                     .items_center()
                     .gap(rem(12.0))
-                    .child(div().flex_1().child(MaterialDivider::new("java-create-or-l")))
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(MaterialDivider::new("java-create-or-l")),
+                    )
                     .child(
                         m3_type(div(), TypeRole::LabelMedium)
                             .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                             .child("or"),
                     )
-                    .child(div().flex_1().child(MaterialDivider::new("java-create-or-r"))),
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(MaterialDivider::new("java-create-or-r")),
+                    ),
             )
             .child(
                 m3_type(div(), TypeRole::TitleSmall)
@@ -2451,11 +2413,7 @@ impl JavaClientView {
             .into_any_element()
     }
 
-    fn render_custom_page(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_custom_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let now = self.now_ms();
         let page_t = self.dialogs.page_t.sample(now);
         let page_p = page_t.clamp(0.0, 1.0);
@@ -2568,7 +2526,6 @@ impl JavaClientView {
             .child(field_label("Game version"))
             .child(version_button);
 
-
         // Version type flags (Vanilla only — modloaders stay on releases).
         let mut flags_row = div().flex().flex_row().flex_wrap().gap(rem(8.0));
         let flag_defs = [
@@ -2594,8 +2551,7 @@ impl JavaClientView {
                                         !this.dialogs.version_show_snapshot
                                 }
                                 2 => {
-                                    this.dialogs.version_show_beta =
-                                        !this.dialogs.version_show_beta
+                                    this.dialogs.version_show_beta = !this.dialogs.version_show_beta
                                 }
                                 _ => {
                                     this.dialogs.version_show_alpha =
@@ -2632,7 +2588,9 @@ impl JavaClientView {
                 .loader_versions
                 .for_loader(loader.label(), &version);
             let selected_build = if !self.dialogs.loader_version.is_empty()
-                && loader_builds.iter().any(|v| v == &self.dialogs.loader_version)
+                && loader_builds
+                    .iter()
+                    .any(|v| v == &self.dialogs.loader_version)
             {
                 self.dialogs.loader_version.clone()
             } else {
@@ -2647,30 +2605,23 @@ impl JavaClientView {
             } else {
                 selected_build.clone()
             };
-            let lv_trigger = material_button(
-                "java-loader-version",
-                ButtonVariant::Outlined,
-            )
-            .w_full()
-            .button_size(ButtonSize::Medium)
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(rem(12.0))
-                    .child(
-                        m3_type(div().flex_1(), TypeRole::BodyLarge)
-                            .text_color(color(ColorRole::ON_SURFACE))
-                            .child(format!(
-                                "{} {}",
-                                loader.label(),
-                                builds_label
-                            )),
-                    )
-                    .child(button_icon("expand_more")),
-            );
+            let lv_trigger = material_button("java-loader-version", ButtonVariant::Outlined)
+                .w_full()
+                .button_size(ButtonSize::Medium)
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(rem(12.0))
+                        .child(
+                            m3_type(div().flex_1(), TypeRole::BodyLarge)
+                                .text_color(color(ColorRole::ON_SURFACE))
+                                .child(format!("{} {}", loader.label(), builds_label)),
+                        )
+                        .child(button_icon("expand_more")),
+                );
             let lv_menu = MaterialMenu::new("java-loader-version-menu")
                 .max_height(360.0)
                 .items(loader_builds.iter().take(80).map(|build| {
@@ -2686,15 +2637,11 @@ impl JavaClientView {
                             });
                         })
                 }));
-            let lv_popup = MenuPopup::new(
-                "java-loader-version-popup",
-                lv_trigger,
-                lv_menu,
-            )
-            .open(self.open_menu == Some("java-loader-version-popup"))
-            .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-                this.set_menu_open("java-loader-version-popup", *open, cx);
-            }));
+            let lv_popup = MenuPopup::new("java-loader-version-popup", lv_trigger, lv_menu)
+                .open(self.open_menu == Some("java-loader-version-popup"))
+                .on_open_change(cx.listener(|this, open: &bool, _, cx| {
+                    this.set_menu_open("java-loader-version-popup", *open, cx);
+                }));
             div()
                 .flex()
                 .flex_col()
@@ -2705,8 +2652,7 @@ impl JavaClientView {
                     m3_type(div(), TypeRole::BodySmall)
                         .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                         .child(if loader_builds.is_empty() {
-                            "No loader list cached yet — the default build is used."
-                                .to_string()
+                            "No loader list cached yet — the default build is used.".to_string()
                         } else {
                             format!("{} builds for {}", loader_builds.len(), version)
                         }),
@@ -3057,17 +3003,13 @@ impl JavaClientView {
                                 .py(rem(8.0))
                                 .child(role_icon("folder", 20.0, ColorRole::PRIMARY))
                                 .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .child(
-                                            m3_type(div(), TypeRole::BodyMedium)
-                                                .text_color(color(ColorRole::ON_SURFACE))
-                                                .whitespace_nowrap()
-                                                .text_ellipsis()
-                                                .child(path.to_string_lossy().to_string()),
-                                        ),
+                                    div().flex_1().min_w_0().overflow_hidden().child(
+                                        m3_type(div(), TypeRole::BodyMedium)
+                                            .text_color(color(ColorRole::ON_SURFACE))
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
+                                            .child(path.to_string_lossy().to_string()),
+                                    ),
                                 )
                                 .child(
                                     IconButton::new(
@@ -3076,14 +3018,16 @@ impl JavaClientView {
                                         "Remove launcher path",
                                     )
                                     .button_size(ButtonSize::ExtraSmall)
-                                    .on_click(move |_, _, cx| {
-                                        let _ = view_row.update(cx, |this, cx| {
-                                            if i < this.dialogs.import_paths.len() {
-                                                this.dialogs.import_paths.remove(i);
-                                                cx.notify();
-                                            }
-                                        });
-                                    }),
+                                    .on_click(
+                                        move |_, _, cx| {
+                                            let _ = view_row.update(cx, |this, cx| {
+                                                if i < this.dialogs.import_paths.len() {
+                                                    this.dialogs.import_paths.remove(i);
+                                                    cx.notify();
+                                                }
+                                            });
+                                        },
+                                    ),
                                 ),
                         ),
                 );
@@ -3276,64 +3220,60 @@ impl JavaClientView {
                     let current = this.dialogs.game_version.clone();
                     range
                         .map(|idx| {
-                            let (ver, kind_label) =
-                                this.dialogs.version_choices_cache[idx].clone();
+                            let (ver, kind_label) = this.dialogs.version_choices_cache[idx].clone();
                             let selected = ver == current;
                             let ver_label = ver.clone();
                             let view_row = view.clone();
-                            MaterialCard::new(
-                                format!("java-vpick-row-{idx}"),
-                                CardVariant::Filled,
-                            )
-                            .rounded(px(12.0))
-                            .selected(selected)
-                            .w_full()
-                            .h(px(50.0))
-                            .accessibility_label(ver.clone())
-                            .on_click(move |_, window, cx| {
-                                let ver = ver.clone();
-                                let _ = view_row.update(cx, |this, cx| {
-                                    this.select_game_version(ver, window, cx);
-                                });
-                            })
-                            .child(
-                                div()
-                                    .w_full()
-                                    .h_full()
-                                    .px(rem(14.0))
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap(rem(8.0))
-                                    .child(
-                                        m3_type(div(), TypeRole::BodyLarge)
-                                            .text_color(color(ColorRole::ON_SURFACE))
-                                            .child(ver_label),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap(rem(8.0))
-                                            .child(
-                                                m3_type(div(), TypeRole::LabelSmall)
-                                                    .text_color(
-                                                        color(ColorRole::ON_SURFACE_VARIANT),
-                                                    )
-                                                    .child(kind_label),
-                                            )
-                                            .when(selected, |el| {
-                                                el.child(role_icon(
-                                                    "check",
-                                                    18.0,
-                                                    ColorRole::PRIMARY,
-                                                ))
-                                            }),
-                                    ),
-                            )
-                            .into_any_element()
+                            MaterialCard::new(format!("java-vpick-row-{idx}"), CardVariant::Filled)
+                                .rounded(px(12.0))
+                                .selected(selected)
+                                .w_full()
+                                .h(px(50.0))
+                                .accessibility_label(ver.clone())
+                                .on_click(move |_, window, cx| {
+                                    let ver = ver.clone();
+                                    let _ = view_row.update(cx, |this, cx| {
+                                        this.select_game_version(ver, window, cx);
+                                    });
+                                })
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .h_full()
+                                        .px(rem(14.0))
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(rem(8.0))
+                                        .child(
+                                            m3_type(div(), TypeRole::BodyLarge)
+                                                .text_color(color(ColorRole::ON_SURFACE))
+                                                .child(ver_label),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_row()
+                                                .items_center()
+                                                .gap(rem(8.0))
+                                                .child(
+                                                    m3_type(div(), TypeRole::LabelSmall)
+                                                        .text_color(color(
+                                                            ColorRole::ON_SURFACE_VARIANT,
+                                                        ))
+                                                        .child(kind_label),
+                                                )
+                                                .when(selected, |el| {
+                                                    el.child(role_icon(
+                                                        "check",
+                                                        18.0,
+                                                        ColorRole::PRIMARY,
+                                                    ))
+                                                }),
+                                        ),
+                                )
+                                .into_any_element()
                         })
                         .map(|card| {
                             // uniform_list rows have no gap support: fixed
@@ -3430,11 +3370,7 @@ impl JavaClientView {
                             .items_center()
                             .gap(rem(8.0))
                             .when(loading_versions, |el| {
-                                el.child(role_icon(
-                                    "sync",
-                                    16.0,
-                                    ColorRole::ON_SURFACE_VARIANT,
-                                ))
+                                el.child(role_icon("sync", 16.0, ColorRole::ON_SURFACE_VARIANT))
                             })
                             .child(
                                 m3_type(div(), TypeRole::LabelLarge)
@@ -3472,4 +3408,3 @@ impl JavaClientView {
             .into_any_element()
     }
 }
-

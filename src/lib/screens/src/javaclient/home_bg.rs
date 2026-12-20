@@ -107,7 +107,10 @@ impl HomeBackground {
                 }
             })
             .collect();
-        Self { shapes, last_ms: now_ms }
+        Self {
+            shapes,
+            last_ms: now_ms,
+        }
     }
 
     /// Advance the field. Returns true while animating (always — this is an
@@ -158,35 +161,31 @@ impl HomeBackground {
             })
             .collect();
 
-        div()
-            .absolute()
-            .inset_0()
-            .overflow_hidden()
-            .child(
-                canvas(
-                    |_, _, _| {},
-                    move |bounds, _, window, _| {
-                        let w = f32::from(bounds.size.width);
-                        let h = f32::from(bounds.size.height);
-                        for (kind, fx, fy, size, rot, color, alpha) in &field {
-                            if *alpha < 0.004 {
-                                continue;
-                            }
-                            let mut center = bounds.origin;
-                            center.x = center.x + px(fx * w);
-                            center.y = center.y + px(fy * h);
-                            let frame = ShapeFrame {
-                                rotation_degrees: *rot,
-                                ..ShapeFrame::still(*kind)
-                            };
-                            if let Some(path) = frame.path(center, *size) {
-                                let a = (alpha.clamp(0.0, 1.0) * 255.0) as u32;
-                                window.paint_path(path, rgba(((*color as u32) << 8) | a));
-                            }
+        div().absolute().inset_0().overflow_hidden().child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let w = f32::from(bounds.size.width);
+                    let h = f32::from(bounds.size.height);
+                    for (kind, fx, fy, size, rot, color, alpha) in &field {
+                        if *alpha < 0.004 {
+                            continue;
                         }
-                    },
-                )
-                .size_full(),
+                        let mut center = bounds.origin;
+                        center.x = center.x + px(fx * w);
+                        center.y = center.y + px(fy * h);
+                        let frame = ShapeFrame {
+                            rotation_degrees: *rot,
+                            ..ShapeFrame::still(*kind)
+                        };
+                        if let Some(path) = frame.path(center, *size) {
+                            let a = (alpha.clamp(0.0, 1.0) * 255.0) as u32;
+                            window.paint_path(path, rgba(((*color as u32) << 8) | a));
+                        }
+                    }
+                },
             )
+            .size_full(),
+        )
     }
 }

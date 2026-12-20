@@ -63,8 +63,7 @@ impl LoaderKind {
 }
 
 /// Progress callback: `(step_fraction, done_libraries, total_libraries)`.
-pub type LoaderProgressCb<'a> =
-    &'a (dyn Fn(f32, u64, u64) + Send + Sync + 'a);
+pub type LoaderProgressCb<'a> = &'a (dyn Fn(f32, u64, u64) + Send + Sync + 'a);
 
 /// Polled progress handle for the loader install (the UI reads it from its
 /// tick loop while the background executor runs the install).
@@ -139,24 +138,18 @@ pub fn maven_lib_path(coordinates: &str) -> Result<PathBuf> {
 }
 
 /// The primary loader jar's destination path (the §table above).
-pub fn loader_jar_dest(loader: LoaderKind, loader_version: &str, mc_version: &str) -> Result<PathBuf> {
+pub fn loader_jar_dest(
+    loader: LoaderKind,
+    loader_version: &str,
+    mc_version: &str,
+) -> Result<PathBuf> {
     match loader {
         LoaderKind::Vanilla => crate::downloads::client_jar_dest(mc_version),
         LoaderKind::Fabric => {
-            config::maven_jar_path(
-                "net.fabricmc",
-                "fabric-loader",
-                loader_version,
-                None,
-            )
+            config::maven_jar_path("net.fabricmc", "fabric-loader", loader_version, None)
         }
         LoaderKind::Quilt => {
-            config::maven_jar_path(
-                "org.quiltmc",
-                "quilt-loader",
-                loader_version,
-                None,
-            )
+            config::maven_jar_path("org.quiltmc", "quilt-loader", loader_version, None)
         }
         LoaderKind::NeoForge => {
             // `neoforge-<v>-universal.jar`
@@ -182,7 +175,11 @@ pub fn loader_jar_dest(loader: LoaderKind, loader_version: &str, mc_version: &st
 
 /// The installer jar's destination (`forge-<mc>-<v>-installer.jar`,
 /// `neoforge-<v>-installer.jar`) — downloaded for the deferred processors.
-pub fn installer_jar_dest(loader: LoaderKind, loader_version: &str, mc_version: &str) -> Result<PathBuf> {
+pub fn installer_jar_dest(
+    loader: LoaderKind,
+    loader_version: &str,
+    mc_version: &str,
+) -> Result<PathBuf> {
     match loader {
         LoaderKind::Forge => config::maven_jar_path(
             "net.minecraftforge",
@@ -283,7 +280,11 @@ async fn loader_libraries(
                 .to_string();
             let sha1 = lib
                 .get("sha1")
-                .or_else(|| lib.get("checksums").and_then(|c| c.as_array()).and_then(|a| a.first()))
+                .or_else(|| {
+                    lib.get("checksums")
+                        .and_then(|c| c.as_array())
+                        .and_then(|a| a.first())
+                })
                 .and_then(|s| s.as_str())
                 .unwrap_or("")
                 .to_string();
@@ -310,7 +311,10 @@ fn library_jar_url(lib: &LoaderLibrary) -> Result<String> {
         Some(c) if !c.is_empty() => format!("{artifact}-{version}-{c}.jar"),
         _ => format!("{artifact}-{version}.jar"),
     };
-    Ok(format!("{}/{group_path}/{artifact}/{version}/{file}", lib.url))
+    Ok(format!(
+        "{}/{group_path}/{artifact}/{version}/{file}",
+        lib.url
+    ))
 }
 
 /// Download one file (bytes, with sha1 verification when `sha1` is set).
@@ -374,7 +378,12 @@ pub fn install_loader_blocking(
         .enable_all()
         .build()
         .map_err(|e| anyhow!(e.to_string()))?;
-    rt.block_on(install_loader_async(loader, loader_version, mc_version, progress))
+    rt.block_on(install_loader_async(
+        loader,
+        loader_version,
+        mc_version,
+        progress,
+    ))
 }
 
 async fn install_loader_async(
@@ -444,12 +453,14 @@ mod tests {
             .to_string_lossy()
             .ends_with("net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar"));
 
-        let forge = maven_lib_path("net.minecraftforge:forge:1.20.1-47.2.0:universal").expect("forge");
+        let forge =
+            maven_lib_path("net.minecraftforge:forge:1.20.1-47.2.0:universal").expect("forge");
         assert!(forge
             .to_string_lossy()
             .ends_with("net/minecraftforge/forge/1.20.1-47.2.0/forge-1.20.1-47.2.0-universal.jar"));
 
-        let neoforge = maven_lib_path("net.neoforged:neoforge:20.4.237:universal").expect("neoforge");
+        let neoforge =
+            maven_lib_path("net.neoforged:neoforge:20.4.237:universal").expect("neoforge");
         assert!(neoforge
             .to_string_lossy()
             .ends_with("net/neoforged/neoforge/20.4.237/neoforge-20.4.237-universal.jar"));

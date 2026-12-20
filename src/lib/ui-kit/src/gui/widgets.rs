@@ -36,11 +36,7 @@ pub fn m3_type<E: Styled>(element: E, role: TypeRole) -> E {
 
 /// A rounded leading badge with a Material Symbol — the icon chip that
 /// heads every settings block and list row.
-pub fn icon_badge(
-    icon_name: &str,
-    container: ColorRole,
-    on_container: ColorRole,
-) -> Div {
+pub fn icon_badge(icon_name: &str, container: ColorRole, on_container: ColorRole) -> Div {
     div()
         .size(rem(2.25))
         .rounded(px(13.0))
@@ -94,7 +90,12 @@ pub fn status_chip(dot_hex: u32, label: &str) -> Div {
         .py(px(4.0))
         .rounded_full()
         .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
-        .child(div().size(px(8.0)).rounded_full().bg(hex_rgba(dot_hex, 1.0)))
+        .child(
+            div()
+                .size(px(8.0))
+                .rounded_full()
+                .bg(hex_rgba(dot_hex, 1.0)),
+        )
         .child(
             m3_type(div(), TypeRole::LabelMedium)
                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
@@ -203,7 +204,50 @@ pub fn block_card(
 }
 
 /// A centered placeholder pane: icon + title + supporting body.
+///
+/// The empty state animates itself in: icon, title and body stagger on the
+/// expressive fast-spatial curve (slide-up + fade with the M3E overshoot),
+/// so even a "nothing here" pane is alive rather than static (task 6 — no
+/// UI without animation).
 pub fn empty_state(icon_name: &str, title: &str, body: &str) -> Div {
+    use crate::xml::motion::{self, EXPRESSIVE_FAST_SPATIAL};
+
+    let enter = |delay_ms: u64, slide: f32| {
+        // One GPUI animation per element: the token's bezier drives the
+        // delta, and a small linear delay gate holds the element at 0
+        // until its share of the run starts (the same approach the XML
+        // renderer's `delay_gate` uses).
+        let token = EXPRESSIVE_FAST_SPATIAL;
+        let gate = if delay_ms == 0 {
+            0.0
+        } else {
+            (delay_ms as f32 / (delay_ms + token.duration_ms) as f32).clamp(0.0, 0.9)
+        };
+        (
+            gpui_kit::Animation::new(std::time::Duration::from_millis(
+                delay_ms + token.duration_ms,
+            ))
+            .with_easing(motion::easing(token)),
+            gate,
+            slide,
+        )
+    };
+
+    let (anim_icon, gate_icon, slide_icon) = enter(0, 10.0);
+    let (anim_title, gate_title, slide_title) = enter(110, 8.0);
+    let (anim_body, gate_body, slide_body) = enter(200, 6.0);
+
+    let step = |delta: f32, gate: f32, slide: f32| {
+        let t = if gate > 0.0 {
+            ((delta - gate) / (1.0 - gate)).clamp(0.0, 1.0)
+        } else {
+            delta.clamp(0.0, 1.0)
+        };
+        // Slide up while fading in; the token's overshoot past 1.0 is the
+        // expressive bounce, so let both travel past their rest values.
+        (slide * (1.0 - t), t)
+    };
+
     div()
         .w_full()
         .flex()
@@ -212,16 +256,40 @@ pub fn empty_state(icon_name: &str, title: &str, body: &str) -> Div {
         .justify_center()
         .gap(sp(SP_2))
         .py(rem(6.0))
-        .child(role_icon(icon_name, 56.0, ColorRole::OUTLINE))
         .child(
-            m3_type(div(), TypeRole::TitleMedium)
-                .text_color(color(ColorRole::ON_SURFACE))
-                .child(title.to_string()),
+            div()
+                .id("m3-empty-state-icon")
+                .with_animation("empty-state-icon", anim_icon, move |el, delta| {
+                    let (mt, op) = step(delta, gate_icon, slide_icon);
+                    el.mt(px(mt)).opacity(op)
+                })
+                .child(role_icon(icon_name, 56.0, ColorRole::OUTLINE)),
         )
         .child(
-            m3_type(div(), TypeRole::BodyMedium)
-                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                .child(body.to_string()),
+            div()
+                .id("m3-empty-state-title")
+                .with_animation("empty-state-title", anim_title, move |el, delta| {
+                    let (mt, op) = step(delta, gate_title, slide_title);
+                    el.mt(px(mt)).opacity(op)
+                })
+                .child(
+                    m3_type(div(), TypeRole::TitleMedium)
+                        .text_color(color(ColorRole::ON_SURFACE))
+                        .child(title.to_string()),
+                ),
+        )
+        .child(
+            div()
+                .id("m3-empty-state-body")
+                .with_animation("empty-state-body", anim_body, move |el, delta| {
+                    let (mt, op) = step(delta, gate_body, slide_body);
+                    el.mt(px(mt)).opacity(op)
+                })
+                .child(
+                    m3_type(div(), TypeRole::BodyMedium)
+                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                        .child(body.to_string()),
+                ),
         )
 }
 
@@ -295,9 +363,13 @@ pub fn menu_select<V: 'static>(
         |(idx, option)| {
             let view = view.clone();
             let on_pick = on_pick.clone();
-            menu_item(*option, icon_name, idx == active, &view, move |this, window, cx| {
-                on_pick(this, idx, window, cx)
-            })
+            menu_item(
+                *option,
+                icon_name,
+                idx == active,
+                &view,
+                move |this, window, cx| on_pick(this, idx, window, cx),
+            )
         },
     ));
     MenuPopup::new(format!("{id}-popup"), trigger, menu)

@@ -14,7 +14,9 @@ use gpui_kit_material::prelude::*;
 pub fn symbol(name: &str) -> Symbol {
     Symbol::named(name).unwrap_or_else(|| {
         tracing::warn!("Material symbol `{name}` is not in the catalog");
-        Symbol::all().next().expect("Material Symbols catalog is non-empty")
+        Symbol::all()
+            .next()
+            .expect("Material Symbols catalog is non-empty")
     })
 }
 

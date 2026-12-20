@@ -301,7 +301,10 @@ pub fn uninstall(provider: &str, version: &str) -> Result<bool> {
     let root = manager_root()?;
     // `location` is validated: it must stay under JavaManager/java/.
     let rel = Path::new(&entry.location);
-    if rel.components().any(|c| c == std::path::Component::ParentDir) {
+    if rel
+        .components()
+        .any(|c| c == std::path::Component::ParentDir)
+    {
         bail!("invalid install location");
     }
     let dir = root.join(rel);
@@ -365,11 +368,7 @@ pub fn java_major(version: &str) -> Option<u32> {
 /// callback is given. Blocking — the crate's reqwest stack is async, so
 /// this drives a current-thread tokio runtime (the same pattern as
 /// `downloads::download_client_jar_blocking`).
-fn download_archive(
-    url: &str,
-    dir: &Path,
-    on_progress: Option<ProgressFn<'_>>,
-) -> Result<PathBuf> {
+fn download_archive(url: &str, dir: &Path, on_progress: Option<ProgressFn<'_>>) -> Result<PathBuf> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -386,7 +385,11 @@ async fn download_archive_async(
 
     let name = url.split('/').next_back().unwrap_or("java-archive");
     let name = name.split('?').next().unwrap_or("java-archive");
-    let name = if name.is_empty() { "java-archive" } else { name };
+    let name = if name.is_empty() {
+        "java-archive"
+    } else {
+        name
+    };
     let dest = dir.join(name);
 
     let client = crate::java::catalog::http_client().map_err(|e| anyhow!(e))?;
@@ -504,7 +507,11 @@ fn crc32(data: &[u8]) -> u32 {
     for (i, slot) in table.iter_mut().enumerate() {
         let mut c = i as u32;
         for _ in 0..8 {
-            c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+            c = if c & 1 != 0 {
+                0xEDB8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
         }
         *slot = c;
     }
@@ -708,9 +715,7 @@ fn safe_join(dir: &Path, name: &str) -> Result<PathBuf> {
 /// (`<root>/bin/java…`), move the root's children up so `bin/java` sits
 /// directly in the install folder.
 fn flatten_single_root(dir: &Path) -> Result<()> {
-    let entries: Vec<_> = std::fs::read_dir(dir)?
-        .flatten()
-        .collect();
+    let entries: Vec<_> = std::fs::read_dir(dir)?.flatten().collect();
     if entries.len() != 1 {
         return Ok(());
     }
@@ -721,8 +726,7 @@ fn flatten_single_root(dir: &Path) -> Result<()> {
     // Only flatten when the single folder actually holds a runtime tree
     // (bin/ somewhere inside at depth ≤ 2) — otherwise it is structure we
     // must keep.
-    let has_bin = only.path().join("bin").is_dir()
-        || only.path().join("Contents").is_dir();
+    let has_bin = only.path().join("bin").is_dir() || only.path().join("Contents").is_dir();
     if !has_bin {
         return Ok(());
     }
@@ -779,9 +783,7 @@ mod tests {
             )]),
         );
         let value = DownloadedJavas {
-            java: DownloadedJavaRoot {
-                installed: map,
-            },
+            java: DownloadedJavaRoot { installed: map },
         };
         write_json(&path, &value).expect("write");
         let parsed: DownloadedJavas =
@@ -913,7 +915,12 @@ mod tests {
         };
         push_header("jdk-17", 0, b'5', &mut tar_bytes);
         let payload = b"#!/bin/sh\nexec true\n";
-        push_header("jdk-17/bin/java", payload.len() as u64, b'0', &mut tar_bytes);
+        push_header(
+            "jdk-17/bin/java",
+            payload.len() as u64,
+            b'0',
+            &mut tar_bytes,
+        );
         tar_bytes.extend_from_slice(payload);
         let pad = (512 - (payload.len() % 512)) % 512;
         tar_bytes.extend(std::iter::repeat(0u8).take(pad));
@@ -996,9 +1003,23 @@ fn platform_pair() -> (&'static str, &'static str) {
     if cfg!(target_os = "windows") {
         ("windows", "x64")
     } else if cfg!(target_os = "macos") {
-        ("macos", if cfg!(target_arch = "aarch64") { "aarch64" } else { "x64" })
+        (
+            "macos",
+            if cfg!(target_arch = "aarch64") {
+                "aarch64"
+            } else {
+                "x64"
+            },
+        )
     } else {
-        ("linux", if cfg!(target_arch = "aarch64") { "aarch64" } else { "x64" })
+        (
+            "linux",
+            if cfg!(target_arch = "aarch64") {
+                "aarch64"
+            } else {
+                "x64"
+            },
+        )
     }
 }
 
@@ -1027,27 +1048,35 @@ async fn provider_offer(provider: &str, major: u32) -> Result<JavaSourceEntry> {
                 .get(&key)
                 .and_then(|v| v.as_array())
                 .ok_or_else(|| anyhow!("the Mojang runtime manifest has no {key} entry"))?;
-            let wanted = ["java-runtime-delta", "java-runtime-gamma", "java-runtime-alpha", "java-runtime-beta"];
+            let wanted = [
+                "java-runtime-delta",
+                "java-runtime-gamma",
+                "java-runtime-alpha",
+                "java-runtime-beta",
+            ];
             for name in wanted {
                 for rt in runtimes {
                     let this_name = rt.get("name").and_then(|n| n.as_str()).unwrap_or("");
                     if this_name != name {
                         continue;
                     }
-                    let Some(entry) = rt.get("version").and_then(|v| v.as_object()) else { continue };
+                    let Some(entry) = rt.get("version").and_then(|v| v.as_object()) else {
+                        continue;
+                    };
                     let ver_major = entry.get("major").and_then(|m| m.as_u64()).unwrap_or(0) as u32;
                     if ver_major != major {
                         continue;
                     }
-                    let Some(dl) = rt.as_object()
-                        .and_then(|o| o.iter().next())
-                        .map(|(_, v)| v)
-                    else { continue };
+                    let Some(dl) = rt.as_object().and_then(|o| o.iter().next()).map(|(_, v)| v)
+                    else {
+                        continue;
+                    };
                     let link = dl.get("url").and_then(|u| u.as_str()).unwrap_or("");
                     if link.is_empty() {
                         continue;
                     }
-                    let size_mib = dl.get("size").and_then(|s| s.as_u64()).unwrap_or(0) / (1024 * 1024);
+                    let size_mib =
+                        dl.get("size").and_then(|s| s.as_u64()).unwrap_or(0) / (1024 * 1024);
                     let version = format!(
                         "{}.{}.{}",
                         entry.get("major").and_then(|m| m.as_u64()).unwrap_or(0),
@@ -1076,8 +1105,12 @@ async fn provider_offer(provider: &str, major: u32) -> Result<JavaSourceEntry> {
                 .json()
                 .await
                 .map_err(|e| anyhow!("azul metadata: {e}"))?;
-            let pkgs = value.as_array().ok_or_else(|| anyhow!("azul metadata is not a list"))?;
-            let pkg = pkgs.first().ok_or_else(|| anyhow!("no Azul Zulu Java {major} for {os}/{arch}"))?;
+            let pkgs = value
+                .as_array()
+                .ok_or_else(|| anyhow!("azul metadata is not a list"))?;
+            let pkg = pkgs
+                .first()
+                .ok_or_else(|| anyhow!("no Azul Zulu Java {major} for {os}/{arch}"))?;
             let link = pkg
                 .get("url")
                 .and_then(|u| u.as_str())
@@ -1112,7 +1145,9 @@ async fn provider_offer(provider: &str, major: u32) -> Result<JavaSourceEntry> {
                 .json()
                 .await
                 .map_err(|e| anyhow!("adoptium api: {e}"))?;
-            let assets = value.as_array().ok_or_else(|| anyhow!("adoptium api is not a list"))?;
+            let assets = value
+                .as_array()
+                .ok_or_else(|| anyhow!("adoptium api is not a list"))?;
             let asset = assets
                 .first()
                 .ok_or_else(|| anyhow!("no Adoptium Temurin Java {major} for {os}/{arch}"))?;

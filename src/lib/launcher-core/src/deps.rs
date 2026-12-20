@@ -44,7 +44,10 @@ fn detect_linux() -> (String, Vec<&'static str>) {
     ];
 
     if let Ok(content) = std::fs::read_to_string("/etc/os-release") {
-        if content.contains("ID=ubuntu") || content.contains("ID=debian") || content.contains("ID=linuxmint") {
+        if content.contains("ID=ubuntu")
+            || content.contains("ID=debian")
+            || content.contains("ID=linuxmint")
+        {
             pm = "apt".to_string();
         } else if content.contains("ID=fedora") {
             pm = "dnf".to_string();

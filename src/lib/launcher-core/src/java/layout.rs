@@ -99,7 +99,13 @@ pub fn group_member_slugs(layout: &InstanceLayout, group_id: &str) -> Vec<String
     layout
         .order
         .iter()
-        .filter(|slug| layout.group_of.get(*slug).map(|g| g == group_id).unwrap_or(false))
+        .filter(|slug| {
+            layout
+                .group_of
+                .get(*slug)
+                .map(|g| g == group_id)
+                .unwrap_or(false)
+        })
         .cloned()
         .collect()
 }
@@ -191,8 +197,14 @@ mod tests {
         let gid = add_group(&mut value, "G");
         value.group_of.insert("b".into(), gid.clone());
         value.group_of.insert("d".into(), gid.clone());
-        assert_eq!(group_member_slugs(&value, &gid), vec!["b".to_string(), "d".to_string()]);
-        assert_eq!(groupless_slugs(&value), vec!["a".to_string(), "c".to_string()]);
+        assert_eq!(
+            group_member_slugs(&value, &gid),
+            vec!["b".to_string(), "d".to_string()]
+        );
+        assert_eq!(
+            groupless_slugs(&value),
+            vec!["a".to_string(), "c".to_string()]
+        );
     }
 
     #[test]
@@ -204,14 +216,25 @@ mod tests {
         delete_group(&mut value, &gid);
         assert!(value.groups.is_empty());
         assert!(value.group_of.is_empty());
-        assert_eq!(groupless_slugs(&value), vec!["a".to_string(), "b".to_string(), "c".to_string()]);
+        assert_eq!(
+            groupless_slugs(&value),
+            vec!["a".to_string(), "b".to_string(), "c".to_string()]
+        );
     }
 
     #[test]
     fn move_before_snaps_and_keeps_others() {
         let mut value = layout_with(&["a", "b", "c", "d"]);
         move_before(&mut value, "d", "b");
-        assert_eq!(value.order, vec!["a".to_string(), "d".to_string(), "b".to_string(), "c".to_string()]);
+        assert_eq!(
+            value.order,
+            vec![
+                "a".to_string(),
+                "d".to_string(),
+                "b".to_string(),
+                "c".to_string()
+            ]
+        );
         move_before(&mut value, "a", "a"); // no-op
         assert_eq!(value.order.first(), Some(&"a".to_string()));
     }

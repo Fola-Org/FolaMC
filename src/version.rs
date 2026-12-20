@@ -26,7 +26,7 @@ pub fn version() -> String {
 mod tests {
     // NOTE: no `use super::*` — see skin3d.rs for why (the kit's test macro
     // would shadow the built-in #[test] when imported wholesale).
-    use super::{DEFAULT_VERSION, version};
+    use super::{version, DEFAULT_VERSION};
 
     #[test]
     fn default_version_is_semver() {

@@ -83,9 +83,7 @@ fn resolve_filter() -> String {
         Ok("verbose") | Ok("debug") | Ok("DETAIL") => {
             Some("warn,dayz_horizon_m3=debug".to_string())
         }
-        Ok("trace") | Ok("all") | Ok("BACKEND") => {
-            Some("warn,dayz_horizon_m3=trace".to_string())
-        }
+        Ok("trace") | Ok("all") | Ok("BACKEND") => Some("warn,dayz_horizon_m3=trace".to_string()),
         Ok("everything") => Some("trace".to_string()),
         Ok("gpui") => Some("warn,gpui=debug,gpui_kit=debug".to_string()),
         Ok(other) if !other.is_empty() => Some(other.to_string()),
@@ -128,10 +126,7 @@ fn main() -> Result<()> {
         )
         .init();
 
-    tracing::info!(
-        "Starting FolaMC launcher v{}",
-        version::version()
-    );
+    tracing::info!("Starting FolaMC launcher v{}", version::version());
     tracing::debug!("Log filter active: {}", filter);
 
     // Ensure the folamc data folder tree exists before UI starts.

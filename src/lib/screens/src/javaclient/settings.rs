@@ -277,7 +277,6 @@ pub(super) struct SettingsState {
     /// Engine memory + resolution-scale sliders.
     pub rust_mem_slider: Option<Entity<SliderState>>,
     pub res_scale_slider: Option<Entity<SliderState>>,
-
 }
 
 impl SettingsState {
@@ -345,8 +344,7 @@ fn switch_row(
     label: &'static str,
     supporting: &'static str,
     checked: bool,
-    on_change: impl Fn(&mut JavaClientView, &bool, &mut Window, &mut Context<JavaClientView>)
-        + 'static,
+    on_change: impl Fn(&mut JavaClientView, &bool, &mut Window, &mut Context<JavaClientView>) + 'static,
 ) -> MaterialSwitch {
     MaterialSwitch::new(id, label)
         .show_label(true)
@@ -400,7 +398,11 @@ impl JavaClientView {
             let now = self.now_ms();
             // Slide toward the direction the nav moved (right for later
             // sections, left for earlier ones) and fade the new pane in.
-            self.settings_section_dir = if section > self.settings.section { 1.0 } else { -1.0 };
+            self.settings_section_dir = if section > self.settings.section {
+                1.0
+            } else {
+                -1.0
+            };
             self.settings.section = section;
             self.settings_section_t = M3Motion::spatial(0.0, now);
             self.settings_section_t.set_target(1.0, now);
@@ -452,11 +454,8 @@ impl JavaClientView {
                         + config::rust_instances_dir()
                             .map(|d| dir_size(&d))
                             .unwrap_or(0);
-                    let assets = config::assets_dir()
-                        .map(|d| dir_size(&d))
-                        .unwrap_or(0);
-                    let catalog =
-                        config::html_dir().map(|d| dir_size(&d)).unwrap_or(0);
+                    let assets = config::assets_dir().map(|d| dir_size(&d)).unwrap_or(0);
+                    let catalog = config::html_dir().map(|d| dir_size(&d)).unwrap_or(0);
                     StorageReport {
                         instances,
                         assets,
@@ -538,8 +537,7 @@ impl JavaClientView {
                     }
                     Err(e) => {
                         tracing::error!("Folder repair failed: {e}");
-                        this.settings.status =
-                            Some((format!("Folder repair failed: {e}"), true));
+                        this.settings.status = Some((format!("Folder repair failed: {e}"), true));
                     }
                 }
                 cx.notify();
@@ -567,9 +565,7 @@ impl JavaClientView {
                 .spawn(async move {
                     // A configured custom path wins when it exists;
                     // otherwise fall back to JAVA_HOME / PATH detection.
-                    let path = if !custom.is_empty()
-                        && Path::new(&custom).is_file()
-                    {
+                    let path = if !custom.is_empty() && Path::new(&custom).is_file() {
                         Some(custom)
                     } else {
                         crate::launcher::deps::find_java_runtime()
@@ -621,21 +617,15 @@ impl JavaClientView {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    downloads::download_client_jar_blocking(&version_in)
-                        .map_err(|e| e.to_string())
+                    downloads::download_client_jar_blocking(&version_in).map_err(|e| e.to_string())
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.settings.jar_download = None;
                 match result {
                     Ok(dest) => {
-                        this.settings.status = Some((
-                            format!(
-                                "Client jar saved to {}",
-                                dest.display()
-                            ),
-                            false,
-                        ));
+                        this.settings.status =
+                            Some((format!("Client jar saved to {}", dest.display()), false));
                         this.start_jar_scan(cx);
                     }
                     Err(e) => {
@@ -655,12 +645,12 @@ impl JavaClientView {
     fn delete_client_jar(&mut self, name: String, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let name_in = name.clone();
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    downloads::delete_client_jar(&name_in).map_err(|e| e.to_string())
-                })
-                .await;
+            let result =
+                cx.background_executor()
+                    .spawn(async move {
+                        downloads::delete_client_jar(&name_in).map_err(|e| e.to_string())
+                    })
+                    .await;
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(true) => {
@@ -731,11 +721,7 @@ impl JavaClientView {
             cx.subscribe(&entity, move |this, _state, event: &SliderEvent, cx| {
                 if let SliderEvent::Release(v) = event {
                     let raw = v.end().round();
-                    on_release(
-                        this,
-                        (raw as u32).clamp(min as u32, max as u32),
-                        cx,
-                    );
+                    on_release(this, (raw as u32).clamp(min as u32, max as u32), cx);
                 }
             })
             .detach();
@@ -895,9 +881,7 @@ impl JavaClientView {
             SECTION_MINECRAFT => self.render_settings_minecraft_install(cx),
             SECTION_JAVA_OPTIONS => self.render_settings_java_options(window, cx),
             SECTION_MOBILE => self.render_settings_mobile_options(window, cx),
-            SECTION_GRAPHIC_ENGINE => {
-                self.render_settings_graphic_engine(window, cx)
-            }
+            SECTION_GRAPHIC_ENGINE => self.render_settings_graphic_engine(window, cx),
             _ => self.render_settings_troubleshoot(cx),
         };
 
@@ -1010,50 +994,47 @@ impl JavaClientView {
                 let row_view = cx.entity().downgrade();
                 let row_name = name.clone();
                 accounts_list = accounts_list.child(
-                    MaterialCard::new(
-                        format!("java-set-account-row-{idx}"),
-                        CardVariant::Filled,
-                    )
-                    .rounded(radius(R_ROW))
-                    .selected(is_active)
-                    .w_full()
-                    .accessibility_label(name.clone())
-                    .on_click(move |_, _window, cx| {
-                        let _ = row_view.update(cx, |this, cx| {
-                            this.switch_account(row_name.clone(), cx);
-                        });
-                    })
-                    .child(
-                        div()
-                            .w_full()
-                            .px(sp(SP_3))
-                            .py(px(8.0))
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(sp(SP_3))
-                            .child(avatar_initial(name, kind))
-                            .child(
-                                m3_type(div(), TypeRole::BodyMedium)
-                                    .text_color(color(ColorRole::ON_SURFACE))
-                                    .truncate()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(name.clone()),
-                            )
-                            .child(
-                                m3_type(div(), TypeRole::LabelSmall)
-                                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                                    .child(match *kind {
-                                        "microsoft" => "Microsoft",
-                                        "elyby" => "Ely.By",
-                                        _ => "Offline",
-                                    }),
-                            )
-                            .when(is_active, |el| {
-                                el.child(role_icon("check", 18.0, ColorRole::PRIMARY))
-                            }),
-                    ),
+                    MaterialCard::new(format!("java-set-account-row-{idx}"), CardVariant::Filled)
+                        .rounded(radius(R_ROW))
+                        .selected(is_active)
+                        .w_full()
+                        .accessibility_label(name.clone())
+                        .on_click(move |_, _window, cx| {
+                            let _ = row_view.update(cx, |this, cx| {
+                                this.switch_account(row_name.clone(), cx);
+                            });
+                        })
+                        .child(
+                            div()
+                                .w_full()
+                                .px(sp(SP_3))
+                                .py(px(8.0))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(sp(SP_3))
+                                .child(avatar_initial(name, kind))
+                                .child(
+                                    m3_type(div(), TypeRole::BodyMedium)
+                                        .text_color(color(ColorRole::ON_SURFACE))
+                                        .truncate()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(name.clone()),
+                                )
+                                .child(
+                                    m3_type(div(), TypeRole::LabelSmall)
+                                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                        .child(match *kind {
+                                            "microsoft" => "Microsoft",
+                                            "elyby" => "Ely.By",
+                                            _ => "Offline",
+                                        }),
+                                )
+                                .when(is_active, |el| {
+                                    el.child(role_icon("check", 18.0, ColorRole::PRIMARY))
+                                }),
+                        ),
                 );
             }
         }
@@ -1068,15 +1049,33 @@ impl JavaClientView {
         // ── Add an account — ONE menu, one entry per sign-in method ───────
         let view = cx.entity().downgrade();
         let add_menu = MaterialMenu::new("java-set-add-account-menu").items([
-            menu_item("Microsoft account", "login", false, &view, |this, _window, cx| {
-                this.open_add_account_dialog(AddAccountMethod::Microsoft, cx);
-            }),
-            menu_item("Ely.By account", "key", false, &view, |this, _window, cx| {
-                this.open_add_account_dialog(AddAccountMethod::ElyBy, cx);
-            }),
-            menu_item("Offline profile", "cloud_off", false, &view, |this, _window, cx| {
-                this.open_add_account_dialog(AddAccountMethod::Offline, cx);
-            }),
+            menu_item(
+                "Microsoft account",
+                "login",
+                false,
+                &view,
+                |this, _window, cx| {
+                    this.open_add_account_dialog(AddAccountMethod::Microsoft, cx);
+                },
+            ),
+            menu_item(
+                "Ely.By account",
+                "key",
+                false,
+                &view,
+                |this, _window, cx| {
+                    this.open_add_account_dialog(AddAccountMethod::ElyBy, cx);
+                },
+            ),
+            menu_item(
+                "Offline profile",
+                "cloud_off",
+                false,
+                &view,
+                |this, _window, cx| {
+                    this.open_add_account_dialog(AddAccountMethod::Offline, cx);
+                },
+            ),
         ]);
         let add_body = div().w_full().flex().flex_row().child(
             MenuPopup::new(
@@ -1170,25 +1169,19 @@ impl JavaClientView {
             );
             let selected = *theme_id == selected_id;
             let theme_key = theme_name.to_ascii_lowercase();
-            let swatch = MaterialCard::new(
-                format!("java-set-theme-{idx}"),
-                CardVariant::Filled,
-            )
-            .selected(selected)
-            .rounded(px(14.0))
-            .size(px(52.0))
-            .accessibility_label(*theme_name)
-            .on_click(cx.listener(move |this, _ev, window, cx| {
-                this.settings.data.appearance.theme = theme_key.clone();
-                let scheme = theme_scheme_of(&this.settings.data);
-                this.save_settings_status("Theme saved.", cx);
-                step_theme(scheme, window, cx);
-            }))
-            .child(
-                div()
-                    .size_full()
-                    .p(px(4.0))
-                    .child(
+            let swatch = MaterialCard::new(format!("java-set-theme-{idx}"), CardVariant::Filled)
+                .selected(selected)
+                .rounded(px(14.0))
+                .size(px(52.0))
+                .accessibility_label(*theme_name)
+                .on_click(cx.listener(move |this, _ev, window, cx| {
+                    this.settings.data.appearance.theme = theme_key.clone();
+                    let scheme = theme_scheme_of(&this.settings.data);
+                    this.save_settings_status("Theme saved.", cx);
+                    step_theme(scheme, window, cx);
+                }))
+                .child(
+                    div().size_full().p(px(4.0)).child(
                         div()
                             .size_full()
                             .rounded(px(11.0))
@@ -1196,14 +1189,9 @@ impl JavaClientView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(
-                                div()
-                                    .size(px(24.0))
-                                    .rounded_full()
-                                    .bg(primary),
-                            ),
+                            .child(div().size(px(24.0)).rounded_full().bg(primary)),
                     ),
-            );
+                );
             swatches = swatches.child(swatch);
         }
 
@@ -1213,7 +1201,11 @@ impl JavaClientView {
             ("Light", "light", mode == ThemeMode::Light),
             ("Dark", "dark", mode == ThemeMode::Dark),
         ] {
-            let icon_name = if value == "light" { "light_mode" } else { "dark_mode" };
+            let icon_name = if value == "light" {
+                "light_mode"
+            } else {
+                "dark_mode"
+            };
             mode_row = mode_row.child(
                 FilterChip::new(format!("java-set-mode-{value}"), label)
                     .icon(button_icon(icon_name))
@@ -1502,16 +1494,11 @@ impl JavaClientView {
                 col = col.child(info_row("Total launcher data", human_bytes(r.total())));
                 col
             }
-            (None, false) => div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(rem(8.0))
-                .child(
-                    m3_type(div(), TypeRole::BodyMedium)
-                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                        .child("Not measured yet — press Rescan."),
-                ),
+            (None, false) => div().flex().flex_row().items_center().gap(rem(8.0)).child(
+                m3_type(div(), TypeRole::BodyMedium)
+                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                    .child("Not measured yet — press Rescan."),
+            ),
         };
 
         let usage_block = block_card(
@@ -1560,9 +1547,7 @@ impl JavaClientView {
                         } else {
                             "Clear catalog cache"
                         },
-                        |this, _ev, _window, cx| {
-                            this.clear_settings_cache("catalog", cx)
-                        },
+                        |this, _ev, _window, cx| this.clear_settings_cache("catalog", cx),
                     ))
                     .child(action_button(
                         cx,
@@ -1590,10 +1575,11 @@ impl JavaClientView {
             "folder",
             "Where the data lives",
             "The launcher keeps everything under the platform data folder.",
-            div().flex().flex_col().gap(px(8.0)).child(info_row(
-                "Launcher data",
-                data_path,
-            )),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(info_row("Launcher data", data_path)),
         );
 
         div()
@@ -1617,9 +1603,9 @@ impl JavaClientView {
         let (java_path, version_line) = match &self.settings.java_probe {
             Some((path, banner)) => (
                 path.clone().unwrap_or_else(|| "Not found".into()),
-                banner.clone().unwrap_or_else(|| {
-                    "Found, but `java -version` did not answer.".into()
-                }),
+                banner
+                    .clone()
+                    .unwrap_or_else(|| "Found, but `java -version` did not answer.".into()),
             ),
             None => {
                 if self.settings.java_probing {
@@ -1726,17 +1712,14 @@ impl JavaClientView {
             .map(|v| v.id.clone())
             .collect();
         let downloading = self.settings.jar_download.clone();
-        let download_trigger = material_button(
-            "java-set-jar-download",
-            ButtonVariant::Tonal,
-        )
-        .button_size(ButtonSize::Small)
-        .icon(button_icon("download"))
-        .child(if let Some(v) = &downloading {
-            format!("Downloading {v}…")
-        } else {
-            "Download client jar".to_string()
-        });
+        let download_trigger = material_button("java-set-jar-download", ButtonVariant::Tonal)
+            .button_size(ButtonSize::Small)
+            .icon(button_icon("download"))
+            .child(if let Some(v) = &downloading {
+                format!("Downloading {v}…")
+            } else {
+                "Download client jar".to_string()
+            });
         let download_menu = MaterialMenu::new("java-set-jar-download-menu")
             .max_height(360.0)
             .items(releases.iter().map(|version| {
@@ -1751,12 +1734,15 @@ impl JavaClientView {
                         });
                     })
             }));
-        let download_popup =
-            MenuPopup::new("java-set-jar-download-popup", download_trigger, download_menu)
-                .open(self.open_menu == Some("java-set-jar-download-popup"))
-                .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-                    this.set_menu_open("java-set-jar-download-popup", *open, cx);
-                }));
+        let download_popup = MenuPopup::new(
+            "java-set-jar-download-popup",
+            download_trigger,
+            download_menu,
+        )
+        .open(self.open_menu == Some("java-set-jar-download-popup"))
+        .on_open_change(cx.listener(|this, open: &bool, _, cx| {
+            this.set_menu_open("java-set-jar-download-popup", *open, cx);
+        }));
         let no_manifest = releases.is_empty();
 
         let jars_body = div()
@@ -1797,53 +1783,48 @@ impl JavaClientView {
                     let view_row = cx.entity().downgrade();
                     let jar_name = name.clone();
                     list = list.child(
-                        MaterialCard::new(
-                            format!("java-set-jar-row-{idx}"),
-                            CardVariant::Filled,
-                        )
-                        .rounded(px(14.0))
-                        .w_full()
-                        .child(
-                            div()
-                                .w_full()
-                                .px(rem(12.0))
-                                .py(px(8.0))
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(rem(10.0))
-                                .child(role_icon(
-                                    "deployed_code",
-                                    18.0,
-                                    ColorRole::PRIMARY,
-                                ))
-                                .child(
-                                    m3_type(div(), TypeRole::BodyMedium)
-                                        .text_color(color(ColorRole::ON_SURFACE))
-                                        .truncate()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(name.clone()),
-                                )
-                                .child(
-                                    m3_type(div(), TypeRole::LabelMedium)
-                                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                                        .child(human_bytes(*bytes)),
-                                )
-                                .child(
-                                    IconButton::new(
-                                        format!("java-set-jar-delete-{idx}"),
-                                        button_icon("delete"),
-                                        "Delete jar",
+                        MaterialCard::new(format!("java-set-jar-row-{idx}"), CardVariant::Filled)
+                            .rounded(px(14.0))
+                            .w_full()
+                            .child(
+                                div()
+                                    .w_full()
+                                    .px(rem(12.0))
+                                    .py(px(8.0))
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(rem(10.0))
+                                    .child(role_icon("deployed_code", 18.0, ColorRole::PRIMARY))
+                                    .child(
+                                        m3_type(div(), TypeRole::BodyMedium)
+                                            .text_color(color(ColorRole::ON_SURFACE))
+                                            .truncate()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(name.clone()),
                                     )
-                                    .button_size(ButtonSize::ExtraSmall)
-                                    .on_click(move |_, _window, cx| {
-                                        let _ = view_row.update(cx, |this, cx| {
-                                            this.delete_client_jar(jar_name.clone(), cx);
-                                        });
-                                    }),
-                                ),
-                        ),
+                                    .child(
+                                        m3_type(div(), TypeRole::LabelMedium)
+                                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                            .child(human_bytes(*bytes)),
+                                    )
+                                    .child(
+                                        IconButton::new(
+                                            format!("java-set-jar-delete-{idx}"),
+                                            button_icon("delete"),
+                                            "Delete jar",
+                                        )
+                                        .button_size(ButtonSize::ExtraSmall)
+                                        .on_click(
+                                            move |_, _window, cx| {
+                                                let _ = view_row.update(cx, |this, cx| {
+                                                    this.delete_client_jar(jar_name.clone(), cx);
+                                                });
+                                            },
+                                        ),
+                                    ),
+                            ),
                     );
                 }
                 list
@@ -1913,9 +1894,8 @@ impl JavaClientView {
             16384.,
             256.,
             |this, mb, cx| {
-                this.settings.data.java.min_memory_mb = mb.min(
-                    this.settings.data.java.max_memory_mb,
-                );
+                this.settings.data.java.min_memory_mb =
+                    mb.min(this.settings.data.java.max_memory_mb);
                 this.save_settings_now(cx);
             },
         );
@@ -1927,9 +1907,8 @@ impl JavaClientView {
             16384.,
             256.,
             |this, mb, cx| {
-                this.settings.data.java.max_memory_mb = mb.max(
-                    this.settings.data.java.min_memory_mb,
-                );
+                this.settings.data.java.max_memory_mb =
+                    mb.max(this.settings.data.java.min_memory_mb);
                 this.save_settings_now(cx);
             },
         );
@@ -1953,8 +1932,8 @@ impl JavaClientView {
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
-                    .when(!memory_auto, |el| el
-                        .child(
+                    .when(!memory_auto, |el| {
+                        el.child(
                             div()
                                 .w_full()
                                 .flex()
@@ -1997,7 +1976,8 @@ impl JavaClientView {
                                         )),
                                 ),
                         )
-                        .child(MaterialSlider::new(&max_mem, "Maximum memory"))),
+                        .child(MaterialSlider::new(&max_mem, "Maximum memory"))
+                    }),
             );
         let memory_block = block_card(
             "java-set-memory-block",
@@ -2491,10 +2471,7 @@ impl JavaClientView {
                     .child(
                         m3_type(div(), TypeRole::LabelMedium)
                             .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                            .child(format!(
-                                "{} MB",
-                                self.settings.data.rust_engine.memory_mb
-                            )),
+                            .child(format!("{} MB", self.settings.data.rust_engine.memory_mb)),
                     ),
             )
             .child(MaterialSlider::new(&engine_mem, "Engine memory"))
@@ -2648,10 +2625,7 @@ impl JavaClientView {
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .child(info_row(
-                "Launcher version",
-                format!("v{version}"),
-            ))
+            .child(info_row("Launcher version", format!("v{version}")))
             .child(info_row("Operating system", os.to_string()))
             .child(info_row("Java runtime", java_state.to_string()))
             .child(info_row("Data folder", data_path));

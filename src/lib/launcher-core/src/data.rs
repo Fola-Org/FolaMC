@@ -443,8 +443,7 @@ pub fn account_status() -> AccountStatus {
             match crate::auth::load_session() {
                 Ok(session)
                     if session.expires_at > 0
-                        && chrono::Utc::now().timestamp() + 600
-                            > session.expires_at =>
+                        && chrono::Utc::now().timestamp() + 600 > session.expires_at =>
                 {
                     AccountStatus::NeedRefresh
                 }

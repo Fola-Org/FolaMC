@@ -107,16 +107,44 @@ impl SkinTexture {
         if h == 32 * s {
             // right arm faces: top, bottom, right, front, left, back
             tex.mirror_limb_scaled(
-                [(44, 16, 4, 4), (48, 16, 4, 4), (40, 20, 4, 12), (44, 20, 4, 12), (48, 20, 4, 12), (52, 20, 4, 12)],
+                [
+                    (44, 16, 4, 4),
+                    (48, 16, 4, 4),
+                    (40, 20, 4, 12),
+                    (44, 20, 4, 12),
+                    (48, 20, 4, 12),
+                    (52, 20, 4, 12),
+                ],
                 // left arm faces
-                [(36, 48, 4, 4), (40, 48, 4, 4), (40, 52, 4, 12), (36, 52, 4, 12), (32, 52, 4, 12), (44, 52, 4, 12)],
+                [
+                    (36, 48, 4, 4),
+                    (40, 48, 4, 4),
+                    (40, 52, 4, 12),
+                    (36, 52, 4, 12),
+                    (32, 52, 4, 12),
+                    (44, 52, 4, 12),
+                ],
                 s,
             );
             tex.mirror_limb_scaled(
                 // right leg faces
-                [(4, 16, 4, 4), (8, 16, 4, 4), (0, 20, 4, 12), (4, 20, 4, 12), (8, 20, 4, 12), (12, 20, 4, 12)],
+                [
+                    (4, 16, 4, 4),
+                    (8, 16, 4, 4),
+                    (0, 20, 4, 12),
+                    (4, 20, 4, 12),
+                    (8, 20, 4, 12),
+                    (12, 20, 4, 12),
+                ],
                 // left leg faces
-                [(20, 48, 4, 4), (24, 48, 4, 4), (24, 52, 4, 12), (20, 52, 4, 12), (16, 52, 4, 12), (28, 52, 4, 12)],
+                [
+                    (20, 48, 4, 4),
+                    (24, 48, 4, 4),
+                    (24, 52, 4, 12),
+                    (20, 52, 4, 12),
+                    (16, 52, 4, 12),
+                    (28, 52, 4, 12),
+                ],
                 s,
             );
         }
@@ -194,53 +222,173 @@ const fn uv(x: u32, y: u32, w: u32, h: u32) -> FaceUv {
 /// The 1.8+ 64x64 player boxes: base layers then overlay layers.
 const PLAYER_BOXES: [BoxDef; 12] = [
     // Head
-    BoxDef { origin: [-4.0, 24.0, -4.0], size: [8.0, 8.0, 8.0], inflate: 0.0, uv: [
-        uv(0, 8, 8, 8), uv(16, 8, 8, 8), uv(8, 0, 8, 8), uv(16, 0, 8, 8), uv(8, 8, 8, 8), uv(24, 8, 8, 8),
-    ]},
+    BoxDef {
+        origin: [-4.0, 24.0, -4.0],
+        size: [8.0, 8.0, 8.0],
+        inflate: 0.0,
+        uv: [
+            uv(0, 8, 8, 8),
+            uv(16, 8, 8, 8),
+            uv(8, 0, 8, 8),
+            uv(16, 0, 8, 8),
+            uv(8, 8, 8, 8),
+            uv(24, 8, 8, 8),
+        ],
+    },
     // Hat overlay
-    BoxDef { origin: [-4.0, 24.0, -4.0], size: [8.0, 8.0, 8.0], inflate: 0.5, uv: [
-        uv(32, 8, 8, 8), uv(48, 8, 8, 8), uv(40, 0, 8, 8), uv(48, 0, 8, 8), uv(40, 8, 8, 8), uv(56, 8, 8, 8),
-    ]},
+    BoxDef {
+        origin: [-4.0, 24.0, -4.0],
+        size: [8.0, 8.0, 8.0],
+        inflate: 0.5,
+        uv: [
+            uv(32, 8, 8, 8),
+            uv(48, 8, 8, 8),
+            uv(40, 0, 8, 8),
+            uv(48, 0, 8, 8),
+            uv(40, 8, 8, 8),
+            uv(56, 8, 8, 8),
+        ],
+    },
     // Body
-    BoxDef { origin: [-4.0, 12.0, -2.0], size: [8.0, 12.0, 4.0], inflate: 0.0, uv: [
-        uv(16, 20, 4, 12), uv(24, 20, 4, 12), uv(20, 16, 8, 4), uv(28, 16, 8, 4), uv(20, 20, 8, 12), uv(32, 20, 8, 12),
-    ]},
+    BoxDef {
+        origin: [-4.0, 12.0, -2.0],
+        size: [8.0, 12.0, 4.0],
+        inflate: 0.0,
+        uv: [
+            uv(16, 20, 4, 12),
+            uv(24, 20, 4, 12),
+            uv(20, 16, 8, 4),
+            uv(28, 16, 8, 4),
+            uv(20, 20, 8, 12),
+            uv(32, 20, 8, 12),
+        ],
+    },
     // Jacket overlay
-    BoxDef { origin: [-4.0, 12.0, -2.0], size: [8.0, 12.0, 4.0], inflate: 0.25, uv: [
-        uv(16, 36, 4, 12), uv(24, 36, 4, 12), uv(20, 32, 8, 4), uv(28, 32, 8, 4), uv(20, 36, 8, 12), uv(32, 36, 8, 12),
-    ]},
+    BoxDef {
+        origin: [-4.0, 12.0, -2.0],
+        size: [8.0, 12.0, 4.0],
+        inflate: 0.25,
+        uv: [
+            uv(16, 36, 4, 12),
+            uv(24, 36, 4, 12),
+            uv(20, 32, 8, 4),
+            uv(28, 32, 8, 4),
+            uv(20, 36, 8, 12),
+            uv(32, 36, 8, 12),
+        ],
+    },
     // Right arm
-    BoxDef { origin: [-8.0, 12.0, -2.0], size: [4.0, 12.0, 4.0], inflate: 0.0, uv: [
-        uv(40, 20, 4, 12), uv(48, 20, 4, 12), uv(44, 16, 4, 4), uv(48, 16, 4, 4), uv(44, 20, 4, 12), uv(52, 20, 4, 12),
-    ]},
+    BoxDef {
+        origin: [-8.0, 12.0, -2.0],
+        size: [4.0, 12.0, 4.0],
+        inflate: 0.0,
+        uv: [
+            uv(40, 20, 4, 12),
+            uv(48, 20, 4, 12),
+            uv(44, 16, 4, 4),
+            uv(48, 16, 4, 4),
+            uv(44, 20, 4, 12),
+            uv(52, 20, 4, 12),
+        ],
+    },
     // Right sleeve overlay
-    BoxDef { origin: [-8.0, 12.0, -2.0], size: [4.0, 12.0, 4.0], inflate: 0.25, uv: [
-        uv(40, 36, 4, 12), uv(48, 36, 4, 12), uv(44, 32, 4, 4), uv(48, 32, 4, 4), uv(44, 36, 4, 12), uv(52, 36, 4, 12),
-    ]},
+    BoxDef {
+        origin: [-8.0, 12.0, -2.0],
+        size: [4.0, 12.0, 4.0],
+        inflate: 0.25,
+        uv: [
+            uv(40, 36, 4, 12),
+            uv(48, 36, 4, 12),
+            uv(44, 32, 4, 4),
+            uv(48, 32, 4, 4),
+            uv(44, 36, 4, 12),
+            uv(52, 36, 4, 12),
+        ],
+    },
     // Left arm
-    BoxDef { origin: [4.0, 12.0, -2.0], size: [4.0, 12.0, 4.0], inflate: 0.0, uv: [
-        uv(32, 52, 4, 12), uv(40, 52, 4, 12), uv(36, 48, 4, 4), uv(40, 48, 4, 4), uv(36, 52, 4, 12), uv(44, 52, 4, 12),
-    ]},
+    BoxDef {
+        origin: [4.0, 12.0, -2.0],
+        size: [4.0, 12.0, 4.0],
+        inflate: 0.0,
+        uv: [
+            uv(32, 52, 4, 12),
+            uv(40, 52, 4, 12),
+            uv(36, 48, 4, 4),
+            uv(40, 48, 4, 4),
+            uv(36, 52, 4, 12),
+            uv(44, 52, 4, 12),
+        ],
+    },
     // Left sleeve overlay
-    BoxDef { origin: [4.0, 12.0, -2.0], size: [4.0, 12.0, 4.0], inflate: 0.25, uv: [
-        uv(48, 52, 4, 12), uv(56, 52, 4, 12), uv(52, 48, 4, 4), uv(56, 48, 4, 4), uv(52, 52, 4, 12), uv(60, 52, 4, 12),
-    ]},
+    BoxDef {
+        origin: [4.0, 12.0, -2.0],
+        size: [4.0, 12.0, 4.0],
+        inflate: 0.25,
+        uv: [
+            uv(48, 52, 4, 12),
+            uv(56, 52, 4, 12),
+            uv(52, 48, 4, 4),
+            uv(56, 48, 4, 4),
+            uv(52, 52, 4, 12),
+            uv(60, 52, 4, 12),
+        ],
+    },
     // Right leg
-    BoxDef { origin: [-4.0, 0.0, -2.0], size: [4.0, 12.0, 4.0], inflate: 0.0, uv: [
-        uv(0, 20, 4, 12), uv(8, 20, 4, 12), uv(4, 16, 4, 4), uv(8, 16, 4, 4), uv(4, 20, 4, 12), uv(12, 20, 4, 12),
-    ]},
+    BoxDef {
+        origin: [-4.0, 0.0, -2.0],
+        size: [4.0, 12.0, 4.0],
+        inflate: 0.0,
+        uv: [
+            uv(0, 20, 4, 12),
+            uv(8, 20, 4, 12),
+            uv(4, 16, 4, 4),
+            uv(8, 16, 4, 4),
+            uv(4, 20, 4, 12),
+            uv(12, 20, 4, 12),
+        ],
+    },
     // Right pants overlay
-    BoxDef { origin: [-4.0, 0.0, -2.0], size: [4.0, 12.0, 4.0], inflate: 0.25, uv: [
-        uv(0, 36, 4, 12), uv(8, 36, 4, 12), uv(4, 32, 4, 4), uv(8, 32, 4, 4), uv(4, 36, 4, 12), uv(12, 36, 4, 12),
-    ]},
+    BoxDef {
+        origin: [-4.0, 0.0, -2.0],
+        size: [4.0, 12.0, 4.0],
+        inflate: 0.25,
+        uv: [
+            uv(0, 36, 4, 12),
+            uv(8, 36, 4, 12),
+            uv(4, 32, 4, 4),
+            uv(8, 32, 4, 4),
+            uv(4, 36, 4, 12),
+            uv(12, 36, 4, 12),
+        ],
+    },
     // Left leg
-    BoxDef { origin: [0.0, 0.0, -2.0], size: [4.0, 12.0, 4.0], inflate: 0.0, uv: [
-        uv(16, 52, 4, 12), uv(24, 52, 4, 12), uv(20, 48, 4, 4), uv(24, 48, 4, 4), uv(20, 52, 4, 12), uv(28, 52, 4, 12),
-    ]},
+    BoxDef {
+        origin: [0.0, 0.0, -2.0],
+        size: [4.0, 12.0, 4.0],
+        inflate: 0.0,
+        uv: [
+            uv(16, 52, 4, 12),
+            uv(24, 52, 4, 12),
+            uv(20, 48, 4, 4),
+            uv(24, 48, 4, 4),
+            uv(20, 52, 4, 12),
+            uv(28, 52, 4, 12),
+        ],
+    },
     // Left pants overlay
-    BoxDef { origin: [0.0, 0.0, -2.0], size: [4.0, 12.0, 4.0], inflate: 0.25, uv: [
-        uv(0, 52, 4, 12), uv(8, 52, 4, 12), uv(4, 48, 4, 4), uv(8, 48, 4, 4), uv(4, 52, 4, 12), uv(12, 52, 4, 12),
-    ]},
+    BoxDef {
+        origin: [0.0, 0.0, -2.0],
+        size: [4.0, 12.0, 4.0],
+        inflate: 0.25,
+        uv: [
+            uv(0, 52, 4, 12),
+            uv(8, 52, 4, 12),
+            uv(4, 48, 4, 4),
+            uv(8, 48, 4, 4),
+            uv(4, 52, 4, 12),
+            uv(12, 52, 4, 12),
+        ],
+    },
 ];
 
 /// The same player boxes with slim (3px) arms when the skin uses the slim
@@ -250,19 +398,59 @@ fn player_boxes(slim: bool) -> [BoxDef; 12] {
     let mut boxes = PLAYER_BOXES;
     if slim {
         // Right arm (attached at x = -4, extends to -7).
-        boxes[4] = BoxDef { origin: [-7.0, 12.0, -2.0], size: [3.0, 12.0, 4.0], inflate: 0.0, uv: [
-            uv(40, 20, 4, 12), uv(47, 20, 4, 12), uv(44, 16, 3, 4), uv(47, 16, 3, 4), uv(44, 20, 3, 12), uv(51, 20, 3, 12),
-        ]};
-        boxes[5] = BoxDef { origin: [-7.0, 12.0, -2.0], size: [3.0, 12.0, 4.0], inflate: 0.25, uv: [
-            uv(40, 36, 4, 12), uv(47, 36, 4, 12), uv(44, 32, 3, 4), uv(47, 32, 3, 4), uv(44, 36, 3, 12), uv(51, 36, 3, 12),
-        ]};
+        boxes[4] = BoxDef {
+            origin: [-7.0, 12.0, -2.0],
+            size: [3.0, 12.0, 4.0],
+            inflate: 0.0,
+            uv: [
+                uv(40, 20, 4, 12),
+                uv(47, 20, 4, 12),
+                uv(44, 16, 3, 4),
+                uv(47, 16, 3, 4),
+                uv(44, 20, 3, 12),
+                uv(51, 20, 3, 12),
+            ],
+        };
+        boxes[5] = BoxDef {
+            origin: [-7.0, 12.0, -2.0],
+            size: [3.0, 12.0, 4.0],
+            inflate: 0.25,
+            uv: [
+                uv(40, 36, 4, 12),
+                uv(47, 36, 4, 12),
+                uv(44, 32, 3, 4),
+                uv(47, 32, 3, 4),
+                uv(44, 36, 3, 12),
+                uv(51, 36, 3, 12),
+            ],
+        };
         // Left arm (attached at x = 4, extends to 7).
-        boxes[6] = BoxDef { origin: [4.0, 12.0, -2.0], size: [3.0, 12.0, 4.0], inflate: 0.0, uv: [
-            uv(32, 52, 4, 12), uv(39, 52, 4, 12), uv(36, 48, 3, 4), uv(39, 48, 3, 4), uv(36, 52, 3, 12), uv(43, 52, 3, 12),
-        ]};
-        boxes[7] = BoxDef { origin: [4.0, 12.0, -2.0], size: [3.0, 12.0, 4.0], inflate: 0.25, uv: [
-            uv(48, 52, 4, 12), uv(55, 52, 4, 12), uv(52, 48, 3, 4), uv(55, 48, 3, 4), uv(52, 52, 3, 12), uv(59, 52, 3, 12),
-        ]};
+        boxes[6] = BoxDef {
+            origin: [4.0, 12.0, -2.0],
+            size: [3.0, 12.0, 4.0],
+            inflate: 0.0,
+            uv: [
+                uv(32, 52, 4, 12),
+                uv(39, 52, 4, 12),
+                uv(36, 48, 3, 4),
+                uv(39, 48, 3, 4),
+                uv(36, 52, 3, 12),
+                uv(43, 52, 3, 12),
+            ],
+        };
+        boxes[7] = BoxDef {
+            origin: [4.0, 12.0, -2.0],
+            size: [3.0, 12.0, 4.0],
+            inflate: 0.25,
+            uv: [
+                uv(48, 52, 4, 12),
+                uv(55, 52, 4, 12),
+                uv(52, 48, 3, 4),
+                uv(55, 48, 3, 4),
+                uv(52, 52, 3, 12),
+                uv(59, 52, 3, 12),
+            ],
+        };
     }
     boxes
 }
@@ -340,7 +528,9 @@ pub(super) fn render_player_sized(
 ) -> Arc<RenderImage> {
     let boxes = player_boxes(skin.slim);
     let unit_px = zoom * (out_h as f32) / 40.0;
-    render_boxes(skin, &boxes, yaw_deg, pitch_deg, unit_px, 16.0, out_w, out_h)
+    render_boxes(
+        skin, &boxes, yaw_deg, pitch_deg, unit_px, 16.0, out_w, out_h,
+    )
 }
 
 /// Head-and-hat-only render, used for the saved-skin card thumbnails so
@@ -354,7 +544,16 @@ pub(super) fn render_head(
 ) -> Arc<RenderImage> {
     let boxes = player_boxes(skin.slim);
     let unit_px = (out_h as f32) / 12.0;
-    render_boxes(skin, &boxes[..2], yaw_deg, pitch_deg, unit_px, 28.0, out_w, out_h)
+    render_boxes(
+        skin,
+        &boxes[..2],
+        yaw_deg,
+        pitch_deg,
+        unit_px,
+        28.0,
+        out_w,
+        out_h,
+    )
 }
 
 fn render_boxes(
@@ -587,7 +786,10 @@ mod tests {
         let tex = SkinTexture::from_preset(&preset);
         let frame = render_player(&tex, 18.0, 6.0, 1.0);
         let size = frame.size(0);
-        assert_eq!((size.width.0 as u32, size.height.0 as u32), (RENDER_W, RENDER_H));
+        assert_eq!(
+            (size.width.0 as u32, size.height.0 as u32),
+            (RENDER_W, RENDER_H)
+        );
         let bytes = frame.as_bytes(0).expect("frame data");
         let opaque = bytes.chunks(4).filter(|c| c[3] > 200).count();
         let total = (RENDER_W * RENDER_H) as usize;
@@ -613,14 +815,25 @@ mod tests {
                 t.put(4 + x, 20 + y, [200, 10, 10, 255]);
             }
         }
-        let right = [(4u32, 16u32, 4u32, 4u32), (8, 16, 4, 4), (0, 20, 4, 12), (4, 20, 4, 12), (8, 20, 4, 12), (12, 20, 4, 12)];
-        let left = [(20u32, 48u32, 4u32, 4u32), (24, 48, 4, 4), (24, 52, 4, 12), (20, 52, 4, 12), (16, 52, 4, 12), (28, 52, 4, 12)];
+        let right = [
+            (4u32, 16u32, 4u32, 4u32),
+            (8, 16, 4, 4),
+            (0, 20, 4, 12),
+            (4, 20, 4, 12),
+            (8, 20, 4, 12),
+            (12, 20, 4, 12),
+        ];
+        let left = [
+            (20u32, 48u32, 4u32, 4u32),
+            (24, 48, 4, 4),
+            (24, 52, 4, 12),
+            (20, 52, 4, 12),
+            (16, 52, 4, 12),
+            (28, 52, 4, 12),
+        ];
         t.mirror_limb_scaled(right, left, 1);
         // Left-leg front face now holds the mirrored color.
-        assert_eq!(
-            t.pixels[(52 * 64 + 20) as usize],
-            [200, 10, 10, 255]
-        );
+        assert_eq!(t.pixels[(52 * 64 + 20) as usize], [200, 10, 10, 255]);
     }
 
     #[test]

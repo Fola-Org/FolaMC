@@ -44,7 +44,6 @@ pub struct RootView {
     last_frame_time: std::time::Instant,
 }
 
-
 impl RootView {
     /// The screens' navigation handle: three closures capturing this view's
     /// entity, registered once and handed to every screen constructor.
@@ -95,10 +94,8 @@ impl RootView {
             splash_started: std::time::Instant::now(),
             splash_icon_primed: false,
             splash_content_primed: false,
-            splash_xml: folamc_ui_kit::xml::XmlScreen::parse(include_str!(
-                "startupscreen.xml",
-            ))
-            .unwrap_or_default(),
+            splash_xml: folamc_ui_kit::xml::XmlScreen::parse(include_str!("startupscreen.xml",))
+                .unwrap_or_default(),
             last_frame_time: std::time::Instant::now(),
         }
     }
@@ -187,9 +184,7 @@ impl Drop for RootView {
 impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame_now = std::time::Instant::now();
-        let dt = frame_now
-            .duration_since(self.last_frame_time)
-            .as_secs_f32();
+        let dt = frame_now.duration_since(self.last_frame_time).as_secs_f32();
         self.last_frame_time = frame_now;
 
         if self.splash_active {
@@ -392,52 +387,48 @@ impl Render for RootView {
                 let main_alpha = 0.85 * (1.0 - ease).powi(2);
                 let halo_alpha = 0.30 * (1.0 - ease);
 
-                div()
-                    .absolute()
-                    .inset_0()
-                    .overflow_hidden()
-                    .child(
-                        canvas(
-                            |_, _, _| {},
-                            move |bounds, _, window, _| {
-                                let mut center = bounds.center();
-                                center.x = px(target_x);
-                                center.y = px(target_y);
-                                let (from, to, main_hex, halo_hex) = if is_mode_to_java {
-                                    (
-                                        ShapeKind::Cookie12Sided,
-                                        ShapeKind::SoftBurst,
-                                        0x28418F,
-                                        0xB4C5FF,
-                                    )
-                                } else {
-                                    (
-                                        ShapeKind::SoftBurst,
-                                        ShapeKind::Cookie9Sided,
-                                        0x3B1E1C,
-                                        0xFFB4A8,
-                                    )
+                div().absolute().inset_0().overflow_hidden().child(
+                    canvas(
+                        |_, _, _| {},
+                        move |bounds, _, window, _| {
+                            let mut center = bounds.center();
+                            center.x = px(target_x);
+                            center.y = px(target_y);
+                            let (from, to, main_hex, halo_hex) = if is_mode_to_java {
+                                (
+                                    ShapeKind::Cookie12Sided,
+                                    ShapeKind::SoftBurst,
+                                    0x28418F,
+                                    0xB4C5FF,
+                                )
+                            } else {
+                                (
+                                    ShapeKind::SoftBurst,
+                                    ShapeKind::Cookie9Sided,
+                                    0x3B1E1C,
+                                    0xFFB4A8,
+                                )
+                            };
+                            let frame = ShapeFrame {
+                                rotation_degrees: rot,
+                                ..ShapeFrame::morph(from, to, t)
+                            };
+                            if let Some(path) = frame.path(center, side) {
+                                window.paint_path(path, rgba_hex(main_hex, main_alpha));
+                            }
+                            if halo_alpha > 0.004 {
+                                let halo = ShapeFrame {
+                                    rotation_degrees: -rot * 0.6,
+                                    ..ShapeFrame::still(ShapeKind::SoftBurst)
                                 };
-                                let frame = ShapeFrame {
-                                    rotation_degrees: rot,
-                                    ..ShapeFrame::morph(from, to, t)
-                                };
-                                if let Some(path) = frame.path(center, side) {
-                                    window.paint_path(path, rgba_hex(main_hex, main_alpha));
+                                if let Some(path) = halo.path(center, side * 0.82) {
+                                    window.paint_path(path, rgba_hex(halo_hex, halo_alpha));
                                 }
-                                if halo_alpha > 0.004 {
-                                    let halo = ShapeFrame {
-                                        rotation_degrees: -rot * 0.6,
-                                        ..ShapeFrame::still(ShapeKind::SoftBurst)
-                                    };
-                                    if let Some(path) = halo.path(center, side * 0.82) {
-                                        window.paint_path(path, rgba_hex(halo_hex, halo_alpha));
-                                    }
-                                }
-                            },
-                        )
-                        .size_full(),
+                            }
+                        },
                     )
+                    .size_full(),
+                )
             };
 
             let old_layer = if is_mode_to_java {

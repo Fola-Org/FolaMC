@@ -97,8 +97,7 @@ pub fn easing(token: MotionToken) -> impl Fn(f32) -> f32 + 'static {
 
 /// The physical spring matching a token, for `gpui_kit::base::spring`.
 pub fn spring_policy(token: MotionToken) -> Spring {
-    Spring::new(Duration::from_millis(token.spring_response_ms))
-        .with_damping(token.spring_damping)
+    Spring::new(Duration::from_millis(token.spring_response_ms)).with_damping(token.spring_damping)
 }
 
 /// A CSS `cubic-bezier(x1, y1, x2, y2)` sampler.

@@ -188,7 +188,11 @@ impl CatalogCache {
             .filter(|item| item.matches(&needle))
             .collect();
         let total = refs.len();
-        refs.sort_by(|a, b| b.downloads.cmp(&a.downloads).then_with(|| a.title.cmp(&b.title)));
+        refs.sort_by(|a, b| {
+            b.downloads
+                .cmp(&a.downloads)
+                .then_with(|| a.title.cmp(&b.title))
+        });
         let out = refs.into_iter().take(16).cloned().collect();
         (out, total)
     }
@@ -211,9 +215,7 @@ impl CatalogItem {
 
     pub fn primary_loader(&self) -> &'static str {
         let has = |name: &str| {
-            self.categories
-                .iter()
-                .any(|c| c.eq_ignore_ascii_case(name))
+            self.categories.iter().any(|c| c.eq_ignore_ascii_case(name))
                 || self.versions.iter().any(|v| v.eq_ignore_ascii_case(name))
         };
         if has("neoforge") {
@@ -381,7 +383,9 @@ pub fn parse_forge_metadata(xml: &str) -> std::collections::BTreeMap<String, Vec
         let entry = &after[..end];
         if let Some((mc, build)) = entry.split_once('-') {
             if !mc.is_empty() && !build.is_empty() {
-                out.entry(mc.to_string()).or_default().push(build.to_string());
+                out.entry(mc.to_string())
+                    .or_default()
+                    .push(build.to_string());
             }
         }
         rest = &after[end + "</version>".len()..];
@@ -820,10 +824,7 @@ pub fn search_live_blocking(
                         ("query", query.to_string()),
                         ("limit", limit.to_string()),
                         ("index", "relevance".to_string()),
-                        (
-                            "facets",
-                            format!("[[\"project_type:{project_type}\"]]"),
-                        ),
+                        ("facets", format!("[[\"project_type:{project_type}\"]]")),
                     ],
                 )
                 .await
@@ -894,10 +895,7 @@ fn run_modrinth(kind: CatalogKind) -> Result<FetchOutcome, String> {
             &[
                 ("limit", "100".to_string()),
                 ("index", "downloads".to_string()),
-                (
-                    "facets",
-                    format!("[[\"project_type:{project_type}\"]]"),
-                ),
+                ("facets", format!("[[\"project_type:{project_type}\"]]")),
             ],
         )
         .await
@@ -965,26 +963,14 @@ fn run_loader_versions() -> Result<FetchOutcome, String> {
         let mut loaders = LoaderVersions::default();
         let mut errors: Vec<String> = Vec::new();
 
-        match get_json(
-            &client,
-            "https://meta.fabricmc.net/v2/versions/loader",
-            &[],
-        )
-        .await
-        {
+        match get_json(&client, "https://meta.fabricmc.net/v2/versions/loader", &[]).await {
             Ok(v) => {
                 let _ = write_json(FABRIC_LOADER_FILE, &v);
                 loaders.fabric = parse_loader_list(&v);
             }
             Err(e) => errors.push(format!("Fabric: {e}")),
         }
-        match get_json(
-            &client,
-            "https://meta.quiltmc.org/v3/versions/loader",
-            &[],
-        )
-        .await
-        {
+        match get_json(&client, "https://meta.quiltmc.org/v3/versions/loader", &[]).await {
             Ok(v) => {
                 let _ = write_json(QUILT_LOADER_FILE, &v);
                 loaders.quilt = parse_loader_list(&v);
@@ -1029,7 +1015,10 @@ fn run_loader_versions() -> Result<FetchOutcome, String> {
             return Err(errors.join("; "));
         }
         if !errors.is_empty() {
-            tracing::warn!("Loader version fetch partial failure: {}", errors.join("; "));
+            tracing::warn!(
+                "Loader version fetch partial failure: {}",
+                errors.join("; ")
+            );
         }
         Ok(FetchOutcome::LoaderVersions(loaders))
     })
@@ -1133,12 +1122,12 @@ mod tests {
 pub fn java_major_for_version(version: &str) -> Option<u32> {
     // Heuristic from the version id first (works without network).
     let parts: Vec<&str> = version.split('.').collect();
-    if let (Some(major), Some(minor), Some(patch)) =
-        (parts.first(), parts.get(1), parts.get(2))
-    {
-        if let (Ok(major), Ok(minor), Ok(patch)) =
-            (major.parse::<u32>(), minor.parse::<u32>(), patch.parse::<u32>())
-        {
+    if let (Some(major), Some(minor), Some(patch)) = (parts.first(), parts.get(1), parts.get(2)) {
+        if let (Ok(major), Ok(minor), Ok(patch)) = (
+            major.parse::<u32>(),
+            minor.parse::<u32>(),
+            patch.parse::<u32>(),
+        ) {
             if major == 1 {
                 if minor >= 20 && patch >= 5 {
                     return Some(21);

@@ -69,11 +69,7 @@ pub fn delete_client_jar(name: &str) -> Result<bool> {
                 stack.push(path);
                 continue;
             }
-            if path
-                .file_name()
-                .map(|n| n == name)
-                .unwrap_or(false)
-            {
+            if path.file_name().map(|n| n == name).unwrap_or(false) {
                 std::fs::remove_file(&path)?;
                 return Ok(true);
             }
@@ -141,12 +137,12 @@ pub async fn download_client_jar(version: &str) -> Result<PathBuf, String> {
     // Already downloaded (and complete)? Keep it.
     if dest.is_file()
         && (expected_size == 0
-            || std::fs::metadata(&dest)
-                .map(|m| m.len())
-                .unwrap_or(0)
-                == expected_size)
+            || std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0) == expected_size)
     {
-        tracing::info!("Client jar for {version} already present: {}", dest.display());
+        tracing::info!(
+            "Client jar for {version} already present: {}",
+            dest.display()
+        );
         return Ok(dest);
     }
 

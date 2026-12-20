@@ -50,11 +50,8 @@ pub struct AuthSession {
 
 pub async fn request_device_code() -> Result<DeviceCodeResponse> {
     let client = reqwest::Client::new();
-    let params = [
-        ("client_id", CLIENT_ID),
-        ("scope", SCOPE),
-    ];
-    
+    let params = [("client_id", CLIENT_ID), ("scope", SCOPE)];
+
     let res = client
         .post("https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode")
         .form(&params)
@@ -63,7 +60,7 @@ pub async fn request_device_code() -> Result<DeviceCodeResponse> {
         .error_for_status()?
         .json::<DeviceCodeResponse>()
         .await?;
-        
+
     Ok(res)
 }
 
@@ -74,34 +71,34 @@ pub async fn poll_for_token(
 ) -> Result<MsTokenResponse> {
     let client = reqwest::Client::new();
     let start = std::time::Instant::now();
-    
+
     loop {
         if start.elapsed().as_secs() > expires_in {
             bail!("Authentication timed out.");
         }
-        
+
         sleep(Duration::from_secs(interval)).await;
-        
+
         let params = [
             ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
             ("client_id", CLIENT_ID),
             ("device_code", device_code),
         ];
-        
+
         let res = client
             .post("https://login.microsoftonline.com/consumers/oauth2/v2.0/token")
             .form(&params)
             .send()
             .await?;
-            
+
         if res.status().is_success() {
             let token = res.json::<MsTokenResponse>().await?;
             return Ok(token);
         }
-        
+
         let err_json: serde_json::Value = res.json().await.unwrap_or_default();
         let err = err_json["error"].as_str().unwrap_or("unknown_error");
-        
+
         match err {
             "authorization_pending" => continue,
             "slow_down" => interval += 5,
@@ -156,8 +153,14 @@ pub async fn authenticate_xbl(ms_access_token: &str) -> Result<(String, String)>
     }
 
     let res = res.json::<XblResponse>().await?;
-        
-    let uhs = res.display_claims.xui.first().context("No UHS found")?.uhs.clone();
+
+    let uhs = res
+        .display_claims
+        .xui
+        .first()
+        .context("No UHS found")?
+        .uhs
+        .clone();
     Ok((res.token, uhs))
 }
 
@@ -183,7 +186,7 @@ pub async fn authenticate_xsts(xbl_token: &str) -> Result<String> {
         .json(&body)
         .send()
         .await?;
-        
+
     if res.status().is_success() {
         let data = res.json::<XstsResponse>().await?;
         return Ok(data.token);
@@ -191,7 +194,7 @@ pub async fn authenticate_xsts(xbl_token: &str) -> Result<String> {
 
     let err_json: serde_json::Value = res.json().await.unwrap_or_default();
     let xerr = err_json["XErr"].as_u64().unwrap_or(0);
-    
+
     match xerr {
         2148916233 => bail!("You do not have an Xbox account."),
         2148916238 => bail!("Your account is a child account and requires parental consent."),
@@ -218,7 +221,7 @@ pub async fn authenticate_minecraft(uhs: &str, xsts_token: &str) -> Result<Strin
         .error_for_status()?
         .json::<McTokenResponse>()
         .await?;
-        
+
     Ok(res.access_token)
 }
 
@@ -234,11 +237,8 @@ pub async fn get_minecraft_profile(mc_access_token: &str) -> Result<MinecraftPro
         bail!("Game ownership not found. You do not own Minecraft: Java Edition.");
     }
 
-    let profile = res
-        .error_for_status()?
-        .json::<MinecraftProfile>()
-        .await?;
-        
+    let profile = res.error_for_status()?.json::<MinecraftProfile>().await?;
+
     Ok(profile)
 }
 
@@ -259,8 +259,7 @@ pub fn save_session(session: &AuthSession) -> Result<()> {
 /// Loads `session.json` (the active auth session with its expiry).
 pub fn load_session() -> Result<AuthSession> {
     let path = data_dir()?.join("session.json");
-    let raw = std::fs::read_to_string(path)
-        .with_context(|| "reading session.json")?;
+    let raw = std::fs::read_to_string(path).with_context(|| "reading session.json")?;
     serde_json::from_str(&raw).with_context(|| "parsing session.json")
 }
 
@@ -270,10 +269,7 @@ pub fn load_session() -> Result<AuthSession> {
 /// `tx` with the message protocol used by the login screen and the account
 /// manager: `CODE:<user_code>:<uri>`, `STATUS:<msg>` and
 /// `SIGNED_IN:<username>` on success.
-pub fn spawn_device_flow(
-    generation: u64,
-    tx: std::sync::mpsc::Sender<(u64, String)>,
-) {
+pub fn spawn_device_flow(generation: u64, tx: std::sync::mpsc::Sender<(u64, String)>) {
     std::thread::spawn(move || {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
@@ -431,9 +427,7 @@ pub enum DeviceFlowStep {
 /// One token-endpoint request of the device flow (no sleep, no loop):
 /// `Ok(None)` = `authorization_pending`, `Ok(Some)` = the MS token.
 #[allow(dead_code)]
-pub async fn poll_for_token_once(
-    device_code: &str,
-) -> Result<Option<MsTokenResponse>> {
+pub async fn poll_for_token_once(device_code: &str) -> Result<Option<MsTokenResponse>> {
     let client = reqwest::Client::new();
     let params = [
         ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
@@ -496,7 +490,8 @@ pub fn device_flow_sign_in_blocking(device_code: &str) -> Result<DeviceFlowStep>
         crate::data::set_loginscreen_skipped(true)?;
         tracing::info!(
             "Signed in as {} ({}), saved to folamc/Users/",
-            profile.name, profile.id
+            profile.name,
+            profile.id
         );
         Ok(DeviceFlowStep::SignedIn {
             username: profile.name,
@@ -514,7 +509,7 @@ pub async fn refresh_token(refresh_token: &str) -> Result<AuthSession> {
         ("refresh_token", refresh_token),
         ("scope", SCOPE),
     ];
-    
+
     let ms_res = client
         .post("https://login.microsoftonline.com/consumers/oauth2/v2.0/token")
         .form(&params)
@@ -523,17 +518,19 @@ pub async fn refresh_token(refresh_token: &str) -> Result<AuthSession> {
         .error_for_status()?
         .json::<MsTokenResponse>()
         .await?;
-        
+
     let (xbl_token, uhs) = authenticate_xbl(&ms_res.access_token).await?;
     let xsts_token = authenticate_xsts(&xbl_token).await?;
     let mc_token = authenticate_minecraft(&uhs, &xsts_token).await?;
     let profile = get_minecraft_profile(&mc_token).await?;
-    
+
     let expires_at = chrono::Utc::now().timestamp() + ms_res.expires_in as i64;
-    
+
     Ok(AuthSession {
         mc_access_token: mc_token,
-        ms_refresh_token: ms_res.refresh_token.unwrap_or_else(|| refresh_token.to_string()),
+        ms_refresh_token: ms_res
+            .refresh_token
+            .unwrap_or_else(|| refresh_token.to_string()),
         username: profile.name,
         uuid: profile.id,
         expires_at,
