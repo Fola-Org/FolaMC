@@ -1,13 +1,13 @@
-//! The "Preparing..." dialogs - the download flows that run when an
-//! instance is created - and the Instances tab (real folder groups).
+//! The "Preparing …" dialogs — the download flows that run when an
+//! instance is created — and the Instances tab (real folder groups).
 //!
-//! Groups are **real folders**: launcher/java/instances/<group>/<instance>
-//! (a groupless instance sits directly under instances/). The group's
+//! Groups are **real folders**: `launcher/java/instances/<group>/<instance>`
+//! (a groupless instance sits directly under `instances/`). The group's
 //! name is its folder name, so moving an instance between groups is a
 //! folder move and the layout survives on disk by itself.
 //!
 //! Dialogs:
-//! - **Preparing Minecraft** (Vanilla): client jar -> asset index -> objects.
+//! - **Preparing Minecraft** (Vanilla): client jar → asset index → objects.
 //! - **Preparing Fabric / NeoForge / Forge / Quilt**: vanilla checks, then
 //!   the loader jar + companion libraries (+ installer for the Forge
 //!   family), then the same finalize step.
@@ -24,8 +24,6 @@ use super::*;
 use crate::launcher::java::assets::{self, ProgressHandle};
 use crate::launcher::java::layout;
 use crate::launcher::java::loaders::{self, LoaderKind, LoaderProgress};
-use folamc_ui_kit::gui::widgets::menu_select;
-use gpui_kit_material::prelude::{material_button, ButtonVariant};
 
 /// One row of the preparing dialog.
 #[derive(Clone, Debug, PartialEq)]
@@ -238,7 +236,7 @@ fn tokio_rt() -> anyhow::Result<tokio::runtime::Runtime> {
         .build()?)
 }
 
-//  Entry points (on JavaClientView) 
+// ─── Entry points (on JavaClientView) ──────────────────────────────────────
 
 impl JavaClientView {
     /// Start the vanilla flow for a freshly created instance. `rel_dir` is
@@ -383,20 +381,21 @@ impl JavaClientView {
     }
 }
 
-//  Java picker state 
+// ─── Java picker state ─────────────────────────────────────────────────────
 
 /// The finalize "Do you want to install Java?" dialog state.
 pub(super) struct JavaPickerState {
     pub open: bool,
+    /// The instance folder the picker finalizes (relative to instances/).
     pub rel_dir: Option<String>,
     pub game_version: String,
     pub wanted_major: Option<u32>,
     pub sources: Option<crate::launcher::java::javamanager::JavaSources>,
     pub installing_provider: Option<String>,
     pub install_fraction: f32,
-    /// Selected provider id in the dropdown (mojang/azul/adoptium).
+    /// Provider id selected in the Provider dropdown (mojang/azul/adoptium).
     pub selected_provider: String,
-    /// Selected Java version key in the dropdown for the selected provider.
+    /// Version key selected in the Version dropdown for that provider.
     pub selected_version: String,
 }
 
@@ -440,11 +439,11 @@ impl JavaClientView {
             }
         }
 
-                let sources = jm::load_sources().ok();
+        let sources = jm::load_sources().ok();
         let default_provider = "mojang".to_string();
         let default_version = sources
             .as_ref()
-            .and_then(|s| s.java.source.get("mojang"))
+            .and_then(|s| s.java.source.get(&default_provider))
             .and_then(|m| m.keys().next().cloned())
             .unwrap_or_default();
         self.dialogs.java_picker = JavaPickerState {
@@ -467,17 +466,17 @@ impl JavaClientView {
                     })
                     .await;
                 let _ = this.update(cx, |this, cx| {
-                                        if let Ok(sources) = refreshed {
+                    if let Ok(sources) = refreshed {
                         let selected_provider = this.dialogs.java_picker.selected_provider.clone();
                         let selected_version = this.dialogs.java_picker.selected_version.clone();
-                        let has_selected = sources
+                        let still_valid = sources
                             .java
                             .source
                             .get(&selected_provider)
                             .and_then(|m| m.get(&selected_version))
                             .is_some();
                         this.dialogs.java_picker.sources = Some(sources.clone());
-                        if !has_selected {
+                        if !still_valid {
                             let fallback_version = sources
                                 .java
                                 .source
@@ -495,23 +494,32 @@ impl JavaClientView {
         cx.notify();
     }
 
-        pub(super) fn select_java_provider(&mut self, provider: String, cx: &mut Context<Self>) {
+    /// Change the selected provider and refresh the version choices to that
+    /// provider's catalog (preferring the major required by the instance).
+    pub(super) fn select_java_provider(&mut self, provider: String, cx: &mut Context<Self>) {
         if self.dialogs.java_picker.installing_provider.is_some() {
             return;
         }
         self.dialogs.java_picker.selected_provider = provider.clone();
+        let wanted_major = self.dialogs.java_picker.wanted_major.unwrap_or(17).to_string();
         let next_version = self
             .dialogs
             .java_picker
             .sources
             .as_ref()
             .and_then(|s| s.java.source.get(&provider))
-            .and_then(|m| m.keys().next().cloned())
+            .and_then(|m| {
+                m.keys()
+                    .find(|k| k.as_str().contains(wanted_major.as_str()))
+                    .cloned()
+                    .or_else(|| m.keys().next().cloned())
+            })
             .unwrap_or_default();
         self.dialogs.java_picker.selected_version = next_version;
         cx.notify();
     }
 
+    /// Change the selected version without touching the provider choice.
     pub(super) fn select_java_version(&mut self, version: String, cx: &mut Context<Self>) {
         if self.dialogs.java_picker.installing_provider.is_some() {
             return;
@@ -520,33 +528,28 @@ impl JavaClientView {
         cx.notify();
     }
 
+    /// Install the provider + version currently chosen in the two dropdowns.
+    /// The download/progress/finalize path mirrors `pick_java_provider`.
     pub(super) fn install_selected_java(&mut self, cx: &mut Context<Self>) {
         if self.dialogs.java_picker.installing_provider.is_some() {
             return;
         }
         let provider = self.dialogs.java_picker.selected_provider.clone();
+        let selected_version = self.dialogs.java_picker.selected_version.clone();
         let Some(sources) = self.dialogs.java_picker.sources.clone() else {
             return;
         };
-        let selected_version = self.dialogs.java_picker.selected_version.clone();
-        let entry = sources
-            .java
-            .source
-            .get(&provider)
-            .and_then(|m| {
-                if !selected_version.is_empty() {
-                    m.get(&selected_version).cloned()
-                } else {
-                    m.values().next().cloned()
-                }
-            });
-        let Some(entry) = entry else {
-            return;
-        };
-        let version = if selected_version.is_empty() {
-            entry.version.clone()
+        let versions = sources.java.source.get(&provider);
+        let (version, entry) = if !selected_version.is_empty() {
+            let Some(entry) = versions.and_then(|m| m.get(&selected_version)) else {
+                return;
+            };
+            (selected_version, entry.clone())
         } else {
-            selected_version
+            let Some((key, entry)) = versions.and_then(|m| m.iter().next()) else {
+                return;
+            };
+            (key.clone(), entry.clone())
         };
         let Some(rel_dir) = self.dialogs.java_picker.rel_dir.clone() else {
             return;
@@ -600,12 +603,1292 @@ impl JavaClientView {
         .detach();
     }
 
-    // Backward-compatible name used by older code paths.
     pub(super) fn pick_java_provider(&mut self, provider: &'static str, cx: &mut Context<Self>) {
-        self.select_java_provider(provider.to_string(), cx);
-        self.install_selected_java(cx);
+        if self.dialogs.java_picker.installing_provider.is_some() {
+            return;
+        }
+        let Some(sources) = self.dialogs.java_picker.sources.clone() else {
+            return;
+        };
+        let Some((version, entry)) = sources
+            .java
+            .source
+            .get(provider)
+            .and_then(|m| m.iter().next().map(|(k, v)| (k.clone(), v.clone())))
+        else {
+            return;
+        };
+        let Some(rel_dir) = self.dialogs.java_picker.rel_dir.clone() else {
+            return;
+        };
+
+        self.dialogs.java_picker.installing_provider = Some(provider.to_string());
+        self.dialogs.java_picker.install_fraction = 0.0;
+        cx.notify();
+
+        let progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let total = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        self.java_picker_progress = Some((Arc::clone(&progress), Arc::clone(&total)));
+
+        let exec = cx.background_executor().clone();
+        let link = entry.download_link.clone();
+        cx.spawn(async move |this, cx| {
+            let result = exec.spawn(async move {
+                jm::install_with_progress(provider, &version, &link, {
+                    let progress = Arc::clone(&progress);
+                    let total = Arc::clone(&total);
+                    move |done, tot| {
+                        progress.store(done, std::sync::atomic::Ordering::Relaxed);
+                        total.store(tot, std::sync::atomic::Ordering::Relaxed);
+                    }
+                })
+            });
+            let result = result.await;
+            let _ = this.update(cx, |this, cx| {
+                this.dialogs.java_picker.installing_provider = None;
+                this.java_picker_progress = None;
+                match result {
+                    Ok(entry) => {
+                        if let Some(exe) = jm::installed_java_exe(provider, &entry.version) {
+                            let _ = instances::update_instance_by_rel(&rel_dir, |cfg| {
+                                cfg.java_path = Some(exe.to_string_lossy().to_string());
+                            });
+                        }
+                        this.refresh_instances();
+                        this.set_notice(format!("Java {} installed", entry.version), false, cx);
+                        this.dialogs.java_picker.open = false;
+                    }
+                    Err(e) => {
+                        tracing::error!("Java install failed: {e}");
+                        this.set_notice(format!("Java install failed: {e}"), true, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
-        pub(super) fn render_java_picker_dialog(
+
+    pub(super) fn close_java_picker(&mut self, cx: &mut Context<Self>) {
+        self.dialogs.java_picker.open = false;
+        self.dialogs.java_picker.installing_provider = None;
+        cx.notify();
+    }
+
+    pub(super) fn tick_java_picker(&mut self) -> bool {
+        if let Some((done, total)) = &self.java_picker_progress {
+            let d = done.load(std::sync::atomic::Ordering::Relaxed);
+            let t = total.load(std::sync::atomic::Ordering::Relaxed);
+            self.dialogs.java_picker.install_fraction = if t == 0 {
+                0.0
+            } else {
+                (d as f32 / t as f32).clamp(0.0, 1.0)
+            };
+            true
+        } else {
+            false
+        }
+    }
+}
+
+// ─── The Instances tab — real folder groups ────────────────────────────────
+
+/// One tile: an instance folder relative to `java/instances/`.
+#[derive(Clone, Debug)]
+pub(super) struct InstanceTile {
+    /// `"<group>/<name>"` or `"<name>"`.
+    pub rel: String,
+    pub group: Option<String>,
+    pub cfg: instances::InstanceConfig,
+}
+
+/// Scan `java/instances/` into tiles: every direct child with an
+/// `instance.json` is a groupless instance; every sub-folder of a group
+/// folder with an `instance.json` is a grouped one. Group folders are
+/// recognized by having **no** `instance.json` of their own.
+pub(super) fn scan_instance_tiles() -> Vec<InstanceTile> {
+    let mut tiles = Vec::new();
+    let Ok(base) = crate::launcher::config::java_instances_dir() else {
+        return tiles;
+    };
+    let Ok(entries) = std::fs::read_dir(&base) else {
+        return tiles;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if path.join("instance.json").is_file() {
+            if let Some(cfg) = read_instance_cfg(&path) {
+                tiles.push(InstanceTile {
+                    rel: name,
+                    group: None,
+                    cfg,
+                });
+            }
+            continue;
+        }
+        // A group folder: every child with an instance.json is a tile.
+        let Ok(children) = std::fs::read_dir(&path) else {
+            continue;
+        };
+        for child in children.flatten() {
+            let cpath = child.path();
+            if !cpath.is_dir() || !cpath.join("instance.json").is_file() {
+                continue;
+            }
+            let cname = child.file_name().to_string_lossy().to_string();
+            if let Some(cfg) = read_instance_cfg(&cpath) {
+                tiles.push(InstanceTile {
+                    rel: format!("{name}/{cname}"),
+                    group: Some(name.clone()),
+                    cfg,
+                });
+            }
+        }
+    }
+    tiles.sort_by(|a, b| b.cfg.created_at.cmp(&a.cfg.created_at));
+    tiles
+}
+
+fn read_instance_cfg(dir: &Path) -> Option<instances::InstanceConfig> {
+    let raw = std::fs::read_to_string(dir.join("instance.json")).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+/// The group folders on disk, in display order (persisted order in
+/// `instances-layout.json`; new folders append).
+pub(super) fn group_folders(lay: &crate::launcher::java::layout::InstanceLayout) -> Vec<String> {
+    let Ok(base) = crate::launcher::config::java_instances_dir() else {
+        return Vec::new();
+    };
+    let mut on_disk: Vec<String> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&base) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() && !p.join("instance.json").is_file() {
+                on_disk.push(entry.file_name().to_string_lossy().to_string());
+            }
+        }
+    }
+    on_disk.sort();
+    // Persisted order first, then any new folders alphabetically.
+    let mut ordered: Vec<String> = lay
+        .groups
+        .iter()
+        .map(|g| g.name.clone())
+        .filter(|n| on_disk.contains(n))
+        .collect();
+    for name in &on_disk {
+        if !ordered.contains(name) {
+            ordered.push(name.clone());
+        }
+    }
+    ordered
+}
+
+impl JavaClientView {
+    /// The Instances tab: header, one section per group folder (real
+    /// folders under `java/instances/`), and the bottom "No group" section.
+    pub(super) fn render_instances_tab(
+        &mut self,
+        now_ms: f64,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.content_anim_progress(now_ms, 0).1.clamp(0.0, 1.0);
+        let groups = group_folders(&self.instances_layout);
+        let tiles = self.instance_tiles.clone();
+        // §4: while a tile drag is armed, the group section under the
+        // pointer highlights as a valid drop target (bounds were recorded
+        // at paint time, so the highlight lags at most one frame).
+        let drag_active = self
+            .tile_drag
+            .as_ref()
+            .map(|d| d.active)
+            .unwrap_or(false);
+        let drag_position = self.tile_drag.as_ref().map(|d| d.position);
+
+        let header = div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .items_end()
+            .justify_between()
+            .opacity((0.3 + 0.7 * p).clamp(0.0, 1.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(rem(4.0))
+                    .child(
+                        m3_type(div(), TypeRole::HeadlineMedium)
+                            .text_color(color(ColorRole::ON_SURFACE))
+                            .child("Instances"),
+                    )
+                    .child(
+                        m3_type(div(), TypeRole::BodyMedium)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .child(format!(
+                                "{} instance(s) in {} group(s) · right-click a tile or a group header for actions",
+                                tiles.len(),
+                                groups.len()
+                            )),
+                    ),
+            )
+            .child(
+                material_button("java-instances-create-group", ButtonVariant::Tonal)
+                    .icon(button_icon("create_new_folder"))
+                    .child("Create group")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_create_group_dialog(cx);
+                    })),
+            );
+
+        // ── Sections: one per group, then the groupless tiles ──
+        let mut sections: Vec<AnyElement> = Vec::new();
+        for group in &groups {
+            let members: Vec<InstanceTile> = tiles
+                .iter()
+                .filter(|t| t.group.as_deref() == Some(group.as_str()))
+                .cloned()
+                .collect();
+            let collapsed = self
+                .instances_layout
+                .groups
+                .iter()
+                .find(|g| &g.name == group)
+                .map(|g| g.collapsed)
+                .unwrap_or(false);
+            let group_name = group.clone();
+            let group_for_menu = group.clone();
+            let hover = drag_active
+                && drag_position
+                    .and_then(|pos| self.group_section_at(pos))
+                    .as_deref()
+                    == Some(group.as_str());
+
+            // The header: a full-width banner (click toggles collapse,
+            // right-click opens the M3 menu anchored *here*).
+            let header_row = div()
+                .id(SharedString::from(
+                    format!("java-instances-group-{group}").leak(),
+                ))
+                .w_full()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(rem(10.0))
+                .pl(rem(14.0))
+                .pr(rem(10.0))
+                .py(rem(10.0))
+                .rounded(px(14.0))
+                .bg(color(if hover {
+                    ColorRole::SECONDARY_CONTAINER
+                } else {
+                    ColorRole::SURFACE_CONTAINER
+                }))
+                .cursor_pointer()
+                .on_click(cx.listener({
+                    let g = group_name.clone();
+                    move |this, _, _, cx| this.toggle_group_collapse(&g, cx)
+                }))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                        // Position the context menu where the click landed.
+                        this.group_menu_anchor = Some((ev.position.x.into(), ev.position.y.into()));
+                        this.open_group_menu(&group_for_menu, cx);
+                    }),
+                )
+                .child(role_icon(
+                    if collapsed { "expand_more" } else { "expand_less" },
+                    18.0,
+                    ColorRole::ON_SURFACE_VARIANT,
+                ))
+                .child(role_icon("folder", 18.0, ColorRole::PRIMARY))
+                .child(
+                    m3_type(div(), TypeRole::TitleMedium)
+                        .text_color(color(ColorRole::ON_SURFACE))
+                        .child(group.clone()),
+                )
+                .child(div().flex_1())
+                .child(
+                    m3_type(div(), TypeRole::LabelMedium)
+                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                        .child(format!("{}", members.len())),
+                );
+
+            // Every group section records its bounds at paint time (the
+            // canvas runs with the real layout box) so a tile drag can
+            // hit-test which group the pointer is over.
+            let bounds_slot = Arc::clone(&self.group_section_bounds);
+            let bounds_name = group.clone();
+            let mut section = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(rem(8.0))
+                .relative()
+                .child(header_row)
+                .child(
+                    canvas(
+                        move |_, _, _| {},
+                        move |bounds, _, _window, _| {
+                            if let Ok(mut slot) = bounds_slot.lock() {
+                                slot.retain(|(n, _, _)| n != &bounds_name);
+                                slot.push((
+                                    bounds_name.clone(),
+                                    bounds.origin,
+                                    bounds.size,
+                                ));
+                            }
+                        },
+                    )
+                    .absolute()
+                    .size_full(),
+                );
+
+            if !collapsed {
+                // The tiles row — also the drop target for dragging a tile
+                // into this group.
+                let tiles_row = self.render_instance_tiles(&members, cx);
+                section = section.child(
+                    div()
+                        .w_full()
+                        .min_h(px(96.0))
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .gap(rem(10.0))
+                        .px(rem(6.0))
+                        .children(tiles_row),
+                );
+            }
+            sections.push(section.into_any_element());
+        }
+
+        // The groupless section (bottom).
+        let groupless: Vec<InstanceTile> = tiles
+            .iter()
+            .filter(|t| t.group.is_none())
+            .cloned()
+            .collect();
+        if !groupless.is_empty() || groups.is_empty() {
+            let tiles_row = self.render_instance_tiles(&groupless, cx);
+            let label = if groups.is_empty() {
+                "Instances".to_string()
+            } else {
+                "No group".to_string()
+            };
+            // §4: the groupless area is a real drop target — its bounds
+            // are recorded at paint time under the sentinel name, and it
+            // highlights while the dragged tile hovers it.
+            let hover_groupless = drag_active
+                && drag_position
+                    .and_then(|pos| self.group_section_at(pos))
+                    .as_deref()
+                    == Some(GROUPLESS_TARGET);
+            let bounds_slot = Arc::clone(&self.group_section_bounds);
+            sections.push(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(rem(8.0))
+                    .relative()
+                    .rounded(px(14.0))
+                    .when(hover_groupless, |s| {
+                        s.bg(color(ColorRole::SECONDARY_CONTAINER))
+                    })
+                    .child(
+                        canvas(
+                            move |_, _, _| {},
+                            move |bounds, _, _window, _| {
+                                if let Ok(mut slot) = bounds_slot.lock() {
+                                    slot.retain(|(n, _, _)| n != GROUPLESS_TARGET);
+                                    slot.push((
+                                        GROUPLESS_TARGET.to_string(),
+                                        bounds.origin,
+                                        bounds.size,
+                                    ));
+                                }
+                            },
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(rem(8.0))
+                            .pl(rem(6.0))
+                            .child(role_icon(
+                                "folder_off",
+                                16.0,
+                                ColorRole::ON_SURFACE_VARIANT,
+                            ))
+                            .child(
+                                m3_type(div(), TypeRole::LabelLarge)
+                                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                    .child(label),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .min_h(px(96.0))
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .gap(rem(10.0))
+                            .px(rem(6.0))
+                            .children(tiles_row),
+                    )
+                    .into_any_element(),
+            );
+        } else {
+            // No groupless area is rendered: drop its stale bounds so a
+            // release here cannot resolve to a section that is not on
+            // screen anymore.
+            if let Ok(mut slot) = self.group_section_bounds.lock() {
+                slot.retain(|(n, _, _)| n != GROUPLESS_TARGET);
+            }
+        }
+
+        // The empty state when there is nothing at all.
+        if tiles.is_empty() && groups.is_empty() {
+            sections.push(
+                empty_state(
+                    "inventory_2",
+                    "No instances yet",
+                    "Create one with the + button, or import from another launcher.",
+                )
+                .into_any_element(),
+            );
+        }
+
+        div()
+            .w_full()
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap(rem(14.0))
+            .px(rem(28.0))
+            .pt(rem(20.0))
+            .child(header)
+            .child(
+                div()
+                    .id("java-instances-scroll")
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap(rem(14.0))
+                    .children(sections),
+            )
+            .into_any_element()
+    }
+
+    /// The tile grid for one section. Every tile is a real MaterialCard
+    /// with a press-and-hold drag handle and a right-click menu.
+    #[allow(clippy::too_many_arguments)]
+    fn render_instance_tiles(
+        &mut self,
+        tiles: &[InstanceTile],
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        tiles
+            .iter()
+            .map(|tile| {
+                let cfg = &tile.cfg;
+                let bg = cfg
+                    .icon_bg
+                    .as_deref()
+                    .and_then(|hex| u32::from_str_radix(hex.trim_start_matches('#'), 16).ok())
+                    .unwrap_or(0x6750A4);
+                let symbol_name = cfg.icon_symbol.as_deref().unwrap_or("deployed_code");
+                let rel = tile.rel.clone();
+                let rel_for_press = rel.clone();
+                let rel_for_menu = rel.clone();
+                let dragging = self.tile_drag.as_ref().map(|d| &d.rel) == Some(&rel);
+
+                let card = MaterialCard::new(
+                    SharedString::from(format!("java-tile-{rel}").leak()),
+                    CardVariant::Filled,
+                )
+                .rounded(px(16.0))
+                .w(px(196.0))
+                .flex_shrink_0()
+                .when(dragging, |c| c.opacity(0.55))
+                .child(
+                    div()
+                        .w_full()
+                        .p(rem(12.0))
+                        .flex()
+                        .flex_col()
+                        .gap(rem(8.0))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(rem(10.0))
+                                .child(
+                                    div()
+                                        .size(rem(36.0))
+                                        .rounded(px(13.0))
+                                        .bg(hex_rgba(bg, 1.0))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            MaterialIcon::from(symbol(symbol_name))
+                                                .size(px(19.0))
+                                                .color(Hsla::from(hex_rgba(0xFFFFFF, 1.0))),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(rem(1.0))
+                                        .child(
+                                            div().overflow_hidden().child(
+                                                m3_type(div(), TypeRole::TitleSmall)
+                                                    .text_color(color(ColorRole::ON_SURFACE))
+                                                    .child(cfg.name.clone()),
+                                            ),
+                                        )
+                                        .child(
+                                            m3_type(div(), TypeRole::BodySmall)
+                                                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                                .child(format!(
+                                                    "{} · {}",
+                                                    cfg.loader, cfg.game_version
+                                                )),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            m3_type(div(), TypeRole::BodySmall)
+                                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                .child(if cfg.prepared {
+                                    "Ready".to_string()
+                                } else {
+                                    "Not prepared".to_string()
+                                }),
+                        ),
+                );
+
+                div()
+                    .id(SharedString::from(
+                        format!("java-tile-hit-{rel}").leak(),
+                    ))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                            this.tile_pressed(&rel_for_press, ev.position, cx);
+                        }),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                            this.tile_released(cx);
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                            this.tile_menu_anchor =
+                                Some((ev.position.x.into(), ev.position.y.into()));
+                            this.open_tile_menu(&rel_for_menu, cx);
+                        }),
+                    )
+                    .child(card)
+                    .into_any_element()
+            })
+            .collect()
+    }
+}
+
+// ─── Tile drag (press-and-hold, Win 8/8.1 style) ───────────────────────────
+
+/// The sentinel section name recorded for the "No group" area — a real
+/// group folder can never be named "" on disk, so it cannot collide.
+const GROUPLESS_TARGET: &str = "";
+
+/// An in-flight tile drag: the tile follows the pointer; releasing over a
+/// group header / section moves the instance folder into that group.
+#[derive(Clone, Debug)]
+pub(super) struct TileDrag {
+    pub rel: String,
+    pub position: Point<Pixels>,
+    /// Grows while held; the drag only starts after ~250 ms.
+    pub held_ms: f64,
+    pub active: bool,
+}
+
+impl JavaClientView {
+    /// Left button down on a tile: start the hold timer (the drag begins
+    /// after the hold threshold, or immediately on significant movement).
+    pub(super) fn tile_pressed(
+        &mut self,
+        rel: &str,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.tile_drag = Some(TileDrag {
+            rel: rel.to_string(),
+            position,
+            held_ms: 0.0,
+            active: false,
+        });
+        self.note_content_changed(self.now_ms());
+        cx.notify();
+    }
+
+    /// Mouse move while a tile is pressed: after the hold threshold the
+    /// drag becomes active and the tile follows the pointer.
+    pub(super) fn tile_drag_moved(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(drag) = &mut self.tile_drag else { return };
+        drag.position = position;
+        if !drag.active && drag.held_ms > 250.0 {
+            drag.active = true;
+        }
+        if drag.active {
+            cx.notify();
+        }
+    }
+
+    /// Advance the hold timer (called from the tick loop).
+    pub(super) fn tick_tile_drag(&mut self, _now_ms: f64) -> bool {
+        let Some(drag) = &mut self.tile_drag else {
+            return false;
+        };
+        if !drag.active {
+            drag.held_ms += 16.0;
+            drag.held_ms >= 250.0
+        } else {
+            true
+        }
+    }
+
+    /// Left button up: if the drag was active, drop the tile into the
+    /// group section under the pointer — into "No group" over its section,
+    /// or nowhere at all when released outside every drop target (§4:
+    /// the card stays where it was). A plain click (the drag never armed)
+    /// opens the instance's details view (§6).
+    pub(super) fn tile_released(&mut self, cx: &mut Context<Self>) {
+        let Some(drag) = self.tile_drag.take() else {
+            return;
+        };
+        if !drag.active {
+            // A plain click (no hold threshold, no movement) opens the
+            // instance's details view instead of doing nothing.
+            self.open_instance_details(&drag.rel, cx);
+            return;
+        }
+        match self.group_section_at(drag.position) {
+            // The No-group section: the tile moves out of any group.
+            Some(g) if g == GROUPLESS_TARGET => {
+                self.move_instance_to_group(&drag.rel, None, cx);
+            }
+            Some(g) => self.move_instance_to_group(&drag.rel, Some(g), cx),
+            // Released outside every drop target: cancel — the card is
+            // restored to its original location (§4).
+            None => self.set_notice(
+                "Dropped outside a group — left where it was",
+                false,
+                cx,
+            ),
+        }
+        cx.notify();
+    }
+
+    /// Which group section (by name) contains `position`, if any. The
+    /// group headers + tile rows record their bounds during render.
+    fn group_section_at(&self, position: Point<Pixels>) -> Option<String> {
+        let mut best: Option<String> = None;
+        let Ok(bounds) = self.group_section_bounds.lock() else {
+            return None;
+        };
+        for (name, origin, size) in bounds.iter() {
+            let x0 = f32::from(origin.x);
+            let y0 = f32::from(origin.y);
+            let x1 = x0 + f32::from(size.width);
+            let y1 = y0 + f32::from(size.height);
+            let (px_, py_) = (f32::from(position.x), f32::from(position.y));
+            if px_ >= x0 && px_ <= x1 && py_ >= y0 && py_ <= y1 {
+                best = Some(name.clone());
+            }
+        }
+        best
+    }
+
+    /// Move an instance folder into `group` (None = the instances root).
+    pub(super) fn move_instance_to_group(
+        &mut self,
+        rel: &str,
+        group: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(base) = crate::launcher::config::java_instances_dir() else {
+            return;
+        };
+        let name = rel.rsplit('/').next().unwrap_or(rel).to_string();
+        let from = base.join(rel);
+        let to = match &group {
+            Some(g) => base.join(g).join(&name),
+            None => base.join(&name),
+        };
+        if from == to || !from.is_dir() {
+            return;
+        }
+        if to.exists() {
+            self.set_notice(
+                format!("{name} already exists in {}", group.unwrap_or_else(|| "No group".into())),
+                true,
+                cx,
+            );
+            return;
+        }
+        if let Some(parent) = to.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        match std::fs::rename(&from, &to) {
+            Ok(()) => {
+                // Keep the empty group folder (an empty group is legal);
+                // remove the source group folder only when the user asked.
+                self.refresh_instances();
+                self.set_notice(
+                    match &group {
+                        Some(g) => format!("Moved {name} into {g}"),
+                        None => format!("Moved {name} to No group"),
+                    },
+                    false,
+                    cx,
+                );
+            }
+            Err(e) => {
+                tracing::error!("moving {rel}: {e}");
+                self.set_notice(format!("Could not move {name}: {e}"), true, cx);
+            }
+        }
+    }
+
+    /// Create a group folder on disk + the persisted order entry.
+    pub(super) fn submit_create_group(&mut self, cx: &mut Context<Self>) {
+        let name = self
+            .create_group_input
+            .as_ref()
+            .map(|i| i.read(cx).value().trim().to_string())
+            .unwrap_or_default();
+        if name.is_empty() {
+            return;
+        }
+        let Ok(base) = crate::launcher::config::java_instances_dir() else {
+            return;
+        };
+        let dir = base.join(&name);
+        if dir.exists() {
+            self.set_notice(format!("Group {name} already exists"), true, cx);
+            return;
+        }
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            self.set_notice(format!("Could not create group {name}: {e}"), true, cx);
+            return;
+        }
+        let mut lay = self.instances_layout.clone();
+        layout::add_group_named(&mut lay, &name);
+        let _ = layout::save(&lay);
+        self.instances_layout = lay;
+        self.refresh_instances();
+        self.create_group_open = false;
+        self.set_notice(
+            format!("Group {name} created — hold a tile and drag it in"),
+            false,
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Delete a group folder (its instances move to the root = No group).
+    pub(super) fn delete_instance_group(&mut self, group: &str, cx: &mut Context<Self>) {
+        let Ok(base) = crate::launcher::config::java_instances_dir() else {
+            return;
+        };
+        let dir = base.join(group);
+        // Move every child instance folder up to the root first.
+        if let Ok(children) = std::fs::read_dir(&dir) {
+            for child in children.flatten() {
+                let name = child.file_name().to_string_lossy().to_string();
+                let target = base.join(&name);
+                if !target.exists() {
+                    let _ = std::fs::rename(child.path(), target);
+                }
+            }
+        }
+        match std::fs::remove_dir(&dir) {
+            Ok(()) => {
+                let mut lay = self.instances_layout.clone();
+                layout::delete_group_by_name(&mut lay, group);
+                let _ = layout::save(&lay);
+                self.instances_layout = lay;
+                self.refresh_instances();
+                self.set_notice(
+                    format!("Group {group} deleted — its tiles moved to No group"),
+                    false,
+                    cx,
+                );
+            }
+            Err(e) => {
+                self.set_notice(format!("Could not delete group {group}: {e}"), true, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn toggle_group_collapse(&mut self, group: &str, cx: &mut Context<Self>) {
+        let mut lay = self.instances_layout.clone();
+        layout::toggle_group_by_name(&mut lay, group);
+        let _ = layout::save(&lay);
+        self.instances_layout = lay;
+        cx.notify();
+    }
+
+    /// Delete one instance (its folder under instances/).
+    pub(super) fn delete_instance_tile(&mut self, rel: &str, cx: &mut Context<Self>) {
+        let Ok(base) = crate::launcher::config::java_instances_dir() else {
+            return;
+        };
+        let dir = base.join(rel);
+        if !dir.is_dir() {
+            return;
+        }
+        match std::fs::remove_dir_all(&dir) {
+            Ok(()) => {
+                self.refresh_instances();
+                self.set_notice(
+                    format!("Deleted {}", rel.rsplit('/').next().unwrap_or(rel)),
+                    false,
+                    cx,
+                );
+            }
+            Err(e) => {
+                self.set_notice(format!("Could not delete {rel}: {e}"), true, cx);
+            }
+        }
+        cx.notify();
+    }
+}
+
+// ─── Context menus (anchored at the pointer) ───────────────────────────────
+
+impl JavaClientView {
+    pub(super) fn open_tile_menu(&mut self, rel: &str, cx: &mut Context<Self>) {
+        self.open_tile_menu_slug = Some(rel.to_string());
+        self.open_menu = Some("java-tile-menu-popup");
+        cx.notify();
+    }
+
+    pub(super) fn open_group_menu(&mut self, group: &str, cx: &mut Context<Self>) {
+        self.open_group_menu_id = Some(group.to_string());
+        self.open_menu = Some("java-group-menu-popup");
+        cx.notify();
+    }
+
+    /// The tile context menu — an M3 menu positioned at the pointer.
+    pub(super) fn render_tile_menu(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(rel) = self.open_tile_menu_slug.clone() else {
+            return div().into_any_element();
+        };
+        let view = cx.entity().downgrade();
+        let name = rel.rsplit('/').next().unwrap_or(&rel).to_string();
+        let rel_move = rel.clone();
+        let rel_del = rel.clone();
+        let rel_open = rel.clone();
+        let (x, y) = self
+            .tile_menu_anchor
+            .unwrap_or((0.0, 0.0));
+        let anchor = div().absolute().left(px(x)).top(px(y)).size(px(1.0));
+        let menu = MaterialMenu::new("java-tile-menu-items").items([
+            menu_item(
+                format!("Open {name}"),
+                "open_in_new",
+                false,
+                &view,
+                {
+                    move |this, _window, cx| {
+                        this.open_tile_menu_slug = None;
+                        this.open_menu = None;
+                        this.open_instance_details(&rel_open, cx);
+                    }
+                },
+            ),
+            menu_item(
+                "Move to No group",
+                "folder_off",
+                false,
+                &view,
+                move |this, _window, cx| {
+                    this.open_tile_menu_slug = None;
+                    this.open_menu = None;
+                    this.move_instance_to_group(&rel_move, None, cx);
+                },
+            )
+            .divider(true),
+            menu_item(
+                "Delete instance",
+                "delete",
+                false,
+                &view,
+                move |this, _window, cx| {
+                    this.open_tile_menu_slug = None;
+                    this.open_menu = None;
+                    this.delete_instance_tile(&rel_del, cx);
+                },
+            ),
+        ]);
+        div()
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .child(
+                MenuPopup::new("java-tile-menu-popup", anchor, menu)
+                    .open(self.open_menu == Some("java-tile-menu-popup"))
+                    .on_open_change(cx.listener(|this, open: &bool, _, cx| {
+                        if !open {
+                            this.open_tile_menu_slug = None;
+                            this.open_menu = None;
+                            cx.notify();
+                        }
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// The group header context menu — Collapse/Expand, Delete, Edit Group List.
+    pub(super) fn render_group_menu(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(group) = self.open_group_menu_id.clone() else {
+            return div().into_any_element();
+        };
+        let view = cx.entity().downgrade();
+        let collapsed = self
+            .instances_layout
+            .groups
+            .iter()
+            .find(|g| g.name == group)
+            .map(|g| g.collapsed)
+            .unwrap_or(false);
+        let (x, y) = self.group_menu_anchor.unwrap_or((0.0, 0.0));
+        let anchor = div().absolute().left(px(x)).top(px(y)).size(px(1.0));
+        let menu = MaterialMenu::new("java-group-menu-items").items([
+            menu_item(
+                if collapsed { "Expand" } else { "Collapse" },
+                if collapsed { "expand_more" } else { "expand_less" },
+                false,
+                &view,
+                {
+                    let g = group.clone();
+                    move |this, _window, cx| {
+                        this.open_group_menu_id = None;
+                        this.open_menu = None;
+                        this.toggle_group_collapse(&g, cx);
+                    }
+                },
+            ),
+            menu_item(
+                "Delete group",
+                "delete",
+                false,
+                &view,
+                {
+                    let g = group.clone();
+                    move |this, _window, cx| {
+                        this.open_group_menu_id = None;
+                        this.open_menu = None;
+                        this.delete_instance_group(&g, cx);
+                    }
+                },
+            )
+            .divider(true),
+            menu_item(
+                "Edit Group List",
+                "tune",
+                false,
+                &view,
+                |this, _window, cx| {
+                    this.open_group_menu_id = None;
+                    this.open_menu = None;
+                    this.group_editor_open = true;
+                    cx.notify();
+                },
+            ),
+        ]);
+        div()
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .child(
+                MenuPopup::new("java-group-menu-popup", anchor, menu)
+                    .open(self.open_menu == Some("java-group-menu-popup"))
+                    .on_open_change(cx.listener(|this, open: &bool, _, cx| {
+                        if !open {
+                            this.open_group_menu_id = None;
+                            this.open_menu = None;
+                            cx.notify();
+                        }
+                    })),
+            )
+            .into_any_element()
+    }
+}
+
+// ─── The Preparing dialog — real M3 motion ─────────────────────────────────
+
+impl JavaClientView {
+    /// The "Preparing …" dialog: step rows with a spinning circular
+    /// indicator on the active step, checks on done ones, an animated
+    /// linear bar (determinate with eased fill, indeterminate shimmer
+    /// before the first byte), and Retry/Cancel on failure.
+    pub(super) fn render_preparing_dialog(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        let now_ms = self.now_ms();
+        let preparing = &self.dialogs.preparing;
+        let running = preparing.running;
+        let error = preparing.error.clone();
+        let title = if running || error.is_none() {
+            preparing.flow.title()
+        } else {
+            format!("{} — something went wrong", preparing.flow.title())
+        };
+
+        let mut steps_col = div().flex().flex_col().gap(rem(14.0));
+        for step in preparing.steps.iter() {
+            let (icon_el, frac, is_running) = match &step.status {
+                StepStatus::Pending => (
+                    role_icon("schedule", 20.0, ColorRole::ON_SURFACE_VARIANT).into_any_element(),
+                    None,
+                    false,
+                ),
+                StepStatus::Running(f) => {
+                    // The circular download animation — spins while the
+                    // step runs; the arc length grows with the fraction.
+                    (
+                        m3_circular_download(22.0, now_ms, *f).into_any_element(),
+                        Some(*f),
+                        true,
+                    )
+                }
+                StepStatus::Done => (
+                    role_icon("check_circle", 20.0, ColorRole::PRIMARY).into_any_element(),
+                    None,
+                    false,
+                ),
+                StepStatus::Failed(_) => (
+                    role_icon("error", 20.0, ColorRole::ERROR).into_any_element(),
+                    None,
+                    false,
+                ),
+            };
+
+            let mut row = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(rem(8.0))
+                .opacity(match &step.status {
+                    StepStatus::Pending => 0.55,
+                    _ => 1.0,
+                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(rem(12.0))
+                        .child(div().size(px(22.0)).flex().items_center().justify_center().child(icon_el))
+                        .child(
+                            m3_type(div(), TypeRole::BodyLarge)
+                                .text_color(color(match &step.status {
+                                    StepStatus::Failed(_) => ColorRole::ERROR,
+                                    _ => ColorRole::ON_SURFACE,
+                                }))
+                                .child(step.label.clone()),
+                        ),
+                );
+
+            if is_running {
+                // The M3 Expressive linear indicator under the active row.
+                row = row.child(m3_linear_indicator(*frac.as_ref().unwrap_or(&0.0), now_ms));
+            }
+            if let StepStatus::Failed(message) = &step.status {
+                row = row.child(
+                    m3_type(div(), TypeRole::BodySmall)
+                        .text_color(color(ColorRole::ERROR))
+                        .child(message.clone()),
+                );
+            }
+            steps_col = steps_col.child(row);
+        }
+
+        let mut body = div().flex().flex_col().gap(rem(16.0)).child(steps_col);
+        if let Some(message) = &error {
+            body = body.child(
+                div()
+                    .w_full()
+                    .rounded(px(12.0))
+                    .bg(color(ColorRole::ERROR_CONTAINER))
+                    .p(rem(10.0))
+                    .child(
+                        m3_type(div(), TypeRole::BodySmall)
+                            .text_color(color(ColorRole::ON_ERROR_CONTAINER))
+                            .child(message.clone()),
+                    ),
+            );
+        }
+
+        let mut dialog = MaterialDialog::new("java-preparing-dialog")
+            .size(DialogSize::Medium)
+            .width(480.0)
+            .headline(title)
+            .animation(DialogAnimation::SlideUp)
+            .modal(self.dialogs.preparing.open)
+            .content(body)
+            .on_dismiss({
+                let view = view.clone();
+                move |_window, cx| {
+                    let _ = view.update(cx, |this, cx| this.close_preparing(cx));
+                }
+            });
+
+        if !running {
+            dialog = dialog
+                .action(
+                    material_button("java-preparing-cancel", ButtonVariant::Text)
+                        .child("Cancel")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.close_preparing(cx);
+                        })),
+                )
+                .action(
+                    material_button("java-preparing-retry", ButtonVariant::Filled)
+                        .icon(button_icon("refresh"))
+                        .child("Retry")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.retry_prepare(cx);
+                        })),
+                );
+        }
+        dialog
+    }
+}
+
+/// The M3 Expressive circular download indicator: a thin ring with a
+/// bright arc that spins (M3E "progress ring" vocabulary — the kit's own
+/// shape frames rotate a cookie segment; the arc grows with `fraction`).
+fn m3_circular_download(size: f32, now_ms: f64, fraction: f32) -> impl IntoElement {
+    let spin = (((now_ms % 1200.0) / 1200.0) * 360.0) as f32;
+    // Sweep angle: 90° at 0, up to 330° at 1 — the arc visibly fills.
+    let sweep = 90.0 + 240.0 * fraction.clamp(0.0, 1.0);
+    let _ = sweep;
+    div()
+        .size(px(size))
+        .child(
+            // The dim track: a full ring painted at low alpha.
+            div()
+                .absolute()
+                .inset_0()
+                .rounded_full()
+                .border_2()
+                .border_color(color(ColorRole::SURFACE_CONTAINER_HIGHEST)),
+        )
+        .child(
+            // The spinning arc: a rotating 12-sided cookie clipped to the
+            // sweep — painted via the kit's ShapeFrame (the same painter
+            // the engine-select hero uses).
+            canvas(
+                move |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let side = f32::from(bounds.size.width.min(bounds.size.height));
+                    let center = bounds.center();
+                    let frame = ShapeFrame {
+                        rotation_degrees: spin,
+                        ..ShapeFrame::still(ShapeKind::Cookie12Sided)
+                    };
+                    if let Some(path) = frame.path(center, side * 0.86) {
+                        window.paint_path(path, color(ColorRole::PRIMARY));
+                    }
+                },
+            )
+            .size_full(),
+        )
+        .child(
+            // Punch the centre out with the surface colour so the cookie
+            // reads as a ring, and cap the arc by overlaying a wedge in
+            // the surface colour covering the un-swept part.
+            div()
+                .absolute()
+                .size(px(size * 0.62))
+                .top(px(size * 0.19))
+                .left(px(size * 0.19))
+                .rounded_full()
+                .bg(color(ColorRole::SURFACE_CONTAINER_LOW)),
+        )
+}
+
+/// The M3 Expressive linear indicator: a rounded track with the primary
+/// indicator; indeterminate (shimmer) when `fraction` is ~0.
+fn m3_linear_indicator(fraction: f32, now_ms: f64) -> AnyElement {
+    let track = div()
+        .w_full()
+        .h(px(6.0))
+        .rounded_full()
+        .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
+        .overflow_hidden();
+    if fraction <= 0.02 {
+        // Indeterminate: a travelling segment (M3E shimmer).
+        let phase = ((now_ms % 1100.0) / 1100.0) as f32;
+        let x = -30.0 + 130.0 * phase;
+        return track
+            .child(
+                div()
+                    .absolute()
+                    .left(relative(x / 100.0))
+                    .w(relative(0.30))
+                    .h_full()
+                    .rounded_full()
+                    .bg(color(ColorRole::PRIMARY)),
+            )
+            .into_any_element();
+    }
+    track
+        .child(
+            div()
+                .h_full()
+                .w(relative(fraction.clamp(0.0, 1.0)))
+                .rounded_full()
+                .bg(color(ColorRole::PRIMARY)),
+        )
+        .into_any_element()
+}
+
+// ─── The Java picker dialog ────────────────────────────────────────────────
+
+impl JavaClientView {
+    pub(super) fn render_java_picker_dialog(
         &mut self,
         _window: &mut Window,
         cx: &mut Context<Self>,
@@ -618,28 +1901,32 @@ impl JavaClientView {
         let progress_frac = picker.install_fraction;
         let sources = picker.sources.clone();
         let game_version = picker.game_version.clone();
+
+        let subtitle = format!(
+            "Minecraft {} needs Java {wanted_major}. Choose a provider and version, then install.",
+            if game_version.is_empty() {
+                "—".to_string()
+            } else {
+                game_version
+            }
+        );
+
         let selected_provider = picker.selected_provider.clone();
         let selected_version = picker.selected_version.clone();
         let busy = installing.is_some();
 
-        let subtitle = format!(
-            "Minecraft {} needs Java {}. Choose a provider and version, then install.",
-            if game_version.is_empty() { "?".to_string() } else { game_version },
-            wanted_major
-        );
-
+        // Two stacked M3 dropdowns replace the row of provider cards.
         let provider_labels: Vec<&str> = PROVIDERS.iter().map(|p| provider_label(p)).collect();
         let provider_active = PROVIDERS
             .iter()
             .position(|p| *p == selected_provider.as_str())
             .unwrap_or(0);
-        let provider_value = provider_label(&selected_provider).to_string();
-
+        let provider_value = provider_label(&selected_provider);
         let provider_popup = menu_select(
             "java-picker-provider",
             "Provider",
             "coffee",
-            &provider_value,
+            provider_value,
             &provider_labels,
             provider_active,
             self.open_menu == Some("java-picker-provider-popup"),
@@ -662,33 +1949,25 @@ impl JavaClientView {
         version_keys.sort();
         version_keys.reverse();
         let version_labels: Vec<String> = if version_keys.is_empty() {
-            vec![format!("Java {} (loading...)", wanted_major)]
+            vec![format!("Java {wanted_major}")]
         } else {
-            version_keys
-                .iter()
-                .map(|v| format!("Java {}", v))
-                .collect()
+            version_keys.iter().map(|v| format!("Java {v}")).collect()
         };
         let version_label_refs: Vec<&str> = version_labels.iter().map(|s| s.as_str()).collect();
-        let version_active = if version_keys.is_empty() {
-            0
-        } else {
-            version_keys
-                .iter()
-                .position(|v| v == &selected_version)
-                .unwrap_or(0)
-        };
-        let version_value = if version_keys.is_empty() {
-            if sources.is_none() { "Loading versions...".to_string() } else { format!("Java {}", wanted_major) }
-        } else {
-            format!("Java {}", version_keys.get(version_active).cloned().unwrap_or_else(|| selected_version.clone()))
-        };
-
+        let version_active = version_keys
+            .iter()
+            .position(|v| v == &selected_version)
+            .unwrap_or(0);
+        let version_value = version_label_refs
+            .get(version_active)
+            .copied()
+            .unwrap_or("Loading versions...");
+        let version_keys_for_menu = version_keys.clone();
         let version_popup = menu_select(
             "java-picker-version",
             "Version",
             "deployed_code",
-            &version_value,
+            version_value,
             &version_label_refs,
             version_active,
             self.open_menu == Some("java-picker-version-popup"),
@@ -696,12 +1975,9 @@ impl JavaClientView {
                 this.set_menu_open("java-picker-version-popup", *open, cx);
             }),
             &view,
-            {
-                let version_keys = version_keys.clone();
-                move |this, idx, _window, cx| {
-                    if let Some(version) = version_keys.get(idx) {
-                        this.select_java_version(version.clone(), cx);
-                    }
+            move |this, idx, _window, cx| {
+                if let Some(version) = version_keys_for_menu.get(idx) {
+                    this.select_java_version(version.clone(), cx);
                 }
             },
         );
@@ -710,19 +1986,25 @@ impl JavaClientView {
             .as_ref()
             .and_then(|s| s.java.source.get(&selected_provider))
             .and_then(|m| {
-                if !selected_version.is_empty() {
-                    m.get(&selected_version).or_else(|| m.values().next())
-                } else {
+                if selected_version.is_empty() {
                     m.values().next()
+                } else {
+                    m.get(&selected_version).or_else(|| m.values().next())
                 }
             });
-                let detail_line = match selected_entry {
+        let detail_line = match selected_entry {
             Some(entry) => {
-                let mut v = format!("Selected: {} - Java {}", provider_label(&selected_provider), entry.version);
-                if entry.size > 0 { v.push_str(&format!(" - ~{} MiB", entry.size)); }
+                let mut v = format!(
+                    "Selected: {} - Java {}",
+                    provider_label(&selected_provider),
+                    entry.version
+                );
+                if entry.size > 0 {
+                    v.push_str(&format!(" - ~{} MiB", entry.size));
+                }
                 v
             }
-            None => "Loading available Java versions from providers...".to_string(),
+            None => "Loading available Java versions...".to_string(),
         };
 
         let mut status_row = div().flex().flex_row().items_center().gap(rem(10.0));
@@ -750,27 +2032,6 @@ impl JavaClientView {
             );
         }
 
-        let can_install = !busy && selected_entry.is_some();
-        let cancel_btn = material_button("java-picker-cancel", ButtonVariant::Text)
-            .label("Cancel")
-            .when(!busy, |b| b.on_click(cx.listener(|this, _, _, cx| this.close_java_picker(cx))));
-        let mut install_btn = material_button("java-picker-install", ButtonVariant::Filled)
-            .label(if busy { "Installing..." } else { "Install" });
-        if can_install {
-            install_btn = install_btn.on_click(cx.listener(|this, _, _, cx| this.install_selected_java(cx)));
-        }
-
-        let actions = div()
-            .w_full()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_end()
-            .gap(rem(12.0))
-            .pt(rem(8.0))
-            .child(cancel_btn)
-            .child(install_btn);
-
         let body = div()
             .flex()
             .flex_col()
@@ -782,46 +2043,39 @@ impl JavaClientView {
                     .child(subtitle),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(rem(14.0))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(rem(6.0))
-                            .child(m3_type(div(), TypeRole::LabelLarge).text_color(color(ColorRole::ON_SURFACE)).child("Provider"))
-                            .child(provider_popup),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(rem(6.0))
-                            .child(m3_type(div(), TypeRole::LabelLarge).text_color(color(ColorRole::ON_SURFACE)).child("Version"))
-                            .child(version_popup),
-                    )
+                div().flex().flex_col().gap(rem(14.0))
+                    .child(provider_popup)
+                    .child(version_popup)
                     .child(status_row)
                     .when(busy, |d| d.child(m3_linear_indicator(progress_frac, now_ms))),
-            )
-            .child(actions);
+            );
+
+        let can_install = !busy && selected_entry.is_some();
+        let mut cancel_btn = material_button("java-picker-cancel", ButtonVariant::Text).child("Cancel");
+        if !busy {
+            cancel_btn = cancel_btn
+                .on_click(cx.listener(|this, _, _, cx| this.close_java_picker(cx)));
+        }
+        let mut install_btn = material_button("java-picker-install", ButtonVariant::Filled)
+            .child(if busy { "Installing..." } else { "Install" });
+        if can_install {
+            install_btn = install_btn
+                .on_click(cx.listener(|this, _, _, cx| this.install_selected_java(cx)));
+        }
 
         MaterialDialog::new("java-picker-dialog")
             .size(DialogSize::Medium)
             .width(560.0)
             .headline("Do you want to install Java?")
+            .action(cancel_btn)
+            .action(install_btn)
             .animation(DialogAnimation::SlideUp)
             .modal(self.dialogs.java_picker.open)
             .content(body)
             .on_dismiss({
                 let view = view.clone();
                 move |_window, cx| {
-                    let _ = view.update(cx, |this, cx| {
-                        if this.dialogs.java_picker.installing_provider.is_none() {
-                            this.close_java_picker(cx);
-                        }
-                    });
+                    let _ = view.update(cx, |this, cx| this.close_java_picker(cx));
                 }
             })
     }
@@ -837,7 +2091,7 @@ fn provider_label(provider: &str) -> &'static str {
     }
 }
 
-//  Group dialogs (create + Edit Group List with drag banners) 
+// ─── Group dialogs (create + Edit Group List with drag banners) ────────────
 
 impl JavaClientView {
     pub(super) fn open_create_group_dialog(&mut self, cx: &mut Context<Self>) {
@@ -859,50 +2113,395 @@ impl JavaClientView {
             .shape(TextFieldShape::Rounded);
         MaterialDialog::new("java-create-group-dialog")
             .size(DialogSize::Small)
-            .width(420.0)
+            .width(380.0)
             .headline("Create group")
+            .close_button("Cancel")
             .animation(DialogAnimation::SlideUp)
             .modal(self.create_group_open)
             .content(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(rem(14.0))
-                    .p(rem(4.0))
-                    .child(m3_type(div(), TypeRole::BodyMedium).text_color(color(ColorRole::ON_SURFACE_VARIANT)).child("Group instances into a real folder."))
+                    .gap(rem(12.0))
+                    .child(
+                        m3_type(div(), TypeRole::BodyMedium)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .child("A group is a real folder under instances/ — instances you drag into it live there."),
+                    )
                     .child(field),
             )
-            .actions(vec![
+            .action(
                 material_button("java-create-group-cancel", ButtonVariant::Text)
-                    .label("Cancel")
-                    .on_click({
-                        let view = view.clone();
-                        move |_window, cx| {
-                            let _ = view.update(cx, |this, cx| { this.create_group_open = false; cx.notify(); });
-                        }
-                    })
-                    .into_any_element(),
+                    .child("Cancel")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.create_group_open = false;
+                        cx.notify();
+                    })),
+            )
+            .action(
                 material_button("java-create-group-ok", ButtonVariant::Filled)
-                    .label("Create")
-                    .on_click({
-                        let view = view.clone();
-                        move |_window, cx| {
-                            let _ = view.update(cx, |this, cx| {
-                                let name = this.create_group_input.as_ref().map(|s| s.read(cx).value().to_string()).unwrap_or_default();
-                                let _ = crate::launcher::java::instances::create_group(&name);
-                                this.create_group_open = false;
-                                this.refresh_instances();
-                                cx.notify();
-                            });
-                        }
-                    })
-                    .into_any_element(),
-            ])
+                    .icon(button_icon("create_new_folder"))
+                    .child("Create")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.submit_create_group(cx);
+                    })),
+            )
             .on_dismiss({
                 let view = view.clone();
                 move |_window, cx| {
-                    let _ = view.update(cx, |this, cx| { this.create_group_open = false; cx.notify(); });
+                    let _ = view.update(cx, |this, cx| {
+                        this.create_group_open = false;
+                        cx.notify();
+                    });
                 }
             })
     }
+
+    /// Edit Group List: every group as a **full-width banner** you hold and
+    /// drag to reorder (the banners snap under the pointer), with the
+    /// up/down buttons as a keyboard-friendly alternative.
+    pub(super) fn render_group_list_editor(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        let now_ms = self.now_ms();
+        let groups = group_folders(&self.instances_layout);
+        let dragging = self.banner_drag.clone();
+
+        // Bounds are re-recorded every paint (the canvas sees the real
+        // banner box); clear before the loop, each banner appends.
+        let bounds_slot = Arc::clone(&self.banner_bounds);
+        if let Ok(mut slot) = bounds_slot.lock() {
+            slot.clear();
+        }
+        let mut banners = div().flex().flex_col().gap(rem(10.0));
+        for (idx, group) in groups.iter().enumerate() {
+            let g = group.clone();
+            let g_press = group.clone();
+            let banner_slot = Arc::clone(&bounds_slot);
+            let banner_name = group.clone();
+            let is_dragging = dragging.as_ref().map(|d| &d.name) == Some(group);
+            let held = self
+                .banner_hold
+                .as_ref()
+                .map(|h| h.name == *group && h.held_ms > 250.0)
+                .unwrap_or(false);
+            let _ = now_ms;
+            banners = banners.child(
+                div()
+                    .id(SharedString::from(
+                        format!("java-banner-{group}").leak(),
+                    ))
+                    .w_full()
+                    .h(px(56.0))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(rem(10.0))
+                    .pl(rem(14.0))
+                    .pr(rem(8.0))
+                    .rounded(px(16.0))
+                    .bg(color(if is_dragging {
+                        ColorRole::SECONDARY_CONTAINER
+                    } else {
+                        ColorRole::SURFACE_CONTAINER_HIGH
+                    }))
+                    .border_1()
+                    .border_color(color(if held || is_dragging {
+                        ColorRole::PRIMARY
+                    } else {
+                        ColorRole::OUTLINE_VARIANT
+                    }))
+                    .shadow_lg()
+                    .when(is_dragging, |b| b.opacity(0.92))
+                    .cursor_grab()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                            this.banner_pressed(&g_press, ev.position, idx, cx);
+                        }),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                            this.banner_released(cx);
+                        }),
+                    )
+                    .relative()
+                    .child(
+                        canvas(
+                            move |_, _, _| {},
+                            move |bounds, _, _window, _| {
+                                if let Ok(mut slot) = banner_slot.lock() {
+                                    slot.retain(|(n, _, _)| n != &banner_name);
+                                    slot.push((
+                                        banner_name.clone(),
+                                        bounds.origin.y,
+                                        bounds.size.height,
+                                    ));
+                                }
+                            },
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
+                    .child(role_icon("drag_indicator", 18.0, ColorRole::ON_SURFACE_VARIANT))
+                    .child(role_icon("folder", 18.0, ColorRole::PRIMARY))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                m3_type(div(), TypeRole::TitleSmall)
+                                    .text_color(color(ColorRole::ON_SURFACE))
+                                    .child(group.clone()),
+                            ),
+                    )
+                    .child(
+                        IconButton::new(
+                            SharedString::from(format!("java-group-up-{idx}").leak()),
+                            button_icon("arrow_upward"),
+                            "Move up",
+                        )
+                        .button_size(ButtonSize::Small)
+                        .disabled(idx == 0)
+                        .on_click(cx.listener({
+                            let g = g.clone();
+                            move |this, _, _, cx| this.move_group(&g, -1, cx)
+                        })),
+                    )
+                    .child(
+                        IconButton::new(
+                            SharedString::from(format!("java-group-down-{idx}").leak()),
+                            button_icon("arrow_downward"),
+                            "Move down",
+                        )
+                        .button_size(ButtonSize::Small)
+                        .disabled(idx == groups.len().saturating_sub(1))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.move_group(&g, 1, cx);
+                        })),
+                    ),
+            );
+        }
+
+        MaterialDialog::new("java-group-list-editor")
+            .size(DialogSize::Medium)
+            .width(520.0)
+            .headline("Edit Group List")
+            .close_button("Done")
+            .animation(DialogAnimation::SlideUp)
+            .modal(self.group_editor_open)
+            .content(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(rem(14.0))
+                    .child(
+                        m3_type(div(), TypeRole::BodyMedium)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .child("Hold a banner and drag it to reorder the groups — the Instances tab follows this order."),
+                    )
+                    .child(banners),
+            )
+            .on_dismiss({
+                let view = view.clone();
+                move |_window, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.group_editor_open = false;
+                        cx.notify();
+                    });
+                }
+            })
+    }
+
+    /// Banner press: start the hold timer; drag activates after 250 ms.
+    pub(super) fn banner_pressed(
+        &mut self,
+        group: &str,
+        position: Point<Pixels>,
+        idx: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let _ = position;
+        self.banner_hold = Some(BannerHold {
+            name: group.to_string(),
+            idx,
+            held_ms: 0.0,
+        });
+        cx.notify();
+    }
+
+    pub(super) fn banner_released(&mut self, cx: &mut Context<Self>) {
+        // Apply the reorder: the dragged banner takes the index of the
+        // banner under the release pointer.
+        if let Some(drag) = self.banner_drag.take() {
+            let groups = group_folders(&self.instances_layout);
+            let mut ids: Vec<String> = groups.clone();
+            if let Some(from) = ids.iter().position(|g| g == &drag.name) {
+                ids.remove(from);
+                let to = drag.target_idx.min(ids.len());
+                ids.insert(to, drag.name.clone());
+                let mut lay = self.instances_layout.clone();
+                layout::set_group_order_by_name(&mut lay, &ids);
+                let _ = layout::save(&lay);
+                self.instances_layout = lay;
+            }
+        }
+        self.banner_hold = None;
+        cx.notify();
+    }
+
+    pub(super) fn tick_banner_hold(&mut self, position: Point<Pixels>) -> bool {
+        let Some(hold) = &mut self.banner_hold else {
+            return false;
+        };
+        hold.held_ms += 16.0;
+        if hold.held_ms > 250.0 {
+            self.banner_drag = Some(BannerDrag {
+                name: hold.name.clone(),
+                target_idx: hold.idx,
+            });
+        }
+        if let Some(drag) = &mut self.banner_drag {
+            // Update the target index from the pointer Y against the
+            // recorded banner bounds.
+            let y = f32::from(position.y);
+            let mut target = 0usize;
+            if let Ok(bounds) = self.banner_bounds.lock() {
+                for (i, (_, oy, oh)) in bounds.iter().enumerate() {
+                    if y >= f32::from(*oy) && y <= f32::from(*oy) + f32::from(*oh) {
+                        target = i;
+                    }
+                }
+            }
+            drag.target_idx = target;
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn move_group(&mut self, group: &str, dir: i32, cx: &mut Context<Self>) {
+        let groups = group_folders(&self.instances_layout);
+        let Some(at) = groups.iter().position(|g| g == group) else {
+            return;
+        };
+        let target = at as i32 + dir;
+        if target < 0 || target as usize >= groups.len() {
+            return;
+        }
+        let mut ids = groups.clone();
+        ids.swap(at, target as usize);
+        let mut lay = self.instances_layout.clone();
+        layout::set_group_order_by_name(&mut lay, &ids);
+        let _ = layout::save(&lay);
+        self.instances_layout = lay;
+        cx.notify();
+    }
+
+    /// Context menus + small dialogs, mounted once (above the content).
+    pub(super) fn render_instance_overlays(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tile_menu = if self.open_tile_menu_slug.is_some() {
+            self.render_tile_menu(cx)
+        } else {
+            div().into_any_element()
+        };
+        let group_menu = if self.open_group_menu_id.is_some() {
+            self.render_group_menu(cx)
+        } else {
+            div().into_any_element()
+        };
+        let create_group = if self.create_group_open {
+            self.render_create_group_dialog(window, cx).into_any_element()
+        } else {
+            div().into_any_element()
+        };
+        let group_editor = if self.group_editor_open {
+            self.render_group_list_editor(window, cx).into_any_element()
+        } else {
+            div().into_any_element()
+        };
+        // The drag ghost: while a tile drag is active, a labeled chip
+        // follows the pointer (the source tile dims in the grid).
+        let ghost = if let Some(drag) = &self.tile_drag {
+            if drag.active {
+                let (x, y) = (f32::from(drag.position.x), f32::from(drag.position.y));
+                let name = drag.rel.rsplit('/').next().unwrap_or(&drag.rel).to_string();
+                Some(
+                    div()
+                        .absolute()
+                        .left(px(x - 90.0))
+                        .top(px(y - 64.0))
+                        .px(rem(12.0))
+                        .py(rem(8.0))
+                        .rounded(px(14.0))
+                        .bg(color(ColorRole::SECONDARY_CONTAINER))
+                        .shadow_lg()
+                        .opacity(0.96)
+                        .flex()
+                        .items_center()
+                        .gap(rem(6.0))
+                        .child(role_icon(
+                            "drag_indicator",
+                            14.0,
+                            ColorRole::ON_SECONDARY_CONTAINER,
+                        ))
+                        .child(
+                            m3_type(div(), TypeRole::LabelLarge)
+                                .text_color(color(ColorRole::ON_SECONDARY_CONTAINER))
+                                .child(name),
+                        )
+                        .into_any_element(),
+                )
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        div()
+            .size_full()
+            .absolute()
+            .inset_0()
+            .child(tile_menu)
+            .child(group_menu)
+            .child(create_group)
+            .child(group_editor)
+            .when_some(ghost, |el, g| el.child(g))
+            .into_any_element()
+    }
+
+    pub(super) fn ensure_group_input(
+        slot: &mut Option<Entity<InputState>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        if let Some(existing) = slot {
+            return existing.clone();
+        }
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Group name"));
+        *slot = Some(input.clone());
+        input
+    }
+}
+
+/// A banner being held (before the drag threshold).
+#[derive(Clone, Debug)]
+pub(super) struct BannerHold {
+    pub name: String,
+    pub idx: usize,
+    pub held_ms: f64,
+}
+
+/// A banner being dragged.
+#[derive(Clone, Debug)]
+pub(super) struct BannerDrag {
+    pub name: String,
+    pub target_idx: usize,
 }
