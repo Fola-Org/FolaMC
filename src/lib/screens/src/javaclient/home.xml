@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Screen name="home" background="SURFACE">
+  <Motion>
+    <Token name="expressive_fast_spatial" duration="350" bezier="0.42,1.67,0.21,0.90" spring="350,0.80"/>
+    <Token name="expressive_default_spatial" duration="500" bezier="0.38,1.21,0.22,1.00" spring="500,0.80"/>
+    <Token name="expressive_slow_spatial" duration="650" bezier="0.39,1.29,0.35,0.98" spring="650,0.80"/>
+    <Token name="expressive_fast_effects" duration="150" bezier="0.31,0.94,0.34,1.00" spring="150,1.00"/>
+  </Motion>
+  <Animate id="home.hero" token="expressive_default_spatial" opacity="0:1" offset_y="18:0"/>
+  <Animate id="home.instances" token="expressive_default_spatial" delay="100" opacity="0:1" offset_y="16:0"/>
+  <Animate id="home.java" token="expressive_fast_spatial" delay="180" opacity="0:1" offset_y="12:0"/>
+  <Transition id="home.hero.morph" token="expressive_fast_spatial" radius="28:36" opacity="1:1"/>
+  <div flex="column" gap="20" padding="24">
+    <div flex="column" gap="4" animate="home.hero">
+      <div text="Welcome to FolaMC" role="HeadlineMedium" on="ON_SURFACE"/>
+      <div text="Your instances, one click away." role="BodyMedium" on="ON_SURFACE_VARIANT"/>
+    </div>
+    <div id="home-hero" flex="row" gap="16" items="center" padding="24" radius="28" tonal="PRIMARY_CONTAINER" transition="home.hero.morph">
+      <div flex="column" gap="6" grow="1">
+        <div text="Create an instance" role="TitleLarge" on="ON_PRIMARY_CONTAINER"/>
+        <div text="Pick a loader, a version and a name. FolaMC prepares the rest." role="BodyMedium" on="ON_PRIMARY_CONTAINER"/>
+      </div>
+      <div slot="create-action"/>
+    </div>
+    <div flex="row" gap="12" items="center" justify="between" animate="home.instances">
+      <div text="Your instances" role="TitleMedium" on="ON_SURFACE"/>
+      <div slot="instances-menu"/>
+    </div>
+    <div slot="instance-tiles"/>
+    <div flex="row" gap="12" items="center" padding="18" radius="20" tonal="SURFACE_CONTAINER_HIGH" animate="home.java">
+      <div icon="warning" icon_size="20" on="ON_SURFACE_VARIANT"/>
+      <div flex="column" gap="2" grow="1">
+        <div text="No Java runtime detected" role="TitleSmall" on="ON_SURFACE"/>
+        <div text="FolaMC can install a JDK for you before the first launch." role="BodySmall" on="ON_SURFACE_VARIANT"/>
+      </div>
+      <div slot="install-java"/>
+    </div>
+  </div>
+</Screen>

@@ -14,3 +14,7 @@ gpui-kit-material.workspace = true
 anyhow.workspace = true
 rust-embed.workspace = true
 tracing.workspace = true
+# The declarative XML screens: quick-xml + serde deserialize a screen file
+# into `xml::schema`, and `xml::render` turns it into GPUI div() chains.
+serde.workspace = true
+quick-xml = { version = "0.41", features = ["serialize"] }

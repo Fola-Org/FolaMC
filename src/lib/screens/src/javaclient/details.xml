@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Screen name="details" background="SURFACE">
+  <Motion>
+    <Token name="expressive_fast_spatial" duration="350" bezier="0.42,1.67,0.21,0.90" spring="350,0.80"/>
+    <Token name="expressive_default_spatial" duration="500" bezier="0.38,1.21,0.22,1.00" spring="500,0.80"/>
+    <Token name="expressive_slow_spatial" duration="650" bezier="0.39,1.29,0.35,0.98" spring="650,0.80"/>
+    <Token name="expressive_fast_effects" duration="150" bezier="0.31,0.94,0.34,1.00" spring="150,1.00"/>
+  </Motion>
+  <Animate id="details.header" token="expressive_default_spatial" opacity="0:1" offset_y="16:0"/>
+  <Animate id="details.tabs" token="expressive_fast_spatial" delay="90" opacity="0:1" offset_y="10:0"/>
+  <Animate id="details.content" token="expressive_default_spatial" delay="140" opacity="0:1" offset_y="14:0"/>
+  <Transition id="details.content.fade" token="expressive_fast_spatial" opacity="1:0" offset_y="0:8"/>
+  <div flex="column" gap="16" padding="24">
+    <div flex="row" gap="16" items="center" animate="details.header">
+      <div slot="instance-icon"/>
+      <div flex="column" gap="4" grow="1">
+        <div slot="instance-name"/>
+        <div text="Loader, version, group and creation date" role="BodySmall" on="ON_SURFACE_VARIANT"/>
+      </div>
+      <div slot="instance-status"/>
+      <div slot="instance-actions"/>
+    </div>
+    <div flex="row" gap="8" items="center" animate="details.tabs">
+      <div slot="details-tabs"/>
+    </div>
+    <div grow="1" min_height="0" flex="column" animate="details.content" transition="details.content.fade">
+      <div slot="details-body"/>
+    </div>
+  </div>
+</Screen>

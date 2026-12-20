@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Screen name="engineselect" align="center" background="SURFACE">
+  <Motion>
+    <Token name="expressive_fast_spatial" duration="350" bezier="0.42,1.67,0.21,0.90" spring="350,0.80"/>
+    <Token name="expressive_default_spatial" duration="500" bezier="0.38,1.21,0.22,1.00" spring="500,0.80"/>
+    <Token name="expressive_slow_spatial" duration="650" bezier="0.39,1.29,0.35,0.98" spring="650,0.80"/>
+    <Token name="expressive_fast_effects" duration="150" bezier="0.31,0.94,0.34,1.00" spring="150,1.00"/>
+  </Motion>
+  <Animate id="mode.header" token="expressive_default_spatial" opacity="0:1" offset_y="18:0"/>
+  <Animate id="mode.cards" token="expressive_default_spatial" delay="90" opacity="0:1" offset_y="24:0"/>
+  <Animate id="mode.rust" token="expressive_fast_spatial" delay="180" opacity="0:1" offset_x="-24:0"/>
+  <Animate id="mode.java" token="expressive_fast_spatial" delay="180" opacity="0:1" offset_x="24:0"/>
+  <Transition id="mode.hover.rust" token="expressive_fast_effects" offset_y="0:-6"/>
+  <Transition id="mode.hover.java" token="expressive_fast_effects" offset_y="0:-6"/>
+  <div flex="column" items="center" gap="28" animate="mode.header">
+    <div text="Select Mode" role="HeadlineMedium" on="ON_SURFACE"/>
+    <div text="Choose the engine FolaMC should launch your instances with." role="BodyMedium" on="ON_SURFACE_VARIANT"/>
+  </div>
+  <div flex="row" gap="24" items="stretch" animate="mode.cards">
+    <div id="mode-rust" width="360" flex="column" gap="16" padding="28" radius="28" tonal="SURFACE_CONTAINER_HIGH" animate="mode.rust">
+  <div flex="row" gap="12" items="center">
+    <div icon="settings_suggest" icon_size="28" on="PRIMARY"/>
+    <div flex="column" gap="2">
+      <div text="Rust" role="TitleLarge" on="ON_SURFACE"/>
+      <div text="Native engine" role="BodySmall" on="ON_SURFACE_VARIANT"/>
+    </div>
+  </div>
+  <div text="The Rust engine ships as a separate project and is not bundled with the launcher." role="BodyMedium" on="ON_SURFACE_VARIANT"/>
+  <div spacer="true"/>
+  <div slot="rust-action"/>
+</div>
+    <div id="mode-java" width="360" flex="column" gap="16" padding="28" radius="28" tonal="SURFACE_CONTAINER_HIGH" animate="mode.java">
+  <div flex="row" gap="12" items="center">
+    <div icon="coffee" icon_size="28" on="PRIMARY"/>
+    <div flex="column" gap="2">
+      <div text="Java" role="TitleLarge" on="ON_SURFACE"/>
+      <div text="Minecraft: Java Edition" role="BodySmall" on="ON_SURFACE_VARIANT"/>
+    </div>
+  </div>
+  <div text="Download, prepare and launch vanilla and modded instances with the Java engine." role="BodyMedium" on="ON_SURFACE_VARIANT"/>
+  <div spacer="true"/>
+  <div slot="java-action"/>
+</div>
+  </div>
+</Screen>

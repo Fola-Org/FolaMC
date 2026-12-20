@@ -14,3 +14,4 @@ pub mod gui;
 pub mod javasidemenu;
 pub mod m3pill;
 pub mod splitpill;
+pub mod xml;

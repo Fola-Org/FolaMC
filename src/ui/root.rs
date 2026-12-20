@@ -39,6 +39,8 @@ pub struct RootView {
     splash_started: std::time::Instant,
     splash_icon_primed: bool,
     splash_content_primed: bool,
+    /// The startup screen, deserialized from `startupscreen.xml`.
+    splash_xml: folamc_ui_kit::xml::XmlScreen,
     last_frame_time: std::time::Instant,
 }
 
@@ -93,6 +95,10 @@ impl RootView {
             splash_started: std::time::Instant::now(),
             splash_icon_primed: false,
             splash_content_primed: false,
+            splash_xml: folamc_ui_kit::xml::XmlScreen::parse(include_str!(
+                "startupscreen.xml",
+            ))
+            .unwrap_or_default(),
             last_frame_time: std::time::Instant::now(),
         }
     }
@@ -211,16 +217,6 @@ impl Render for RootView {
             let content_p = content_p_raw.clamp(0.0, 1.0);
 
             let drop_t = ((now_ms - 1150.0) / 1900.0).max(0.0) as f32;
-            let drop_y = if now_ms >= 1150.0 {
-                1600.0 * drop_t * drop_t
-            } else {
-                0.0
-            };
-            let icon_alpha = if now_ms >= 1150.0 {
-                (1.0 - drop_t / 1.40).clamp(0.0, 1.0)
-            } else {
-                1.0
-            };
             let icon_scale = 0.70 + 0.30 * icon_p_raw;
 
             if now_ms > 3500.0 {
@@ -248,29 +244,24 @@ impl Render for RootView {
                     .into_any_element(),
             };
 
+            // The startup screen is declarative: `startupscreen.xml` owns the
+            // icon/wordmark stack and its M3 Expressive entrances. The host
+            // feeds the launcher icon asset and the splash timer's exit
+            // progress, so the splash stays one XML screen end to end.
+            self.splash_xml.set("splash.exit", drop_t.clamp(0.0, 1.0));
+            self.splash_xml.slot(
+                "icon",
+                crate::lib::assets::launcher_icon(112.0 * icon_scale, 1280.0, 1.0)
+                    .into_any_element(),
+            );
+            let splash = self.splash_xml.render(window, cx);
+
             return div()
                 .size_full()
                 .relative()
                 .overflow_hidden()
                 .bg(color(ColorRole::SURFACE))
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            div()
-                                .mt(px(drop_y))
-                                .opacity(icon_alpha)
-                                .child(crate::lib::assets::launcher_icon(
-                                    112.0 * icon_scale,
-                                    1280.0,
-                                    1.0,
-                                )),
-                        ),
-                )
+                .child(div().absolute().inset_0().child(splash))
                 .child(
                     div()
                         .absolute()

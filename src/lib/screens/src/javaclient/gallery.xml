@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Screen name="gallery" background="SURFACE">
+  <Motion>
+    <Token name="expressive_fast_spatial" duration="350" bezier="0.42,1.67,0.21,0.90" spring="350,0.80"/>
+    <Token name="expressive_default_spatial" duration="500" bezier="0.38,1.21,0.22,1.00" spring="500,0.80"/>
+    <Token name="expressive_slow_spatial" duration="650" bezier="0.39,1.29,0.35,0.98" spring="650,0.80"/>
+    <Token name="expressive_fast_effects" duration="150" bezier="0.31,0.94,0.34,1.00" spring="150,1.00"/>
+  </Motion>
+  <Animate id="gallery.header" token="expressive_default_spatial" opacity="0:1" offset_y="14:0"/>
+  <Animate id="gallery.card" token="expressive_slow_spatial" delay="100" opacity="0:1" offset_y="18:0"/>
+  <Transition id="gallery.card.pop" token="expressive_fast_effects" radius="20:28" opacity="0:1"/>
+  <div flex="column" gap="16" padding_x="24" padding_y="20">
+    <div flex="row" gap="12" items="end" justify="between" animate="gallery.header">
+      <div flex="column" gap="2">
+        <div text="Gallery" role="HeadlineSmall" on="ON_SURFACE"/>
+        <div text="Screenshots and clips from your instances will show up here." role="BodyMedium" on="ON_SURFACE_VARIANT"/>
+      </div>
+    </div>
+    <div grow="1" min_height="0" flex="column" items="center" justify="center" animate="gallery.card" transition="gallery.card.pop">
+      <div flex="column" items="center" gap="12" padding="40" radius="28" tonal="SURFACE_CONTAINER_HIGH">
+        <div icon="photo_library" icon_size="56" on="OUTLINE"/>
+        <div text="Gallery" role="TitleMedium" on="ON_SURFACE"/>
+        <div text="Screenshots and clips from your instances will show up here." role="BodyMedium" on="ON_SURFACE_VARIANT" max_width="420"/>
+      </div>
+    </div>
+  </div>
+</Screen>

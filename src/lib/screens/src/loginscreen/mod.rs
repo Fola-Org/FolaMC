@@ -20,6 +20,7 @@ pub mod microsoft;
 
 use self::microsoft::MicrosoftLogin;
 use folamc_ui_kit::m3pill::{m3_pill, rgba_hex, M3PillState, M3PillVariant};
+use folamc_ui_kit::xml::XmlScreen;
 use crate::nav::RootNav;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -124,6 +125,8 @@ pub struct LoginView {
     start_time: Instant,
     btn_ms_pill: M3PillState,
     btn_notnow_pill: M3PillState,
+    /// The welcome page, deserialized from `loginscreen.xml`.
+    welcome_xml: XmlScreen,
     last_frame_time: Instant,
 }
 
@@ -142,6 +145,7 @@ impl LoginView {
             start_time: Instant::now(),
             btn_ms_pill: M3PillState::new(0.0),
             btn_notnow_pill: M3PillState::new(0.0),
+            welcome_xml: XmlScreen::parse(include_str!("loginscreen.xml")).unwrap_or_default(),
             last_frame_time: Instant::now(),
         }
     }
@@ -187,16 +191,21 @@ impl LoginView {
         &mut self,
         screen: LoginScreen,
         now_ms: f64,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match screen {
-            LoginScreen::Welcome => self.render_welcome(now_ms, cx).into_any_element(),
+            LoginScreen::Welcome => self.render_welcome(now_ms, window, cx).into_any_element(),
             LoginScreen::Microsoft => self.ensure_microsoft(cx).into_any_element(),
         }
     }
 
-    fn render_welcome(&mut self, now_ms: f64, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_welcome(
+        &mut self,
+        now_ms: f64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         // M365 purple CTA with the Microsoft mark + white content.
         let ms_pill = m3_pill(
             "login-btn-ms",
@@ -243,54 +252,16 @@ impl LoginView {
             cx,
         );
 
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.0))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(10.0))
-                    .child(ms_logo(21.0))
-                    .child(
-                        div()
-                            .text_size(px(14.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgba_hex(0xCFC6FF, 1.0))
-                            .child("Microsoft account"),
-                    ),
-            )
-            .child(
-                div()
-                    .text_size(px(28.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(color(ColorRole::ON_SURFACE))
-                    .child("Sign in to play"),
-            )
-            .child(
-                div()
-                    .text_size(px(14.0))
-                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                    .child("FolaMC needs a Microsoft account that owns Minecraft: Java Edition, like other launchers."),
-            )
-            .child(
-                div()
-                    .text_size(px(14.0))
-                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                    .child("No Minecraft install needed: FolaMC downloads it from Mojang for your account."),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(12.0))
-                    .mt(px(18.0))
-                    .child(ms_pill)
-                    .child(notnow_pill),
-            )
+        // The welcome page's layout, copy and entrances live in
+        // `loginscreen.xml`; the two pills stay real kit components with their
+        // handlers and are handed to the screen as slots.
+        self.welcome_xml
+            .slot("ms-logo", ms_logo(21.0).into_any_element());
+        self.welcome_xml
+            .slot("microsoft-button", ms_pill.into_any_element());
+        self.welcome_xml
+            .slot("skip-button", notnow_pill.into_any_element());
+        self.welcome_xml.render(window, cx)
     }
 }
 

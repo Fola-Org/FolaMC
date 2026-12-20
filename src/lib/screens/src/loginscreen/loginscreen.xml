@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Screen name="loginscreen" align="start" background="SURFACE">
+  <Motion>
+    <Token name="expressive_fast_spatial" duration="350" bezier="0.42,1.67,0.21,0.90" spring="350,0.80"/>
+    <Token name="expressive_default_spatial" duration="500" bezier="0.38,1.21,0.22,1.00" spring="500,0.80"/>
+    <Token name="expressive_slow_spatial" duration="650" bezier="0.39,1.29,0.35,0.98" spring="650,0.80"/>
+    <Token name="expressive_fast_effects" duration="150" bezier="0.31,0.94,0.34,1.00" spring="150,1.00"/>
+  </Motion>
+  <Animate id="login.content" token="expressive_default_spatial" opacity="0:1" offset_y="16:0"/>
+  <Animate id="login.logo" token="expressive_fast_spatial" opacity="0:1" offset_x="-8:0"/>
+  <Animate id="login.actions" token="expressive_fast_spatial" delay="120" opacity="0:1" offset_y="12:0"/>
+  <Transition id="login.morph" token="expressive_fast_spatial" height="460:640" radius="24:32"/>
+  <div id="login-content" flex="column" gap="16" animate="login.content">
+    <div flex="row" gap="10" items="center" animate="login.logo">
+      <div slot="ms-logo"/>
+      <div text="Microsoft account" role="LabelLarge" on_hex="CFC6FF" weight="medium"/>
+    </div>
+    <div text="Sign in to play" role="HeadlineSmall" on="ON_SURFACE" weight="semibold" text_size="28"/>
+    <div text="FolaMC needs a Microsoft account that owns Minecraft: Java Edition, like other launchers." role="BodyMedium" on="ON_SURFACE_VARIANT"/>
+    <div text="No Minecraft install needed: FolaMC downloads it from Mojang for your account." role="BodyMedium" on="ON_SURFACE_VARIANT"/>
+    <div flex="column" items="center" gap="12" margin_top="18" animate="login.actions">
+      <div slot="microsoft-button"/>
+      <div slot="skip-button"/>
+    </div>
+  </div>
+</Screen>
