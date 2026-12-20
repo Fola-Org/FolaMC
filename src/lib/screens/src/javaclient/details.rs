@@ -1,0 +1,1144 @@
+//! The instance details view (plan §6–§8).
+//!
+//! Clicking an instance tile (or a Home instance card) opens a dedicated
+//! details view for that instance:
+//!
+//! - The header shows the instance's icon, name, loader/type, game
+//!   version, group and status, plus the primary action — **Prepare**
+//!   while the instance is not prepared, **Play** afterwards.
+//! - The content tabs change with the instance type (§7):
+//!   **Vanilla** — Content / Screenshots / Resourcepacks / World / Console;
+//!   **Modded** — Mods / Screenshots / Resourcepacks / Shaderpacks / World /
+//!   Console.
+//! - Every tab is scoped to the selected instance — it lists that
+//!   instance's own `minecraft/` folders, and the Console tab shows that
+//!   instance's `minecraft/logs/latest.log`.
+//! - Categories that support adding content carry an **Add more...**
+//!   action (§8): Mods and Content open a menu with *Browse on Discover*
+//!   (category-aware — the Discover tab the catalog serves for that
+//!   content type) and *Import from file...*; Resourcepacks / Shaderpacks
+//!   import files directly; Worlds import world folders. **Screenshots
+//!   are view/manage-only** — no Add more... or Browse action, exactly
+//!   as the plan requires.
+//!
+//! All listings are cached in [`OpenInstance`] and re-scanned on open,
+//! tab switch, import and delete — never during every render frame.
+
+use std::path::{Path, PathBuf};
+
+use super::*;
+
+// ─── State ──────────────────────────────────────────────────────────────────
+
+/// The open details view's state (one instance at a time).
+#[derive(Clone, Debug)]
+pub(super) struct OpenInstance {
+    /// The instance folder relative to `java/instances/`
+    /// (`"<group>/<name>"` or `"<name>"`).
+    pub rel: String,
+    /// The instance's config, snapshotted at open (refreshed by
+    /// `refresh_instances` so a finished prepare flow flips the status).
+    pub cfg: InstanceConfig,
+    /// The active tab index into `detail_tabs(&cfg)`.
+    pub tab: usize,
+    /// When the active tab last changed — drives the subtle content fade.
+    pub tab_changed_ms: f64,
+    /// The active tab's entries (or the Content overview).
+    pub entries: Vec<ContentEntry>,
+    /// The Console tab's snapshot (present when the active tab is Console).
+    pub console: Option<ConsoleSnapshot>,
+    /// True while an import copies files in the background.
+    pub importing: bool,
+}
+
+/// One listed content entry (a file or folder inside a category folder).
+#[derive(Clone, Debug)]
+pub(super) struct ContentEntry {
+    pub name: String,
+    pub is_dir: bool,
+    pub bytes: u64,
+    /// The category chip label ("Mod", "Resource pack", ...).
+    pub category: &'static str,
+}
+
+/// The console snapshot: the tail of the instance's `logs/latest.log`.
+#[derive(Clone, Debug)]
+pub(super) struct ConsoleSnapshot {
+    /// The log's file name (latest.log / debugger.log / ...).
+    pub file: String,
+    pub lines: Vec<String>,
+    pub bytes: u64,
+}
+
+// ─── Tab model (plan §7) ────────────────────────────────────────────────────
+
+/// One content tab of the details view. The set shown depends on the
+/// instance's type — Vanilla gets Content, Modded gets Mods +
+/// Shaderpacks (plan §7.1 / §7.2).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum DetailTab {
+    /// Vanilla only — the combined "everything installed" overview.
+    Content,
+    /// Modded only.
+    Mods,
+    Screenshots,
+    Resourcepacks,
+    /// Modded only.
+    Shaderpacks,
+    World,
+    Console,
+}
+
+impl DetailTab {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            DetailTab::Content => "Content",
+            DetailTab::Mods => "Mods",
+            DetailTab::Screenshots => "Screenshots",
+            DetailTab::Resourcepacks => "Resourcepacks",
+            DetailTab::Shaderpacks => "Shaderpacks",
+            DetailTab::World => "World",
+            DetailTab::Console => "Console",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            DetailTab::Content => "inventory_2",
+            DetailTab::Mods => "extension",
+            DetailTab::Screenshots => "image",
+            DetailTab::Resourcepacks => "palette",
+            DetailTab::Shaderpacks => "auto_awesome",
+            DetailTab::World => "public",
+            DetailTab::Console => "terminal",
+        }
+    }
+
+    /// The category a listed entry of this tab wears.
+    fn entry_category(self) -> &'static str {
+        match self {
+            DetailTab::Content => "Content",
+            DetailTab::Mods => "Mod",
+            DetailTab::Screenshots => "Screenshot",
+            DetailTab::Resourcepacks => "Resource pack",
+            DetailTab::Shaderpacks => "Shader pack",
+            DetailTab::World => "World",
+            DetailTab::Console => "Log",
+        }
+    }
+
+    /// True when the category supports adding content (§8). Screenshots
+    /// and Console are view/manage-only.
+    fn supports_add(self) -> bool {
+        !matches!(self, DetailTab::Screenshots | DetailTab::Console)
+    }
+}
+
+/// The tab set for an instance type (plan §7.1 / §7.2): Vanilla shows
+/// Content, Screenshots, Resourcepacks, World, Console; every loader
+/// other than Vanilla counts as Modded and shows Mods + Shaderpacks
+/// instead of Content.
+pub(super) fn detail_tabs(cfg: &InstanceConfig) -> Vec<DetailTab> {
+    if cfg.loader == "Vanilla" {
+        vec![
+            DetailTab::Content,
+            DetailTab::Screenshots,
+            DetailTab::Resourcepacks,
+            DetailTab::World,
+            DetailTab::Console,
+        ]
+    } else {
+        vec![
+            DetailTab::Mods,
+            DetailTab::Screenshots,
+            DetailTab::Resourcepacks,
+            DetailTab::Shaderpacks,
+            DetailTab::World,
+            DetailTab::Console,
+        ]
+    }
+}
+
+// ─── Folder scans ───────────────────────────────────────────────────────────
+
+/// The instance's `minecraft/` folder (its working directory).
+fn instance_mc_dir(rel: &str) -> Option<PathBuf> {
+    let base = crate::launcher::config::java_instances_dir().ok()?;
+    let dir = base.join(rel).join("minecraft");
+    dir.is_dir().then_some(dir)
+}
+
+/// The on-disk folder a tab lists.
+fn category_dir(mc: &Path, tab: DetailTab) -> Option<PathBuf> {
+    let sub = match tab {
+        DetailTab::Mods => "mods",
+        DetailTab::Screenshots => "screenshots",
+        DetailTab::Resourcepacks => "resourcepacks",
+        DetailTab::Shaderpacks => "shaderpacks",
+        DetailTab::World => "saves",
+        // Content lists several folders; Console reads logs.
+        DetailTab::Content | DetailTab::Console => return None,
+    };
+    Some(mc.join(sub))
+}
+
+/// Every direct child of `dir` as an entry (files + folders), sorted by
+/// name. A missing folder simply lists nothing.
+fn scan_dir(dir: &Path, category: &'static str) -> Vec<ContentEntry> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<ContentEntry> = entries
+        .flatten()
+        .map(|entry| {
+            let meta = entry.metadata().ok();
+            let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+            let bytes = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+            ContentEntry {
+                name: entry.file_name().to_string_lossy().to_string(),
+                is_dir,
+                bytes,
+                category,
+            }
+        })
+        .collect();
+    out.sort_by_key(|e| e.name.to_lowercase());
+    out
+}
+
+/// The vanilla Content tab: one overview of everything installed in the
+/// instance, each entry badged with its category (mods, datapacks,
+/// resource packs, shader packs and worlds together).
+fn scan_content_overview(mc: &Path) -> Vec<ContentEntry> {
+    let mut out = Vec::new();
+    for (sub, label) in [
+        ("mods", "Mod"),
+        ("datapacks", "Datapack"),
+        ("resourcepacks", "Resource pack"),
+        ("shaderpacks", "Shader pack"),
+        ("saves", "World"),
+    ] {
+        out.extend(scan_dir(&mc.join(sub), label));
+    }
+    out.sort_by_key(|e| e.name.to_lowercase());
+    out
+}
+
+/// The tail of the instance's `minecraft/logs/latest.log` — the output of
+/// *this* instance (plan §7.3), not another one's.
+fn read_console_tail(mc: &Path, max_lines: usize) -> Option<ConsoleSnapshot> {
+    let log = mc.join("logs").join("latest.log");
+    let meta = std::fs::metadata(&log).ok()?;
+    let raw = std::fs::read_to_string(&log).ok()?;
+    let lines: Vec<String> = raw
+        .lines()
+        .rev()
+        .take(max_lines)
+        .map(str::to_string)
+        .collect();
+    Some(ConsoleSnapshot {
+        file: "latest.log".into(),
+        lines,
+        bytes: meta.len(),
+    })
+}
+
+/// Fill `det.entries` / `det.console` for the active tab (called on open,
+/// tab switch, import and delete — never during every render frame).
+fn rescan_details(det: &mut OpenInstance) {
+    let Some(mc) = instance_mc_dir(&det.rel) else {
+        det.entries = Vec::new();
+        det.console = None;
+        return;
+    };
+    let tabs = detail_tabs(&det.cfg);
+    let Some(tab) = tabs.get(det.tab).copied() else {
+        det.entries = Vec::new();
+        det.console = None;
+        return;
+    };
+    det.entries = match tab {
+        DetailTab::Content => scan_content_overview(&mc),
+        DetailTab::Console => Vec::new(),
+        other => scan_dir(
+            &category_dir(&mc, other).unwrap_or_else(|| mc.clone()),
+            other.entry_category(),
+        ),
+    };
+    det.console = if tab == DetailTab::Console {
+        read_console_tail(&mc, 160)
+    } else {
+        None
+    };
+}
+
+fn human_bytes(bytes: u64) -> String {
+    let units = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0usize;
+    while value >= 1024.0 && unit < units.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", units[unit])
+    }
+}
+
+/// The glyph an entry wears: folders, archives, mods, images and logs
+/// each get their own.
+fn entry_icon(entry: &ContentEntry) -> &'static str {
+    if entry.is_dir {
+        return match entry.category {
+            "World" => "public",
+            _ => "folder",
+        };
+    }
+    match entry
+        .name
+        .rsplit('.')
+        .next()
+        .unwrap_or_default()
+        .to_lowercase()
+        .as_str()
+    {
+        "jar" => "extension",
+        "zip" => "folder_zip",
+        "png" | "jpg" | "jpeg" | "gif" | "webp" => "image",
+        "log" | "txt" | "json" => "description",
+        _ => "draft",
+    }
+}
+
+// ─── View entry points ──────────────────────────────────────────────────────
+
+impl JavaClientView {
+    /// Open the details view for an instance (`rel` = the instance folder
+    /// relative to `java/instances/`). Called by a plain click on a tile
+    /// or a Home instance card, and by the tile menu's Open action.
+    pub(super) fn open_instance_details(&mut self, rel: &str, cx: &mut Context<Self>) {
+        let Some(base) = crate::launcher::config::java_instances_dir().ok() else {
+            return;
+        };
+        let dir = base.join(rel);
+        let Some(raw) = std::fs::read_to_string(dir.join("instance.json")).ok() else {
+            self.set_notice(format!("Could not open {rel}"), true, cx);
+            return;
+        };
+        let Ok(cfg) = serde_json::from_str::<InstanceConfig>(&raw) else {
+            self.set_notice(format!("Could not read {rel}'s instance.json"), true, cx);
+            return;
+        };
+        let now = self.now_ms();
+        let mut det = OpenInstance {
+            rel: rel.to_string(),
+            cfg,
+            tab: 0,
+            tab_changed_ms: now,
+            entries: Vec::new(),
+            console: None,
+            importing: false,
+        };
+        rescan_details(&mut det);
+        self.open_instance = Some(det);
+        self.note_content_changed(now);
+        cx.notify();
+    }
+
+    /// Close the details view and return to the Instances list.
+    pub(super) fn close_instance_details(&mut self, cx: &mut Context<Self>) {
+        self.open_instance = None;
+        let now = self.now_ms();
+        self.note_content_changed(now);
+        cx.notify();
+    }
+
+    /// Switch the details view's tab (and re-scan its category).
+    pub(super) fn set_details_tab(&mut self, tab: usize, cx: &mut Context<Self>) {
+        let now = self.now_ms();
+        let Some(mut det) = self.open_instance.clone() else {
+            return;
+        };
+        if det.tab != tab {
+            det.tab = tab;
+            det.tab_changed_ms = now;
+            rescan_details(&mut det);
+            self.open_instance = Some(det);
+            cx.notify();
+        }
+    }
+
+    /// Refresh the open details view's data (called after the prepare
+    /// flow finishes, after a group move, or after an import/delete).
+    pub(super) fn rescan_open_details(&mut self) {
+        let Some(mut det) = self.open_instance.clone() else {
+            return;
+        };
+        // Re-read the config so a finished prepare flips the status chip.
+        if let Ok(base) = crate::launcher::config::java_instances_dir() {
+            if let Ok(raw) = std::fs::read_to_string(base.join(&det.rel).join("instance.json")) {
+                if let Ok(cfg) = serde_json::from_str::<InstanceConfig>(&raw) {
+                    det.cfg = cfg;
+                }
+            }
+        }
+        rescan_details(&mut det);
+        self.open_instance = Some(det);
+    }
+
+    /// The browse destination on Discover for a category (§8,
+    /// category-aware): the catalog tab that serves that content type.
+    fn discover_tab_for(tab: DetailTab) -> usize {
+        match tab {
+            DetailTab::Mods => 1,          // Mods
+            DetailTab::Resourcepacks => 2, // Resource Packs
+            DetailTab::Content => 3,       // Data Packs (the vanilla addable)
+            DetailTab::Shaderpacks => 4,   // Shaders
+            _ => 0,
+        }
+    }
+
+    /// "Browse on Discover": jump to the category's Discover tab.
+    fn browse_details_category(&mut self, tab: DetailTab, cx: &mut Context<Self>) {
+        let target = Self::discover_tab_for(tab);
+        self.set_selected_nav(2, cx);
+        if self.discover_tab != target {
+            self.discover_tab = target;
+            self.discover_items_dirty = true;
+        }
+        let now = self.now_ms();
+        self.note_content_changed(now);
+        cx.notify();
+    }
+
+    /// "Import from file..." for the active tab's category: pick files
+    /// (or a world folder) and copy them into the instance on the
+    /// background executor (plan §8 keeps the local import alongside
+    /// browsing).
+    pub(super) fn import_details_content(&mut self, cx: &mut Context<Self>) {
+        let Some(det) = self.open_instance.clone() else {
+            return;
+        };
+        let tabs = detail_tabs(&det.cfg);
+        let Some(tab) = tabs.get(det.tab).copied() else {
+            return;
+        };
+        if !tab.supports_add() {
+            return;
+        }
+        // Worlds import folders; every other category imports files.
+        let (files, dirs, prompt) = match tab {
+            DetailTab::World => (
+                false,
+                true,
+                "Select a world folder to add to this instance".to_string(),
+            ),
+            other => (
+                true,
+                false,
+                match other {
+                    DetailTab::Content => {
+                        "Select content to add (.jar mods, .zip packs, world folders)".to_string()
+                    }
+                    DetailTab::Mods => "Select mod files (.jar)".to_string(),
+                    DetailTab::Resourcepacks => "Select resource packs (.zip)".to_string(),
+                    DetailTab::Shaderpacks => "Select shader packs (.zip)".to_string(),
+                    _ => "Select files".to_string(),
+                },
+            ),
+        };
+        let receiver = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+            files,
+            directories: dirs,
+            multiple: true,
+            prompt: Some(prompt.into()),
+        });
+        let rel = det.rel.clone();
+        let tab_for_route = tab;
+        self.set_details_importing(true, cx);
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await {
+                let result = cx
+                    .background_executor()
+                    .spawn(async move { import_paths_blocking(&rel, tab_for_route, paths) })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    this.set_details_importing(false, cx);
+                    match result {
+                        Ok(count) => {
+                            this.rescan_open_details();
+                            if count > 0 {
+                                this.set_notice(
+                                    format!("Added {count} item(s) to the instance"),
+                                    false,
+                                    cx,
+                                );
+                            }
+                        }
+                        Err(e) => {
+                            this.set_notice(format!("Could not add content: {e}"), true, cx);
+                        }
+                    }
+                    cx.notify();
+                });
+            } else {
+                let _ = this.update(cx, |this, cx| {
+                    this.set_details_importing(false, cx);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn set_details_importing(&mut self, busy: bool, cx: &mut Context<Self>) {
+        if let Some(det) = self.open_instance.as_mut() {
+            det.importing = busy;
+        }
+        cx.notify();
+    }
+
+    /// Delete one listed entry (the manage half of view/manage; works for
+    /// every category except Console).
+    pub(super) fn delete_details_entry(&mut self, name: &str, cx: &mut Context<Self>) {
+        let Some(det) = self.open_instance.clone() else {
+            return;
+        };
+        let tabs = detail_tabs(&det.cfg);
+        let Some(tab) = tabs.get(det.tab).copied() else {
+            return;
+        };
+        let Some(mc) = instance_mc_dir(&det.rel) else {
+            return;
+        };
+        let Some(dir) = category_dir(&mc, tab) else {
+            return;
+        };
+        let target = dir.join(name);
+        if !target.is_file() && !target.is_dir() {
+            return;
+        }
+        let result = if target.is_dir() {
+            std::fs::remove_dir_all(&target)
+        } else {
+            std::fs::remove_file(&target)
+        };
+        match result {
+            Ok(()) => {
+                self.rescan_open_details();
+                self.set_notice(format!("Deleted {name}"), false, cx);
+            }
+            Err(e) => {
+                self.set_notice(format!("Could not delete {name}: {e}"), true, cx);
+            }
+        }
+        cx.notify();
+    }
+}
+
+/// Copy the picked paths into the instance's category folders (blocking —
+/// runs on the background executor). The Content tab routes by what was
+/// picked: `.jar` files land in mods, `.zip` archives in resourcepacks,
+/// folders in saves.
+fn import_paths_blocking(rel: &str, tab: DetailTab, paths: Vec<PathBuf>) -> anyhow::Result<usize> {
+    let base = crate::launcher::config::java_instances_dir()?;
+    let mc = base.join(rel).join("minecraft");
+    let mut count = 0usize;
+    for path in paths {
+        let dest_dir = match tab {
+            DetailTab::World => mc.join("saves"),
+            DetailTab::Mods => mc.join("mods"),
+            DetailTab::Resourcepacks => mc.join("resourcepacks"),
+            DetailTab::Shaderpacks => mc.join("shaderpacks"),
+            DetailTab::Content => {
+                if path.is_dir() {
+                    mc.join("saves")
+                } else {
+                    match path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .map(|e| e.to_lowercase())
+                        .as_deref()
+                    {
+                        Some("jar") => mc.join("mods"),
+                        Some("zip") => mc.join("resourcepacks"),
+                        _ => mc.join("resourcepacks"),
+                    }
+                }
+            }
+            // View-only categories never reach here.
+            _ => anyhow::bail!("this category does not support adding content"),
+        };
+        std::fs::create_dir_all(&dest_dir)?;
+        let file_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "content".into());
+        let mut target = dest_dir.join(&file_name);
+        // Never overwrite an existing entry: "name (2).ext", "name (3)"...
+        let stem = path.file_stem().map(|s| s.to_string_lossy().to_string());
+        let ext = path
+            .extension()
+            .map(|e| format!(".{}", e.to_string_lossy()));
+        let mut n = 1u32;
+        while target.exists() {
+            let name = match (&stem, &ext) {
+                (Some(stem), Some(ext)) => format!("{stem} ({n}){ext}"),
+                _ => format!("{file_name} ({n})"),
+            };
+            target = dest_dir.join(name);
+            n += 1;
+        }
+        if path.is_dir() {
+            copy_dir_recursive(&path, &target)?;
+        } else {
+            std::fs::copy(&path, &target)?;
+        }
+        count += 1;
+    }
+    Ok(count)
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> anyhow::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if from.is_dir() {
+            copy_dir_recursive(&from, &to)?;
+        } else {
+            std::fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
+}
+
+// ─── Rendering ───────────────────────────────────────────────────────────────
+
+/// The popup id of the active tab's Add-more menu (controlled through
+/// `open_menu`, like every other dropdown).
+const fn add_more_popup_id(tab: DetailTab) -> &'static str {
+    match tab {
+        DetailTab::Content => "java-details-add-content-popup",
+        DetailTab::Mods => "java-details-add-mods-popup",
+        DetailTab::Resourcepacks => "java-details-add-resourcepacks-popup",
+        DetailTab::Shaderpacks => "java-details-add-shaderpacks-popup",
+        DetailTab::World => "java-details-add-world-popup",
+        DetailTab::Screenshots | DetailTab::Console => "java-details-add-none-popup",
+    }
+}
+
+impl JavaClientView {
+    /// The details view: header (name / type / status / Play), the
+    /// type-specific tab shelf, and the active tab's content.
+    pub(super) fn render_instance_details(
+        &mut self,
+        now_ms: f64,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.content_anim_progress(now_ms, 0).1.clamp(0.0, 1.0);
+
+        // If the instance vanished (deleted or moved elsewhere), fall
+        // back to the Instances list.
+        let live = {
+            let Some(det) = self.open_instance.as_ref() else {
+                return self.render_instances_tab(now_ms, cx);
+            };
+            crate::launcher::config::java_instances_dir()
+                .map(|base| base.join(&det.rel).join("instance.json").is_file())
+                .unwrap_or(false)
+        };
+        if !live {
+            self.open_instance = None;
+            return self.render_instances_tab(now_ms, cx);
+        }
+
+        let Some(det) = self.open_instance.clone() else {
+            return self.render_instances_tab(now_ms, cx);
+        };
+        let cfg = det.cfg.clone();
+        let tabs = detail_tabs(&cfg);
+        let active = tabs.get(det.tab).copied().unwrap_or(DetailTab::Content);
+
+        // ── Header ────────────────────────────────────────────────────────
+        let bg = cfg
+            .icon_bg
+            .as_deref()
+            .and_then(|hex| u32::from_str_radix(hex.trim_start_matches('#'), 16).ok())
+            .unwrap_or(0x6750A4);
+        let symbol_name = cfg.icon_symbol.as_deref().unwrap_or("deployed_code");
+        let (status_dot, status_label) = if cfg.prepared {
+            (0x4FCB6B, "Ready")
+        } else {
+            (0xF5D35A, "Not prepared")
+        };
+        let group_label = match det.rel.split_once('/') {
+            Some((group, _)) => format!("in {group}"),
+            None => "No group".to_string(),
+        };
+
+        let back = IconButton::new(
+            "java-details-back",
+            button_icon("arrow_back"),
+            "Back to Instances",
+        )
+        .variant(IconButtonVariant::Tonal)
+        .button_size(ButtonSize::Small)
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.close_instance_details(cx);
+        }));
+
+        let primary_action = if cfg.prepared {
+            material_button("java-details-play", ButtonVariant::Filled)
+                .icon(button_icon("play_arrow"))
+                .child("Play")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_notice(
+                        format!(
+                            "{} — the launch pipeline lands with the engine",
+                            this.open_instance
+                                .as_ref()
+                                .map(|d| d.cfg.name.clone())
+                                .unwrap_or_default()
+                        ),
+                        false,
+                        cx,
+                    );
+                }))
+        } else {
+            let rel = det.rel.clone();
+            let version = cfg.game_version.clone();
+            let loader_label = cfg.loader.clone();
+            let loader_version = cfg.loader_version.clone();
+            material_button("java-details-prepare", ButtonVariant::Filled)
+                .icon(button_icon("download"))
+                .child("Prepare")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let loader =
+                        crate::launcher::java::loaders::LoaderKind::from_label(&loader_label);
+                    if loader == crate::launcher::java::loaders::LoaderKind::Vanilla {
+                        this.start_vanilla_prepare(rel.clone(), version.clone(), cx);
+                    } else {
+                        this.start_modded_prepare(
+                            rel.clone(),
+                            loader,
+                            loader_version.clone(),
+                            version.clone(),
+                            cx,
+                        );
+                    }
+                }))
+        };
+
+        let header = div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(rem(14.0))
+            .opacity((0.3 + 0.7 * p).clamp(0.0, 1.0))
+            .child(back)
+            .child(
+                div()
+                    .size(rem(44.0))
+                    .rounded(px(16.0))
+                    .bg(hex_rgba(bg, 1.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        MaterialIcon::from(symbol(symbol_name))
+                            .size(px(22.0))
+                            .color(Hsla::from(hex_rgba(0xFFFFFF, 1.0))),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(rem(2.0))
+                    .child(
+                        div().overflow_hidden().child(
+                            m3_type(div(), TypeRole::HeadlineSmall)
+                                .text_color(color(ColorRole::ON_SURFACE))
+                                .child(cfg.name.clone()),
+                        ),
+                    )
+                    .child(
+                        m3_type(div(), TypeRole::BodyMedium)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .child(format!(
+                                "{} · {} · {} · created {}",
+                                cfg.loader,
+                                cfg.game_version,
+                                group_label,
+                                relative_time(&cfg.created_at)
+                            )),
+                    ),
+            )
+            .child(status_chip(status_dot, status_label))
+            .child(primary_action);
+
+        // ── Tab shelf + the Add more... action (§8) ─────────────────────
+        let view = cx.entity().downgrade();
+        let mut tab_row = div().flex().flex_row().items_center().gap(rem(8.0));
+        for (i, tab) in tabs.iter().enumerate() {
+            let selected = det.tab == i;
+            let view_tab = view.clone();
+            tab_row = tab_row.child(
+                FilterChip::new(format!("java-details-tab-{}", tab.label()), tab.label())
+                    .icon(button_icon(tab.icon()))
+                    .selected(selected)
+                    .on_toggle(move |_next, _window, cx| {
+                        let _ = view_tab.update(cx, |this, cx| {
+                            this.set_details_tab(i, cx);
+                        });
+                    }),
+            );
+        }
+
+        // The Add-more control: a category-aware menu for Mods / Content /
+        // Resourcepacks / Shaderpacks, a direct import button for World,
+        // and nothing for Screenshots / Console.
+        let add_control: Option<AnyElement> = if active.supports_add() {
+            let browse_label: &'static str = match active {
+                DetailTab::Mods => "Browse mods",
+                DetailTab::Content => "Browse content",
+                DetailTab::Resourcepacks => "Browse resource packs",
+                DetailTab::Shaderpacks => "Browse shaders",
+                _ => "Browse",
+            };
+            let view_menu = cx.entity().downgrade();
+            let tab_browse = active;
+            if active == DetailTab::World {
+                // Worlds have no catalog category yet — the folder import
+                // is the whole flow (a one-item menu would be noise).
+                Some(
+                    material_button("java-details-add-world", ButtonVariant::Tonal)
+                        .icon(button_icon("add"))
+                        .child("Add more...")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.import_details_content(cx);
+                        }))
+                        .into_any_element(),
+                )
+            } else {
+                let menu = MaterialMenu::new(format!(
+                    "java-details-add-{}-items",
+                    active.label().to_lowercase()
+                ))
+                .items([
+                    menu_item(
+                        browse_label,
+                        "travel_explore",
+                        false,
+                        &view_menu,
+                        move |this, _, cx| {
+                            this.browse_details_category(tab_browse, cx);
+                        },
+                    ),
+                    menu_item(
+                        "Import from file...",
+                        "upload_file",
+                        false,
+                        &view_menu,
+                        move |this, _, cx| {
+                            this.import_details_content(cx);
+                        },
+                    ),
+                ]);
+                let popup_id = add_more_popup_id(active);
+                let trigger = menu_trigger(
+                    if active == DetailTab::Content {
+                        "java-details-add-content"
+                    } else {
+                        "java-details-add"
+                    },
+                    "Add more...",
+                    "add",
+                );
+                Some(
+                    div()
+                        .child(
+                            MenuPopup::new(popup_id, trigger, menu)
+                                .open(self.open_menu == Some(popup_id))
+                                .on_open_change(cx.listener(move |this, open: &bool, _, cx| {
+                                    this.set_menu_open(popup_id, *open, cx);
+                                })),
+                        )
+                        .into_any_element(),
+                )
+            }
+        } else {
+            None
+        };
+
+        let busy_line = det.importing.then(|| {
+            m3_type(div(), TypeRole::BodySmall)
+                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                .child("Adding content...")
+        });
+
+        let tabs_row = div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(rem(12.0))
+            .child(
+                div()
+                    .id("java-details-tabs-scroll")
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(rem(8.0))
+                    .overflow_x_scroll()
+                    .min_w_0()
+                    .flex_1()
+                    .child(tab_row),
+            )
+            .when_some(add_control, |el, add| el.child(add))
+            .when_some(busy_line, |el, line| el.child(line));
+
+        // ── The active tab's content, with the subtle switch fade ──────
+        let fade = ((now_ms - det.tab_changed_ms) / 260.0).clamp(0.0, 1.0);
+        let eased = fade * fade * (3.0 - 2.0 * fade);
+        let content = self.render_details_tab_content(active, &det, cx);
+
+        div()
+            .w_full()
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap(rem(14.0))
+            .px(rem(28.0))
+            .pt(rem(20.0))
+            .child(header)
+            .child(tabs_row)
+            .child(
+                div()
+                    .id("java-details-scroll")
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .opacity((eased.clamp(0.0, 1.0)) as f32)
+                    .mt(px((6.0 * (1.0 - eased)) as f32))
+                    .child(content),
+            )
+            .into_any_element()
+    }
+
+    /// The active tab's pane: the entries list (with a delete action per
+    /// entry), the console log, or the category's empty state.
+    fn render_details_tab_content(
+        &mut self,
+        tab: DetailTab,
+        det: &OpenInstance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match tab {
+            DetailTab::Console => self.render_details_console(det),
+            _ => self.render_details_list(tab, det, cx),
+        }
+    }
+
+    fn render_details_console(&mut self, det: &OpenInstance) -> AnyElement {
+        let Some(console) = &det.console else {
+            return empty_state(
+                "terminal",
+                "No console output yet",
+                "This instance has no log — its own output will appear here after it runs.",
+            )
+            .into_any_element();
+        };
+        let mut lines = div().flex().flex_col().gap(rem(2.0));
+        for line in console.lines.iter() {
+            lines = lines.child(
+                m3_type(div(), TypeRole::BodySmall)
+                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                    .child(line.clone()),
+            );
+        }
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(rem(8.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(rem(8.0))
+                    .child(role_icon("terminal", 16.0, ColorRole::ON_SURFACE_VARIANT))
+                    .child(
+                        m3_type(div(), TypeRole::LabelLarge)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .child(format!(
+                                "{} — last {} lines of {} ({})",
+                                console.file,
+                                console.lines.len(),
+                                det.cfg.name,
+                                human_bytes(console.bytes)
+                            )),
+                    ),
+            )
+            .child(
+                div()
+                    .id("java-details-console-scroll")
+                    .w_full()
+                    .rounded(px(16.0))
+                    .bg(color(ColorRole::SURFACE_CONTAINER))
+                    .p(rem(14.0))
+                    .overflow_y_scroll()
+                    .max_h(px(560.0))
+                    .child(lines),
+            )
+            .into_any_element()
+    }
+
+    fn render_details_list(
+        &mut self,
+        tab: DetailTab,
+        det: &OpenInstance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if det.entries.is_empty() {
+            // The category's empty state. Supported categories also carry
+            // the §8 CTA alongside the header's Add more... action;
+            // Screenshots deliberately offers nothing.
+            let (icon, title, body): (&str, &str, String) = match tab {
+                DetailTab::Content => (
+                    "inventory_2",
+                    "No content installed",
+                    "Browse or upload projects to get started — .jar files land in mods, .zip packs in resourcepacks, folders in saves.".into(),
+                ),
+                DetailTab::Mods => (
+                    "extension",
+                    "No mods installed",
+                    "Add .jar files, or browse mods on Discover.".into(),
+                ),
+                DetailTab::Screenshots => (
+                    "image",
+                    "No screenshots yet",
+                    "Screenshots from this instance will appear here after you play.".into(),
+                ),
+                DetailTab::Resourcepacks => (
+                    "palette",
+                    "No resource packs installed",
+                    "Import a .zip to change the look of the game.".into(),
+                ),
+                DetailTab::Shaderpacks => (
+                    "auto_awesome",
+                    "No shader packs installed",
+                    "Import a .zip to light the game up.".into(),
+                ),
+                DetailTab::World => (
+                    "public",
+                    "No worlds yet",
+                    "Import a world folder — worlds also appear here after you play.".into(),
+                ),
+                DetailTab::Console => ("terminal", "No console output", String::new()),
+            };
+            let mut empty = empty_state(icon, title, &body).w_full().py(rem(8.0));
+            empty = if tab.supports_add() {
+                empty.child(
+                    material_button("java-details-empty-add", ButtonVariant::Tonal)
+                        .icon(button_icon("add"))
+                        .child("Add more...")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.import_details_content(cx);
+                        })),
+                )
+            } else {
+                empty
+            };
+            return empty.into_any_element();
+        }
+
+        let mut rows = div().w_full().flex().flex_col().gap(rem(8.0));
+        for entry in &det.entries {
+            let view_row = cx.entity().downgrade();
+            let name = entry.name.clone();
+            let icon = entry_icon(entry);
+            let meta = if entry.is_dir {
+                entry.category.to_string()
+            } else {
+                format!("{} · {}", entry.category, human_bytes(entry.bytes))
+            };
+            rows = rows.child(
+                MaterialCard::new(
+                    SharedString::from(format!(
+                        "java-details-row-{}-{name}",
+                        tab.label().to_lowercase()
+                    )),
+                    CardVariant::Filled,
+                )
+                .rounded(px(16.0))
+                .child(
+                    div()
+                        .w_full()
+                        .p(rem(12.0))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(rem(12.0))
+                        .child(
+                            div()
+                                .size(rem(34.0))
+                                .rounded(px(12.0))
+                                .bg(color(ColorRole::SECONDARY_CONTAINER))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(role_icon(icon, 18.0, ColorRole::ON_SECONDARY_CONTAINER)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(rem(1.0))
+                                .child(
+                                    div().overflow_hidden().child(
+                                        m3_type(div(), TypeRole::TitleSmall)
+                                            .text_color(color(ColorRole::ON_SURFACE))
+                                            .truncate()
+                                            .child(name.clone()),
+                                    ),
+                                )
+                                .child(
+                                    m3_type(div(), TypeRole::BodySmall)
+                                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                        .child(meta),
+                                ),
+                        )
+                        .child(
+                            IconButton::new(
+                                SharedString::from(format!(
+                                    "java-details-del-{}-{name}",
+                                    tab.label().to_lowercase()
+                                )),
+                                button_icon("delete"),
+                                "Delete",
+                            )
+                            .button_size(ButtonSize::ExtraSmall)
+                            .on_click(move |_, _, cx| {
+                                let _ = view_row.update(cx, |this, cx| {
+                                    this.delete_details_entry(&name, cx);
+                                });
+                            }),
+                        ),
+                ),
+            );
+        }
+        rows.into_any_element()
+    }
+}

@@ -26,6 +26,7 @@ use crate::launcher::java::instances::{self, InstanceConfig};
 use crate::nav::RootNav;
 use std::ops::Range;
 
+mod details;
 mod dialogs;
 mod home_bg;
 mod preparing;
@@ -367,6 +368,9 @@ pub struct JavaClientView {
     instances: Vec<InstanceConfig>,
     /// Every instance tile (grouped or not) scanned from `java/instances/`.
     instance_tiles: Vec<preparing::InstanceTile>,
+    /// The open instance details view (a plain tile/Home-card click opens
+    /// it; plan §6–§8). `None` = the plain Instances tab.
+    open_instance: Option<details::OpenInstance>,
     instance_entries: Vec<instances::InstanceEntry>,
     /// The Instances tab's persisted layout (group order + collapse).
     instances_layout: crate::launcher::java::layout::InstanceLayout,
@@ -796,6 +800,7 @@ impl JavaClientView {
             installing: false,
             instances: instances::load_java_instances(),
             instance_tiles: preparing::scan_instance_tiles(),
+            open_instance: None,
             instance_entries: instances::load_java_instance_entries(),
             instances_layout: crate::launcher::java::layout::load(),
             open_tile_menu_slug: None,
@@ -1003,6 +1008,11 @@ impl JavaClientView {
         self.instance_entries = instances::load_java_instance_entries();
         self.instance_tiles = preparing::scan_instance_tiles();
         self.instances_layout = crate::launcher::java::layout::load();
+        // A finished prepare flow flips the open details view's status
+        // chip; a moved/deleted instance re-resolves on the next render.
+        if self.open_instance.is_some() {
+            self.rescan_open_details();
+        }
     }
 
     fn loading_for(&self, source: CatalogSource, kind: CatalogKind) -> bool {
@@ -1379,6 +1389,13 @@ impl JavaClientView {
         if self.selected_nav == 0 {
             self.home_bg.tick(now_ms);
             animating = true;
+        }
+        // The details view's subtle tab-switch fade (a short one-shot —
+        // only the first ~340 ms after a switch animate).
+        if let Some(det) = &self.open_instance {
+            if now_ms - det.tab_changed_ms < 340.0 {
+                animating = true;
+            }
         }
         if now_ms < self.content_anim_end() {
             animating = true;
@@ -1933,6 +1950,15 @@ impl JavaClientView {
         // QoL: "Your instances" rail, refreshed after create/import/install
         // (`refresh_instances`).
         let instance_count = self.instances.len();
+        // §6: clicking a Home instance card opens its details view. The
+        // entries list carries the same root instances in the same order
+        // (both load from `load_java_instance_entries`), so index → slug.
+        let entry_slugs: Vec<String> = self
+            .instance_entries
+            .iter()
+            .map(|e| e.slug.clone())
+            .collect();
+        let view_cards = cx.entity().downgrade();
         let instance_cards: Vec<AnyElement> = self
             .instances
             .iter()
@@ -1946,7 +1972,7 @@ impl JavaClientView {
                     })
                     .unwrap_or(0x6750A4);
                 let symbol_name = cfg.icon_symbol.as_deref().unwrap_or("deployed_code");
-                MaterialCard::new(format!("java-home-instance-{idx}"), CardVariant::Filled)
+                let card = MaterialCard::new(format!("java-home-instance-{idx}"), CardVariant::Filled)
                     .rounded(px(16.0))
                     .w(px(196.0))
                     .flex_shrink_0()
@@ -2009,8 +2035,22 @@ impl JavaClientView {
                                         relative_time(&cfg.created_at)
                                     )),
                             ),
-                    )
-                    .into_any_element()
+                    );
+                // §6: the card's main body opens the details view; the
+                // card has no secondary controls, so the whole card is
+                // the click target.
+                let card = match entry_slugs.get(idx).cloned() {
+                    Some(rel) => card.on_click({
+                        let view = view_cards.clone();
+                        move |_, _, cx| {
+                            let _ = view.update(cx, |this, cx| {
+                                this.open_instance_details(&rel, cx);
+                            });
+                        }
+                    }),
+                    None => card,
+                };
+                card.into_any_element()
             })
             .collect();
 
@@ -2831,7 +2871,15 @@ impl Render for JavaClientView {
         let rail = self.render_rail(cx);
         let center = match self.selected_nav {
             0 => self.render_home(now_ms, cx),
-            1 => self.render_instances_tab(now_ms, cx),
+            1 => {
+                // The Instances tab hosts both the group list and (when a
+                // tile was clicked) the instance details view (plan §6).
+                if self.open_instance.is_some() {
+                    self.render_instance_details(now_ms, cx)
+                } else {
+                    self.render_instances_tab(now_ms, cx)
+                }
+            }
             2 => self.render_discover(now_ms, window, cx),
             3 => self.render_skins_tab(now_ms, window, cx),
             4 => self.render_placeholder_tab(
@@ -2860,9 +2908,12 @@ impl Render for JavaClientView {
         // MaterialDialog's modal layer always paints ABOVE normal content —
         // so the picker would end up BEHIND the dialog it was opened from
         // (picture 5). While the picker is open the create dialog is simply
-        // not mounted; when the picker closes, the dialog is right back.
+        // not mounted; when the picker closes, the dialog is right back. The
+        // §3.1 destination dialog mounts the same way (it sits on top of
+        // the create flow and must not fight it for the modal layer).
         let create_dialog = if self.dialogs.create_open
             && !self.dialogs.version_picker_open
+            && !self.dialogs.destination_open
         {
             self.render_create_dialog(window, cx).into_any_element()
         } else {
@@ -2889,6 +2940,14 @@ impl Render for JavaClientView {
         // still paints above it.
         let settings_page = if self.settings.open {
             self.render_settings(window, cx).into_any_element()
+        } else {
+            div().into_any_element()
+        };
+        // The §3.1 destination-selection dialog: opens on top of the
+        // create flow (which unmounts beneath it) and asks where the
+        // new instance should live before completing creation.
+        let destination_dialog = if self.dialogs.destination_open {
+            self.render_destination_dialog(window, cx).into_any_element()
         } else {
             div().into_any_element()
         };
@@ -2958,6 +3017,7 @@ impl Render for JavaClientView {
             )
             .child(settings_page)
             .child(add_account_dialog)
+            .child(destination_dialog)
             .child(create_dialog)
             .child(import_dialog)
             .child(icon_editor_dialog)

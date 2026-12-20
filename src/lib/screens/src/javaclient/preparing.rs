@@ -659,6 +659,15 @@ impl JavaClientView {
         let p = self.content_anim_progress(now_ms, 0).1.clamp(0.0, 1.0);
         let groups = group_folders(&self.instances_layout);
         let tiles = self.instance_tiles.clone();
+        // §4: while a tile drag is armed, the group section under the
+        // pointer highlights as a valid drop target (bounds were recorded
+        // at paint time, so the highlight lags at most one frame).
+        let drag_active = self
+            .tile_drag
+            .as_ref()
+            .map(|d| d.active)
+            .unwrap_or(false);
+        let drag_position = self.tile_drag.as_ref().map(|d| d.position);
 
         let header = div()
             .w_full()
@@ -713,6 +722,11 @@ impl JavaClientView {
                 .unwrap_or(false);
             let group_name = group.clone();
             let group_for_menu = group.clone();
+            let hover = drag_active
+                && drag_position
+                    .and_then(|pos| self.group_section_at(pos))
+                    .as_deref()
+                    == Some(group.as_str());
 
             // The header: a full-width banner (click toggles collapse,
             // right-click opens the M3 menu anchored *here*).
@@ -729,7 +743,11 @@ impl JavaClientView {
                 .pr(rem(10.0))
                 .py(rem(10.0))
                 .rounded(px(14.0))
-                .bg(color(ColorRole::SURFACE_CONTAINER))
+                .bg(color(if hover {
+                    ColorRole::SECONDARY_CONTAINER
+                } else {
+                    ColorRole::SURFACE_CONTAINER
+                }))
                 .cursor_pointer()
                 .on_click(cx.listener({
                     let g = group_name.clone();
@@ -823,12 +841,43 @@ impl JavaClientView {
             } else {
                 "No group".to_string()
             };
+            // §4: the groupless area is a real drop target — its bounds
+            // are recorded at paint time under the sentinel name, and it
+            // highlights while the dragged tile hovers it.
+            let hover_groupless = drag_active
+                && drag_position
+                    .and_then(|pos| self.group_section_at(pos))
+                    .as_deref()
+                    == Some(GROUPLESS_TARGET);
+            let bounds_slot = Arc::clone(&self.group_section_bounds);
             sections.push(
                 div()
                     .w_full()
                     .flex()
                     .flex_col()
                     .gap(rem(8.0))
+                    .relative()
+                    .rounded(px(14.0))
+                    .when(hover_groupless, |s| {
+                        s.bg(color(ColorRole::SECONDARY_CONTAINER))
+                    })
+                    .child(
+                        canvas(
+                            move |_, _, _| {},
+                            move |bounds, _, _window, _| {
+                                if let Ok(mut slot) = bounds_slot.lock() {
+                                    slot.retain(|(n, _, _)| n != GROUPLESS_TARGET);
+                                    slot.push((
+                                        GROUPLESS_TARGET.to_string(),
+                                        bounds.origin,
+                                        bounds.size,
+                                    ));
+                                }
+                            },
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
                     .child(
                         div()
                             .flex()
@@ -860,6 +909,13 @@ impl JavaClientView {
                     )
                     .into_any_element(),
             );
+        } else {
+            // No groupless area is rendered: drop its stale bounds so a
+            // release here cannot resolve to a section that is not on
+            // screen anymore.
+            if let Ok(mut slot) = self.group_section_bounds.lock() {
+                slot.retain(|(n, _, _)| n != GROUPLESS_TARGET);
+            }
         }
 
         // The empty state when there is nothing at all.
@@ -1024,6 +1080,10 @@ impl JavaClientView {
 
 // ─── Tile drag (press-and-hold, Win 8/8.1 style) ───────────────────────────
 
+/// The sentinel section name recorded for the "No group" area — a real
+/// group folder can never be named "" on disk, so it cannot collide.
+const GROUPLESS_TARGET: &str = "";
+
 /// An in-flight tile drag: the tile follows the pointer; releasing over a
 /// group header / section moves the instance folder into that group.
 #[derive(Clone, Debug)]
@@ -1081,19 +1141,33 @@ impl JavaClientView {
     }
 
     /// Left button up: if the drag was active, drop the tile into the
-    /// group section under the pointer (or out to "No group").
+    /// group section under the pointer — into "No group" over its section,
+    /// or nowhere at all when released outside every drop target (§4:
+    /// the card stays where it was). A plain click (the drag never armed)
+    /// opens the instance's details view (§6).
     pub(super) fn tile_released(&mut self, cx: &mut Context<Self>) {
         let Some(drag) = self.tile_drag.take() else {
-            // A plain click (no hold): open the instance's notice path.
             return;
         };
         if !drag.active {
+            // A plain click (no hold threshold, no movement) opens the
+            // instance's details view instead of doing nothing.
+            self.open_instance_details(&drag.rel, cx);
             return;
         }
-        let target = self.group_section_at(drag.position);
-        match target {
-            Some(group) => self.move_instance_to_group(&drag.rel, Some(group), cx),
-            None => self.move_instance_to_group(&drag.rel, None, cx),
+        match self.group_section_at(drag.position) {
+            // The No-group section: the tile moves out of any group.
+            Some(g) if g == GROUPLESS_TARGET => {
+                self.move_instance_to_group(&drag.rel, None, cx);
+            }
+            Some(g) => self.move_instance_to_group(&drag.rel, Some(g), cx),
+            // Released outside every drop target: cancel — the card is
+            // restored to its original location (§4).
+            None => self.set_notice(
+                "Dropped outside a group — left where it was",
+                false,
+                cx,
+            ),
         }
         cx.notify();
     }
@@ -1299,6 +1373,7 @@ impl JavaClientView {
         let name = rel.rsplit('/').next().unwrap_or(&rel).to_string();
         let rel_move = rel.clone();
         let rel_del = rel.clone();
+        let rel_open = rel.clone();
         let (x, y) = self
             .tile_menu_anchor
             .unwrap_or((0.0, 0.0));
@@ -1310,15 +1385,10 @@ impl JavaClientView {
                 false,
                 &view,
                 {
-                    let name = name.clone();
                     move |this, _window, cx| {
                         this.open_tile_menu_slug = None;
                         this.open_menu = None;
-                        this.set_notice(
-                            format!("{name} — the launch pipeline lands with the engine"),
-                            false,
-                            cx,
-                        );
+                        this.open_instance_details(&rel_open, cx);
                     }
                 },
             ),

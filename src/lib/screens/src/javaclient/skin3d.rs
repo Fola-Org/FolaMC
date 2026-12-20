@@ -579,7 +579,7 @@ mod tests {
     // NOTE: no `use super::*` here — it would import gpui-kit's custom
     // `test` attribute macro, which then shadows the built-in #[test].
     use super::{render_head, render_player, SkinTexture, RENDER_H, RENDER_W};
-    use crate::lib::javaclient::skins::SKIN_PRESETS;
+    use crate::javaclient::skins::SKIN_PRESETS;
 
     #[test]
     fn renders_a_visible_shaded_player() {
