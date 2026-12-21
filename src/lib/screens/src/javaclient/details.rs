@@ -1008,7 +1008,8 @@ impl JavaClientView {
             return empty.into_any_element();
         }
 
-        let mut rows = div().w_full().flex().flex_col().gap(rem(8.0));
+        // The M3 lists-spec column: own-container rows + the 4px sliver.
+        let mut rows = m3_list();
         for entry in &det.entries {
             let view_row = cx.entity().downgrade();
             let name = entry.name.clone();
@@ -1026,15 +1027,17 @@ impl JavaClientView {
                     )),
                     CardVariant::Filled,
                 )
-                .rounded(px(16.0))
+                .rounded(radius(R_LIST))
                 .child(
                     div()
                         .w_full()
-                        .p(rem(12.0))
+                        // The lists spec's baseline paddings.
+                        .px(sp(SP_4))
+                        .py(px(8.0))
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap(rem(12.0))
+                        .gap(sp(SP_4))
                         .child(
                             div()
                                 .size(rem(34.0))

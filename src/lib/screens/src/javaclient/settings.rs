@@ -3498,7 +3498,8 @@ impl JavaClientView {
         });
         let offer_count = offers.len();
 
-        let mut offer_list = div().flex().flex_col().gap(px(6.0));
+        // The M3 lists-spec column: own-container rows + the 4px sliver.
+        let mut offer_list = m3_list();
         if offers.is_empty() {
             let empty_text = if sources_loading {
                 format!("Loading {} versions…", provider_label(&provider))
@@ -3569,12 +3570,12 @@ impl JavaClientView {
 
                 let row = div()
                     .w_full()
-                    .px(rem(14.0))
-                    .py(px(8.0))
+                    .h_full()
+                    .px(sp(SP_4))
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(rem(10.0))
+                    .gap(sp(SP_4))
                     .child(
                         m3_type(div(), TypeRole::TitleSmall)
                             .text_color(color(ColorRole::ON_SURFACE))
@@ -3606,8 +3607,9 @@ impl JavaClientView {
 
                 offer_list = offer_list.child(
                     MaterialCard::new(format!("java-dl-offer-{idx}"), CardVariant::Filled)
-                        .rounded(radius(R_ROW))
+                        .rounded(radius(R_LIST))
                         .w_full()
+                        .h(px(H_LIST_1LINE))
                         .child(row),
                 );
             }
@@ -3884,23 +3886,25 @@ impl JavaClientView {
                         .child("No client jars downloaded yet."),
                 )
             } else {
-                let mut list = div().flex().flex_col().gap(px(6.0));
+                // The M3 lists-spec column: own-container rows + the 4px sliver.
+                let mut list = m3_list();
                 for (idx, (name, bytes)) in self.settings.jars.iter().enumerate() {
                     let view_row = cx.entity().downgrade();
                     let jar_name = name.clone();
                     list = list.child(
                         MaterialCard::new(format!("java-set-jar-row-{idx}"), CardVariant::Filled)
-                            .rounded(px(14.0))
+                            .rounded(radius(R_LIST))
                             .w_full()
+                            .h(px(H_LIST_1LINE))
                             .child(
                                 div()
                                     .w_full()
-                                    .px(rem(12.0))
-                                    .py(px(8.0))
+                                    .h_full()
+                                    .px(sp(SP_4))
                                     .flex()
                                     .flex_row()
                                     .items_center()
-                                    .gap(rem(10.0))
+                                    .gap(sp(SP_4))
                                     .child(role_icon("deployed_code", 18.0, ColorRole::PRIMARY))
                                     .child(
                                         m3_type(div(), TypeRole::BodyMedium)
