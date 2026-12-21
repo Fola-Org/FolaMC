@@ -21,8 +21,10 @@ sha1_smol = "1"
 
 # The launcher's own network stack. rustls (not native-tls/OpenSSL) so the
 # same crate also builds under the Android NDK with no host OpenSSL.
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "time"] }
+# Chunked jar streaming (bytes_stream) for real download progress.
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }

@@ -184,71 +184,77 @@ pub fn m3e_circular_indicator(
         .into_any_element()
 }
 
-/// The M3E linear indicator. The straight variant keeps the kit bar
-/// vocabulary (4dp height); the wavy variant rides the spec numbers —
-/// 4dp stroke, 3dp amplitude, 40dp wavelength (10dp total wave height) —
-/// with the wave easing in as the indicator becomes active.
+/// The M3E linear indicator (design review, video 1: "the download jar
+/// bar runs like that — make it flat from start, then from 10% make it
+/// wavy with animations"):
 ///
-/// Both variants are width-fluid (they fill the parent).
+/// - **indeterminate** (`fraction <= 0.02`, a "run bar") renders the FLAT
+///   straight variant — a travelling segment, never a crawling wave;
+/// - a **determinate fill stays flat below 10%** progress;
+/// - from **10% the wave eases in** — its amplitude ramps 0→full between
+///   10% and 20% on the slow drift, so the wave visibly "starts".
 ///
-/// `fraction <= 0.0` renders the indeterminate travelling wave/segment;
-/// `Some(f) > 0` renders the determinate fill.
+/// The straight variant keeps the kit bar vocabulary (4dp height); the
+/// wavy variant rides the spec numbers — 4dp stroke, 3dp amplitude, 40dp
+/// wavelength (10dp total wave height). Both are width-fluid.
 pub fn m3e_linear_indicator(now_ms: f64, fraction: f32, wavy: bool) -> AnyElement {
-    let total_h = if wavy { 10.0 } else { 4.0 };
+    let f = fraction.clamp(0.0, 1.0);
+    // The wave "starts" at 10%: amplitude ramps 0→1 across 10%→20%.
+    let wave_ramp = ((f - 0.10) / 0.10).clamp(0.0, 1.0);
+    if !wavy || f <= 0.02 || wave_ramp <= 0.0 {
+        linear_flat(now_ms, f)
+    } else {
+        linear_wavy(now_ms, f, 3.0 * wave_ramp)
+    }
+}
 
-    if !wavy {
-        // Straight: the classic bar — track + fill / travelling segment.
-        let track = div()
-            .relative()
-            .w_full()
-            .h(px(total_h))
-            .rounded_full()
-            .bg(color(ColorRole::SECONDARY_CONTAINER))
-            .overflow_hidden();
-        if fraction <= 0.02 {
-            let phase = ((now_ms % 1100.0) / 1100.0) as f32;
-            let x = -30.0 + 130.0 * phase;
-            return track
-                .child(
-                    div()
-                        .absolute()
-                        .left(relative(x / 100.0))
-                        .w(relative(0.30))
-                        .h_full()
-                        .rounded_full()
-                        .bg(color(ColorRole::PRIMARY)),
-                )
-                .into_any_element();
-        }
+/// The flat variant: the track with a travelling segment (indeterminate)
+/// or the eased determinate fill.
+fn linear_flat(now_ms: f64, fraction: f32) -> AnyElement {
+    let track = div()
+        .relative()
+        .w_full()
+        .h(px(4.0))
+        .rounded_full()
+        .bg(color(ColorRole::SECONDARY_CONTAINER))
+        .overflow_hidden();
+    if fraction <= 0.02 {
+        let phase = ((now_ms % 1100.0) / 1100.0) as f32;
+        let x = -30.0 + 130.0 * phase;
         return track
             .child(
                 div()
+                    .absolute()
+                    .left(relative(x / 100.0))
+                    .w(relative(0.30))
                     .h_full()
-                    .w(relative(fraction.clamp(0.0, 1.0)))
                     .rounded_full()
                     .bg(color(ColorRole::PRIMARY)),
             )
             .into_any_element();
     }
+    track
+        .child(
+            div()
+                .h_full()
+                .w(relative(fraction.clamp(0.0, 1.0)))
+                .rounded_full()
+                .bg(color(ColorRole::PRIMARY)),
+        )
+        .into_any_element()
+}
 
-    // Wavy: a stroked sine strip on a straight track. The strip is
-    // width-fluid — the wave is drawn across the element's own bounds.
+/// The wavy variant: a stroked sine strip on a straight track, amplitude
+/// `amp` (3dp full). The wave crawls slowly along the strip (one
+/// wavelength per 1.6s) — the M3E travelling-crest feel at unchanged
+/// pacing. The phase is anchored to the fill's left edge, so the wave
+/// rides with the fill instead of sliding under it.
+fn linear_wavy(now_ms: f64, fraction: f32, amp: f32) -> AnyElement {
+    let total_h = 10.0;
     let mid_y = total_h / 2.0;
-    let indeterminate = fraction <= 0.02;
     let frac = fraction.clamp(0.0, 1.0);
-    // Travel phase, eased (smoothstep) so the segment decelerates out and
-    // accelerates in — no teleport jump at the loop point.
-    let raw_phase = ((now_ms % 1100.0) / 1100.0) as f32;
-    let phase = raw_phase * raw_phase * (3.0 - 2.0 * raw_phase);
-    // The wave crawls slowly along the strip (one wavelength per 1.6s);
-    // the phase is anchored to the SEGMENT's local x, so the wave rides
-    // with the segment instead of sliding under it.
+    // The wave crawls slowly along the strip (one wavelength per 1.6s).
     let wave_drift = (((now_ms % 1600.0) / 1600.0) * std::f64::consts::TAU) as f32;
-    let amp = if indeterminate {
-        3.0 * (0.55 + 0.45 * (((now_ms % 1400.0) / 1400.0) * std::f64::consts::TAU).sin() as f32)
-    } else {
-        3.0
-    };
 
     div()
         .relative()
@@ -272,17 +278,9 @@ pub fn m3e_linear_indicator(now_ms: f64, fraction: f32, wavy: bool) -> AnyElemen
                     if width <= 2.0 {
                         return;
                     }
-                    // The segment's left edge and width; the visible span
-                    // is clipped to the track (handles both the entry from
-                    // the left and the exit to the right).
-                    let (seg_left, seg_w) = if indeterminate {
-                        let seg = width * 0.30;
-                        ((width * 1.30) * phase - seg, seg)
-                    } else {
-                        (0.0, width * frac)
-                    };
-                    let x0 = seg_left.max(0.0);
-                    let x1 = (seg_left + seg_w).min(width);
+                    // The fill's visible span, clipped to the track.
+                    let x0 = 0.0;
+                    let x1 = (width * frac).min(width);
                     let vis = x1 - x0;
                     if vis <= 1.0 {
                         return;
@@ -296,10 +294,10 @@ pub fn m3e_linear_indicator(now_ms: f64, fraction: f32, wavy: bool) -> AnyElemen
                     let oy = f32::from(bounds.origin.y);
                     for i in 0..=steps {
                         let x_abs = x0 + vis * i as f32 / steps as f32;
-                        // local_x: distance from the segment's left edge —
-                        // the wave is fixed to the segment and only the
+                        // local_x: distance from the fill's left edge —
+                        // the wave is fixed to the fill and only the
                         // slow drift moves it.
-                        let local_x = x_abs - seg_left;
+                        let local_x = x_abs;
                         let y = oy
                             + mid_y
                             + amp

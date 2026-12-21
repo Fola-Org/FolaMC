@@ -159,8 +159,19 @@ impl PreparingState {
                     return;
                 };
                 let snap = handle.snapshot();
+                // The jar step now reports a REAL fraction while the jar
+                // streams in (0 stays the flat indeterminate run bar; the
+                // linear indicator goes wavy from 10%).
+                self.steps[0].status = if snap.jar_done {
+                    StepStatus::Done
+                } else if snap.jar_total > 0 && snap.jar_bytes > 0 {
+                    StepStatus::Running(
+                        (snap.jar_bytes as f32 / snap.jar_total as f32).clamp(0.0, 1.0),
+                    )
+                } else {
+                    StepStatus::Running(0.0)
+                };
                 if snap.jar_done {
-                    self.mark_done(0);
                     self.steps[1].status = if snap.index_done {
                         StepStatus::Done
                     } else {
@@ -185,6 +196,21 @@ impl PreparingState {
                 }
             }
             PrepareFlow::Modded(_) => {
+                // The vanilla "check" steps stream with real byte fractions
+                // while the jar/index download (the loader drives step 2).
+                if let Some(handle) = &self.vanilla_progress {
+                    let snap = handle.snapshot();
+                    if snap.jar_done {
+                        self.mark_done(0);
+                    } else if snap.jar_total > 0 && snap.jar_bytes > 0 {
+                        self.steps[0].status = StepStatus::Running(
+                            (snap.jar_bytes as f32 / snap.jar_total as f32).clamp(0.0, 1.0),
+                        );
+                    }
+                    if snap.index_done {
+                        self.mark_done(1);
+                    }
+                }
                 let Some(progress) = &self.loader_progress else {
                     return;
                 };
@@ -310,26 +336,35 @@ impl JavaClientView {
         );
         let progress = LoaderProgress::new();
         self.dialogs.preparing.loader_progress = Some(progress.clone());
-        self.dialogs.preparing.vanilla_progress = None;
+        // The vanilla check steps (jar/index) stream byte fractions too —
+        // the handle lives on the dialog state and is passed into the
+        // background flow below.
+        let vanilla = ProgressHandle::new();
+        self.dialogs.preparing.vanilla_progress = Some(vanilla.clone());
         cx.notify();
 
         let exec = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let result = exec.spawn(async move {
                 if assets::needs_client_jar(&game_version) {
-                    crate::launcher::downloads::download_client_jar_blocking(&game_version)
-                        .map_err(|e| anyhow::anyhow!(e))?;
+                    crate::launcher::downloads::download_client_jar_blocking_with(
+                        &game_version,
+                        Some(&vanilla),
+                    )
+                    .map_err(|e| anyhow::anyhow!(e))?;
+                } else {
+                    vanilla.set_jar_done();
                 }
                 if assets::needs_index(&game_version) {
                     let rt = tokio_rt()?;
                     rt.block_on(assets::download_index(&game_version))?;
+                    vanilla.set_index_done();
+                } else {
+                    vanilla.set_index_done();
                 }
-                loaders::install_loader_blocking(
-                    loader,
-                    &loader_version,
-                    &game_version,
-                    &LoaderProgress::new(),
-                )
+                // Pass the SAME handle the dialog polls — a fresh one here
+                // would leave step 2 at zero until the install finished.
+                loaders::install_loader_blocking(loader, &loader_version, &game_version, &progress)
             });
             let result = result.await;
             let _ = this.update(cx, |this, cx| {
@@ -860,6 +895,8 @@ impl JavaClientView {
 
         // ── Sections: one per group, then the groupless tiles ──
         let mut sections: Vec<AnyElement> = Vec::new();
+        let mut tile_base = 0usize;
+        let mut section_idx = 0usize;
         for group in &groups {
             let members: Vec<InstanceTile> = tiles
                 .iter()
@@ -965,7 +1002,8 @@ impl JavaClientView {
             if !collapsed {
                 // The tiles row — also the drop target for dragging a tile
                 // into this group.
-                let tiles_row = self.render_instance_tiles(&members, cx);
+                let tiles_row = self.render_instance_tiles(&members, tile_base, cx);
+                tile_base += members.len();
                 section = section.child(
                     div()
                         .w_full()
@@ -978,7 +1016,37 @@ impl JavaClientView {
                         .children(tiles_row),
                 );
             }
-            sections.push(section.into_any_element());
+            // Section entrance: each section slides in 60ms after the
+            // previous one (the tab-level "all animations" pass).
+            let sec_anim = gpui_kit::Animation::new(std::time::Duration::from_millis(
+                60 * section_idx as u64 + 200,
+            ))
+            .with_easing(folamc_ui_kit::xml::motion::easing(
+                folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_SPATIAL,
+            ));
+            let sec_gate = if section_idx == 0 {
+                0.0
+            } else {
+                (60.0 * section_idx as f32 / (60.0 * section_idx as f32 + 200.0)).clamp(0.0, 0.9)
+            };
+            sections.push(
+                div()
+                    .with_animation(
+                        SharedString::from(format!("java-instances-section-{group}").leak()),
+                        sec_anim,
+                        move |el, d| {
+                            let t = if sec_gate > 0.0 {
+                                ((d - sec_gate) / (1.0 - sec_gate)).clamp(0.0, 1.0)
+                            } else {
+                                d.clamp(0.0, 1.0)
+                            };
+                            el.opacity(t.clamp(0.0, 1.0)).mt(px(10.0 * (1.0 - t)))
+                        },
+                    )
+                    .child(section)
+                    .into_any_element(),
+            );
+            section_idx += 1;
         }
 
         // The groupless section (bottom).
@@ -988,7 +1056,7 @@ impl JavaClientView {
             .cloned()
             .collect();
         if !groupless.is_empty() || groups.is_empty() {
-            let tiles_row = self.render_instance_tiles(&groupless, cx);
+            let tiles_row = self.render_instance_tiles(&groupless, tile_base, cx);
             let label = if groups.is_empty() {
                 "Instances".to_string()
             } else {
@@ -1105,15 +1173,24 @@ impl JavaClientView {
 
     /// The tile grid for one section. Every tile is a real MaterialCard
     /// with a press-and-hold drag handle and a right-click menu.
-    #[allow(clippy::too_many_arguments)]
     fn render_instance_tiles(
         &mut self,
         tiles: &[InstanceTile],
+        base_index: usize,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         tiles
             .iter()
-            .map(|tile| {
+            .enumerate()
+            .map(|(sec_i, tile)| {
+                let gi = base_index + sec_i;
+                // A tile that just moved across groups pops in on the
+                // bouncy spring — the drop dive lands into this.
+                let just_landed = self
+                    .recently_moved
+                    .as_ref()
+                    .map(|(r, _)| r == &tile.rel)
+                    .unwrap_or(false);
                 let cfg = &tile.cfg;
                 let bg = cfg
                     .icon_bg
@@ -1196,7 +1273,7 @@ impl JavaClientView {
                         ),
                 );
 
-                div()
+                let hit = div()
                     .id(SharedString::from(format!("java-tile-hit-{rel}").leak()))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -1218,7 +1295,53 @@ impl JavaClientView {
                             this.open_tile_menu(&rel_for_menu, cx);
                         }),
                     )
-                    .child(card)
+                    .child(card);
+                let hit: AnyElement = if just_landed {
+                    let land_anim = gpui_kit::Animation::new(std::time::Duration::from_millis(260))
+                        .with_easing(folamc_ui_kit::xml::motion::easing(
+                            folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL,
+                        ));
+                    div()
+                        .with_animation(
+                            SharedString::from(format!("java-tile-landed-{rel}").leak()),
+                            land_anim,
+                            |el, d| {
+                                let t = d.clamp(0.0, 1.0);
+                                el.opacity(t).mt(px(8.0 * (1.0 - t)))
+                            },
+                        )
+                        .child(hit)
+                        .into_any_element()
+                } else {
+                    div().child(hit).into_any_element()
+                };
+                // Per-tile entrance stagger (runs once per mount — tab
+                // switches restart it, re-renders don't).
+                let delay_ms = 40 * gi as u64;
+                let enter_anim =
+                    gpui_kit::Animation::new(std::time::Duration::from_millis(delay_ms + 180))
+                        .with_easing(folamc_ui_kit::xml::motion::easing(
+                            folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_SPATIAL,
+                        ));
+                let gate = if delay_ms == 0 {
+                    0.0
+                } else {
+                    (delay_ms as f32 / (delay_ms + 180) as f32).clamp(0.0, 0.9)
+                };
+                div()
+                    .with_animation(
+                        SharedString::from(format!("java-tile-enter-{rel}").leak()),
+                        enter_anim,
+                        move |el, d| {
+                            let t = if gate > 0.0 {
+                                ((d - gate) / (1.0 - gate)).clamp(0.0, 1.0)
+                            } else {
+                                d.clamp(0.0, 1.0)
+                            };
+                            el.opacity(t.clamp(0.0, 1.0)).mt(px(10.0 * (1.0 - t)))
+                        },
+                    )
+                    .child(hit)
                     .into_any_element()
             })
             .collect()
@@ -1231,8 +1354,9 @@ impl JavaClientView {
 /// group folder can never be named "" on disk, so it cannot collide.
 const GROUPLESS_TARGET: &str = "";
 
-/// An in-flight tile drag: the tile follows the pointer; releasing over a
-/// group header / section moves the instance folder into that group.
+/// An in-flight tile drag: the card jumps to the pointer (Finder-style
+/// pickup) on the ghost springs; releasing over a group header / section
+/// dives the ghost into that section and moves the instance folder.
 #[derive(Clone, Debug)]
 pub(super) struct TileDrag {
     pub rel: String,
@@ -1242,36 +1366,57 @@ pub(super) struct TileDrag {
     pub active: bool,
 }
 
+/// The landing animation: after a release the ghost card jumps off the
+/// mouse and dives into the destination section (or fades in place when
+/// the drop landed outside every target).
+#[derive(Clone, Debug)]
+pub(super) struct TileDropAnim {
+    pub rel: String,
+    pub from: Point<Pixels>,
+    pub to: Point<Pixels>,
+    pub started_ms: f64,
+    pub duration_ms: f64,
+}
+
 impl JavaClientView {
     /// Left button down on a tile: start the hold timer (the drag begins
     /// after the hold threshold, or immediately on significant movement).
+    /// The ghost springs park at the press point so the pickup glides to
+    /// the cursor instead of teleporting.
     pub(super) fn tile_pressed(
         &mut self,
         rel: &str,
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
+        let now = self.now_ms();
         self.tile_drag = Some(TileDrag {
             rel: rel.to_string(),
             position,
             held_ms: 0.0,
             active: false,
         });
-        self.note_content_changed(self.now_ms());
+        self.ghost_x = M3Motion::spatial(f32::from(position.x), now);
+        self.ghost_y = M3Motion::spatial(f32::from(position.y), now);
         cx.notify();
     }
 
     /// Mouse move while a tile is pressed: after the hold threshold the
-    /// drag becomes active and the tile follows the pointer.
+    /// drag becomes active and the ghost card chases the pointer on the
+    /// spatial springs (a little expressive lag — "it's on the mouse").
     pub(super) fn tile_drag_moved(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        let Some(drag) = &mut self.tile_drag else {
-            return;
-        };
-        drag.position = position;
-        if !drag.active && drag.held_ms > 250.0 {
-            drag.active = true;
+        let now = self.now_ms();
+        if let Some(drag) = &mut self.tile_drag {
+            drag.position = position;
+            if !drag.active && drag.held_ms > 250.0 {
+                drag.active = true;
+            }
         }
-        if drag.active {
+        self.ghost_x.set_target(f32::from(position.x), now);
+        self.ghost_y.set_target(f32::from(position.y), now);
+        let ghost_live = self.tile_drag.as_ref().map(|d| d.active).unwrap_or(false)
+            || self.tile_drop_anim.is_some();
+        if ghost_live {
             cx.notify();
         }
     }
@@ -1298,23 +1443,66 @@ impl JavaClientView {
         let Some(drag) = self.tile_drag.take() else {
             return;
         };
+        let now = self.now_ms();
         if !drag.active {
             // A plain click (no hold threshold, no movement) opens the
             // instance's details view instead of doing nothing.
             self.open_instance_details(&drag.rel, cx);
             return;
         }
-        match self.group_section_at(drag.position) {
+        let target = self.group_section_at(drag.position);
+        match &target {
             // The No-group section: the tile moves out of any group.
             Some(g) if g == GROUPLESS_TARGET => {
                 self.move_instance_to_group(&drag.rel, None, cx);
             }
-            Some(g) => self.move_instance_to_group(&drag.rel, Some(g), cx),
+            Some(g) => self.move_instance_to_group(&drag.rel, Some(g.clone()), cx),
             // Released outside every drop target: cancel — the card is
-            // restored to its original location (§4).
-            None => self.set_notice("Dropped outside a group — left where it was", false, cx),
+            // restored to its original location (§4) and the ghost fades
+            // out right where the release happened.
+            None => {
+                self.set_notice("Dropped outside a group — left where it was", false, cx);
+                self.tile_drop_anim = Some(TileDropAnim {
+                    rel: drag.rel.clone(),
+                    from: drag.position,
+                    to: drag.position,
+                    started_ms: now,
+                    duration_ms: 160.0,
+                });
+                cx.notify();
+                return;
+            }
         }
+        // Success: the ghost jumps OFF the mouse and dives into the
+        // destination section; the landed tile pops in underneath.
+        let to = self
+            .section_center(target.as_deref())
+            .unwrap_or(drag.position);
+        self.tile_drop_anim = Some(TileDropAnim {
+            rel: drag.rel.clone(),
+            from: drag.position,
+            to,
+            started_ms: now,
+            duration_ms: 260.0,
+        });
+        self.recently_moved = Some((drag.rel.clone(), now));
         cx.notify();
+    }
+
+    /// Center of the group section with `name` (the drop target the ghost
+    /// dives into). `GROUPLESS_TARGET` ("") resolves like any section.
+    fn section_center(&self, name: Option<&str>) -> Option<Point<Pixels>> {
+        let name = name?;
+        let bounds = self.group_section_bounds.lock().ok()?;
+        for (n, origin, size) in bounds.iter() {
+            if n == name {
+                return Some(point(
+                    px(f32::from(origin.x) + f32::from(size.width) / 2.0),
+                    px(f32::from(origin.y) + f32::from(size.height) / 2.0),
+                ));
+            }
+        }
+        None
     }
 
     /// Which group section (by name) contains `position`, if any. The
@@ -1497,6 +1685,21 @@ impl JavaClientView {
     }
 }
 
+/// The M3E menu entrance: fade + a 6px drop toward the anchor on the
+/// fast-effects token — context menus and dropdowns never pop in dead.
+pub(super) fn menu_enter(id: impl Into<ElementId>, child: impl IntoElement) -> AnyElement {
+    let anim = gpui_kit::Animation::new(std::time::Duration::from_millis(160)).with_easing(
+        folamc_ui_kit::xml::motion::easing(folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_EFFECTS),
+    );
+    div()
+        .with_animation(id, anim, |el, d| {
+            let t = d.clamp(0.0, 1.0);
+            el.opacity(t).mt(px(-6.0 * (1.0 - t)))
+        })
+        .child(child)
+        .into_any_element()
+}
+
 // ─── Context menus (anchored at the pointer) ───────────────────────────────
 
 impl JavaClientView {
@@ -1560,7 +1763,8 @@ impl JavaClientView {
             .absolute()
             .left(px(x))
             .top(px(y))
-            .child(
+            .child(menu_enter(
+                "java-tile-menu-enter",
                 MenuPopup::new("java-tile-menu-popup", anchor, menu)
                     .open(self.open_menu == Some("java-tile-menu-popup"))
                     .on_open_change(cx.listener(|this, open: &bool, _, cx| {
@@ -1570,7 +1774,7 @@ impl JavaClientView {
                             cx.notify();
                         }
                     })),
-            )
+            ))
             .into_any_element()
     }
 
@@ -1634,7 +1838,8 @@ impl JavaClientView {
             .absolute()
             .left(px(x))
             .top(px(y))
-            .child(
+            .child(menu_enter(
+                "java-group-menu-enter",
                 MenuPopup::new("java-group-menu-popup", anchor, menu)
                     .open(self.open_menu == Some("java-group-menu-popup"))
                     .on_open_change(cx.listener(|this, open: &bool, _, cx| {
@@ -1644,7 +1849,7 @@ impl JavaClientView {
                             cx.notify();
                         }
                     })),
-            )
+            ))
             .into_any_element()
     }
 }
@@ -2192,6 +2397,11 @@ impl JavaClientView {
         if let Ok(mut slot) = bounds_slot.lock() {
             slot.clear();
         }
+        // The moved banner's settle spring (runs once after a reorder).
+        let settle_anim = gpui_kit::Animation::new(std::time::Duration::from_millis(240))
+            .with_easing(folamc_ui_kit::xml::motion::easing(
+                folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL,
+            ));
         let mut banners = div().flex().flex_col().gap(rem(10.0));
         for (idx, group) in groups.iter().enumerate() {
             let g = group.clone();
@@ -2204,102 +2414,143 @@ impl JavaClientView {
                 .as_ref()
                 .map(|h| h.name == *group && h.held_ms > 250.0)
                 .unwrap_or(false);
-            let _ = now_ms;
-            banners = banners.child(
-                div()
-                    .id(SharedString::from(format!("java-banner-{group}").leak()))
-                    .w_full()
-                    .h(px(56.0))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(rem(10.0))
-                    .pl(rem(14.0))
-                    .pr(rem(8.0))
-                    .rounded(px(16.0))
-                    .bg(color(if is_dragging {
-                        ColorRole::SECONDARY_CONTAINER
+            // Make-room shift: banners between the dragged banner's home
+            // index and the live drop target slide one row (56px + gap) so
+            // the gap visibly follows the ghost. The dragged banner itself
+            // stays parked (its ghost rides the pointer).
+            let home_idx = self.banner_hold.as_ref().map(|h| h.idx);
+            let shift: f32 = match (dragging.as_ref(), home_idx) {
+                (Some(drag), Some(from)) if !is_dragging && idx != from => {
+                    if from < drag.target_idx && idx > from && idx <= drag.target_idx {
+                        -66.0
+                    } else if drag.target_idx < from && idx >= drag.target_idx && idx < from {
+                        66.0
                     } else {
-                        ColorRole::SURFACE_CONTAINER_HIGH
-                    }))
-                    .border_1()
-                    .border_color(color(if held || is_dragging {
-                        ColorRole::PRIMARY
-                    } else {
-                        ColorRole::OUTLINE_VARIANT
-                    }))
-                    .shadow_lg()
-                    .when(is_dragging, |b| b.opacity(0.92))
-                    .cursor_grab()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                            this.banner_pressed(&g_press, ev.position, idx, cx);
-                        }),
+                        0.0
+                    }
+                }
+                _ => 0.0,
+            };
+            // The banner that just moved settles on the bouncy spring.
+            let just_settled = self
+                .recent_group_move
+                .as_ref()
+                .map(|(g, t)| g == group && now_ms - *t < 450.0)
+                .unwrap_or(false);
+            let banner = div()
+                .id(SharedString::from(format!("java-banner-{group}").leak()))
+                .w_full()
+                .h(px(56.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(rem(10.0))
+                .pl(rem(14.0))
+                .pr(rem(8.0))
+                .rounded(px(16.0))
+                .bg(color(if is_dragging {
+                    ColorRole::SECONDARY_CONTAINER
+                } else {
+                    ColorRole::SURFACE_CONTAINER_HIGH
+                }))
+                .border_1()
+                .border_color(color(if held || is_dragging {
+                    ColorRole::PRIMARY
+                } else {
+                    ColorRole::OUTLINE_VARIANT
+                }))
+                .shadow_lg()
+                .when(is_dragging, |b| b.opacity(0.92))
+                .cursor_grab()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                        this.banner_pressed(&g_press, ev.position, idx, cx);
+                    }),
+                )
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                        this.banner_released(cx);
+                    }),
+                )
+                .relative()
+                .child(
+                    canvas(
+                        move |_, _, _| {},
+                        move |bounds, _, _window, _| {
+                            if let Ok(mut slot) = banner_slot.lock() {
+                                slot.retain(|(n, _, _)| n != &banner_name);
+                                slot.push((
+                                    banner_name.clone(),
+                                    bounds.origin.y,
+                                    bounds.size.height,
+                                ));
+                            }
+                        },
                     )
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseUpEvent, _, cx| {
-                            this.banner_released(cx);
-                        }),
-                    )
-                    .relative()
-                    .child(
-                        canvas(
-                            move |_, _, _| {},
-                            move |bounds, _, _window, _| {
-                                if let Ok(mut slot) = banner_slot.lock() {
-                                    slot.retain(|(n, _, _)| n != &banner_name);
-                                    slot.push((
-                                        banner_name.clone(),
-                                        bounds.origin.y,
-                                        bounds.size.height,
-                                    ));
-                                }
-                            },
-                        )
-                        .absolute()
-                        .size_full(),
-                    )
-                    .child(role_icon(
-                        "drag_indicator",
-                        18.0,
-                        ColorRole::ON_SURFACE_VARIANT,
-                    ))
-                    .child(role_icon("folder", 18.0, ColorRole::PRIMARY))
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            m3_type(div(), TypeRole::TitleSmall)
-                                .text_color(color(ColorRole::ON_SURFACE))
-                                .child(group.clone()),
-                        ),
-                    )
-                    .child(
-                        IconButton::new(
-                            SharedString::from(format!("java-group-up-{idx}").leak()),
-                            button_icon("arrow_upward"),
-                            "Move up",
-                        )
-                        .button_size(ButtonSize::Small)
-                        .disabled(idx == 0)
-                        .on_click(cx.listener({
-                            let g = g.clone();
-                            move |this, _, _, cx| this.move_group(&g, -1, cx)
-                        })),
-                    )
-                    .child(
-                        IconButton::new(
-                            SharedString::from(format!("java-group-down-{idx}").leak()),
-                            button_icon("arrow_downward"),
-                            "Move down",
-                        )
-                        .button_size(ButtonSize::Small)
-                        .disabled(idx == groups.len().saturating_sub(1))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.move_group(&g, 1, cx);
-                        })),
+                    .absolute()
+                    .size_full(),
+                )
+                .child(role_icon(
+                    "drag_indicator",
+                    18.0,
+                    ColorRole::ON_SURFACE_VARIANT,
+                ))
+                .child(role_icon("folder", 18.0, ColorRole::PRIMARY))
+                .child(
+                    div().flex_1().min_w_0().child(
+                        m3_type(div(), TypeRole::TitleSmall)
+                            .text_color(color(ColorRole::ON_SURFACE))
+                            .child(group.clone()),
                     ),
-            );
+                )
+                .child(
+                    IconButton::new(
+                        SharedString::from(format!("java-group-up-{idx}").leak()),
+                        button_icon("arrow_upward"),
+                        "Move up",
+                    )
+                    .button_size(ButtonSize::Small)
+                    .disabled(idx == 0)
+                    .on_click(cx.listener({
+                        let g = g.clone();
+                        move |this, _, _, cx| this.move_group(&g, -1, cx)
+                    })),
+                )
+                .child(
+                    IconButton::new(
+                        SharedString::from(format!("java-group-down-{idx}").leak()),
+                        button_icon("arrow_downward"),
+                        "Move down",
+                    )
+                    .button_size(ButtonSize::Small)
+                    .disabled(idx == groups.len().saturating_sub(1))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.move_group(&g, 1, cx);
+                    })),
+                );
+            let row = if shift != 0.0 {
+                div().mt(px(shift)).child(banner)
+            } else {
+                div().child(banner)
+            };
+            let row: AnyElement = if just_settled {
+                div()
+                    .with_animation(
+                        SharedString::from(format!("java-banner-settle-{group}").leak()),
+                        settle_anim.clone(),
+                        move |el, d| {
+                            let t = d.clamp(0.0, 1.0);
+                            el.opacity(t).mt(px(6.0 * (1.0 - t)))
+                        },
+                    )
+                    .child(row)
+                    .into_any_element()
+            } else {
+                div().child(row).into_any_element()
+            };
+            banners = banners.child(row);
         }
 
         MaterialDialog::new("java-group-list-editor")
@@ -2363,6 +2614,9 @@ impl JavaClientView {
                 layout::set_group_order_by_name(&mut lay, &ids);
                 let _ = layout::save(&lay);
                 self.instances_layout = lay;
+                // The moved banner settles on the bouncy spring after the
+                // list reorders.
+                self.recent_group_move = Some((drag.name.clone(), self.now_ms()));
             }
         }
         self.banner_hold = None;
@@ -2370,14 +2624,22 @@ impl JavaClientView {
     }
 
     pub(super) fn tick_banner_hold(&mut self, position: Point<Pixels>) -> bool {
-        let Some(hold) = &mut self.banner_hold else {
-            return false;
+        let now = self.now_ms();
+        let (name, idx, held_ms) = match &mut self.banner_hold {
+            Some(h) => {
+                h.held_ms += 16.0;
+                (h.name.clone(), h.idx, h.held_ms)
+            }
+            None => return false,
         };
-        hold.held_ms += 16.0;
-        if hold.held_ms > 250.0 {
+        // The banner ghost chases the pointer on the same spatial springs
+        // the tile ghost uses (a drag can never use both at once).
+        self.ghost_x.set_target(f32::from(position.x), now);
+        self.ghost_y.set_target(f32::from(position.y), now);
+        if held_ms > 250.0 {
             self.banner_drag = Some(BannerDrag {
-                name: hold.name.clone(),
-                target_idx: hold.idx,
+                name: name.clone(),
+                target_idx: idx,
             });
         }
         if let Some(drag) = &mut self.banner_drag {
@@ -2443,44 +2705,61 @@ impl JavaClientView {
         } else {
             div().into_any_element()
         };
-        // The drag ghost: while a tile drag is active, a labeled chip
-        // follows the pointer (the source tile dims in the grid).
-        let ghost = if let Some(drag) = &self.tile_drag {
-            if drag.active {
-                let (x, y) = (f32::from(drag.position.x), f32::from(drag.position.y));
-                let name = drag.rel.rsplit('/').next().unwrap_or(&drag.rel).to_string();
-                Some(
-                    div()
-                        .absolute()
-                        .left(px(x - 90.0))
-                        .top(px(y - 64.0))
-                        .px(rem(12.0))
-                        .py(rem(8.0))
-                        .rounded(px(14.0))
-                        .bg(color(ColorRole::SECONDARY_CONTAINER))
-                        .shadow_lg()
-                        .opacity(0.96)
-                        .flex()
-                        .items_center()
-                        .gap(rem(6.0))
-                        .child(role_icon(
-                            "drag_indicator",
-                            14.0,
-                            ColorRole::ON_SECONDARY_CONTAINER,
-                        ))
-                        .child(
-                            m3_type(div(), TypeRole::LabelLarge)
-                                .text_color(color(ColorRole::ON_SECONDARY_CONTAINER))
-                                .child(name),
-                        )
-                        .into_any_element(),
-                )
-            } else {
-                None
-            }
+        let now = self.now_ms();
+        // The drag ghost: the CARD itself is on the mouse (Finder-style
+        // pickup — it slid from the press point to the cursor on the
+        // ghost springs), drawn above every other layer. On release it
+        // jumps off the mouse and dives into the destination section.
+        let ghost = if let Some(anim) = &self.tile_drop_anim {
+            let t = (((now - anim.started_ms) / anim.duration_ms).clamp(0.0, 1.0)) as f32;
+            // Ease-out cubic: fast dive, soft landing.
+            let e = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t);
+            let x = f32::from(anim.from.x) + (f32::from(anim.to.x) - f32::from(anim.from.x)) * e;
+            let y = f32::from(anim.from.y) + (f32::from(anim.to.y) - f32::from(anim.from.y)) * e;
+            Some(self.render_drag_ghost_card(x, y, (1.0 - 0.85 * t).clamp(0.15, 1.0)))
+        } else if self.tile_drag.as_ref().map(|d| d.active).unwrap_or(false) {
+            Some(self.render_drag_ghost_card(
+                f32::from(self.ghost_x.value),
+                f32::from(self.ghost_y.value),
+                1.0,
+            ))
         } else {
             None
         };
+        // The group-editor banner ghost: the held banner rides the same
+        // springs while it is being dragged up/down the priority list.
+        let banner_ghost = self.banner_drag.as_ref().map(|drag| {
+            let x = f32::from(self.ghost_x.value);
+            let y = f32::from(self.ghost_y.value);
+            div()
+                .absolute()
+                .left(px(x - 120.0))
+                .top(px(y - 28.0))
+                .w(px(240.0))
+                .h(px(56.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(rem(10.0))
+                .pl(rem(14.0))
+                .rounded(px(16.0))
+                .bg(color(ColorRole::SECONDARY_CONTAINER))
+                .border_1()
+                .border_color(color(ColorRole::PRIMARY))
+                .shadow_xl()
+                .child(role_icon(
+                    "drag_indicator",
+                    18.0,
+                    ColorRole::ON_SECONDARY_CONTAINER,
+                ))
+                .child(role_icon("folder", 18.0, ColorRole::PRIMARY))
+                .child(
+                    m3_type(div(), TypeRole::TitleSmall)
+                        .text_color(color(ColorRole::ON_SECONDARY_CONTAINER))
+                        .child(drag.name.clone()),
+                )
+                .into_any_element()
+        });
         div()
             .size_full()
             .absolute()
@@ -2489,7 +2768,128 @@ impl JavaClientView {
             .child(group_menu)
             .child(create_group)
             .child(group_editor)
+            .when_some(banner_ghost, |el, g| el.child(g))
             .when_some(ghost, |el, g| el.child(g))
+            .into_any_element()
+    }
+
+    /// The drag ghost card — a mini version of the instance card riding
+    /// the pointer, with a primary ring + heavy shadow so it clearly reads
+    /// as "grabbed". The pickup pop (fast fade-in on the cursor) runs once
+    /// per drag; the springs carry the position.
+    fn render_drag_ghost_card(&self, x: f32, y: f32, opacity: f32) -> AnyElement {
+        let rel = self
+            .tile_drag
+            .as_ref()
+            .map(|d| d.rel.clone())
+            .or_else(|| self.tile_drop_anim.as_ref().map(|a| a.rel.clone()))
+            .unwrap_or_default();
+        let tile = self.instance_tiles.iter().find(|t| t.rel == rel);
+        let (name, meta, symbol_name, bg, prepared) = match tile {
+            Some(t) => (
+                t.cfg.name.clone(),
+                format!("{} · {}", t.cfg.loader, t.cfg.game_version),
+                t.cfg
+                    .icon_symbol
+                    .clone()
+                    .unwrap_or_else(|| "deployed_code".to_string()),
+                t.cfg
+                    .icon_bg
+                    .as_deref()
+                    .and_then(|hex| u32::from_str_radix(hex.trim_start_matches('#'), 16).ok())
+                    .unwrap_or(0x6750A4),
+                t.cfg.prepared,
+            ),
+            None => (
+                "Moving…".to_string(),
+                String::new(),
+                "deployed_code".to_string(),
+                0x6750A4,
+                false,
+            ),
+        };
+        let card = div()
+            .w(px(196.0))
+            .rounded(px(16.0))
+            .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
+            .border_1()
+            .border_color(color(ColorRole::PRIMARY))
+            .shadow_xl()
+            .child(
+                div()
+                    .w_full()
+                    .p(rem(12.0))
+                    .flex()
+                    .flex_col()
+                    .gap(rem(8.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(rem(10.0))
+                            .child(
+                                div()
+                                    .size(rem(36.0))
+                                    .rounded(px(13.0))
+                                    .bg(hex_rgba(bg, 1.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        MaterialIcon::from(symbol(&symbol_name))
+                                            .size(px(19.0))
+                                            .color(Hsla::from(hex_rgba(0xFFFFFF, 1.0))),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(rem(1.0))
+                                    .child(
+                                        div().overflow_hidden().child(
+                                            m3_type(div(), TypeRole::TitleSmall)
+                                                .text_color(color(ColorRole::ON_SURFACE))
+                                                .child(name),
+                                        ),
+                                    )
+                                    .child(
+                                        m3_type(div(), TypeRole::BodySmall)
+                                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                            .child(meta),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        m3_type(div(), TypeRole::BodySmall)
+                            .text_color(color(ColorRole::PRIMARY))
+                            .child(if prepared {
+                                "Ready — release to drop"
+                            } else {
+                                "Release to drop"
+                            }),
+                    ),
+            );
+        // The pickup pop: the card fades in fast at the cursor (the ghost
+        // springs already carry it from the press point to the mouse).
+        let anim = gpui_kit::Animation::new(std::time::Duration::from_millis(140)).with_easing(
+            folamc_ui_kit::xml::motion::easing(folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_EFFECTS),
+        );
+        div()
+            .absolute()
+            .left(px(x - 98.0))
+            .top(px(y - 44.0))
+            .opacity(opacity.clamp(0.0, 1.0))
+            .child(
+                div()
+                    .with_animation("java-tile-ghost-pickup", anim, |el, d| {
+                        el.opacity(d.clamp(0.0, 1.0))
+                    })
+                    .child(card),
+            )
             .into_any_element()
     }
 

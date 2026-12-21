@@ -411,6 +411,19 @@ pub struct JavaClientView {
     group_editor_open: bool,
     banner_hold: Option<preparing::BannerHold>,
     banner_drag: Option<preparing::BannerDrag>,
+    /// The ghost spring pair: the drag ghost card chases the pointer on
+    /// these (Finder-style "it's on the mouse" pickup), then dives into
+    /// the drop target on release.
+    ghost_x: M3Motion,
+    ghost_y: M3Motion,
+    /// The landing animation after a tile drop (ghost jumps off the mouse
+    /// and dives into the destination section).
+    tile_drop_anim: Option<preparing::TileDropAnim>,
+    /// The tile that just moved across groups — it pops in on the bouncy
+    /// spring; cleared ~500ms after the move.
+    recently_moved: Option<(String, f64)>,
+    /// The group banner that just reordered in the priority editor.
+    recent_group_move: Option<(String, f64)>,
     /// Recorded banner bounds during render (for hit-testing the drag).
     /// Filled by the paint-time canvases of the Edit Group List banners.
     banner_bounds: Arc<Mutex<Vec<(String, Pixels, Pixels)>>>,
@@ -828,6 +841,11 @@ impl JavaClientView {
             group_editor_open: false,
             banner_hold: None,
             banner_drag: None,
+            ghost_x: M3Motion::spatial(0.0, 0.0),
+            ghost_y: M3Motion::spatial(0.0, 0.0),
+            tile_drop_anim: None,
+            recently_moved: None,
+            recent_group_move: None,
             banner_bounds: Arc::new(Mutex::new(Vec::new())),
             group_section_bounds: Arc::new(Mutex::new(Vec::new())),
             tile_drag: None,
@@ -1380,6 +1398,41 @@ impl JavaClientView {
         if self.tick_tile_drag(now_ms) {
             animating = true;
         }
+        // The drag ghost springs (tile card / group banner) + the drop
+        // dive + the just-moved pop-ins: all keep the frame loop alive
+        // only while they are actually in flight.
+        let ghost_live = self.tile_drag.is_some()
+            || self.tile_drop_anim.is_some()
+            || self.banner_hold.is_some()
+            || self.banner_drag.is_some();
+        if ghost_live {
+            let _ = self.ghost_x.sample(now_ms);
+            let _ = self.ghost_y.sample(now_ms);
+            if self.ghost_x.unsettled || self.ghost_y.unsettled {
+                animating = true;
+            }
+        }
+        if let Some(anim) = &self.tile_drop_anim {
+            if now_ms - anim.started_ms < anim.duration_ms + 40.0 {
+                animating = true;
+            } else {
+                self.tile_drop_anim = None;
+            }
+        }
+        if let Some((_, t)) = &self.recently_moved {
+            if now_ms - *t > 500.0 {
+                self.recently_moved = None;
+            } else {
+                animating = true;
+            }
+        }
+        if let Some((_, t)) = &self.recent_group_move {
+            if now_ms - *t > 450.0 {
+                self.recent_group_move = None;
+            } else {
+                animating = true;
+            }
+        }
         // The Settings page entrance spring and the section-switch slide
         // (sampled only while the page is open and a spring is unsettled —
         // settled frames request nothing).
@@ -1580,11 +1633,14 @@ impl JavaClientView {
                         let account_trigger =
                             menu_trigger("java-account", username.clone(), "account_circle")
                                 .child(status_chip(status.dot_hex(), status.label()));
-                        MenuPopup::new("java-account-popup", account_trigger, account_menu)
-                            .open(self.open_menu == Some("java-account-popup"))
-                            .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-                                this.set_menu_open("java-account-popup", *open, cx);
-                            }))
+                        preparing::menu_enter(
+                            "java-account-menu-enter",
+                            MenuPopup::new("java-account-popup", account_trigger, account_menu)
+                                .open(self.open_menu == Some("java-account-popup"))
+                                .on_open_change(cx.listener(|this, open: &bool, _, cx| {
+                                    this.set_menu_open("java-account-popup", *open, cx);
+                                })),
+                        )
                     })
                     .child(
                         // Move to Rust sits next to Account.
@@ -3053,6 +3109,21 @@ impl Render for JavaClientView {
                     this.tick_banner_hold(ev.position);
                 }
             }))
+            // The release can land anywhere — not just over the tile that
+            // started the press. Without this window-level mouse-up the
+            // drop only registered when the pointer was still over the
+            // source card, so dragging into another group "did nothing".
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    if this.tile_drag.is_some() {
+                        this.tile_released(cx);
+                    }
+                    if this.banner_hold.is_some() || this.banner_drag.is_some() {
+                        this.banner_released(cx);
+                    }
+                }),
+            )
             .on_action(cx.listener(|this, _: &CreateInstanceQuick, _window, cx| {
                 // Quick-create only when no other dialog is open.
                 if !this.dialogs.create_open

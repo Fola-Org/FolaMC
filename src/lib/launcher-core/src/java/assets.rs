@@ -32,6 +32,10 @@ use crate::java::catalog;
 pub struct AssetProgress {
     /// The client-jar step finished.
     pub jar_done: bool,
+    /// Client-jar bytes downloaded so far this run (streamed chunks).
+    pub jar_bytes: u64,
+    /// The client jar's expected size from the manifest (0 = unknown).
+    pub jar_total: u64,
     /// The index step finished.
     pub index_done: bool,
     /// Objects downloaded so far (including ones already on disk).
@@ -73,6 +77,8 @@ pub struct ProgressHandle {
 #[derive(Default)]
 struct ProgressInner {
     jar_done: AtomicBool,
+    jar_bytes: AtomicU64,
+    jar_total: AtomicU64,
     index_done: AtomicBool,
     objects_done: AtomicU64,
     objects_total: AtomicU64,
@@ -86,6 +92,17 @@ impl ProgressHandle {
 
     pub fn set_jar_done(&self) {
         self.inner.jar_done.store(true, Ordering::Relaxed);
+    }
+
+    /// The client jar's expected size (from the manifest), so the UI can
+    /// show a real fraction while the jar streams in.
+    pub fn set_jar_total(&self, total: u64) {
+        self.inner.jar_total.store(total, Ordering::Relaxed);
+    }
+
+    /// Bytes of the client jar received in the latest streamed chunk.
+    pub fn note_jar_bytes(&self, n: u64) {
+        self.inner.jar_bytes.fetch_add(n, Ordering::Relaxed);
     }
 
     pub fn set_index_done(&self) {
@@ -109,6 +126,8 @@ impl ProgressHandle {
     pub fn snapshot(&self) -> AssetProgress {
         AssetProgress {
             jar_done: self.inner.jar_done.load(Ordering::Relaxed),
+            jar_bytes: self.inner.jar_bytes.load(Ordering::Relaxed),
+            jar_total: self.inner.jar_total.load(Ordering::Relaxed),
             index_done: self.inner.index_done.load(Ordering::Relaxed),
             objects_done: self.inner.objects_done.load(Ordering::Relaxed),
             objects_total: self.inner.objects_total.load(Ordering::Relaxed),
@@ -412,9 +431,11 @@ pub fn prepare_vanilla_blocking(
     with_objects: bool,
     progress: &ProgressHandle,
 ) -> Result<VanillaPrepReport> {
-    // Step 1 — client jar (never re-downloads when complete).
+    // Step 1 — client jar (never re-downloads when complete). The handle
+    // receives the manifest's expected size + streamed byte counts, so the
+    // preparing dialog shows a real jar fraction.
     if needs_client_jar(version) {
-        crate::downloads::download_client_jar_blocking(version)
+        crate::downloads::download_client_jar_blocking_with(version, Some(progress))
             .map_err(|e| anyhow!("client jar: {e}"))?;
     }
     progress.set_jar_done();
