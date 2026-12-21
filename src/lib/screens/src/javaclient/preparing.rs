@@ -2105,15 +2105,15 @@ impl JavaClientView {
             .size_full()
             .top_0()
             .left_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .occlude()
             .with_animation(
                 SharedString::from(format!("{enter_id}-fade").leak()),
                 fade,
                 |el, d| el.opacity(d.clamp(0.0, 1.0)),
             )
-            .flex()
-            .items_center()
-            .justify_center()
-            .occlude()
             .child(scrim)
             .child(
                 div()

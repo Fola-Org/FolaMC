@@ -1505,10 +1505,11 @@ impl JavaClientView {
         // mouse-move events, so holding still never armed the drag and
         // the dragged banner never appeared (video 1).
         if self.banner_hold.is_some() {
+            // A held banner keeps the frame loop alive by itself (the
+            // real-time hold timer + the ghost riding the latest pointer
+            // position), so arming the drag needs no extra signal here.
             if self.banner_drag.is_none() {
-                if self.arm_banner_drag(now_ms) {
-                    animating = true;
-                }
+                self.arm_banner_drag(now_ms);
             }
             animating = true;
         }
