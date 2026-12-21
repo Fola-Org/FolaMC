@@ -74,6 +74,9 @@ pub(super) use folamc_ui_kit::gui::widgets::{
     m3_list_row, m3_row_body, menu_item, menu_select, menu_trigger, section_header, status_chip,
 };
 pub(super) use folamc_ui_kit::gui::{button_icon, hex_rgba, role_icon, symbol};
+pub(super) use folamc_ui_kit::gui::scroll::{
+    smooth_scroll_list, smooth_scroll_virtual, SmoothScrollList,
+};
 
 pub(super) use folamc_ui_kit::gui::widgets::m3_type;
 
@@ -2669,8 +2672,10 @@ impl JavaClientView {
         // Virtualized list: `uniform_list` lays out and paints only the rows
         // the user can actually see (SUPER CHECK). Row models carry resolved
         // icon paths, so a visible row does no icon work on the paint path.
+        // The pane wrapper glides the wheel (smooth scrolling) and keys the
+        // list's scroll handle.
         let row_count = self.discover_rows.len();
-        uniform_list(
+        let rows = uniform_list(
             "java-discover-list",
             row_count,
             cx.processor(
@@ -2700,7 +2705,8 @@ impl JavaClientView {
                         .collect()
                 },
             ),
-        )
+        );
+        smooth_scroll_virtual("java-discover-list", rows)
         // The gap between virtual rows is baked into each card's fixed
         // height (uniform lists do not support row gaps).
         .flex_1()

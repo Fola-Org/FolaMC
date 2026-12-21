@@ -2271,11 +2271,10 @@ impl JavaClientView {
             } else {
                 let now = self.now_ms();
                 // The M3 lists-spec column: own-container rows + the 4px
-                // sliver (the scroll cap stays).
-                let mut list = div()
-                    .id("java-search-results")
+                // sliver (the scroll cap stays). The smooth-scroll pane
+                // (gliding wheel) replaces the old raw overflow scroll.
+                let mut list = smooth_scroll_list("java-search-results")
                     .max_h(rem(320.0))
-                    .overflow_y_scroll()
                     .flex()
                     .flex_col()
                     .gap(px(LIST_ROW_GAP))

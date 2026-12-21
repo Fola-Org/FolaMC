@@ -871,15 +871,22 @@ impl JavaClientView {
             .child(header)
             .child(tabs_row)
             .child(
+                // The entrance motion (margin + opacity) stays on the outer
+                // wrapper so it never scrolls inside the pane; the
+                // smooth-scroll pane (gliding wheel) replaces the old raw
+                // overflow scroll container.
                 div()
-                    .id("java-details-scroll")
                     .w_full()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
                     .opacity((eased.clamp(0.0, 1.0)) as f32)
                     .mt(px((8.0 * (1.0 - eased) + 6.0 * (1.0 - eased)) as f32))
-                    .child(content),
+                    .child(
+                        smooth_scroll_list("java-details-scroll")
+                            .w_full()
+                            .h_full()
+                            .child(content),
+                    ),
             )
             .into_any_element()
     }

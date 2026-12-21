@@ -1676,10 +1676,11 @@ impl JavaClientView {
     }
 
     /// The left navigation column: one subheader + item list per group.
-    fn render_settings_nav(&self, view: WeakEntity<Self>) -> Stateful<Div> {
+    fn render_settings_nav(&self, view: WeakEntity<Self>) -> SmoothScrollList {
         let current = self.settings.section;
-        let mut nav = div()
-            .id("java-settings-nav")
+        // The smooth-scroll pane (gliding wheel) replaces the old raw
+        // overflow scroll container; same styles, same children.
+        let mut nav = smooth_scroll_list("java-settings-nav")
             .w(px(300.0))
             .flex_shrink_0()
             .h_full()
@@ -1687,8 +1688,7 @@ impl JavaClientView {
             .flex_col()
             .px(rem(12.0))
             .py(rem(8.0))
-            .gap(rem(2.0))
-            .overflow_y_scroll();
+            .gap(rem(2.0));
 
         for (group_idx, (group_label, items)) in SETTINGS_NAV_GROUPS.iter().enumerate() {
             if items.is_empty() {
@@ -1774,12 +1774,12 @@ impl JavaClientView {
             _ => self.render_settings_troubleshoot(cx),
         };
 
-        div()
-            .id("java-settings-content")
+        // The smooth-scroll pane (gliding wheel) replaces the old raw
+        // overflow scroll container; same styles, same children.
+        smooth_scroll_list("java-settings-content")
             .flex_1()
             .min_w_0()
             .h_full()
-            .overflow_y_scroll()
             .px(rem(28.0))
             .py(rem(20.0))
             .flex()

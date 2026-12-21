@@ -654,11 +654,11 @@ impl JavaClientView {
                         ),
                 )
                 .child(
-                    div()
-                        .id("java-skins-scroll")
+                    // The smooth-scroll pane (gliding wheel) replaces the old
+                    // raw overflow scroll container; same styles, same children.
+                    smooth_scroll_list("java-skins-scroll")
                         .flex_1()
                         .min_h_0()
-                        .overflow_y_scroll()
                         .pb(rem(12.0))
                         .child(grid),
                 ),

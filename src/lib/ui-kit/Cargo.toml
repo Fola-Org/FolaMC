@@ -18,3 +18,8 @@ tracing.workspace = true
 # into `xml::schema`, and `xml::render` turns it into GPUI div() chains.
 serde.workspace = true
 quick-xml = { version = "0.41", features = ["serialize"] }
+
+[dev-dependencies]
+# Headless UI tests: `#[gpui_kit::test]` + `TestWindowExt` (real components in
+# a headless window, native event dispatch — how the scroll glide is verified).
+gpui-kit = { workspace = true, features = ["test-support"] }

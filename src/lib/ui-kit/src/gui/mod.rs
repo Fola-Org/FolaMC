@@ -11,6 +11,9 @@ pub mod tokens;
 pub mod widgets;
 
 pub mod progress;
+pub mod scroll;
 pub mod symbols;
+
+pub use scroll::{smooth_scroll_list, smooth_scroll_virtual, SmoothWheel};
 
 pub use symbols::{button_icon, hex_rgba, role_icon, symbol};
