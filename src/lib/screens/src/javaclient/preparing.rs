@@ -1561,6 +1561,124 @@ impl JavaClientView {
         best
     }
 
+    /// First free "{name} 2"-style name in the destination directory, so
+    /// the Rename action always has somewhere to land.
+    fn suggest_instance_name(dest: &std::path::Path, name: &str) -> String {
+        for n in 2..100 {
+            let candidate = format!("{name} {n}");
+            if !dest.join(&candidate).exists() {
+                return candidate;
+            }
+        }
+        format!("{name} {}", std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() % 1000)
+            .unwrap_or(0))
+    }
+
+    /// The "Instance exists" dialog's Rename action: move the instance
+    /// into the destination under a suffixed name ("{name} 2", "{name} 3", …).
+    pub(super) fn rename_dup_move(&mut self, cx: &mut Context<Self>) {
+        let Some(dup) = self.dup_move.take() else {
+            return;
+        };
+        let Ok(base) = crate::launcher::config::java_instances_dir() else {
+            return;
+        };
+        let name = dup.rel.rsplit('/').next().unwrap_or(&dup.rel).to_string();
+        let from = base.join(&dup.rel);
+        let dest_dir = match &dup.group {
+            Some(g) => base.join(g),
+            None => base.clone(),
+        };
+        let new_name = Self::suggest_instance_name(&dest_dir, &name);
+        let to = dest_dir.join(&new_name);
+        if !from.is_dir() {
+            return;
+        }
+        if let Some(parent) = to.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        match std::fs::rename(&from, &to) {
+            Ok(()) => {
+                self.refresh_instances();
+                self.set_notice(
+                    format!("Moved {name} into {} as {new_name}", dup.group_label()),
+                    false,
+                    cx,
+                );
+            }
+            Err(e) => {
+                tracing::error!("moving {} as {new_name}: {e}", dup.rel);
+                self.set_notice(format!("Could not move {name}: {e}"), true, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The "Instance exists" dialog's Cancel action (also used by the
+    /// scrim / Escape / close button).
+    pub(super) fn dismiss_dup_move(&mut self, cx: &mut Context<Self>) {
+        self.dup_move = None;
+        cx.notify();
+    }
+
+    /// The "Instance exists" dialog: an instance with the same name is
+    /// already in the destination group. Cancel keeps everything as it
+    /// was; Rename moves the copy in under a suffixed name.
+    pub(super) fn render_dup_move_dialog(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        let Some(dup) = self.dup_move.as_ref() else {
+            return div().into_any_element();
+        };
+        let name = dup.rel.rsplit('/').next().unwrap_or(&dup.rel).to_string();
+        let Ok(base) = crate::launcher::config::java_instances_dir() else {
+            return div().into_any_element();
+        };
+        let dest_dir = match &dup.group {
+            Some(g) => base.join(g),
+            None => base.clone(),
+        };
+        let new_name = Self::suggest_instance_name(&dest_dir, &name);
+        let group_label = dup.group_label();
+        MaterialDialog::new("java-instance-exists")
+            .size(DialogSize::Medium)
+            .width(460.0)
+            .headline("Instance exists")
+            .close_button("Cancel")
+            .content(dialog_content(
+                div().flex().flex_col().gap(rem(8.0)).child(
+                    m3_type(div(), TypeRole::BodyMedium)
+                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                        .child(format!(
+                            "An instance named \u{201c}{name}\u{201d} is already in {group_label}.                              Rename the moved copy to keep both?"
+                        )),
+                ),
+            ))
+            .action(
+                material_button("java-dup-cancel", ButtonVariant::Text)
+                    .child("Cancel")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.dismiss_dup_move(cx);
+                    })),
+            )
+            .action(
+                material_button("java-dup-rename", ButtonVariant::Filled)
+                    .icon(button_icon("drive_file_rename_outline"))
+                    .child(format!("Rename to \u{201c}{new_name}\u{201d}"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.rename_dup_move(cx);
+                    })),
+            )
+            .on_dismiss({
+                let view = view.clone();
+                move |_window, cx| {
+                    let _ = view.update(cx, |this, cx| this.dismiss_dup_move(cx));
+                }
+            })
+            .into_any_element()
+    }
+
     /// Move an instance folder into `group` (None = the instances root).
     pub(super) fn move_instance_to_group(
         &mut self,
@@ -1581,14 +1699,14 @@ impl JavaClientView {
             return;
         }
         if to.exists() {
-            self.set_notice(
-                format!(
-                    "{name} already exists in {}",
-                    group.unwrap_or_else(|| "No group".into())
-                ),
-                true,
-                cx,
-            );
+            // Same name in the same group: ask instead of dead-ending with
+            // a toast. Cancel keeps everything as it was; Rename moves the
+            // copy in under a suffixed name.
+            self.dup_move = Some(DupMove {
+                rel: rel.to_string(),
+                group: group.clone(),
+            });
+            cx.notify();
             return;
         }
         if let Some(parent) = to.parent() {
@@ -2834,6 +2952,11 @@ impl JavaClientView {
         } else {
             div().into_any_element()
         };
+        let dup_move = if self.dup_move.is_some() {
+            self.render_dup_move_dialog(cx).into_any_element()
+        } else {
+            div().into_any_element()
+        };
         let now = self.now_ms();
         // The drag ghost: the CARD itself is on the mouse (Finder-style
         // pickup — it slid from the press point to the cursor on the
@@ -2897,6 +3020,7 @@ impl JavaClientView {
             .child(group_menu)
             .child(create_group)
             .child(group_editor)
+            .child(dup_move)
             .when_some(banner_ghost, |el, g| el.child(g))
             .when_some(ghost, |el, g| el.child(g))
             .into_any_element()
@@ -3038,6 +3162,21 @@ impl JavaClientView {
 
 /// A banner being held (before the drag threshold).
 #[derive(Clone, Debug)]
+/// A move blocked by an existing instance with the same name in the
+/// destination group — the "Instance exists" dialog resolves it.
+pub(super) struct DupMove {
+    pub rel: String,
+    pub group: Option<String>,
+}
+
+impl DupMove {
+    fn group_label(&self) -> String {
+        self.group
+            .clone()
+            .unwrap_or_else(|| "No group".to_string())
+    }
+}
+
 pub(super) struct BannerHold {
     pub name: String,
     pub idx: usize,

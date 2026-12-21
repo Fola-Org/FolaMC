@@ -429,6 +429,9 @@ pub struct JavaClientView {
     create_group_open: bool,
     /// Edit Group List dialog (banner reorder).
     group_editor_open: bool,
+    /// A move blocked by an existing instance with the same name in the
+    /// destination — the "Instance exists" dialog resolves it.
+    dup_move: Option<preparing::DupMove>,
     banner_hold: Option<preparing::BannerHold>,
     banner_drag: Option<preparing::BannerDrag>,
     /// The ghost spring pair: the drag ghost card chases the pointer on
@@ -859,6 +862,7 @@ impl JavaClientView {
             create_group_input: None,
             create_group_open: false,
             group_editor_open: false,
+            dup_move: None,
             banner_hold: None,
             banner_drag: None,
             ghost_x: M3Motion::spatial(0.0, 0.0),
