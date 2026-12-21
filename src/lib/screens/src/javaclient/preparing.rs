@@ -1277,8 +1277,12 @@ impl JavaClientView {
                     CardVariant::Filled,
                 )
                 .rounded(px(16.0))
-                .w(px(196.0))
-                .flex_shrink_0()
+                // The tile grows to fill its row (wrapping under the 196dp
+                // minimum when the window is narrow) — the Instances tab
+                // spans the full window width instead of stopping at one
+                // fixed-width column of tiles.
+                .flex_1()
+                .min_w(px(196.0))
                 .when(dragging, |c| c.opacity(0.55))
                 .child(
                     div()

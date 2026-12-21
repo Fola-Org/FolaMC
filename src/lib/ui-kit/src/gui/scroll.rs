@@ -418,11 +418,16 @@ impl RenderOnce for SmoothScrollList {
 
         // The caller's element becomes the scrolling CONTENT: it grows
         // with its children and never caps them (a max height here would
-        // hide the overflow and kill the scrolling).
+        // hide the overflow and kill the scrolling). The content is
+        // explicitly full-width — the caller's own `w_full` moved onto the
+        // pane wrapper above, and without this the auto-width content
+        // shrink-wraps to its widest child (the group banners and every
+        // other full-width row stopped short of the window's right edge).
         let mut content = self
             .element
             .id((self.id.clone(), "content"))
             .flex_none()
+            .w_full()
             .h_auto()
             .min_h_full();
         content.style().max_size.height = None;
@@ -866,4 +871,6 @@ mod tests {
             );
         });
     }
+
+
 }
