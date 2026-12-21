@@ -82,9 +82,11 @@ public final class ModeSelectView extends ScrollView {
             cards.addView(spacer, new LinearLayout.LayoutParams(
                     Ui.dp(activity, 20), 0));
         } else {
+            // A plain 20dp gap — no weight, so it cannot eat the leftover
+            // height and push the cards out of the viewport.
             View spacer = new View(activity);
             cards.addView(spacer, new LinearLayout.LayoutParams(
-                    0, Ui.dp(activity, 20), 1f));
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 20)));
         }
         cards.addView(engineCard(true), cardLp());
 
@@ -96,8 +98,16 @@ public final class ModeSelectView extends ScrollView {
     }
 
     private LinearLayout.LayoutParams cardLp() {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        // In a VERTICAL LinearLayout (phones) weight shares out *height* and
+        // a width of 0 collapses the card to nothing, so the cards must match
+        // the parent width. Only the two-pane (horizontal) row uses weight to
+        // split the width between the two cards.
+        LinearLayout.LayoutParams lp = profile.isTwoPane()
+                ? new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                : new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
         Ui.margins(lp, activity, 0, 0, 0, 8);
         return lp;
     }
