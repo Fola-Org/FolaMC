@@ -170,6 +170,21 @@ public final class Motion {
         if (parent == null) {
             return;
         }
+        // The entrance must only start once the parent is actually in a
+        // window. Views built in a constructor are detached at that point,
+        // and a ViewPropertyAnimator started on a detached view can be
+        // dropped when the view is attached and laid out a moment later —
+        // leaving every child stuck at the alpha(0) this method just wrote.
+        // Defer to the next frame so the animation runs on a laid-out view.
+        if (!parent.isAttachedToWindow()) {
+            parent.post(new Runnable() {
+                @Override
+                public void run() {
+                    stagger(parent, stepMs);
+                }
+            });
+            return;
+        }
         long base = 0;
         for (int i = 0; i < parent.getChildCount(); i++) {
             View child = parent.getChildAt(i);

@@ -10,6 +10,7 @@
 pub mod tokens;
 pub mod widgets;
 
+pub mod progress;
 pub mod symbols;
 
 pub use symbols::{button_icon, hex_rgba, role_icon, symbol};

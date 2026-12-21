@@ -86,17 +86,38 @@ pub fn client_jar_dest(version: &str) -> Result<PathBuf> {
 /// Blocking driver: resolves and downloads a version's client jar on the
 /// current thread (call from a background executor).
 pub fn download_client_jar_blocking(version: &str) -> Result<PathBuf, String> {
+    download_client_jar_blocking_with(version, None)
+}
+
+/// Blocking driver with progress: `progress` (when given) receives the
+/// manifest's expected size up front and per-chunk byte counts while the
+/// jar streams in — the preparing dialog turns that into a real fraction
+/// (the flat-until-10%, wavy-after bar).
+pub fn download_client_jar_blocking_with(
+    version: &str,
+    progress: Option<&crate::java::assets::ProgressHandle>,
+) -> Result<PathBuf, String> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|e| e.to_string())?;
-    rt.block_on(async move { download_client_jar(version).await })
+    rt.block_on(download_client_jar_progress(version, progress))
 }
 
 /// Resolve a version's client jar from the cached Mojang manifest and
 /// download it into the maven layout. An already-complete jar (size matches
 /// the manifest) is returned as-is — no re-download.
 pub async fn download_client_jar(version: &str) -> Result<PathBuf, String> {
+    download_client_jar_progress(version, None).await
+}
+
+/// [`download_client_jar`] with optional byte-level progress. The body is
+/// streamed in chunks so a huge jar shows real movement instead of a bar
+/// stuck at zero until the whole file lands.
+pub async fn download_client_jar_progress(
+    version: &str,
+    progress: Option<&crate::java::assets::ProgressHandle>,
+) -> Result<PathBuf, String> {
     let manifest = catalog::cached_manifest_value()
         .ok_or("no cached Mojang manifest — open Discover or press Fetch again first")?;
     let entry = manifest
@@ -132,6 +153,9 @@ pub async fn download_client_jar(version: &str) -> Result<PathBuf, String> {
         .ok_or("the client download has no URL")?
         .to_string();
     let expected_size = client_dl.get("size").and_then(|s| s.as_u64()).unwrap_or(0);
+    if let Some(p) = progress {
+        p.set_jar_total(expected_size);
+    }
 
     let dest = client_jar_dest(version).map_err(|e| e.to_string())?;
     // Already downloaded (and complete)? Keep it.
@@ -143,19 +167,28 @@ pub async fn download_client_jar(version: &str) -> Result<PathBuf, String> {
             "Client jar for {version} already present: {}",
             dest.display()
         );
+        if let Some(p) = progress {
+            p.set_jar_done();
+        }
         return Ok(dest);
     }
 
-    let bytes = client
+    let response = client
         .get(&jar_url)
         .send()
         .await
         .map_err(|e| e.to_string())?
         .error_for_status()
-        .map_err(|e| e.to_string())?
-        .bytes()
-        .await
         .map_err(|e| e.to_string())?;
+    let mut stream = response.bytes_stream();
+    let mut bytes: Vec<u8> = Vec::with_capacity(expected_size.min(64 * 1024 * 1024) as usize);
+    while let Some(chunk) = futures_util::StreamExt::next(&mut stream).await {
+        let chunk = chunk.map_err(|e| e.to_string())?;
+        if let Some(p) = progress {
+            p.note_jar_bytes(chunk.len() as u64);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
 
     if expected_size > 0 && bytes.len() as u64 != expected_size {
         return Err(format!(
@@ -173,6 +206,9 @@ pub async fn download_client_jar(version: &str) -> Result<PathBuf, String> {
         dest.display(),
         bytes.len()
     );
+    if let Some(p) = progress {
+        p.set_jar_done();
+    }
     Ok(dest)
 }
 

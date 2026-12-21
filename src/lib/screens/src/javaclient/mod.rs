@@ -133,6 +133,9 @@ pub(super) fn relative_time(iso: &str) -> String {
 
 const SPATIAL_STIFF: f32 = 380.0;
 const SPATIAL_DAMP: f32 = 0.80;
+/// The M3E *bouncy* tier: one damping step springier than the spatial
+/// tokens (0.65), so entrances land with a visible jelly overshoot.
+const BOUNCY_DAMP: f32 = 0.65;
 
 /// Analytical unit-mass damped spring. The built-in Material components own
 /// all of their own motion; this small spring gives the hero blocks and skin
@@ -167,6 +170,12 @@ impl M3Motion {
 
     pub(super) fn spatial(initial: f32, now_ms: f64) -> Self {
         Self::new(initial, now_ms, SPATIAL_STIFF, SPATIAL_DAMP)
+    }
+
+    /// The bouncy variant — lower damping, visible overshoot (M3E's
+    /// expressive "bouncy" springs).
+    pub(super) fn bouncy(initial: f32, now_ms: f64) -> Self {
+        Self::new(initial, now_ms, SPATIAL_STIFF, BOUNCY_DAMP)
     }
 
     pub(super) fn set_target(&mut self, target: f32, now_ms: f64) {
@@ -402,6 +411,19 @@ pub struct JavaClientView {
     group_editor_open: bool,
     banner_hold: Option<preparing::BannerHold>,
     banner_drag: Option<preparing::BannerDrag>,
+    /// The ghost spring pair: the drag ghost card chases the pointer on
+    /// these (Finder-style "it's on the mouse" pickup), then dives into
+    /// the drop target on release.
+    ghost_x: M3Motion,
+    ghost_y: M3Motion,
+    /// The landing animation after a tile drop (ghost jumps off the mouse
+    /// and dives into the destination section).
+    tile_drop_anim: Option<preparing::TileDropAnim>,
+    /// The tile that just moved across groups — it pops in on the bouncy
+    /// spring; cleared ~500ms after the move.
+    recently_moved: Option<(String, f64)>,
+    /// The group banner that just reordered in the priority editor.
+    recent_group_move: Option<(String, f64)>,
     /// Recorded banner bounds during render (for hit-testing the drag).
     /// Filled by the paint-time canvases of the Edit Group List banners.
     banner_bounds: Arc<Mutex<Vec<(String, Pixels, Pixels)>>>,
@@ -819,6 +841,11 @@ impl JavaClientView {
             group_editor_open: false,
             banner_hold: None,
             banner_drag: None,
+            ghost_x: M3Motion::spatial(0.0, 0.0),
+            ghost_y: M3Motion::spatial(0.0, 0.0),
+            tile_drop_anim: None,
+            recently_moved: None,
+            recent_group_move: None,
             banner_bounds: Arc::new(Mutex::new(Vec::new())),
             group_section_bounds: Arc::new(Mutex::new(Vec::new())),
             tile_drag: None,
@@ -834,8 +861,10 @@ impl JavaClientView {
             settings_section_t: M3Motion::spatial(1.0, now),
             settings_section_dir: 1.0,
             home_bg: home_bg::HomeBackground::new(0x2A10_F3C1 & 0xFFFF, now),
-            entrance_hero: M3Motion::spatial(0.0, now),
-            entrance_footer: M3Motion::spatial(0.0, now),
+            // The Home hero + footer land bouncy (M3E expressive damping
+            // 0.65): a visible overshoot, not just a settle.
+            entrance_hero: M3Motion::bouncy(0.0, now),
+            entrance_footer: M3Motion::bouncy(0.0, now),
         };
 
         // QoL: probe for a JDK/JRE on the background executor; Home shows a
@@ -1372,6 +1401,41 @@ impl JavaClientView {
         if self.tick_tile_drag(now_ms) {
             animating = true;
         }
+        // The drag ghost springs (tile card / group banner) + the drop
+        // dive + the just-moved pop-ins: all keep the frame loop alive
+        // only while they are actually in flight.
+        let ghost_live = self.tile_drag.is_some()
+            || self.tile_drop_anim.is_some()
+            || self.banner_hold.is_some()
+            || self.banner_drag.is_some();
+        if ghost_live {
+            let _ = self.ghost_x.sample(now_ms);
+            let _ = self.ghost_y.sample(now_ms);
+            if self.ghost_x.unsettled || self.ghost_y.unsettled {
+                animating = true;
+            }
+        }
+        if let Some(anim) = &self.tile_drop_anim {
+            if now_ms - anim.started_ms < anim.duration_ms + 40.0 {
+                animating = true;
+            } else {
+                self.tile_drop_anim = None;
+            }
+        }
+        if let Some((_, t)) = &self.recently_moved {
+            if now_ms - *t > 500.0 {
+                self.recently_moved = None;
+            } else {
+                animating = true;
+            }
+        }
+        if let Some((_, t)) = &self.recent_group_move {
+            if now_ms - *t > 450.0 {
+                self.recent_group_move = None;
+            } else {
+                animating = true;
+            }
+        }
         // The Settings page entrance spring and the section-switch slide
         // (sampled only while the page is open and a spring is unsettled —
         // settled frames request nothing).
@@ -1572,11 +1636,14 @@ impl JavaClientView {
                         let account_trigger =
                             menu_trigger("java-account", username.clone(), "account_circle")
                                 .child(status_chip(status.dot_hex(), status.label()));
-                        MenuPopup::new("java-account-popup", account_trigger, account_menu)
-                            .open(self.open_menu == Some("java-account-popup"))
-                            .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-                                this.set_menu_open("java-account-popup", *open, cx);
-                            }))
+                        preparing::menu_enter(
+                            "java-account-menu-enter",
+                            MenuPopup::new("java-account-popup", account_trigger, account_menu)
+                                .open(self.open_menu == Some("java-account-popup"))
+                                .on_open_change(cx.listener(|this, open: &bool, _, cx| {
+                                    this.set_menu_open("java-account-popup", *open, cx);
+                                })),
+                        )
                     })
                     .child(
                         // Move to Rust sits next to Account.
@@ -1608,12 +1675,25 @@ impl JavaClientView {
     fn render_rail(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         // The rail itself is a shared component (lib/javasidemenu); the
         // client only supplies its state and the two actions.
-        folamc_ui_kit::javasidemenu::java_side_menu(
+        let menu = folamc_ui_kit::javasidemenu::java_side_menu(
             cx.entity().downgrade(),
             self.nav_value(),
             |this, nav, cx| this.set_selected_nav(nav, cx),
             |this, cx| this.open_create_dialog(cx),
-        )
+        );
+        // One-shot bouncy entrance (shared-axis: slides in from the left
+        // edge with the M3E overshoot); keyed to this element's id, so it
+        // plays on mount, not per frame.
+        let token = folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL;
+        let anim = gpui_kit::Animation::new(std::time::Duration::from_millis(token.duration_ms))
+            .with_easing(folamc_ui_kit::xml::motion::easing(token));
+        div()
+            .id("java-rail")
+            .with_animation("java-rail-enter", anim, |el, delta| {
+                el.ml(px(-8.0 * (1.0 - delta.clamp(0.0, 1.0))))
+                    .opacity(delta.clamp(0.0, 1.0))
+            })
+            .child(menu)
     }
 
     fn install_catalog_project(&mut self, item: &CatalogItem, cx: &mut Context<Self>) {
@@ -1697,52 +1777,67 @@ impl JavaClientView {
         } else {
             ColorRole::ON_SECONDARY_CONTAINER
         };
+        // The banner drops in on the bouncy spring (slide + overshoot) —
+        // a notice never just appears.
+        let token = folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL;
+        let anim = gpui_kit::Animation::new(std::time::Duration::from_millis(token.duration_ms))
+            .with_easing(folamc_ui_kit::xml::motion::easing(token));
         Some(
-            MaterialCard::new("java-notice-banner", CardVariant::Filled)
-                .rounded(px(16.0))
-                .w_full()
+            div()
+                .id("java-notice-anim")
+                .with_animation("java-notice-enter", anim, |el, delta| {
+                    el.mt(px(-12.0 * (1.0 - delta.clamp(0.0, 1.0))))
+                        .opacity(delta.clamp(0.0, 1.0))
+                })
                 .child(
-                    div()
+                    MaterialCard::new("java-notice-banner", CardVariant::Filled)
+                        .rounded(px(16.0))
                         .w_full()
-                        .px(rem(12.0))
-                        .py(px(8.0))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(rem(8.0))
                         .child(
                             div()
-                                .size(px(24.0))
-                                .rounded_full()
-                                .bg(color(role_bg))
+                                .w_full()
+                                .px(rem(12.0))
+                                .py(px(8.0))
                                 .flex()
+                                .flex_row()
                                 .items_center()
-                                .justify_center()
-                                .child(role_icon(
-                                    if is_error { "error" } else { "check" },
-                                    15.0,
-                                    role_fg,
-                                )),
-                        )
-                        .child(
-                            div().flex_1().min_w_0().child(
-                                m3_type(div(), TypeRole::LabelLarge)
-                                    .text_color(color(ColorRole::ON_SURFACE))
-                                    .child(msg),
-                            ),
-                        )
-                        .child(
-                            IconButton::new(
-                                "java-notice-close",
-                                button_icon("close"),
-                                "Dismiss notice",
-                            )
-                            .button_size(ButtonSize::Small)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.notice = None;
-                                this.notice_gen = this.notice_gen.wrapping_add(1);
-                                cx.notify();
-                            })),
+                                .gap(rem(8.0))
+                                .child(
+                                    div()
+                                        .size(px(24.0))
+                                        .rounded_full()
+                                        .bg(color(role_bg))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(role_icon(
+                                            if is_error { "error" } else { "check" },
+                                            15.0,
+                                            role_fg,
+                                        )),
+                                )
+                                .child(
+                                    div().flex_1().min_w_0().child(
+                                        m3_type(div(), TypeRole::LabelLarge)
+                                            .text_color(color(ColorRole::ON_SURFACE))
+                                            .child(msg),
+                                    ),
+                                )
+                                .child(
+                                    IconButton::new(
+                                        "java-notice-close",
+                                        button_icon("close"),
+                                        "Dismiss notice",
+                                    )
+                                    .button_size(ButtonSize::Small)
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
+                                            this.notice = None;
+                                            this.notice_gen = this.notice_gen.wrapping_add(1);
+                                            cx.notify();
+                                        },
+                                    )),
+                                ),
                         ),
                 )
                 .into_any_element(),
@@ -3025,6 +3120,21 @@ impl Render for JavaClientView {
                     this.tick_banner_hold(ev.position);
                 }
             }))
+            // The release can land anywhere — not just over the tile that
+            // started the press. Without this window-level mouse-up the
+            // drop only registered when the pointer was still over the
+            // source card, so dragging into another group "did nothing".
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    if this.tile_drag.is_some() {
+                        this.tile_released(cx);
+                    }
+                    if this.banner_hold.is_some() || this.banner_drag.is_some() {
+                        this.banner_released(cx);
+                    }
+                }),
+            )
             .on_action(cx.listener(|this, _: &CreateInstanceQuick, _window, cx| {
                 // Quick-create only when no other dialog is open.
                 if !this.dialogs.create_open

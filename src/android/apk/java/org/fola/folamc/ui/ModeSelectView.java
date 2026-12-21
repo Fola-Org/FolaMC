@@ -12,6 +12,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.fola.folamc.Launcher;
+import org.fola.folamc.R;
 import org.json.JSONObject;
 
 /**
@@ -82,9 +83,11 @@ public final class ModeSelectView extends ScrollView {
             cards.addView(spacer, new LinearLayout.LayoutParams(
                     Ui.dp(activity, 20), 0));
         } else {
+            // A plain 20dp gap — no weight, so it cannot eat the leftover
+            // height and push the cards out of the viewport.
             View spacer = new View(activity);
             cards.addView(spacer, new LinearLayout.LayoutParams(
-                    0, Ui.dp(activity, 20), 1f));
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 20)));
         }
         cards.addView(engineCard(true), cardLp());
 
@@ -96,8 +99,16 @@ public final class ModeSelectView extends ScrollView {
     }
 
     private LinearLayout.LayoutParams cardLp() {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        // In a VERTICAL LinearLayout (phones) weight shares out *height* and
+        // a width of 0 collapses the card to nothing, so the cards must match
+        // the parent width. Only the two-pane (horizontal) row uses weight to
+        // split the width between the two cards.
+        LinearLayout.LayoutParams lp = profile.isTwoPane()
+                ? new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                : new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
         Ui.margins(lp, activity, 0, 0, 0, 8);
         return lp;
     }
@@ -116,14 +127,30 @@ public final class ModeSelectView extends ScrollView {
         int pad = Ui.dp(activity, 20);
         card.setPadding(pad, pad, pad, pad);
 
-        // The hero tile with the engine logo.
+        // The hero tile with the engine logo — the real marks, not letters:
+        // the Horizon logo (the Rust reimplementation's own icon) for the
+        // Rust engine, and the Minecraft grass block for the Java Edition
+        // card. The grass block ships in res/raw (the build script copies that
+        // directory; it compiles drawable XML only), so it is decoded here the
+        // same way the preset skins are.
         FrameLayout heroTile = new FrameLayout(activity);
         heroTile.setBackground(Ui.rounded(activity, hero, 20));
         int heroSize = Ui.dp(activity, 64);
-        TextView logo = Ui.text(activity, java ? "J" : "R", 28, buttonInk, true);
-        logo.setGravity(Gravity.CENTER);
-        heroTile.addView(logo, new FrameLayout.LayoutParams(
-                heroSize, heroSize, Gravity.CENTER));
+        android.widget.ImageView logo = new android.widget.ImageView(activity);
+        if (java) {
+            android.graphics.Bitmap block = android.graphics.BitmapFactory.decodeResource(
+                    activity.getResources(), R.raw.grass_block);
+            logo.setImageBitmap(block);
+        } else {
+            logo.setImageResource(R.drawable.ic_horizon);
+        }
+        logo.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        int logoInset = Ui.dp(activity, java ? 8 : 12);
+        FrameLayout.LayoutParams logoLp = new FrameLayout.LayoutParams(
+                heroSize - 2 * logoInset, heroSize - 2 * logoInset, Gravity.CENTER);
+        logo.setLayoutParams(logoLp);
+        heroTile.addView(logo, logoLp);
+        logo.setContentDescription(java ? "Minecraft grass block" : "Horizon");
         card.addView(heroTile, new LinearLayout.LayoutParams(heroSize, heroSize));
 
         TextView name = Ui.text(activity,

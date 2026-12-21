@@ -406,6 +406,12 @@ fn destination_row_body(
     subtitle: String,
     selected: bool,
 ) -> Div {
+    // The selection mark pops in whenever it flips (the animation id
+    // changes with the state, so the old mark unmounts and the new
+    // one runs its entrance once).
+    let mark_anim = gpui_kit::Animation::new(std::time::Duration::from_millis(200)).with_easing(
+        folamc_ui_kit::xml::motion::easing(folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_EFFECTS),
+    );
     div()
         .w_full()
         .p(rem(12.0))
@@ -448,19 +454,60 @@ fn destination_row_body(
                         .child(subtitle),
                 ),
         )
-        .child(role_icon(
-            if selected {
-                "check_circle"
+        .child(
+            div()
+                .with_animation(
+                    SharedString::from(if selected {
+                        "java-dest-mark-on"
+                    } else {
+                        "java-dest-mark-off"
+                    }),
+                    mark_anim,
+                    |el, d| {
+                        let t = d.clamp(0.0, 1.0);
+                        el.opacity(t).mt(px(2.0 * (1.0 - t)))
+                    },
+                )
+                .child(role_icon(
+                    if selected {
+                        "check_circle"
+                    } else {
+                        "radio_button_unchecked"
+                    },
+                    20.0,
+                    if selected {
+                        ColorRole::PRIMARY
+                    } else {
+                        ColorRole::OUTLINE
+                    },
+                )),
+        )
+}
+
+/// M3E entrance stagger for dialog content (rows/cards slide in one
+/// after another instead of popping in dead) — same anatomy as the
+/// preparing dialog's step rows.
+fn stagger_in(id: impl Into<ElementId>, delay_ms: u64, child: impl IntoElement) -> AnyElement {
+    let anim = gpui_kit::Animation::new(std::time::Duration::from_millis(delay_ms + 200))
+        .with_easing(folamc_ui_kit::xml::motion::easing(
+            folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_SPATIAL,
+        ));
+    let gate = if delay_ms == 0 {
+        0.0
+    } else {
+        (delay_ms as f32 / (delay_ms + 200) as f32).clamp(0.0, 0.9)
+    };
+    div()
+        .with_animation(id, anim, move |el, d| {
+            let t = if gate > 0.0 {
+                ((d - gate) / (1.0 - gate)).clamp(0.0, 1.0)
             } else {
-                "radio_button_unchecked"
-            },
-            20.0,
-            if selected {
-                ColorRole::PRIMARY
-            } else {
-                ColorRole::OUTLINE
-            },
-        ))
+                d.clamp(0.0, 1.0)
+            };
+            el.opacity(t.clamp(0.0, 1.0)).mt(px(8.0 * (1.0 - t)))
+        })
+        .child(child)
+        .into_any_element()
 }
 
 /// A full-width M3 filled action card used for the four create options.
@@ -1639,8 +1686,10 @@ impl JavaClientView {
             .unwrap_or_else(|| "the new instance".to_string());
 
         let mut rows = div().flex().flex_col().gap(rem(8.0));
+        let mut row_idx = 0usize;
 
-        // Every existing group.
+        // Every existing group (each row slides in 45ms after the last —
+        // the group-selection list animates like every other page).
         for group in &groups {
             let members = self
                 .instance_tiles
@@ -1668,7 +1717,12 @@ impl JavaClientView {
                 format!("{members} instance(s) — a group folder under instances/"),
                 is_sel,
             ));
-            rows = rows.child(card);
+            rows = rows.child(stagger_in(
+                SharedString::from(format!("java-dest-row-{group}").leak()),
+                45 * row_idx as u64,
+                card,
+            ));
+            row_idx += 1;
         }
 
         // No group — always offered, even with zero groups.
@@ -1689,7 +1743,12 @@ impl JavaClientView {
                 "Place the instance at the top level, outside any group".to_string(),
                 no_group_sel,
             ));
-        rows = rows.child(no_group_card);
+        rows = rows.child(stagger_in(
+            "java-dest-row-nogroup",
+            45 * row_idx as u64,
+            no_group_card,
+        ));
+        row_idx += 1;
 
         // Create new group — reveals the name input when selected.
         let new_group_sel = new_group;
@@ -1709,7 +1768,11 @@ impl JavaClientView {
                 "Make a new group folder and put the instance in it".to_string(),
                 new_group_sel,
             ));
-        rows = rows.child(new_group_card);
+        rows = rows.child(stagger_in(
+            "java-dest-row-newgroup",
+            45 * row_idx as u64,
+            new_group_card,
+        ));
 
         if new_group {
             let input = self.ensure_destination_group_input(window, cx);
@@ -2321,52 +2384,68 @@ impl JavaClientView {
         // Default chooser: divider + four option cards.
         let custom_card = {
             let v = view.clone();
-            option_card(
-                "java-opt-custom",
-                "tune",
-                "Custom setup",
-                "Start from scratch by picking a loader and game version.",
-                v,
-                |this, _window, cx| this.set_create_page(CreatePage::Custom, cx),
+            stagger_in(
+                "java-opt-custom-enter",
+                0,
+                option_card(
+                    "java-opt-custom",
+                    "tune",
+                    "Custom setup",
+                    "Start from scratch by picking a loader and game version.",
+                    v,
+                    |this, _window, cx| this.set_create_page(CreatePage::Custom, cx),
+                ),
             )
         };
         let modpack_card = {
             let v = view.clone();
-            option_card(
-                "java-opt-modpack",
-                "explore",
-                "Start from a mod or modpack",
-                "Choose a project and we'll use its latest version.",
-                v,
-                |this, _window, cx| {
-                    this.dialogs.create_open = false;
-                    this.set_selected_nav(2, cx);
-                },
+            stagger_in(
+                "java-opt-modpack-enter",
+                45,
+                option_card(
+                    "java-opt-modpack",
+                    "explore",
+                    "Start from a mod or modpack",
+                    "Choose a project and we'll use its latest version.",
+                    v,
+                    |this, _window, cx| {
+                        this.dialogs.create_open = false;
+                        this.set_selected_nav(2, cx);
+                    },
+                ),
             )
         };
         let upload_card = {
             let v = view.clone();
-            option_card(
-                "java-opt-upload",
-                "upload_file",
-                "Upload a modpack",
-                "Install a modpack from an .mrpack file on your device.",
-                v,
-                |this, _window, cx| this.pick_modpack(cx),
+            stagger_in(
+                "java-opt-upload-enter",
+                90,
+                option_card(
+                    "java-opt-upload",
+                    "upload_file",
+                    "Upload a modpack",
+                    "Install a modpack from an .mrpack file on your device.",
+                    v,
+                    |this, _window, cx| this.pick_modpack(cx),
+                ),
             )
         };
         let import_card = {
             let v = view.clone();
-            option_card(
-                "java-opt-import",
-                "inventory_2",
-                "Import instance",
-                "Import an instance from Prism, CurseForge, or similar.",
-                v,
-                |this, _window, cx| {
-                    this.dialogs.create_open = false;
-                    this.open_import_dialog(cx);
-                },
+            stagger_in(
+                "java-opt-import-enter",
+                135,
+                option_card(
+                    "java-opt-import",
+                    "inventory_2",
+                    "Import instance",
+                    "Import an instance from Prism, CurseForge, or similar.",
+                    v,
+                    |this, _window, cx| {
+                        this.dialogs.create_open = false;
+                        this.open_import_dialog(cx);
+                    },
+                ),
             )
         };
 

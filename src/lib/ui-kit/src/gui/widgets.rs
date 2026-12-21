@@ -357,7 +357,7 @@ pub fn menu_select<V: 'static>(
     on_open_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
     view: &WeakEntity<V>,
     on_pick: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) + Clone + 'static,
-) -> MenuPopup {
+) -> AnyElement {
     let trigger = menu_trigger(id, format!("{label}: {value}"), icon_name);
     let menu = MaterialMenu::new(format!("{id}-menu")).items(options.iter().enumerate().map(
         |(idx, option)| {
@@ -372,7 +372,23 @@ pub fn menu_select<V: 'static>(
             )
         },
     ));
-    MenuPopup::new(format!("{id}-popup"), trigger, menu)
+    let popup = MenuPopup::new(format!("{id}-popup"), trigger, menu)
         .open(open)
-        .on_open_change(on_open_change)
+        .on_open_change(on_open_change);
+    // Every dropdown gets the M3E menu entrance (fade + 6px drop) — no
+    // dead pops anywhere in the launcher.
+    let anim = gpui_kit::Animation::new(std::time::Duration::from_millis(160)).with_easing(
+        crate::xml::motion::easing(crate::xml::motion::EXPRESSIVE_FAST_EFFECTS),
+    );
+    div()
+        .with_animation(
+            SharedString::from(format!("{id}-menu-enter").leak()),
+            anim,
+            |el, d| {
+                let t = d.clamp(0.0, 1.0);
+                el.opacity(t).mt(px(-6.0 * (1.0 - t)))
+            },
+        )
+        .child(popup)
+        .into_any_element()
 }

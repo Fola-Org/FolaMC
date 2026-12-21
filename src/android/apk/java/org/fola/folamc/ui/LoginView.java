@@ -13,6 +13,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.fola.folamc.Launcher;
+import org.fola.folamc.R;
 import org.json.JSONObject;
 
 /**
@@ -105,22 +106,15 @@ public final class LoginView extends ScrollView {
     private void buildWelcomePage() {
         welcomePage = Ui.column(activity, 0);
 
-        LinearLayout logo = new LinearLayout(activity);
-        logo.setOrientation(LinearLayout.HORIZONTAL);
-        int[] squares = {0xFFF25022, 0xFF7FBA00, 0xFF00A4EF, 0xFFFFB900};
-        for (int color : squares) {
-            android.graphics.drawable.GradientDrawable sq =
-                    Ui.rounded(activity, color, 2);
-            android.view.View cell = new android.view.View(activity);
-            cell.setBackground(sq);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    Ui.dp(activity, 14), Ui.dp(activity, 14));
-            int m = Ui.dp(activity, 1);
-            lp.setMargins(m, m, m, m);
-            logo.addView(cell, lp);
-        }
-        LinearLayout.LayoutParams logoLp = Ui.linear(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        // The Microsoft mark, from res/drawable/ic_microsoft.xml — the
+        // real four-square logo (correct proportions and gap) rather than
+        // four loose squares laid out by hand.
+        android.widget.ImageView logo = new android.widget.ImageView(activity);
+        logo.setImageResource(R.drawable.ic_microsoft);
+        logo.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        logo.setContentDescription("Microsoft");
+        int logoSize = Ui.dp(activity, 48);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(logoSize, logoSize);
         Ui.margins(logoLp, activity, 0, 8, 0, 24);
         welcomePage.addView(logo, logoLp);
 

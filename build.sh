@@ -274,7 +274,7 @@ build_appimage() {
     mkdir -p "$appdir/usr/bin" "$appdir/usr/share/icons/hicolor/512x512/apps"
 
     cp "Build/linux/bin/$BIN_NAME" "$appdir/usr/bin/"
-    cp src/lib/assets/512/Try2hardx/launcher.png \
+    cp src/lib/ui-kit/src/assets/512/Try2hardx/launcher.png \
        "$appdir/usr/share/icons/hicolor/512x512/apps/$BIN_NAME.png"
     cp src/lib/assets/512/Try2hardx/launcher.png "$appdir/$BIN_NAME.png"
 
@@ -812,8 +812,8 @@ build_android_apk() {
         mkdir -p "$work/res/raw"
         cp "$apk_src"/res/raw/* "$work/res/raw/"
     fi
-    cp "$ROOT/src/lib/assets/96/Try2hardx/launcher.png"  "$work/res/mipmap-xhdpi/launcher.png"
-    cp "$ROOT/src/lib/assets/256/Try2hardx/launcher.png" "$work/res/mipmap-xxxhdpi/launcher.png"
+    cp "$ROOT/src/lib/ui-kit/src/assets/96/Try2hardx/launcher.png"  "$work/res/mipmap-xhdpi/launcher.png"
+    cp "$ROOT/src/lib/ui-kit/src/assets/256/Try2hardx/launcher.png" "$work/res/mipmap-xxxhdpi/launcher.png"
 
     say "==> android apk: aapt2 compile + link (package org.fola.folamc)"
     "$bt/aapt2" compile --dir "$work/res" -o "$work/res.zip" \
