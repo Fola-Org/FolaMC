@@ -8,7 +8,7 @@
 /// The default version. Keep in sync with `[workspace.package] version`
 /// in `Cargo.toml` — this constant is the source the launcher falls back
 /// to when no `FOLAMC_VERSION` is provided.
-pub const DEFAULT_VERSION: &str = "0.1.0_04b";
+pub const DEFAULT_VERSION: &str = "0.1.0_04c";
 
 /// The launcher's user-facing version.
 ///
