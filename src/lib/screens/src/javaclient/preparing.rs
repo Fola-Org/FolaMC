@@ -1400,6 +1400,7 @@ impl JavaClientView {
         self.tile_drag = Some(TileDrag {
             rel: rel.to_string(),
             position,
+            press: position,
             held_ms: 0.0,
             active: false,
         });
@@ -2619,11 +2620,11 @@ impl JavaClientView {
         idx: usize,
         cx: &mut Context<Self>,
     ) {
-        let _ = position;
         self.banner_hold = Some(BannerHold {
             name: group.to_string(),
             idx,
             held_ms: 0.0,
+            press: position,
         });
         cx.notify();
     }
@@ -2653,10 +2654,12 @@ impl JavaClientView {
 
     pub(super) fn tick_banner_hold(&mut self, position: Point<Pixels>) -> bool {
         let now = self.now_ms();
-        let (name, idx, held_ms) = match &mut self.banner_hold {
+        let (name, idx, held_ms, moved_far) = match &mut self.banner_hold {
             Some(h) => {
                 h.held_ms += 16.0;
-                (h.name.clone(), h.idx, h.held_ms)
+                let dx = f32::from(position.x - h.press.x);
+                let dy = f32::from(position.y - h.press.y);
+                (h.name.clone(), h.idx, h.held_ms, dx * dx + dy * dy > 36.0)
             }
             None => return false,
         };
@@ -2664,7 +2667,7 @@ impl JavaClientView {
         // the tile ghost uses (a drag can never use both at once).
         self.ghost_x.set_target(f32::from(position.x), now);
         self.ghost_y.set_target(f32::from(position.y), now);
-        if held_ms > 250.0 {
+        if held_ms > 250.0 || moved_far {
             self.banner_drag = Some(BannerDrag {
                 name: name.clone(),
                 target_idx: idx,
@@ -2941,6 +2944,10 @@ pub(super) struct BannerHold {
     pub name: String,
     pub idx: usize,
     pub held_ms: f64,
+    /// Where the press began — >6px of travel starts the drag without
+    /// waiting out the 250 ms hold (the modal dialog swallows most
+    /// mouse-move events, so the hold timer alone rarely fired).
+    pub press: Point<Pixels>,
 }
 
 /// A banner being dragged.
