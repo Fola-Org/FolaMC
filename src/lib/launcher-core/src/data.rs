@@ -736,6 +736,39 @@ pub struct CustomPalette {
     pub seed: String,
 }
 
+/// What the Settings ▸ Update menu remembers between runs.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct UpdaterSettings {
+    /// When "Check for updates" last ran (local time, ISO 8601). Empty
+    /// until the first check — the menu shows "Never" then.
+    #[serde(default)]
+    pub last_check: Option<String>,
+    /// The latest version the last check saw, so the menu can say
+    /// "update available" before the next network round-trip.
+    #[serde(default)]
+    pub known_latest: Option<String>,
+    /// The release date reported with `known_latest` (the assets repo's
+    /// last index change, ISO 8601).
+    #[serde(default)]
+    pub known_release_date: Option<String>,
+    /// Check FolaAssets automatically when the launcher starts (the
+    /// launcher updater's own switch; `auto_update` above belongs to the
+    /// catalog fetch and stays separate).
+    #[serde(default = "default_true")]
+    pub auto_check: bool,
+}
+
+impl Default for UpdaterSettings {
+    fn default() -> Self {
+        Self {
+            last_check: None,
+            known_latest: None,
+            known_release_date: None,
+            auto_check: true,
+        }
+    }
+}
+
 /// Launch behavior: what the client does when it opens / launches a game.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct BehaviorSettings {
@@ -913,6 +946,9 @@ pub struct LauncherSettings {
     /// saved.
     #[serde(default)]
     pub custom_palettes: Vec<CustomPalette>,
+    /// The Settings ▸ Update menu's memory (last check / known latest).
+    #[serde(default)]
+    pub updater: UpdaterSettings,
 }
 
 impl Default for LauncherSettings {
@@ -928,6 +964,7 @@ impl Default for LauncherSettings {
             java: JavaSettings::default(),
             rust_engine: RustEngineSettings::default(),
             custom_palettes: Vec::new(),
+            updater: UpdaterSettings::default(),
         }
     }
 }

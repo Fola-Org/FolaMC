@@ -966,6 +966,35 @@ impl JavaClientView {
         } else {
             view.start_fetch(cx);
         }
+        // Pictures 7-8: the launcher's own auto-update check — one silent
+        // FolaAssets index poll on startup (the updater's own switch, not
+        // the catalog one). The Settings ▸ Update menu shows the result.
+        if view.settings.data.updater.auto_check {
+            cx.spawn(async move |this, cx| {
+                let index = crate::launcher::update::fetch_index().await;
+                let _ = this.update(cx, |this, cx| {
+                    if let Ok(index) = index {
+                        let latest = index.latest().map(|r| r.version.clone());
+                        let artifact = index.latest().and_then(|r| r.update_artifact.clone());
+                        this.settings.update.latest = latest.clone();
+                        this.settings.update.artifact = artifact;
+                        let current = crate::version::version();
+                        if let Some(v) = &latest {
+                            if crate::launcher::update::is_newer(&current, v) {
+                                this.set_notice(
+                                    format!("Update available: FolaMC {v} — see Settings ▸ Update"),
+                                    false,
+                                    cx,
+                                );
+                            }
+                        }
+                        let _ = crate::launcher::data::save_settings(&this.settings.data);
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
         // The client's landing page is now the visible screen.
         view.sync_discord_presence();
         view
@@ -1459,6 +1488,11 @@ impl JavaClientView {
             animating = true;
         }
         if self.tick_settings_java_install() {
+            animating = true;
+        }
+        // The Update menu's artifact download (byte counters polled per
+        // frame while it runs).
+        if self.tick_settings_update() {
             animating = true;
         }
         if self.tick_tile_drag(now_ms) {

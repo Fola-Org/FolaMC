@@ -44,15 +44,18 @@ pub(super) const SECTION_MINECRAFT: usize = 7;
 pub(super) const SECTION_JAVA_OPTIONS: usize = 8;
 pub(super) const SECTION_MOBILE: usize = 9;
 pub(super) const SECTION_GRAPHIC_ENGINE: usize = 10;
+/// Settings ▸ Update (pictures 7-8): the FolaAssets updater, the last
+/// group at the bottom of the nav.
+pub(super) const SECTION_UPDATE: usize = 11;
 /// The highest section id currently shipped (used to clamp deep links).
-pub(super) const SECTION_MAX: usize = SECTION_GRAPHIC_ENGINE;
+pub(super) const SECTION_MAX: usize = SECTION_UPDATE;
 
 /// One nav entry: (section id, label, material symbol name).
 pub(super) type SettingsNavItem = (usize, &'static str, &'static str);
 
-/// The settings navigation: three groups in the requested order. The Rust
-/// group carries its items with its own commit of this series.
-pub(super) const SETTINGS_NAV_GROUPS: [(&str, &[SettingsNavItem]); 3] = [
+/// The settings navigation: three groups in the requested order, plus the
+/// Update group pinned at the very bottom (pictures 7-8).
+pub(super) const SETTINGS_NAV_GROUPS: [(&str, &[SettingsNavItem]); 4] = [
     (
         "Launcher",
         &[
@@ -78,6 +81,10 @@ pub(super) const SETTINGS_NAV_GROUPS: [(&str, &[SettingsNavItem]); 3] = [
             (SECTION_MOBILE, "Mobile options", "smartphone"),
             (SECTION_GRAPHIC_ENGINE, "Graphic engine", "auto_awesome"),
         ],
+    ),
+    (
+        "Update",
+        &[(SECTION_UPDATE, "Update", "system_update")],
     ),
 ];
 
@@ -347,6 +354,36 @@ pub(super) struct SettingsState {
     /// Engine memory + resolution-scale sliders.
     pub rust_mem_slider: Option<Entity<SliderState>>,
     pub res_scale_slider: Option<Entity<SliderState>>,
+
+    // ── Update (Settings ▸ Update, pictures 7-8) ────────────────────
+    pub update: UpdateUi,
+}
+
+/// Live state of the Settings ▸ Update menu: the FolaAssets check and the
+/// artifact download/install.
+#[derive(Default)]
+pub(super) struct UpdateUi {
+    /// A check is running right now.
+    pub checking: bool,
+    /// The newest version the last check saw (None = never checked this
+    /// session; the persisted `known_latest` covers older sessions).
+    pub latest: Option<String>,
+    /// Release date accompanying `latest` (the assets repo's last index
+    /// change, from the GitHub API).
+    pub release_date: Option<String>,
+    /// The `{OS}_UPDATE` artifact of the latest version (repo-relative).
+    pub artifact: Option<String>,
+    /// Check error (network down, unparsable index…).
+    pub error: Option<String>,
+    /// An update download is running.
+    pub downloading: bool,
+    /// Byte counters polled by the tick loop.
+    pub progress: Option<(Arc<std::sync::atomic::AtomicU64>, Arc<std::sync::atomic::AtomicU64>)>,
+    pub fraction: f32,
+    /// The downloaded artifact, ready to install.
+    pub downloaded_path: Option<PathBuf>,
+    /// Install/error feedback line.
+    pub status: Option<(String, bool)>,
 }
 
 impl SettingsState {
@@ -396,6 +433,7 @@ impl SettingsState {
             rust_env_input: None,
             rust_mem_slider: None,
             res_scale_slider: None,
+            update: UpdateUi::default(),
         }
     }
 
@@ -492,6 +530,12 @@ impl JavaClientView {
         }
         if self.settings.section == SECTION_MINECRAFT {
             self.start_jar_scan(cx);
+        }
+        if self.settings.section == SECTION_UPDATE {
+            // Pictures 7-8: opening the menu refreshes the check — the
+            // persisted memory (last check / known latest) shows while it
+            // runs, so the fields never sit empty.
+            self.check_for_updates(cx);
         }
         self.note_content_changed(now);
         self.sync_discord_presence();
@@ -1722,6 +1766,7 @@ impl JavaClientView {
             SECTION_JAVA_OPTIONS => self.render_settings_java_options(window, cx),
             SECTION_MOBILE => self.render_settings_mobile_options(window, cx),
             SECTION_GRAPHIC_ENGINE => self.render_settings_graphic_engine(window, cx),
+            SECTION_UPDATE => self.render_settings_update(cx),
             _ => self.render_settings_troubleshoot(cx),
         };
 
@@ -4610,6 +4655,287 @@ impl JavaClientView {
             .child(renderer_block)
             .child(options_block)
             .into_any_element()
+    }
+
+    // ── Section: Update — the FolaAssets updater (pictures 7-8) ────────────
+    //
+    // The menu lives at the BOTTOM of the settings nav. It reads
+    // Binary/index.json from the FolaAssets repo, shows the launcher's
+    // version, the latest published version with its release date and the
+    // last time a check ran, and offers the platform's `_UPDATE` artifact
+    // for download + install.
+
+    pub(super) fn tick_settings_update(&mut self) -> bool {
+        let Some((done, total)) = &self.settings.update.progress else {
+            return false;
+        };
+        let d = done.load(std::sync::atomic::Ordering::Relaxed);
+        let t = total.load(std::sync::atomic::Ordering::Relaxed);
+        self.settings.update.fraction = if t == 0 {
+            0.0
+        } else {
+            (d as f32 / t as f32).clamp(0.0, 1.0)
+        };
+        true
+    }
+
+    /// Check FolaAssets' `Binary/index.json` for a newer release. Runs in
+    /// the background and stores the result in the menu state + the
+    /// persisted updater memory (last check / known latest).
+    pub(super) fn check_for_updates(&mut self, cx: &mut Context<Self>) {
+        if self.settings.update.checking || self.settings.update.downloading {
+            return;
+        }
+        self.settings.update.checking = true;
+        self.settings.update.error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let index = crate::launcher::update::fetch_index().await;
+            let date = crate::launcher::update::fetch_release_date().await;
+            let _ = this.update(cx, |this, cx| {
+                this.settings.update.checking = false;
+                match index {
+                    Ok(index) => {
+                        let latest = index.latest().map(|r| r.version.clone());
+                        let artifact = index
+                            .latest()
+                            .and_then(|r| r.update_artifact.clone());
+                        this.settings.update.latest = latest.clone();
+                        this.settings.update.artifact = artifact;
+                        this.settings.update.release_date = date.clone();
+                        this.settings.update.error = None;
+                        // Remember the check for the next open (pictures
+                        // 7-8: "last check : date", "version : x",
+                        // "release date : date").
+                        this.settings.data.updater.last_check =
+                            Some(chrono::Local::now().format("%Y-%m-%d %H:%M").to_string());
+                        this.settings.data.updater.known_latest = latest.clone();
+                        this.settings.data.updater.known_release_date = date;
+                        let _ = crate::launcher::data::save_settings(&this.settings.data);
+                        if let Some(v) = &latest {
+                            let current = crate::version::version();
+                            if crate::launcher::update::is_newer(&current, v) {
+                                this.set_notice(format!("Update available: FolaMC {v}"), false, cx);
+                            } else {
+                                this.settings.update.status =
+                                    Some(("You are on the latest version.".into(), false));
+                            }
+                        } else {
+                            this.settings.update.status =
+                                Some(("The assets index publishes no versions yet.".into(), false));
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!("update check failed: {e:#}");
+                        this.settings.update.error = Some(format!("{e:#}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Download the platform's `_UPDATE` artifact from FolaAssets.
+    pub(super) fn download_update(&mut self, cx: &mut Context<Self>) {
+        if self.settings.update.downloading {
+            return;
+        }
+        let Some(rel) = self.settings.update.artifact.clone() else {
+            self.settings.update.status = Some((
+                "This version publishes no update artifact for this platform.".into(),
+                true,
+            ));
+            cx.notify();
+            return;
+        };
+        let done = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let total = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        self.settings.update.downloading = true;
+        self.settings.update.progress = Some((done.clone(), total.clone()));
+        self.settings.update.status = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let progress = move |d: u64, t: u64| {
+                done.store(d, std::sync::atomic::Ordering::Relaxed);
+                total.store(t, std::sync::atomic::Ordering::Relaxed);
+            };
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    crate::launcher::update::download_update(&rel, &progress).await
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.settings.update.downloading = false;
+                this.settings.update.progress = None;
+                match result {
+                    Ok(path) => {
+                        this.settings.update.downloaded_path = Some(path);
+                        this.settings.update.status =
+                            Some(("Update downloaded — install it now.".into(), false));
+                    }
+                    Err(e) => {
+                        tracing::warn!("update download failed: {e:#}");
+                        this.settings.update.status =
+                            Some((format!("Download failed: {e:#}"), true));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Launch the downloaded update artifact (msi / dmg / zip per OS).
+    pub(super) fn install_update(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.settings.update.downloaded_path.clone() else {
+            return;
+        };
+        let message = match crate::launcher::update::run_update_installer(&path) {
+            Ok(message) => (message, false),
+            Err(e) => (format!("{e:#}"), true),
+        };
+        self.settings.update.status = Some(message);
+        cx.notify();
+    }
+
+    fn render_settings_update(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let now = self.now_ms();
+        let current = crate::version::version();
+        let last_check = self
+            .settings
+            .data
+            .updater
+            .last_check
+            .clone()
+            .unwrap_or_else(|| "Never".into());
+        let latest = self
+            .settings
+            .update
+            .latest
+            .clone()
+            .or_else(|| self.settings.data.updater.known_latest.clone());
+        let release_date = self
+            .settings
+            .update
+            .release_date
+            .clone()
+            .or_else(|| self.settings.data.updater.known_release_date.clone());
+        let newer = latest
+            .as_deref()
+            .map(|v| crate::launcher::update::is_newer(&current, v))
+            .unwrap_or(false);
+
+        // The facts block: version / release date / last check.
+        let mut facts = div().flex().flex_col().gap(rem(10.0)).child(
+            info_row("Version", format!("FolaMC {current}")),
+        );
+        facts = facts.child(info_row(
+            "Latest version",
+            match &latest {
+                Some(v) => format!("FolaMC {v}"),
+                None => "Unknown — run a check".into(),
+            },
+        ));
+        facts = facts.child(info_row(
+            "Release date",
+            release_date.unwrap_or_else(|| "\u{2014}".into()),
+        ));
+        facts = facts.child(info_row("Last check", last_check));
+
+        // The action row: Check always; Download once an update is known;
+        // Install once the artifact is on disk.
+        let mut actions = div().flex().flex_row().flex_wrap().gap(rem(8.0));
+        actions = actions.child(
+            material_button("java-set-update-check", ButtonVariant::Filled)
+                .icon(button_icon("cloud_sync"))
+                .child(if self.settings.update.checking {
+                    "Checking…"
+                } else {
+                    "Check for updates"
+                })
+                .disabled(self.settings.update.checking || self.settings.update.downloading)
+                .on_click(cx.listener(|this, _, _, cx| this.check_for_updates(cx))),
+        );
+        if newer {
+            actions = actions.child(
+                material_button("java-set-update-download", ButtonVariant::Tonal)
+                    .icon(button_icon("download"))
+                    .child("Download update")
+                    .disabled(self.settings.update.checking || self.settings.update.downloading)
+                    .on_click(cx.listener(|this, _, _, cx| this.download_update(cx))),
+            );
+        }
+        if self.settings.update.downloaded_path.is_some() {
+            actions = actions.child(
+                material_button("java-set-update-install", ButtonVariant::Filled)
+                    .icon(button_icon("system_update_alt"))
+                    .child("Install update")
+                    .disabled(self.settings.update.downloading)
+                    .on_click(cx.listener(|this, _, _, cx| this.install_update(cx))),
+            );
+        }
+
+        let mut body = div().flex().flex_col().gap(rem(12.0))
+            .child(facts)
+            .child(actions);
+
+        // Download progress: a real linear indicator while bytes flow.
+        if self.settings.update.downloading {
+            body = body.child(
+                div().flex().flex_col().gap(rem(6.0)).child(
+                    div().h(px(6.0)).w_full().child(m3_linear_indicator(
+                        self.settings.update.fraction,
+                        now,
+                    )),
+                ),
+            );
+        }
+
+        // Auto-check preference (the launcher polls FolaAssets on start
+        // when on; the catalog's auto_update switch stays separate).
+        body = body.child(switch_row(
+            cx,
+            "java-set-auto-update",
+            "Automatic checks",
+            "Check FolaAssets for a newer version when the launcher starts.",
+            self.settings.data.updater.auto_check,
+            |this, on, _window, cx| {
+                this.settings.data.updater.auto_check = *on;
+                this.save_settings_status("Update preference saved.", cx);
+            },
+        ));
+
+        // Check error or install feedback.
+        if let Some(err) = self.settings.update.error.clone() {
+            body = body.child(
+                m3_type(div(), TypeRole::BodySmall)
+                    .text_color(color(ColorRole::ERROR))
+                    .child(format!("Check failed: {err}")),
+            );
+        }
+        if let Some((msg, is_error)) = self.settings.update.status.clone() {
+            body = body.child(
+                m3_type(div(), TypeRole::BodySmall)
+                    .text_color(color(if is_error {
+                        ColorRole::ERROR
+                    } else {
+                        ColorRole::PRIMARY
+                    }))
+                    .child(msg),
+            );
+        }
+
+        block_card(
+            "java-set-update-block",
+            "system_update",
+            "Update",
+            "The launcher checks Binary/index.json from Fola-Org/FolaAssets and installs the _UPDATE build for this platform.",
+            body,
+        )
+        .into_any_element()
     }
 
     // ── Section: Troubleshooting (for fixing) ───────────────────────────────
