@@ -2594,6 +2594,29 @@ impl JavaClientView {
                     .flex()
                     .flex_col()
                     .gap(rem(14.0))
+                    // The dialog surface draws in a window-level overlay
+                    // (deferred + anchored), so the root view's mouse
+                    // listeners never see events while this modal is open —
+                    // hit-testing runs against the overlay's own tree.
+                    // Without these handlers the banner drag can never arm
+                    // or track, which is why Group Priority looked dead.
+                    .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                        if this.banner_hold.is_some()
+                            && this.tick_banner_hold(ev.position)
+                        {
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                            // The release can land anywhere over the dialog,
+                            // not only over a banner row.
+                            if this.banner_hold.is_some() || this.banner_drag.is_some() {
+                                this.banner_released(cx);
+                            }
+                        }),
+                    )
                     .child(
                         m3_type(div(), TypeRole::BodyMedium)
                             .text_color(color(ColorRole::ON_SURFACE_VARIANT))
@@ -2605,6 +2628,10 @@ impl JavaClientView {
                 let view = view.clone();
                 move |_window, cx| {
                     let _ = view.update(cx, |this, cx| {
+                        // Closing mid-drag (Done, scrim, Escape) must not
+                        // leave a stale hold/drag behind.
+                        this.banner_hold = None;
+                        this.banner_drag = None;
                         this.group_editor_open = false;
                         cx.notify();
                     });
