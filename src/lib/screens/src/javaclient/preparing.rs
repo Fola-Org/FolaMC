@@ -1035,10 +1035,13 @@ impl JavaClientView {
                         SharedString::from(format!("java-instances-section-{group}").leak()),
                         sec_anim,
                         move |el, d| {
+                            // Unclamped t: the bouncy easing overshoots past
+                            // 1.0 so the section springs past its rest point
+                            // (the M3E bounce); only opacity is clamped.
                             let t = if sec_gate > 0.0 {
-                                ((d - sec_gate) / (1.0 - sec_gate)).clamp(0.0, 1.0)
+                                (d - sec_gate) / (1.0 - sec_gate)
                             } else {
-                                d.clamp(0.0, 1.0)
+                                d
                             };
                             el.opacity(t.clamp(0.0, 1.0)).mt(px(10.0 * (1.0 - t)))
                         },
@@ -1306,8 +1309,8 @@ impl JavaClientView {
                             SharedString::from(format!("java-tile-landed-{rel}").leak()),
                             land_anim,
                             |el, d| {
-                                let t = d.clamp(0.0, 1.0);
-                                el.opacity(t).mt(px(8.0 * (1.0 - t)))
+                                // Unclamped: the landing bounces past rest.
+                                el.opacity(d.clamp(0.0, 1.0)).mt(px(8.0 * (1.0 - d)))
                             },
                         )
                         .child(hit)
@@ -1333,10 +1336,11 @@ impl JavaClientView {
                         SharedString::from(format!("java-tile-enter-{rel}").leak()),
                         enter_anim,
                         move |el, d| {
+                            // Unclamped t: overshoot past 1.0 is the bounce.
                             let t = if gate > 0.0 {
-                                ((d - gate) / (1.0 - gate)).clamp(0.0, 1.0)
+                                (d - gate) / (1.0 - gate)
                             } else {
-                                d.clamp(0.0, 1.0)
+                                d
                             };
                             el.opacity(t.clamp(0.0, 1.0)).mt(px(10.0 * (1.0 - t)))
                         },
@@ -1688,13 +1692,14 @@ impl JavaClientView {
 /// The M3E menu entrance: fade + a 6px drop toward the anchor on the
 /// fast-effects token — context menus and dropdowns never pop in dead.
 pub(super) fn menu_enter(id: impl Into<ElementId>, child: impl IntoElement) -> AnyElement {
-    let anim = gpui_kit::Animation::new(std::time::Duration::from_millis(160)).with_easing(
-        folamc_ui_kit::xml::motion::easing(folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_EFFECTS),
+    let anim = gpui_kit::Animation::new(std::time::Duration::from_millis(240)).with_easing(
+        folamc_ui_kit::xml::motion::easing(folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL),
     );
     div()
         .with_animation(id, anim, |el, d| {
-            let t = d.clamp(0.0, 1.0);
-            el.opacity(t).mt(px(-6.0 * (1.0 - t)))
+            // Unclamped d: the bouncy bezier overshoots past 1.0, so the
+            // menu drops past its rest offset and springs back.
+            el.opacity(d.clamp(0.0, 1.0)).mt(px(-6.0 * (1.0 - d)))
         })
         .child(child)
         .into_any_element()
@@ -1969,10 +1974,11 @@ impl JavaClientView {
                 div()
                     .id(SharedString::from(format!("preparing-step-row-{step_idx}")))
                     .with_animation("preparing-step-enter", row_anim, move |el, delta| {
+                        // Unclamped t: rows spring past their rest offset.
                         let t = if gate > 0.0 {
-                            ((delta - gate) / (1.0 - gate)).clamp(0.0, 1.0)
+                            (delta - gate) / (1.0 - gate)
                         } else {
-                            delta.clamp(0.0, 1.0)
+                            delta
                         };
                         el.mt(px(8.0 * (1.0 - t))).opacity(t.clamp(0.0, 1.0))
                     })
@@ -2262,7 +2268,8 @@ impl JavaClientView {
                     }),
             )
             .with_animation("java-picker-body-enter", body_anim, |el, delta| {
-                el.mt(px(10.0 * (1.0 - delta.clamp(0.0, 1.0))))
+                // Unclamped delta: the body overshoots upward, then settles.
+                el.mt(px(10.0 * (1.0 - delta)))
                     .opacity(delta.clamp(0.0, 1.0))
             });
 
