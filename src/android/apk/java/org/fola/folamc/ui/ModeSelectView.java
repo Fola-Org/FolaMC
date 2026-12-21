@@ -12,6 +12,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.fola.folamc.Launcher;
+import org.fola.folamc.R;
 import org.json.JSONObject;
 
 /**
@@ -126,14 +127,23 @@ public final class ModeSelectView extends ScrollView {
         int pad = Ui.dp(activity, 20);
         card.setPadding(pad, pad, pad, pad);
 
-        // The hero tile with the engine logo.
+        // The hero tile with the engine logo — the real marks, not letters:
+        // the Horizon logo (the Rust reimplementation's own icon) for the
+        // Rust engine, and the Minecraft wordmark for the Java Edition card.
         FrameLayout heroTile = new FrameLayout(activity);
         heroTile.setBackground(Ui.rounded(activity, hero, 20));
         int heroSize = Ui.dp(activity, 64);
-        TextView logo = Ui.text(activity, java ? "J" : "R", 28, buttonInk, true);
-        logo.setGravity(Gravity.CENTER);
-        heroTile.addView(logo, new FrameLayout.LayoutParams(
-                heroSize, heroSize, Gravity.CENTER));
+        android.widget.ImageView logo = new android.widget.ImageView(activity);
+        logo.setImageResource(java
+                ? R.drawable.ic_minecraft_logo
+                : R.drawable.ic_horizon);
+        logo.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        int logoInset = Ui.dp(activity, java ? 8 : 12);
+        FrameLayout.LayoutParams logoLp = new FrameLayout.LayoutParams(
+                heroSize - 2 * logoInset, heroSize - 2 * logoInset, Gravity.CENTER);
+        logo.setLayoutParams(logoLp);
+        heroTile.addView(logo, logoLp);
+        logo.setContentDescription(java ? "Minecraft" : "Horizon");
         card.addView(heroTile, new LinearLayout.LayoutParams(heroSize, heroSize));
 
         TextView name = Ui.text(activity,
