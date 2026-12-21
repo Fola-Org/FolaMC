@@ -1501,7 +1501,7 @@ impl JavaClientView {
     ) -> Entity<InputState> {
         if self.discover_search.is_none() {
             let input = cx.new(|cx| {
-                InputState::new(window, cx).placeholder("Search modpacks, mods, and more...")
+                InputState::new(window, cx)
             });
             cx.observe(&input, |this, input, cx| {
                 let value = input.read(cx).value().to_string();
@@ -2729,6 +2729,7 @@ impl JavaClientView {
 
         let search_field = div().flex_1().min_w_0().child(
             TextField::new("java-discover-search", &search)
+                .label("Search modpacks and mods")
                 .w_full()
                 .leading_icon(role_icon("search", 22.0, ColorRole::ON_SURFACE_VARIANT))
                 .variant(TextFieldVariant::Outlined)

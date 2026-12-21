@@ -3184,7 +3184,7 @@ impl JavaClientView {
         if let Some(existing) = slot {
             return existing.clone();
         }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Group name"));
+        let input = cx.new(|cx| InputState::new(window, cx));
         *slot = Some(input.clone());
         input
     }

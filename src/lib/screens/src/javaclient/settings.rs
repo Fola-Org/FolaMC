@@ -1248,17 +1248,19 @@ impl JavaClientView {
     // ── Java settings inputs (lazily created, seeded from settings.json) ────
 
     /// Create-or-return a settings text input that persists `value` into
-    /// `settings.json` on every change (a tiny atomic write).
+    /// `settings.json` on every change (a tiny atomic write). The field's
+    /// text is its floating label, set at the TextField (one morphing
+    /// label per field — no second placeholder text).
     fn ensure_settings_input(
         slot: &mut Option<Entity<InputState>>,
         window: &mut Window,
         cx: &mut Context<Self>,
-        placeholder: &'static str,
+        _placeholder: &'static str,
         seed: String,
         apply: impl Fn(&mut JavaClientView, String, &mut Context<Self>) + 'static,
     ) -> Entity<InputState> {
         if slot.is_none() {
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+            let input = cx.new(|cx| InputState::new(window, cx));
             input.update(cx, |state, cx| {
                 state.set_value(seed, window, cx);
             });
@@ -2013,6 +2015,7 @@ impl JavaClientView {
             )
             .child(
                 TextField::new("java-set-discord-client-id", &discord_id_input)
+                    .label("Custom application ID (leave empty for the built-in one)")
                     .w_full()
                     .variant(TextFieldVariant::Outlined)
                     .shape(TextFieldShape::Rounded),
@@ -2587,6 +2590,7 @@ impl JavaClientView {
             .gap(rem(10.0))
             .child(
                 TextField::new("java-set-pin-search", &pin_input)
+                    .label("Search Java version, e.g. 1.8 or 17")
                     .w_full()
                     .variant(TextFieldVariant::Outlined)
                     .shape(TextFieldShape::Rounded),
@@ -2734,6 +2738,7 @@ impl JavaClientView {
         );
         let path_body = div().flex().flex_col().gap(rem(10.0)).child(
             TextField::new("java-set-java-path", &java_path_input)
+                .label("Path to the java executable (empty = auto-detect)")
                 .w_full()
                 .variant(TextFieldVariant::Outlined)
                 .shape(TextFieldShape::Rounded),
@@ -3527,6 +3532,7 @@ impl JavaClientView {
                             )
                             .child(
                                 TextField::new("java-set-window-w", &window_w_input)
+                                    .label("Width")
                                     .w_full()
                                     .variant(TextFieldVariant::Outlined),
                             ),
@@ -3544,6 +3550,7 @@ impl JavaClientView {
                             )
                             .child(
                                 TextField::new("java-set-window-h", &window_h_input)
+                                    .label("Height")
                                     .w_full()
                                     .variant(TextFieldVariant::Outlined),
                             ),
@@ -3610,6 +3617,7 @@ impl JavaClientView {
             )
             .child(
                 TextField::new("java-set-args", &args_input)
+                    .label("Extra JVM args, space separated")
                     .w_full()
                     .variant(TextFieldVariant::Outlined)
                     .shape(TextFieldShape::Rounded),
@@ -3621,6 +3629,7 @@ impl JavaClientView {
             )
             .child(
                 TextField::new("java-set-wrapper", &wrapper_input)
+                    .label("Wrapper command (e.g. prime-run, gamescope --)")
                     .w_full()
                     .variant(TextFieldVariant::Outlined)
                     .shape(TextFieldShape::Rounded),
@@ -3659,6 +3668,7 @@ impl JavaClientView {
             )
             .child(
                 TextField::new("java-set-plugins", &plugins_input)
+                    .label("Plugin jars/paths, comma separated")
                     .w_full()
                     .variant(TextFieldVariant::Outlined)
                     .shape(TextFieldShape::Rounded),
@@ -3772,6 +3782,7 @@ impl JavaClientView {
             )
             .child(
                 TextField::new("java-set-rust-env", &env_input)
+                    .label("Environment variables (e.g. LIBGL_NOERROR=1)")
                     .w_full()
                     .variant(TextFieldVariant::Outlined)
                     .shape(TextFieldShape::Rounded),
@@ -3934,6 +3945,7 @@ impl JavaClientView {
             )
             .child(
                 TextField::new("java-set-rust-args", &args_input)
+                    .label("Extra engine args, space separated")
                     .w_full()
                     .variant(TextFieldVariant::Outlined)
                     .shape(TextFieldShape::Rounded),

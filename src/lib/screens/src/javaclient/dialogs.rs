@@ -733,7 +733,7 @@ impl JavaClientView {
     ) -> Entity<InputState> {
         if self.dialogs.ely_user_input.is_none() {
             let input =
-                cx.new(|cx| InputState::new(window, cx).placeholder("Ely.By username or email"));
+                cx.new(|cx| InputState::new(window, cx));
             self.dialogs.ely_user_input = Some(input);
         }
         self.dialogs.ely_user_input.clone().unwrap()
@@ -745,7 +745,7 @@ impl JavaClientView {
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
         if self.dialogs.ely_pass_input.is_none() {
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder("Ely.By password"));
+            let input = cx.new(|cx| InputState::new(window, cx));
             self.dialogs.ely_pass_input = Some(input);
         }
         self.dialogs.ely_pass_input.clone().unwrap()
@@ -758,7 +758,7 @@ impl JavaClientView {
     ) -> Entity<InputState> {
         if self.dialogs.ely_otp_input.is_none() {
             let input =
-                cx.new(|cx| InputState::new(window, cx).placeholder("Two-factor code (optional)"));
+                cx.new(|cx| InputState::new(window, cx));
             self.dialogs.ely_otp_input = Some(input);
         }
         self.dialogs.ely_otp_input.clone().unwrap()
@@ -770,7 +770,7 @@ impl JavaClientView {
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
         if self.dialogs.offline_name_input.is_none() {
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder("Player"));
+            let input = cx.new(|cx| InputState::new(window, cx));
             self.dialogs.offline_name_input = Some(input);
         }
         self.dialogs.offline_name_input.clone().unwrap()
@@ -1029,7 +1029,7 @@ impl JavaClientView {
             )
             .child(
                 TextField::new("java-add-ely-user", &user)
-                    .label("Username")
+                    .label("Username or email")
                     .w_full()
                     .variant(TextFieldVariant::Outlined),
             )
@@ -1041,7 +1041,7 @@ impl JavaClientView {
             )
             .child(
                 TextField::new("java-add-ely-otp", &otp)
-                    .label("2FA code")
+                    .label("Two-factor code (optional)")
                     .w_full()
                     .variant(TextFieldVariant::Outlined),
             )
@@ -1243,7 +1243,7 @@ impl JavaClientView {
     ) -> Entity<InputState> {
         if self.dialogs.search_input.is_none() {
             let input = cx.new(|cx| {
-                InputState::new(window, cx).placeholder("Search mods, modpacks, and more...")
+                InputState::new(window, cx)
             });
             cx.observe(&input, |this, input, cx| {
                 let value = input.read(cx).value().to_string();
@@ -1281,7 +1281,7 @@ impl JavaClientView {
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
         if self.dialogs.name_input.is_none() {
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder("My instance"));
+            let input = cx.new(|cx| InputState::new(window, cx));
             self.dialogs.name_input = Some(input);
         }
         self.dialogs.name_input.clone().unwrap()
@@ -1293,7 +1293,7 @@ impl JavaClientView {
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
         if self.dialogs.version_search_input.is_none() {
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search versions..."));
+            let input = cx.new(|cx| InputState::new(window, cx));
             cx.observe(&input, |this, input, cx| {
                 let value = input.read(cx).value().to_string();
                 if this.dialogs.version_search_query != value {
@@ -1314,7 +1314,7 @@ impl JavaClientView {
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
         if self.dialogs.import_path_input.is_none() {
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder("Path to launcher..."));
+            let input = cx.new(|cx| InputState::new(window, cx));
             self.dialogs.import_path_input = Some(input);
         }
         self.dialogs.import_path_input.clone().unwrap()
@@ -1676,7 +1676,7 @@ impl JavaClientView {
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
         if self.dialogs.destination_new_group_input.is_none() {
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder("Group name"));
+            let input = cx.new(|cx| InputState::new(window, cx));
             self.dialogs.destination_new_group_input = Some(input);
         }
         self.dialogs.destination_new_group_input.clone().unwrap()
@@ -2168,6 +2168,7 @@ impl JavaClientView {
         let query = self.dialogs.search_query.clone();
 
         let search_field = TextField::new("java-create-search", &search_input)
+            .label("Search mods and modpacks")
             .w_full()
             .leading_icon(role_icon("search", 22.0, ColorRole::ON_SURFACE_VARIANT))
             .variant(TextFieldVariant::Outlined)
@@ -3167,6 +3168,7 @@ impl JavaClientView {
                     .child(
                         div().flex_1().min_w_0().child(
                             TextField::new("java-import-path-input", &input)
+                                .label("Launcher path")
                                 .w_full()
                                 .variant(TextFieldVariant::Outlined)
                                 .shape(TextFieldShape::Rounded),
@@ -3300,6 +3302,7 @@ impl JavaClientView {
         }
 
         let search_field = TextField::new("java-vpick-search", &search)
+            .label("Search versions")
             .w_full()
             .leading_icon(role_icon("search", 22.0, ColorRole::ON_SURFACE_VARIANT))
             .variant(TextFieldVariant::Outlined)
