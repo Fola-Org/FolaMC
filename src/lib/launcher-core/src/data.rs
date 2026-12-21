@@ -786,6 +786,18 @@ pub struct JavaSettings {
     pub mangohud: bool,
     /// Launch-time plugin jars/paths, comma separated.
     pub plugins: String,
+    /// Skip the Java compatibility check when launching.
+    #[serde(default)]
+    pub skip_compatibility_checks: bool,
+    /// Provider id of the pinned managed Java installation ("" = none).
+    #[serde(default)]
+    pub pinned_java_provider: String,
+    /// `downloaded.json` key of the pinned managed Java installation.
+    #[serde(default)]
+    pub pinned_java_version: String,
+    /// Launch through GameMode (`gamemoderun`) when available.
+    #[serde(default)]
+    pub gamemode: bool,
 }
 
 impl Default for JavaSettings {
@@ -803,6 +815,10 @@ impl Default for JavaSettings {
             launch_wrapper: String::new(),
             mangohud: false,
             plugins: String::new(),
+            skip_compatibility_checks: false,
+            pinned_java_provider: String::new(),
+            pinned_java_version: String::new(),
+            gamemode: false,
         }
     }
 }

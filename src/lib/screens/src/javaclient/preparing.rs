@@ -1814,7 +1814,7 @@ impl JavaClientView {
 /// the old 1200 ms flicker-whirl (picture 2's "super sped" spinner).
 /// The arc length also eases with the step's fraction, so the ring fills
 /// as the download progresses.
-fn m3_circular_download(size: f32, now_ms: f64, fraction: f32) -> impl IntoElement {
+pub(super) fn m3_circular_download(size: f32, now_ms: f64, fraction: f32) -> impl IntoElement {
     // One 360° lap per 1400 ms, linear in time — a steady reading pace.
     let spin = (((now_ms % 1400.0) / 1400.0) * 360.0) as f32;
     // Sweep angle: 90° at 0, up to 330° at 1 — the arc visibly fills.
@@ -1872,7 +1872,7 @@ fn m3_circular_download(size: f32, now_ms: f64, fraction: f32) -> impl IntoEleme
 
 /// The M3 Expressive linear indicator: a rounded track with the primary
 /// indicator; indeterminate (shimmer) when `fraction` is ~0.
-fn m3_linear_indicator(fraction: f32, now_ms: f64) -> AnyElement {
+pub(super) fn m3_linear_indicator(fraction: f32, now_ms: f64) -> AnyElement {
     let track = div()
         .relative()
         .w_full()
@@ -1925,7 +1925,7 @@ impl JavaClientView {
         let game_version = picker.game_version.clone();
 
         let subtitle = format!(
-            "Minecraft {} needs Java {wanted_major}. Every provider offers Java 8, 17, 21, 25 and latest — choose a provider and version, then install.",
+            "Minecraft {} needs Java {wanted_major}. Choose a provider and any Java version it offers, then install.",
             if game_version.is_empty() {
                 "—".to_string()
             } else {
@@ -2147,7 +2147,7 @@ impl JavaClientView {
 
 const PROVIDERS: [&str; 3] = ["mojang", "azul", "adoptium"];
 
-fn provider_label(provider: &str) -> &'static str {
+pub(super) fn provider_label(provider: &str) -> &'static str {
     match provider {
         "mojang" => "Mojang",
         "azul" => "Azul",

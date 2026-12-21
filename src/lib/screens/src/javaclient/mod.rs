@@ -1366,6 +1366,9 @@ impl JavaClientView {
         if self.tick_java_picker() {
             animating = true;
         }
+        if self.tick_settings_java_install() {
+            animating = true;
+        }
         if self.tick_tile_drag(now_ms) {
             animating = true;
         }
@@ -2998,6 +3001,14 @@ impl Render for JavaClientView {
         } else {
             div().into_any_element()
         };
+        // Confirmation for removing a managed Java from Settings ▸ Java
+        // installation. It must paint above the Settings page that opens it.
+        let java_remove_dialog = if self.settings.java_remove_confirm.is_some() {
+            self.render_java_remove_dialog(window, cx)
+                .into_any_element()
+        } else {
+            div().into_any_element()
+        };
 
         div()
             .size_full()
@@ -3037,6 +3048,7 @@ impl Render for JavaClientView {
                 ),
             )
             .child(settings_page)
+            .child(java_remove_dialog)
             .child(add_account_dialog)
             .child(destination_dialog)
             .child(create_dialog)

@@ -17,10 +17,17 @@ use super::*;
 use crate::launcher::config;
 use crate::launcher::data::LauncherSettings;
 use crate::launcher::downloads;
+use crate::launcher::java::javamanager as jm;
+use super::preparing::{m3_circular_download, m3_linear_indicator, provider_label};
 use gpui_kit::base::slider::{SliderEvent, SliderState};
 use gpui_kit_material::color::Scheme;
 use gpui_kit_material::theme;
 use std::path::Path;
+
+/// The three provider entries shown in Java Downloader, in the requested order.
+const JAVA_DOWNLOADER_PROVIDERS: [&str; 3] = ["mojang", "adoptium", "azul"];
+/// The Java majors offered by the Java Downloader / Pinned Java search.
+const JAVA_MAJOR_CHOICES: [u32; 5] = [8, 11, 17, 21, 25];
 
 // ─── Section ids ───────────────────────────────────────────────────────────
 
@@ -58,7 +65,7 @@ pub(super) const SETTINGS_NAV_GROUPS: [(&str, &[SettingsNavItem]); 3] = [
     (
         "Java settings",
         &[
-            (SECTION_JAVA_INSTALL, "Java installation", "coffee"),
+            (SECTION_JAVA_INSTALL, "Java Manager", "coffee"),
             (SECTION_MINECRAFT, "Minecraft installation", "deployed_code"),
             (SECTION_JAVA_OPTIONS, "Java options", "memory"),
         ],
@@ -270,6 +277,38 @@ pub(super) struct SettingsState {
     /// Version whose client jar is downloading right now.
     pub jar_download: Option<String>,
 
+    // ── JavaManager (Settings ▸ Java installation) ────────────────────────
+    /// `downloaded.json` snapshot: managed runtimes installed under JavaManager.
+    pub java_installed: jm::DownloadedJavas,
+    /// Cached provider catalog from `javasource.json`.
+    pub java_sources: Option<jm::JavaSources>,
+    pub java_sources_loading: bool,
+    /// Provider whose managed download is currently running.
+    pub java_installing_provider: Option<String>,
+    pub java_install_fraction: f32,
+    /// Polled byte counters for the running settings-page install.
+    pub java_install_progress: Option<(
+        Arc<std::sync::atomic::AtomicU64>,
+        Arc<std::sync::atomic::AtomicU64>,
+    )>,
+    /// Provider + version currently being deleted.
+    pub java_removing: Option<(String, String)>,
+    /// Provider + version(s) awaiting the remove-confirmation dialog.
+    pub java_remove_confirm: Option<Vec<(String, String)>>,
+    /// Whether the Java Downloader sub-page is open instead of Java Manager.
+    pub java_tools_open: bool,
+    /// Provider selected in Java Downloader.
+    pub java_downloader_provider: String,
+    /// Catalog key of the version currently being installed in Downloader.
+    pub java_installing_key: Option<String>,
+    /// Installed Java cards whose checkbox is checked.
+    pub java_checked: HashSet<(String, String)>,
+    /// Duplicate action in flight.
+    pub java_duplicating: bool,
+    /// Search input for Pinned Java Installation.
+    pub java_pin_query: String,
+    pub java_pin_input: Option<Entity<InputState>>,
+
     // ── Rust settings group ─────────────────────────────────────────────
     /// Rust engine JVM args + renderer env inputs.
     pub rust_args_input: Option<Entity<InputState>>,
@@ -304,6 +343,21 @@ impl SettingsState {
             jars: Vec::new(),
             jars_scanning: false,
             jar_download: None,
+            java_installed: jm::DownloadedJavas::default(),
+            java_sources: None,
+            java_sources_loading: false,
+            java_installing_provider: None,
+            java_install_fraction: 0.0,
+            java_install_progress: None,
+            java_removing: None,
+            java_remove_confirm: None,
+            java_tools_open: false,
+            java_downloader_provider: JAVA_DOWNLOADER_PROVIDERS[0].to_string(),
+            java_installing_key: None,
+            java_checked: HashSet::new(),
+            java_duplicating: false,
+            java_pin_query: String::new(),
+            java_pin_input: None,
             rust_args_input: None,
             rust_env_input: None,
             rust_mem_slider: None,
@@ -328,6 +382,12 @@ impl SettingsState {
         self.jars = Vec::new();
         self.jars_scanning = false;
         self.jar_download = None;
+        self.java_remove_confirm = None;
+        self.java_tools_open = false;
+        self.java_checked.clear();
+        self.java_duplicating = false;
+        self.java_pin_input = None;
+        self.java_pin_query.clear();
         self.rust_args_input = None;
         self.rust_env_input = None;
         self.rust_mem_slider = None;
@@ -377,6 +437,7 @@ impl JavaClientView {
         }
         if self.settings.section == SECTION_JAVA_INSTALL {
             self.start_java_probe(cx);
+            self.start_settings_java_manager(cx);
         }
         if self.settings.section == SECTION_MINECRAFT {
             self.start_jar_scan(cx);
@@ -409,11 +470,12 @@ impl JavaClientView {
             if section == SECTION_RESOURCES && self.settings.storage.is_none() {
                 self.start_storage_scan(cx);
             }
-            if section == SECTION_JAVA_INSTALL
-                && self.settings.java_probe.is_none()
-                && !self.settings.java_probing
-            {
-                self.start_java_probe(cx);
+            if section == SECTION_JAVA_INSTALL {
+                self.settings.java_tools_open = false;
+                if self.settings.java_probe.is_none() && !self.settings.java_probing {
+                    self.start_java_probe(cx);
+                }
+                self.start_settings_java_manager(cx);
             }
             if section == SECTION_MINECRAFT && self.settings.jars.is_empty() {
                 self.start_jar_scan(cx);
@@ -585,6 +647,524 @@ impl JavaClientView {
         })
         .detach();
         cx.notify();
+    }
+
+    // ── JavaManager actions (Settings ▸ Java installation) ───────────────
+
+    /// Pull `downloaded.json` from disk into the page's installed list.
+    fn reload_settings_java_installed(&mut self) {
+        self.settings.java_installed = jm::load_downloaded().unwrap_or_default();
+        let installed = &self.settings.java_installed;
+        self.settings.java_checked.retain(|(provider, key)| {
+            installed
+                .java
+                .installed
+                .get(provider)
+                .and_then(|map| map.get(key))
+                .is_some()
+        });
+    }
+
+    /// Whether `provider` currently has a catalog offer for Java `major`.
+    fn provider_has_source_major(&self, provider: &str, major: u32) -> bool {
+        self.settings
+            .java_sources
+            .as_ref()
+            .and_then(|s| s.java.source.get(provider))
+            .map(|m| {
+                m.values()
+                    .any(|e| jm::java_major(&e.version) == Some(major))
+            })
+            .unwrap_or(false)
+    }
+
+    /// Open the Java Downloader sub-page, optionally pre-selecting a provider
+    /// and steering to a provider that offers `major` (used by Pinned Java
+    /// "Download" and the Install button).
+    pub(super) fn open_java_downloader(
+        &mut self,
+        provider: Option<&str>,
+        major: Option<u32>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(provider) = provider {
+            if JAVA_DOWNLOADER_PROVIDERS.contains(&provider) {
+                self.settings.java_downloader_provider = provider.to_string();
+            }
+        }
+        if let Some(major) = major {
+            let current = self.settings.java_downloader_provider.clone();
+            if !self.provider_has_source_major(&current, major) {
+                if let Some(next) = JAVA_DOWNLOADER_PROVIDERS
+                    .iter()
+                    .find(|p| self.provider_has_source_major(p, major))
+                {
+                    if *next != current.as_str() {
+                        self.settings.java_downloader_provider = (*next).to_string();
+                    }
+                }
+            }
+        }
+        self.settings.java_tools_open = true;
+        self.open_menu = None;
+        self.start_settings_java_manager(cx);
+        cx.notify();
+    }
+
+    pub(super) fn close_java_downloader(&mut self, cx: &mut Context<Self>) {
+        if self.settings.java_installing_provider.is_some() {
+            return;
+        }
+        self.settings.java_tools_open = false;
+        self.open_menu = None;
+        cx.notify();
+    }
+
+    /// Reload the installed list and provider catalog when Settings ▸ Java
+    /// installation is shown. A stale/missing catalog is refreshed in the
+    /// background while any cached offers stay visible.
+    pub(super) fn start_settings_java_manager(&mut self, cx: &mut Context<Self>) {
+        self.reload_settings_java_installed();
+        if let Some(sources) = jm::load_sources()
+            .ok()
+            .filter(|s| !s.java.source.is_empty())
+        {
+            self.settings.java_sources = Some(sources);
+        }
+        if self.settings.java_sources.is_none() || jm::sources_stale() {
+            self.refresh_settings_java_sources(cx);
+        }
+        cx.notify();
+    }
+
+    /// Fetch `javasource.json` from Mojang / Azul / Adoptium in the background.
+    pub(super) fn refresh_settings_java_sources(&mut self, cx: &mut Context<Self>) {
+        if self.settings.java_sources_loading {
+            return;
+        }
+        self.settings.java_sources_loading = true;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    jm::refresh_sources_blocking().map_err(|e| e.to_string())
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.settings.java_sources_loading = false;
+                match result {
+                    Ok(sources) => {
+                        this.settings.java_sources = Some(sources);
+                    }
+                    Err(e) => {
+                        tracing::error!("Java provider refresh failed: {e}");
+                        this.settings.status =
+                            Some((format!("Could not load Java providers: {e}"), true));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn select_settings_java_provider(
+        &mut self,
+        provider: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings.java_installing_provider.is_some() {
+            return;
+        }
+        if JAVA_DOWNLOADER_PROVIDERS.contains(&provider.as_str()) {
+            self.settings.java_downloader_provider = provider;
+        }
+        self.open_menu = None;
+        cx.notify();
+    }
+
+    /// Download + extract one provider/key offer chosen in Java Downloader.
+    /// Unlike the preparing-flow picker, no instance is touched: the runtime
+    /// simply becomes available to every instance.
+    pub(super) fn install_settings_java_offer(
+        &mut self,
+        provider: String,
+        key: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings.java_installing_provider.is_some() {
+            return;
+        }
+        let Some(entry) = self
+            .settings
+            .java_sources
+            .as_ref()
+            .and_then(|s| s.java.source.get(&provider))
+            .and_then(|m| m.get(&key))
+            .cloned()
+        else {
+            self.settings.status = Some((
+                format!(
+                    "{} does not offer Java {} right now.",
+                    provider_label(&provider),
+                    key
+                ),
+                true,
+            ));
+            cx.notify();
+            return;
+        };
+
+        self.settings.java_installing_provider = Some(provider.clone());
+        self.settings.java_installing_key = Some(key.clone());
+        self.settings.java_install_fraction = 0.0;
+        self.settings.status = Some((
+            format!(
+                "Installing Java {} from {}…",
+                entry.version,
+                provider_label(&provider)
+            ),
+            false,
+        ));
+        let progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let total = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        self.settings.java_install_progress =
+            Some((Arc::clone(&progress), Arc::clone(&total)));
+        cx.notify();
+
+        let exec = cx.background_executor().clone();
+        let link = entry.download_link.clone();
+        let provider_for_install = provider.clone();
+        let key_for_install = key.clone();
+        cx.spawn(async move |this, cx| {
+            let result = exec.spawn(async move {
+                jm::install_with_progress(&provider_for_install, &key_for_install, &link, {
+                    let progress = Arc::clone(&progress);
+                    let total = Arc::clone(&total);
+                    move |done, tot| {
+                        progress.store(done, std::sync::atomic::Ordering::Relaxed);
+                        total.store(tot, std::sync::atomic::Ordering::Relaxed);
+                    }
+                })
+            });
+            let result = result.await;
+            let _ = this.update(cx, |this, cx| {
+                this.settings.java_installing_provider = None;
+                this.settings.java_installing_key = None;
+                this.settings.java_install_progress = None;
+                match result {
+                    Ok(entry) => {
+                        this.reload_settings_java_installed();
+                        this.settings.status = Some((
+                            format!(
+                                "Java {} installed from {}.",
+                                entry.version,
+                                provider_label(&provider)
+                            ),
+                            false,
+                        ));
+                        this.refresh_instances();
+                    }
+                    Err(e) => {
+                        tracing::error!("Java install failed: {e}");
+                        this.settings.status =
+                            Some((format!("Java install failed: {e}"), true));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Toggle one installed card's checkbox.
+    pub(super) fn toggle_java_checked(
+        &mut self,
+        provider: String,
+        key: String,
+        checked: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if checked {
+            self.settings.java_checked.insert((provider, key));
+        } else {
+            self.settings.java_checked.remove(&(provider, key));
+        }
+        cx.notify();
+    }
+
+    pub(super) fn clear_java_checked(&mut self, cx: &mut Context<Self>) {
+        self.settings.java_checked.clear();
+        cx.notify();
+    }
+
+    /// Open the remove-confirmation dialog for one managed runtime.
+    pub(super) fn ask_remove_settings_java(
+        &mut self,
+        provider: String,
+        version: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.ask_remove_settings_java_list(vec![(provider, version)], cx);
+    }
+
+    /// Floating-menu Delete: confirm every checked runtime.
+    pub(super) fn ask_remove_checked_java(&mut self, cx: &mut Context<Self>) {
+        let items: Vec<(String, String)> = self.settings.java_checked.iter().cloned().collect();
+        if !items.is_empty() {
+            self.ask_remove_settings_java_list(items, cx);
+        }
+    }
+
+    pub(super) fn ask_remove_settings_java_list(
+        &mut self,
+        items: Vec<(String, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        if items.is_empty()
+            || self.settings.java_removing.is_some()
+            || self.settings.java_installing_provider.is_some()
+        {
+            return;
+        }
+        self.settings.java_remove_confirm = Some(items);
+        cx.notify();
+    }
+
+    fn cancel_remove_settings_java(&mut self, cx: &mut Context<Self>) {
+        self.settings.java_remove_confirm = None;
+        cx.notify();
+    }
+
+    /// Delete managed runtime folders + their `downloaded.json` entries.
+    pub(super) fn remove_settings_java_list(
+        &mut self,
+        items: Vec<(String, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.java_remove_confirm = None;
+        if items.is_empty()
+            || self.settings.java_removing.is_some()
+            || self.settings.java_installing_provider.is_some()
+        {
+            return;
+        }
+        let first = items[0].clone();
+        let count = items.len();
+        self.settings.java_removing = Some(first.clone());
+        self.settings.status = Some((
+            if count == 1 {
+                format!("Removing Java {}…", first.1)
+            } else {
+                format!("Removing {count} Java runtimes…")
+            },
+            false,
+        ));
+        cx.notify();
+        let label = if count == 1 {
+            format!("Java {}", first.1)
+        } else {
+            format!("{count} Java runtimes")
+        };
+        cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut removed = 0usize;
+                    let mut missing = 0usize;
+                    let mut errors: Vec<String> = Vec::new();
+                    for (provider, version) in items {
+                        match jm::uninstall(&provider, &version) {
+                            Ok(true) => removed += 1,
+                            Ok(false) => missing += 1,
+                            Err(e) => errors.push(format!("{version}: {e}")),
+                        }
+                    }
+                    (removed, missing, errors)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.settings.java_removing = None;
+                this.reload_settings_java_installed();
+                match outcome {
+                    (removed, missing, errors) if errors.is_empty() => {
+                        let mut msg = if removed > 0 {
+                            format!("Removed {label}.")
+                        } else {
+                            format!("{label} was not in downloaded.json.")
+                        };
+                        if missing > 0 && removed > 0 {
+                            msg.push_str(&format!(" {missing} already missing."));
+                        }
+                        this.settings.status = Some((msg, removed == 0));
+                        if removed > 0 {
+                            this.refresh_instances();
+                        }
+                    }
+                    (removed, missing, errors) => {
+                        tracing::error!("Java removal failed: {}", errors.join("; "));
+                        let mut msg = format!("Could not remove {label}: {}", errors.join("; "));
+                        if removed > 0 {
+                            msg.push_str(&format!(" ({removed} removed)"));
+                        }
+                        if missing > 0 {
+                            msg.push_str(&format!(" ({missing} already missing)"));
+                        }
+                        this.settings.status = Some((msg, true));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Floating-menu Duplicate: copy every checked runtime on disk and in
+    /// `downloaded.json`.
+    pub(super) fn duplicate_checked_java(&mut self, cx: &mut Context<Self>) {
+        if self.settings.java_duplicating
+            || self.settings.java_removing.is_some()
+            || self.settings.java_installing_provider.is_some()
+        {
+            return;
+        }
+        let items: Vec<(String, String)> = self.settings.java_checked.iter().cloned().collect();
+        if items.is_empty() {
+            return;
+        }
+        let count = items.len();
+        self.settings.java_duplicating = true;
+        self.settings.status = Some((
+            if count == 1 {
+                "Duplicating Java runtime…".to_string()
+            } else {
+                format!("Duplicating {count} Java runtimes…")
+            },
+            false,
+        ));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut duplicated = 0usize;
+                    let mut errors: Vec<String> = Vec::new();
+                    for (provider, key) in items {
+                        match jm::duplicate(&provider, &key) {
+                            Ok(_) => duplicated += 1,
+                            Err(e) => errors.push(format!("{key}: {e}")),
+                        }
+                    }
+                    (duplicated, errors)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.settings.java_duplicating = false;
+                this.reload_settings_java_installed();
+                match outcome {
+                    (duplicated, errors) if errors.is_empty() => {
+                        this.settings.java_checked.clear();
+                        this.settings.status = Some((
+                            if duplicated == 1 {
+                                "Duplicated 1 Java runtime.".to_string()
+                            } else {
+                                format!("Duplicated {duplicated} Java runtimes.")
+                            },
+                            false,
+                        ));
+                    }
+                    (duplicated, errors) => {
+                        tracing::error!("Java duplicate failed: {}", errors.join("; "));
+                        this.settings.status = Some((
+                            format!(
+                                "Duplicated {duplicated}; failed: {}",
+                                errors.join("; ")
+                            ),
+                            true,
+                        ));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Persist the selected pinned Java installation.
+    pub(super) fn select_pinned_java(
+        &mut self,
+        provider: String,
+        key: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.data.java.pinned_java_provider = provider;
+        self.settings.data.java.pinned_java_version = key;
+        self.save_settings_status("Pinned Java installation saved.", cx);
+    }
+
+    pub(super) fn clear_pinned_java(&mut self, cx: &mut Context<Self>) {
+        self.settings.data.java.pinned_java_provider.clear();
+        self.settings.data.java.pinned_java_version.clear();
+        self.save_settings_status("Pinned Java installation cleared.", cx);
+    }
+
+    pub(super) fn set_java_pin_query(
+        &mut self,
+        query: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.java_pin_query = query.clone();
+        if let Some(input) = self.settings.java_pin_input.clone() {
+            input.update(cx, |state, cx| state.set_value(query, window, cx));
+        }
+        cx.notify();
+    }
+
+    /// Map a user's pinned-Java search text ("1.8", "8", "17.0.9", ...) to a
+    /// major offered by Java Downloader.
+    fn major_from_java_query(query: &str) -> Option<u32> {
+        let q = query.trim();
+        if q.is_empty() {
+            return None;
+        }
+        let normalized = if let Some(rest) = q.strip_prefix("1.") {
+            rest
+        } else {
+            q
+        };
+        let digits: String = normalized
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        digits.parse::<u32>().ok().and_then(|major| {
+            if JAVA_MAJOR_CHOICES.contains(&major) {
+                Some(major)
+            } else {
+                None
+            }
+        })
+    }
+
+    pub(super) fn download_for_pin_query(&mut self, cx: &mut Context<Self>) {
+        let major = Self::major_from_java_query(&self.settings.java_pin_query);
+        self.open_java_downloader(None, major, cx);
+    }
+
+    /// Poll the settings-page install progress so the spinner/bar animates.
+    pub(super) fn tick_settings_java_install(&mut self) -> bool {
+        let Some((done, total)) = &self.settings.java_install_progress else {
+            return false;
+        };
+        let d = done.load(std::sync::atomic::Ordering::Relaxed);
+        let t = total.load(std::sync::atomic::Ordering::Relaxed);
+        self.settings.java_install_fraction = if t == 0 {
+            0.0
+        } else {
+            (d as f32 / t as f32).clamp(0.0, 1.0)
+        };
+        true
     }
 
     /// List the client jars under `launcher/assets/download` (background).
@@ -1599,6 +2179,10 @@ impl JavaClientView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.settings.java_tools_open {
+            return self.render_java_downloader(window, cx);
+        }
+
         // Detected runtime + version banner.
         let (java_path, version_line) = match &self.settings.java_probe {
             Some((path, banner)) => (
@@ -1632,23 +2216,523 @@ impl JavaClientView {
                         cx,
                         "java-set-probe",
                         "refresh",
-                        if self.settings.java_probing {
-                            "Checking…"
-                        } else {
-                            "Check again"
-                        },
+                        "Check again",
                         |this, _ev, _window, cx| this.start_java_probe(cx),
                     )),
             );
-        let runtime_block = block_card(
-            "java-set-java-runtime-block",
+
+        // ── Java Manager: installed runtimes + Downloader entry ─────────────
+        let mut installed_rows: Vec<(String, String, jm::JavaEntry)> = Vec::new();
+        for provider in jm::PROVIDERS {
+            if let Some(map) = self.settings.java_installed.java.installed.get(provider) {
+                for (version, entry) in map {
+                    installed_rows.push((provider.to_string(), version.clone(), entry.clone()));
+                }
+            }
+        }
+        for (provider, map) in &self.settings.java_installed.java.installed {
+            if jm::PROVIDERS.contains(&provider.as_str()) {
+                continue;
+            }
+            for (version, entry) in map {
+                installed_rows.push((provider.clone(), version.clone(), entry.clone()));
+            }
+        }
+        installed_rows.sort_by(|a, b| {
+            let key = |item: &(String, String, jm::JavaEntry)| {
+                (
+                    jm::java_major(&item.2.version).unwrap_or(u32::MAX),
+                    item.2.version.clone(),
+                    item.0.clone(),
+                    item.1.clone(),
+                )
+            };
+            key(a).cmp(&key(b))
+        });
+
+        let list_busy = self.settings.java_installing_provider.is_some()
+            || self.settings.java_removing.is_some()
+            || self.settings.java_duplicating;
+        let checked_count = self.settings.java_checked.len();
+
+        let mut installed_list = div().flex().flex_col().gap(px(6.0));
+        if installed_rows.is_empty() {
+            installed_list = installed_list.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(4.0))
+                    .py(rem(10.0))
+                    .child(role_icon("coffee", 32.0, ColorRole::OUTLINE))
+                    .child(
+                        m3_type(div(), TypeRole::BodyMedium)
+                            .text_color(color(ColorRole::ON_SURFACE))
+                            .child("No managed Java installed yet."),
+                    )
+                    .child(
+                        m3_type(div(), TypeRole::BodySmall)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .child("Press Download to open Java Downloader."),
+                    ),
+            );
+        } else {
+            for (idx, (provider, key, entry)) in installed_rows.iter().cloned().enumerate() {
+                let row_view = cx.entity().downgrade();
+                let provider_for_click = provider.clone();
+                let key_for_click = key.clone();
+                let is_checked = self
+                    .settings
+                    .java_checked
+                    .contains(&(provider.clone(), key.clone()));
+
+                let delete = IconButton::new(
+                    format!("java-set-managed-delete-{idx}"),
+                    button_icon("delete"),
+                    "Delete Java",
+                )
+                .button_size(ButtonSize::ExtraSmall);
+                let delete = if list_busy {
+                    delete.disabled(true)
+                } else {
+                    delete.on_click(move |_, _window, cx| {
+                        let provider = provider_for_click.clone();
+                        let key = key_for_click.clone();
+                        let _ = row_view.update(cx, |this, cx| {
+                            this.ask_remove_settings_java(provider, key, cx);
+                        });
+                    })
+                };
+
+                let check_view = cx.entity().downgrade();
+                let provider_for_check = provider.clone();
+                let key_for_check = key.clone();
+                let checkbox = MaterialCheckbox::new(
+                    format!("java-set-managed-check-{idx}"),
+                    "Select Java installation",
+                )
+                .checked(is_checked)
+                .disabled(list_busy)
+                .on_change(move |state: &CheckboxState, _window, cx| {
+                    let checked = *state == CheckboxState::Checked;
+                    let provider = provider_for_check.clone();
+                    let key = key_for_check.clone();
+                    let _ = check_view.update(cx, |this, cx| {
+                        this.toggle_java_checked(provider, key, checked, cx);
+                    });
+                });
+
+                let display_version = if key == entry.version {
+                    entry.version.clone()
+                } else {
+                    format!("{} (copy)", entry.version)
+                };
+                installed_list = installed_list.child(
+                    MaterialCard::new(
+                        format!("java-set-managed-row-{idx}"),
+                        CardVariant::Filled,
+                    )
+                    .rounded(radius(R_ROW))
+                    .w_full()
+                    .selected(is_checked)
+                    .child(
+                        div()
+                            .w_full()
+                            .px(rem(14.0))
+                            .py(px(8.0))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(rem(10.0))
+                            .child(
+                                m3_type(div(), TypeRole::TitleSmall)
+                                    .text_color(color(ColorRole::ON_SURFACE))
+                                    .child(display_version),
+                            )
+                            .child(
+                                m3_type(div(), TypeRole::BodySmall)
+                                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                    .truncate()
+                                    .child(provider_label(&provider)),
+                            )
+                            .child(div().flex_1())
+                            .child(delete)
+                            .child(checkbox),
+                    ),
+                );
+            }
+        }
+
+        // Floating animated selection menu (appears while cards are checked).
+        let floating_menu: Option<AnyElement> = if checked_count > 0 {
+            let token = folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_SPATIAL;
+            let animation =
+                gpui_kit::Animation::new(std::time::Duration::from_millis(token.duration_ms))
+                    .with_easing(folamc_ui_kit::xml::motion::easing(token));
+            let mut delete_btn = material_button(
+                "java-set-selected-delete",
+                ButtonVariant::Tonal,
+            )
+            .button_size(ButtonSize::Small)
+            .icon(button_icon("delete"))
+            .child("1. Delete")
+            .disabled(list_busy);
+            if !list_busy {
+                delete_btn = delete_btn.on_click(cx.listener(|this, _, _, cx| {
+                    this.ask_remove_checked_java(cx);
+                }));
+            }
+            let mut duplicate_btn = material_button(
+                "java-set-selected-duplicate",
+                ButtonVariant::Filled,
+            )
+            .button_size(ButtonSize::Small)
+            .icon(button_icon("content_copy"))
+            .child("2. Duplicate")
+            .disabled(list_busy);
+            if !list_busy {
+                duplicate_btn = duplicate_btn.on_click(cx.listener(|this, _, _, cx| {
+                    this.duplicate_checked_java(cx);
+                }));
+            }
+            Some(
+                div()
+                    .w_full()
+                    .flex()
+                    .justify_end()
+                    .child(
+                        div()
+                            .id("java-set-selected-menu-anim")
+                            .with_animation(
+                                "java-set-selected-menu-enter",
+                                animation,
+                                |el, delta| {
+                                    el.mt(px(10.0 * (1.0 - delta)))
+                                        .opacity(delta.clamp(0.0, 1.0))
+                                },
+                            )
+                            .child(
+                                MaterialCard::new(
+                                    "java-set-selected-float-menu",
+                                    CardVariant::Elevated,
+                                )
+                                .rounded(radius(R_CARD))
+                                .w(px(360.0))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .p(rem(10.0))
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(rem(8.0))
+                                        .child(
+                                            m3_type(div(), TypeRole::LabelLarge)
+                                                .text_color(color(ColorRole::ON_SURFACE))
+                                                .child(format!("{checked_count} selected")),
+                                        )
+                                        .child(div().flex_1())
+                                        .child(delete_btn)
+                                        .child(duplicate_btn)
+                                        .child(
+                                            IconButton::new(
+                                                "java-set-selected-close",
+                                                button_icon("close"),
+                                                "Close selection menu",
+                                            )
+                                            .button_size(ButtonSize::ExtraSmall)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.clear_java_checked(cx);
+                                            })),
+                                        ),
+                                ),
+                            ),
+                    )
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
+
+        let mut download_btn =
+            material_button("java-set-open-downloader", ButtonVariant::Filled)
+                .button_size(ButtonSize::Small)
+                .icon(button_icon("download"))
+                .child("Download");
+        if !list_busy {
+            download_btn = download_btn.on_click(cx.listener(|this, _, _, cx| {
+                this.open_java_downloader(None, None, cx);
+            }));
+        }
+        let manager_body = div()
+            .flex()
+            .flex_col()
+            .gap(rem(10.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(rem(8.0))
+                    .child(download_btn)
+                    .child(
+                        m3_type(div(), TypeRole::BodySmall)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .child("Mojang · Adoptium · Azul — all available Java versions, including 8, 11, 17, 21 and 25."),
+                    ),
+            )
+            .child(installed_list)
+            .when_some(floating_menu, |el, menu| el.child(menu));
+        let manager_block = block_card(
+            "java-set-manager-installed-block",
             "coffee",
-            "Detected runtime",
-            "JAVA_HOME and PATH are probed; a configured custom path wins when it exists.",
-            runtime_body,
+            "Java Manager",
+            "Installed managed runtimes. Check a card to highlight it and open the floating menu.",
+            manager_body,
         );
 
-        // Custom java path + auto-pick.
+        // Java Executables is intentionally left empty.
+        let executables_block = block_card(
+            "java-set-executables-block",
+            "terminal",
+            "Java Executables",
+            "",
+            div(),
+        );
+
+        // Skip + Auto switches.
+        let skip_auto_body = div()
+            .flex()
+            .flex_col()
+            .gap(rem(8.0))
+            .child(switch_row(
+                cx,
+                "java-set-skip-compat",
+                "Skip compatibility checks",
+                "Skip the launcher's Java compatibility check on launch.",
+                self.settings.data.java.skip_compatibility_checks,
+                |this, on, _window, cx| {
+                    this.settings.data.java.skip_compatibility_checks = *on;
+                    this.save_settings_status("Skip preference saved.", cx);
+                },
+            ))
+            .child(switch_row(
+                cx,
+                "java-set-auto-pick",
+                "Auto-detect Java",
+                "Automatically use a detected runtime when no pinned Java applies.",
+                self.settings.data.java.auto_pick_runtime,
+                |this, on, _window, cx| {
+                    this.settings.data.java.auto_pick_runtime = *on;
+                    this.save_settings_status("Auto preference saved.", cx);
+                },
+            ));
+        let skip_auto_block = block_card(
+            "java-set-skip-auto-block",
+            "rule",
+            "Skip & Auto",
+            "Launch and runtime detection preferences.",
+            skip_auto_body,
+        );
+
+        // ── Pinned Java Installation ─────────────────────────────────────────
+        let pin_seed = self.settings.java_pin_query.clone();
+        let pin_input = Self::ensure_settings_input(
+            &mut self.settings.java_pin_input,
+            window,
+            cx,
+            "Search Java version, e.g. 1.8 or 17",
+            pin_seed,
+            |this, value, cx| {
+                this.settings.java_pin_query = value;
+                cx.notify();
+            },
+        );
+        let query = self.settings.java_pin_query.trim().to_string();
+        let query_major = Self::major_from_java_query(&query);
+
+        let mut pin_chips = div().flex().flex_row().flex_wrap().items_center().gap(rem(6.0));
+        for major in JAVA_MAJOR_CHOICES {
+            let selected = query_major == Some(major);
+            pin_chips = pin_chips.child(
+                material_button(
+                    format!("java-set-pin-chip-{major}"),
+                    if selected {
+                        ButtonVariant::Filled
+                    } else {
+                        ButtonVariant::Outlined
+                    },
+                )
+                .button_size(ButtonSize::ExtraSmall)
+                .child(major.to_string())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.set_java_pin_query(major.to_string(), window, cx);
+                })),
+            );
+        }
+
+        let mut pin_matches = Vec::new();
+        if !query.is_empty() {
+            let q_low = query.to_ascii_lowercase();
+            for (provider, key, entry) in installed_rows.iter().cloned() {
+                let ver_low = entry.version.to_ascii_lowercase();
+                let major = jm::java_major(&entry.version)
+                    .or_else(|| jm::java_major(&key));
+                let matches = ver_low.contains(&q_low)
+                    || q_low.contains(&ver_low)
+                    || (query_major.is_some() && major == query_major);
+                if matches {
+                    pin_matches.push((provider, key, entry));
+                }
+            }
+        }
+
+        let pinned_provider = self.settings.data.java.pinned_java_provider.clone();
+        let pinned_key = self.settings.data.java.pinned_java_version.clone();
+        let mut pin_body = div()
+            .flex()
+            .flex_col()
+            .gap(rem(10.0))
+            .child(
+                TextField::new("java-set-pin-search", &pin_input)
+                    .w_full()
+                    .variant(TextFieldVariant::Outlined)
+                    .shape(TextFieldShape::Rounded),
+            )
+            .child(pin_chips);
+
+        if !pinned_provider.is_empty() && !pinned_key.is_empty() {
+            let pinned_label = installed_rows
+                .iter()
+                .find(|(p, k, _)| p == &pinned_provider && k == &pinned_key)
+                .map(|(_, _, e)| e.version.clone())
+                .unwrap_or_else(|| pinned_key.clone());
+            let mut clear_btn = material_button("java-set-pin-clear", ButtonVariant::Text)
+                .button_size(ButtonSize::ExtraSmall)
+                .child("Clear");
+            clear_btn = clear_btn.on_click(cx.listener(|this, _, _, cx| {
+                this.clear_pinned_java(cx);
+            }));
+            pin_body = pin_body.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(rem(8.0))
+                    .child(
+                        m3_type(div(), TypeRole::BodySmall)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(format!(
+                                "Pinned: {} · {}",
+                                pinned_label,
+                                provider_label(&pinned_provider)
+                            )),
+                    )
+                    .child(clear_btn),
+            );
+        }
+
+        let mut download_for_query = material_button(
+            "java-set-pin-download",
+            ButtonVariant::Tonal,
+        )
+        .button_size(ButtonSize::Small)
+        .icon(button_icon("download"))
+        .child(if let Some(major) = query_major {
+            format!("Download Java {major}")
+        } else {
+            "Download".to_string()
+        });
+        download_for_query = download_for_query.on_click(cx.listener(|this, _, _, cx| {
+            this.download_for_pin_query(cx);
+        }));
+
+        if query.is_empty() {
+            pin_body = pin_body.child(
+                m3_type(div(), TypeRole::BodySmall)
+                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                    .child(
+                        "Java versions: 8, 11, 17, 21, 25. Search by major or version (e.g. 1.8) to pin an installed Java, or press Download to open Java Downloader.",
+                    ),
+            );
+        } else if pin_matches.is_empty() {
+            pin_body = pin_body.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .flex_wrap()
+                    .gap(rem(8.0))
+                    .child(
+                        m3_type(div(), TypeRole::BodySmall)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .flex_1()
+                            .min_w_0()
+                            .child(format!("No installed Java found for \"{query}\".")),
+                    )
+                    .child(download_for_query),
+            );
+        } else {
+            for (idx, (provider, key, entry)) in pin_matches.into_iter().enumerate() {
+                let selected = provider == pinned_provider && key == pinned_key;
+                let select_provider = provider.clone();
+                let select_key = key.clone();
+                let mut select_btn = material_button(
+                    format!("java-set-pin-select-{idx}"),
+                    ButtonVariant::Outlined,
+                )
+                .button_size(ButtonSize::ExtraSmall)
+                .child(if selected { "Pinned" } else { "Select" })
+                .disabled(selected);
+                if !selected {
+                    select_btn = select_btn.on_click(cx.listener(move |this, _, _, cx| {
+                        this.select_pinned_java(select_provider.clone(), select_key.clone(), cx);
+                    }));
+                }
+                pin_body = pin_body.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(rem(8.0))
+                        .child(
+                            m3_type(div(), TypeRole::BodyMedium)
+                                .text_color(color(ColorRole::ON_SURFACE))
+                                .child(entry.version.clone()),
+                        )
+                        .child(
+                            m3_type(div(), TypeRole::BodySmall)
+                                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                .child(provider_label(&provider)),
+                        )
+                        .child(div().flex_1())
+                        .child(select_btn),
+                );
+            }
+            pin_body = pin_body.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .justify_end()
+                    .child(download_for_query),
+            );
+        }
+        let pinned_block = block_card(
+            "java-set-pinned-block",
+            "push_pin",
+            "Pinned Java Installation",
+            "Search for a Java version; select an installed match or press Download to open Java Downloader.",
+            pin_body,
+        );
+
+        // Custom java path.
         let seed = self.settings.data.java.java_path.clone();
         let java_path_input = Self::ensure_settings_input(
             &mut self.settings.java_path_input,
@@ -1661,42 +2745,418 @@ impl JavaClientView {
                 this.save_settings_now(cx);
             },
         );
-        let path_body = div()
-            .flex()
-            .flex_col()
-            .gap(rem(10.0))
-            .child(
-                TextField::new("java-set-java-path", &java_path_input)
-                    .w_full()
-                    .variant(TextFieldVariant::Outlined)
-                    .shape(TextFieldShape::Rounded),
-            )
-            .child(switch_row(
-                cx,
-                "java-set-auto-pick",
-                "Auto-pick the detected runtime",
-                "On: JAVA_HOME / PATH is used when the custom path is empty or missing.",
-                self.settings.data.java.auto_pick_runtime,
-                |this, on, _window, cx| {
-                    this.settings.data.java.auto_pick_runtime = *on;
-                    this.save_settings_status("Java runtime preference saved.", cx);
-                },
-            ));
+        let path_body = div().flex().flex_col().gap(rem(10.0)).child(
+            TextField::new("java-set-java-path", &java_path_input)
+                .w_full()
+                .variant(TextFieldVariant::Outlined)
+                .shape(TextFieldShape::Rounded),
+        );
         let path_block = block_card(
             "java-set-java-path-block",
             "terminal",
             "Custom java path",
-            "Point the launcher at a specific JDK/JRE (JDK 17 or 21 for modern versions).",
+            "Optional path to a specific JDK/JRE.",
             path_body,
+        );
+        let runtime_block = block_card(
+            "java-set-java-runtime-block",
+            "coffee",
+            "Detected runtime",
+            "JAVA_HOME and PATH are probed; a configured custom path wins when it exists.",
+            runtime_body,
+        );
+
+        let options_panel = self.render_settings_java_options(window, cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap(rem(12.0))
+            .child(manager_block)
+            .child(executables_block)
+            .child(skip_auto_block)
+            .child(pinned_block)
+            .child(path_block)
+            .child(runtime_block)
+            .child(options_panel)
+            .into_any_element()
+    }
+
+    fn render_java_downloader(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let now_ms = self.now_ms();
+        let provider = self.settings.java_downloader_provider.clone();
+        let sources = self.settings.java_sources.clone();
+        let sources_loading = self.settings.java_sources_loading;
+        let install_busy = self.settings.java_installing_provider.is_some();
+        let installing_key = self.settings.java_installing_key.clone();
+        let fraction = self.settings.java_install_fraction;
+        let installed_map = self
+            .settings
+            .java_installed
+            .java
+            .installed
+            .get(&provider)
+            .cloned()
+            .unwrap_or_default();
+
+        let mut provider_row = div().flex().flex_row().flex_wrap().items_center().gap(rem(8.0));
+        for p in JAVA_DOWNLOADER_PROVIDERS {
+            let selected = p == provider.as_str();
+            let p_owned = p.to_string();
+            let btn = material_button(
+                format!("java-dl-provider-{p}"),
+                if selected {
+                    ButtonVariant::Filled
+                } else {
+                    ButtonVariant::Outlined
+                },
+            )
+            .button_size(ButtonSize::Small)
+            .icon(button_icon("coffee"))
+            .child(provider_label(p))
+            .disabled(install_busy)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.select_settings_java_provider(p_owned.clone(), cx);
+            }));
+            provider_row = provider_row.child(btn);
+        }
+
+        let mut offers: Vec<(String, jm::JavaSourceEntry)> = sources
+            .as_ref()
+            .and_then(|s| s.java.source.get(&provider))
+            .map(|m| m.iter().map(|(k, e)| (k.clone(), e.clone())).collect())
+            .unwrap_or_default();
+        offers.sort_by(|a, b| {
+            let key_of = |(key, entry): &(String, jm::JavaSourceEntry)| {
+                (
+                    jm::java_major(&entry.version).unwrap_or(u32::MAX),
+                    entry.version.clone(),
+                    key.clone(),
+                )
+            };
+            key_of(a).cmp(&key_of(b))
+        });
+        let offer_count = offers.len();
+
+        let mut offer_list = div().flex().flex_col().gap(px(6.0));
+        if offers.is_empty() {
+            let empty_text = if sources_loading {
+                format!("Loading {} versions…", provider_label(&provider))
+            } else if sources.is_none() {
+                "Provider catalog unavailable — press Refresh offers.".to_string()
+            } else {
+                format!(
+                    "{} has no versions available for this platform right now.",
+                    provider_label(&provider)
+                )
+            };
+            offer_list = offer_list.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(4.0))
+                    .py(rem(10.0))
+                    .child(role_icon("coffee", 32.0, ColorRole::OUTLINE))
+                    .child(
+                        m3_type(div(), TypeRole::BodyMedium)
+                            .text_color(color(ColorRole::ON_SURFACE))
+                            .child(empty_text),
+                    )
+                    .child(
+                        m3_type(div(), TypeRole::BodySmall)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .child("Pick another provider or refresh the catalog."),
+                    ),
+            );
+        } else {
+            for (idx, (key, entry)) in offers.iter().cloned().enumerate() {
+                let major = jm::java_major(&entry.version).unwrap_or(0);
+                let shown_version = if key == entry.version {
+                    entry.version.clone()
+                } else {
+                    format!("{} [{}]", entry.version, key)
+                };
+                let installed = installed_map.contains_key(&key);
+                let row_installing = install_busy && installing_key.as_deref() == Some(key.as_str());
+                let size_label = (entry.size > 0).then(|| format!("~{} MiB", entry.size));
+
+                let provider_for_click = provider.clone();
+                let key_for_click = key.clone();
+                let mut install_btn = material_button(
+                    format!("java-dl-install-{idx}"),
+                    ButtonVariant::Filled,
+                )
+                .button_size(ButtonSize::Small)
+                .icon(button_icon(if installed { "check" } else { "download" }))
+                .child(if row_installing {
+                    "Installing…".to_string()
+                } else if installed {
+                    "Installed".to_string()
+                } else {
+                    "Install".to_string()
+                })
+                .disabled(installed || install_busy);
+                if !installed && !install_busy {
+                    install_btn = install_btn.on_click(cx.listener(move |this, _, _, cx| {
+                        this.install_settings_java_offer(
+                            provider_for_click.clone(),
+                            key_for_click.clone(),
+                            cx,
+                        );
+                    }));
+                }
+
+                let row = div()
+                    .w_full()
+                    .px(rem(14.0))
+                    .py(px(8.0))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(rem(10.0))
+                    .child(
+                        m3_type(div(), TypeRole::TitleSmall)
+                            .text_color(color(ColorRole::ON_SURFACE))
+                            .child(shown_version),
+                    )
+                    .when(major > 0, |el| {
+                        el.child(
+                            m3_type(div(), TypeRole::BodySmall)
+                                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                .child(format!("Java {major}")),
+                        )
+                    })
+                    .when_some(size_label, |el, label| {
+                        el.child(
+                            m3_type(div(), TypeRole::BodySmall)
+                                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                .child(label),
+                        )
+                    })
+                    .when(installed, |el| {
+                        el.child(
+                            m3_type(div(), TypeRole::BodySmall)
+                                .text_color(color(ColorRole::PRIMARY))
+                                .child("Already installed"),
+                        )
+                    })
+                    .child(div().flex_1())
+                    .child(install_btn);
+
+                offer_list = offer_list.child(
+                    MaterialCard::new(format!("java-dl-offer-{idx}"), CardVariant::Filled)
+                        .rounded(radius(R_ROW))
+                        .w_full()
+                        .child(row),
+                );
+            }
+        }
+
+        let mut status_row = div().flex().flex_row().items_center().gap(rem(10.0));
+        if install_busy {
+            status_row = status_row
+                .child(m3_circular_download(18.0, now_ms, fraction))
+                .child(
+                    m3_type(div(), TypeRole::BodySmall)
+                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                        .child(format!("Installing… {}%", (fraction * 100.0) as u32)),
+                );
+        } else if sources_loading {
+            status_row = status_row
+                .child(m3_circular_download(18.0, now_ms, 0.0))
+                .child(
+                    m3_type(div(), TypeRole::BodySmall)
+                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                        .child("Refreshing available Java versions…"),
+                );
+        } else if offer_count > 0 {
+            status_row = status_row.child(
+                m3_type(div(), TypeRole::BodySmall)
+                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                    .child(format!(
+                        "{} versions available from {}.",
+                        offer_count,
+                        provider_label(&provider)
+                    )),
+            );
+        }
+
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(rem(12.0))
+            .child(
+                m3_type(div(), TypeRole::LabelLarge)
+                    .text_color(color(ColorRole::ON_SURFACE))
+                    .child("Provider"),
+            )
+            .child(provider_row)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(rem(8.0))
+                    .child(
+                        m3_type(div(), TypeRole::LabelLarge)
+                            .text_color(color(ColorRole::ON_SURFACE))
+                            .child(if offer_count > 0 {
+                                format!("Available versions ({offer_count})")
+                            } else {
+                                "Available versions".to_string()
+                            }),
+                    )
+                    .child(div().flex_1())
+                    .child(action_button(
+                        cx,
+                        "java-dl-refresh",
+                        "refresh",
+                        if sources_loading {
+                            "Loading offers…"
+                        } else {
+                            "Refresh offers"
+                        },
+                        |this, _ev, _window, cx| this.refresh_settings_java_sources(cx),
+                    )),
+            )
+            .child(status_row)
+            .when(install_busy, |d| {
+                d.child(m3_linear_indicator(fraction, now_ms))
+            })
+            .child(offer_list);
+
+        let downloader_card = block_card(
+            "java-dl-card",
+            "download",
+            "Java Downloader",
+            "Pick one of the 3 providers and install any Java version it offers into JavaManager.",
+            body,
         );
 
         div()
             .flex()
             .flex_col()
             .gap(rem(12.0))
-            .child(runtime_block)
-            .child(path_block)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(rem(10.0))
+                    .child(
+                        material_button("java-dl-back", ButtonVariant::Text)
+                            .button_size(ButtonSize::Small)
+                            .icon(button_icon("arrow_back"))
+                            .child("Back to Java Manager")
+                            .disabled(install_busy)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.close_java_downloader(cx);
+                            })),
+                    ),
+            )
+            .child(downloader_card)
             .into_any_element()
+    }
+
+    /// Confirmation dialog for removing a managed Java runtime.
+    pub(super) fn render_java_remove_dialog(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        let items = self
+            .settings
+            .java_remove_confirm
+            .clone()
+            .unwrap_or_default();
+        let count = items.len();
+        let title_line = if count == 1 {
+            let (provider, version) = &items[0];
+            format!("{} · Java {}", provider_label(provider), version)
+        } else {
+            format!("{count} Java runtimes")
+        };
+        let names_line = items
+            .iter()
+            .map(|(provider, version)| format!("{} · Java {version}", provider_label(provider)))
+            .collect::<Vec<_>>()
+            .join(",  ");
+        let busy = self.settings.java_removing.is_some();
+
+        let mut cancel_btn = material_button(
+            "java-set-manager-remove-cancel",
+            ButtonVariant::Text,
+        )
+        .child("Cancel");
+        if !busy {
+            cancel_btn = cancel_btn.on_click(cx.listener(|this, _, _, cx| {
+                this.cancel_remove_settings_java(cx);
+            }));
+        }
+        let mut remove_btn = material_button(
+            "java-set-manager-remove-confirm",
+            ButtonVariant::Filled,
+        )
+        .icon(button_icon("delete"))
+        .child(if busy { "Removing…" } else { "Remove" });
+        if !busy {
+            let items = items.clone();
+            remove_btn = remove_btn.on_click(cx.listener(move |this, _, _, cx| {
+                this.remove_settings_java_list(items.clone(), cx);
+            }));
+        }
+
+        MaterialDialog::new("java-set-manager-remove-dialog")
+            .size(DialogSize::Small)
+            .width(460.0)
+            .headline(if count > 1 {
+                "Remove Java runtimes?"
+            } else {
+                "Remove Java runtime?"
+            })
+            .action(cancel_btn)
+            .action(remove_btn)
+            .animation(DialogAnimation::SlideUp)
+            .modal(self.settings.java_remove_confirm.is_some())
+            .content(dialog_content(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(rem(12.0))
+                    .child(
+                        m3_type(div(), TypeRole::TitleMedium)
+                            .text_color(color(ColorRole::ON_SURFACE))
+                            .child(title_line),
+                    )
+                    .when(count > 1, |el| {
+                        el.child(
+                            m3_type(div(), TypeRole::BodySmall)
+                                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                .child(names_line),
+                        )
+                    })
+                    .child(
+                        m3_type(div(), TypeRole::BodyMedium)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .child(
+                                "This deletes the managed Java folder(s) from JavaManager and removes them from the installed list. Instances pointed at these runtimes will need another Java selected.",
+                            ),
+                    ),
+            ))
+            .on_dismiss({
+                let view = view.clone();
+                move |_window, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.cancel_remove_settings_java(cx);
+                    });
+                }
+            })
     }
 
     // ── Section: Minecraft installation ─────────────────────────────────────
@@ -2200,6 +3660,17 @@ impl JavaClientView {
                     this.save_settings_status("MangoHUD preference saved.", cx);
                 },
             ))
+            .child(switch_row(
+                cx,
+                "java-set-gamemode",
+                "GameMode",
+                "Launch through GameMode (gamemoderun) on Linux when available.",
+                self.settings.data.java.gamemode,
+                |this, on, _window, cx| {
+                    this.settings.data.java.gamemode = *on;
+                    this.save_settings_status("GameMode preference saved.", cx);
+                },
+            ))
             .child(
                 m3_type(div(), TypeRole::LabelLarge)
                     .text_color(color(ColorRole::ON_SURFACE))
@@ -2215,7 +3686,7 @@ impl JavaClientView {
             "java-set-launch-args-block",
             "tune",
             "Launching",
-            "JVM args, the launch wrapper, MangoHUD and launch-time plugins.",
+            "Launch args, launch wrapper, MangoHUD, GameMode and launch-time plugins.",
             launch_body,
         );
 
