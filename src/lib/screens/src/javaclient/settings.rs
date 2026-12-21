@@ -1908,7 +1908,8 @@ impl JavaClientView {
         // ── Saved accounts (click to switch) ──────────────────────────────
         let accounts = crate::launcher::data::saved_accounts();
         let active = crate::launcher::data::active_username();
-        let mut accounts_list = div().flex().flex_col().gap(px(6.0));
+        // The M3 lists-spec column: own-container rows + the 4px sliver.
+        let mut accounts_list = m3_list();
         if accounts.is_empty() {
             accounts_list = accounts_list.child(
                 m3_type(div(), TypeRole::BodySmall)
@@ -1922,9 +1923,10 @@ impl JavaClientView {
                 let row_name = name.clone();
                 accounts_list = accounts_list.child(
                     MaterialCard::new(format!("java-set-account-row-{idx}"), CardVariant::Filled)
-                        .rounded(radius(R_ROW))
+                        .rounded(radius(R_LIST))
                         .selected(is_active)
                         .w_full()
+                        .h(px(H_LIST_1LINE))
                         .accessibility_label(name.clone())
                         .on_click(move |_, _window, cx| {
                             let _ = row_view.update(cx, |this, cx| {
@@ -1934,12 +1936,12 @@ impl JavaClientView {
                         .child(
                             div()
                                 .w_full()
-                                .px(sp(SP_3))
-                                .py(px(8.0))
+                                .h_full()
+                                .px(sp(SP_4))
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .gap(sp(SP_3))
+                                .gap(sp(SP_4))
                                 .child(avatar_initial(name, kind))
                                 .child(
                                     m3_type(div(), TypeRole::BodyMedium)
