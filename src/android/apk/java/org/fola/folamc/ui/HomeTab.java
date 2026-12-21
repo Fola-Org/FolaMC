@@ -248,7 +248,11 @@ public final class HomeTab extends FrameLayout {
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             engineCard.addView(row, Ui.linear(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            TextView status = Ui.text(activity, version + "  \u00B7  " + firstLine,
+            // Keep the version on its own line and the probe line under it:
+            // joined with a separator they wrapped to a short second line
+            // ("mobile Java engine") that read as a stray fragment.
+            TextView status = Ui.text(activity,
+                    version + "\n" + firstLine,
                     12, theme.onSurfaceVariant, false);
             status.setLineSpacing(Ui.dp(activity, 2), 1f);
             engineCard.addView(status, Ui.linear(
@@ -292,8 +296,11 @@ public final class HomeTab extends FrameLayout {
             TextView empty = Ui.text(activity,
                     "No instances yet \u2014 create one, or install from Discover.",
                     13, theme.onSurfaceVariant, false);
+            // A wrap-content width inside a horizontal row cannot wrap, so
+            // this sentence was clipped mid-word ("...or insta"). Match the
+            // parent and let it break onto a second line.
             instancesRow.addView(empty, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             return;
         }
         for (int i = 0; i < count; i++) {
