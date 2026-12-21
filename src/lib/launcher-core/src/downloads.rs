@@ -133,16 +133,47 @@ pub async fn download_client_jar_progress(
         .ok_or("the manifest entry has no package URL")?;
 
     let client = catalog::http_client().map_err(|e| e.to_string())?;
-    let detail: Value = client
-        .get(package_url)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .error_for_status()
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
+    // Fetch the body as raw bytes and parse locally, with retries. Mojang's
+    // CDN occasionally lies about Content-Length or drops the connection
+    // mid-body; `.json()` then surfaces as "error decoding response body"
+    // and the whole prepare fails. Byte-level reads see short bodies as
+    // plain I/O errors, which the retry loop absorbs; parsing a complete
+    // body locally can't hit the decoder path at all.
+    let mut detail: Option<Value> = None;
+    let mut last_err = String::new();
+    for attempt in 0..3 {
+        let outcome = async {
+            let resp = client
+                .get(package_url)
+                .send()
+                .await
+                .map_err(|e| e.to_string())?
+                .error_for_status()
+                .map_err(|e| e.to_string())?;
+            let body = resp.bytes().await.map_err(|e| e.to_string())?;
+            serde_json::from_slice::<Value>(&body).map_err(|e| e.to_string())
+        }
+        .await;
+        match outcome {
+            Ok(v) => {
+                detail = Some(v);
+                break;
+            }
+            Err(e) => {
+                if attempt == 0 {
+                    tracing::warn!("version package JSON fetch failed (attempt 1/3): {e}");
+                }
+                last_err = e;
+                if attempt < 2 {
+                    tokio::time::sleep(std::time::Duration::from_millis(
+                        400 * (attempt as u64 + 1),
+                    ))
+                    .await;
+                }
+            }
+        }
+    }
+    let detail: Value = detail.ok_or_else(|| format!("fetching the version JSON: {last_err}"))?;
     let client_dl = detail
         .pointer("/downloads/client")
         .cloned()

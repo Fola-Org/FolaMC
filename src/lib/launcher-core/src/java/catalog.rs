@@ -990,25 +990,47 @@ fn run_loader_versions() -> Result<FetchOutcome, String> {
             }
             Err(e) => errors.push(format!("NeoForge: {e}")),
         }
-        // Forge publishes maven-metadata.xml, not JSON.
+        // Forge publishes maven-metadata.xml, not JSON. The body is read as
+        // raw bytes with retries: the maven host sometimes cuts the
+        // connection mid-body, which `text()` surfaces as "error decoding
+        // response body" and dropped the whole Forge loader list.
         let forge_url =
             "https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml";
-        match client
-            .get(forge_url)
-            .send()
-            .await
-            .and_then(|resp| resp.error_for_status())
-        {
-            Ok(resp) => match resp.text().await {
+        let mut forge_xml: Option<String> = None;
+        let mut forge_err = String::new();
+        for attempt in 0..3 {
+            let outcome = async {
+                let resp = client
+                    .get(forge_url)
+                    .send()
+                    .await
+                    .and_then(|resp| resp.error_for_status())?;
+                let body = resp.bytes().await?;
+                Ok::<_, reqwest::Error>(String::from_utf8_lossy(&body).into_owned())
+            }
+            .await;
+            match outcome {
                 Ok(xml) => {
-                    if let Ok(path) = html_file(FORGE_METADATA_FILE) {
-                        let _ = std::fs::write(&path, &xml);
-                    }
-                    loaders.forge = parse_forge_metadata(&xml);
+                    forge_xml = Some(xml);
+                    break;
                 }
-                Err(e) => errors.push(format!("Forge: {e}")),
-            },
-            Err(e) => errors.push(format!("Forge: {e}")),
+                Err(e) => {
+                    tracing::warn!("Forge metadata fetch failed (attempt {}): {e}", attempt + 1);
+                    forge_err = e.to_string();
+                    if attempt < 2 {
+                        tokio::time::sleep(Duration::from_millis(400 * (attempt as u64 + 1))).await;
+                    }
+                }
+            }
+        }
+        match forge_xml {
+            Some(xml) => {
+                if let Ok(path) = html_file(FORGE_METADATA_FILE) {
+                    let _ = std::fs::write(&path, &xml);
+                }
+                loaders.forge = parse_forge_metadata(&xml);
+            }
+            None => errors.push(format!("Forge: {forge_err}")),
         }
 
         if loaders.is_empty() {
