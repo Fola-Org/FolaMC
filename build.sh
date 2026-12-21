@@ -276,7 +276,7 @@ build_appimage() {
     cp "Build/linux/bin/$BIN_NAME" "$appdir/usr/bin/"
     cp src/lib/ui-kit/src/assets/512/Try2hardx/launcher.png \
        "$appdir/usr/share/icons/hicolor/512x512/apps/$BIN_NAME.png"
-    cp src/lib/assets/512/Try2hardx/launcher.png "$appdir/$BIN_NAME.png"
+    cp src/lib/ui-kit/src/assets/512/Try2hardx/launcher.png "$appdir/$BIN_NAME.png"
 
     cat > "$appdir/$BIN_NAME.desktop" <<'DESKTOP'
 [Desktop Entry]
