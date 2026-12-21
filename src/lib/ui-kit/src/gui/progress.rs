@@ -3,9 +3,10 @@
 //! The reference sheet (design example images) pins the numbers:
 //! - Circular indicator sizes **40 / 44 / 48 / 52dp** with active stroke
 //!   **4dp** on the small sizes and **8dp** on 52;
-//! - a **1.6dp gap** between the active indicator and the track;
+//! - a **1.6dp gap** between the active indicator and the track — marked
+//!   on the sheet only for the **wavy** 48/52 pair;
 //! - the **wavy** variants oscillate with amplitude = **15% of the
-//!   wavelength**, the wave travelling with the arc as it rotates;
+//!   wavelength**, the wave travelling along the arc as it rotates;
 //! - the track is always visible behind the active indicator
 //!   (`secondaryContainer`), the active arc wears `primary`;
 //! - indeterminate rotation runs one calm lap per **1400ms** — the M3
@@ -14,12 +15,32 @@
 //! Linear wavy follows the same vocabulary: 4dp stroke, 3dp amplitude,
 //! 40dp wavelength (≈10dp total wave height).
 //!
-//! Everything is a stroked `PathBuilder` (gpui supports stroke paths with
-//! rounded joins) inside a `canvas`, so the wave is a real sine ring — no
-//! cookie-shape stand-ins.
+//! Correctness notes (the first cut of this module had two visible bugs,
+//! caught on video):
+//! - the wave's spatial frequency is **arc-length in px**, not degrees —
+//!   mixing the two made a 22px ring draw ~45 crests (aliased fuzz);
+//! - the wave phase is anchored to the **segment**, never to absolute
+//!   window x, so a travelling segment carries its wave instead of the
+//!   wave crawling sideways under it;
+//! - strokes use **round joins and round caps** — the miter default
+//!   spiked every sine crest;
+//! - below 48px there is no room for track + gap + wave clearance, so
+//!   compact sizes render the straight variant on a single shared radius
+//!   (the arc rides over its track), exactly like the M3 compact spec.
 
 use gpui_kit::*;
 use gpui_kit_material::prelude::*;
+
+/// A stroked-path builder with the M3E caps/joins: round ends, round
+/// corners — no miter spikes on wave crests, rounded arc ends per spec.
+fn stroked(width: f32) -> PathBuilder {
+    PathBuilder::default().with_style(PathStyle::Stroke(StrokeOptions {
+        line_width: width,
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        ..Default::default()
+    }))
+}
 
 /// The spec sizes: stroke 4dp at 40/44/48, 8dp at 52.
 fn spec_stroke(size: f32) -> f32 {
@@ -41,8 +62,9 @@ fn spec_stroke(size: f32) -> f32 {
 /// - `Some(f)` — determinate: the sweep grows from 90° to 330° with the
 ///   fraction, while the whole arc keeps its slow rotation.
 ///
-/// `wavy` selects the M3E wavy variant (amplitude 15% of wavelength,
-/// wavelength 36% of size — about five crests around the ring).
+/// `wavy` selects the M3E wavy variant — honoured only at the spec wavy
+/// sizes (≥48dp, the sheet's 48/52 pair); smaller sizes fall back to the
+/// straight arc because track + gap + wave clearance does not fit.
 pub fn m3e_circular_indicator(
     size: f32,
     now_ms: f64,
@@ -58,17 +80,25 @@ pub fn m3e_circular_indicator(
         None => 90.0_f32,
         Some(f) => 90.0 + 240.0 * f.clamp(0.0, 1.0),
     };
+    // The sheet marks wavy + gap only on the 48/52 pair.
+    let wavy = wavy && size >= 48.0;
     // Wavy geometry (spec: amplitude 15% of wavelength, λ = 36% of size).
     let lambda = size * 0.36;
-    let amplitude = if wavy { lambda * 0.15 } else { 0.0 };
     // A gentle amplitude breath (±18%) keeps the indeterminate wave alive
     // without adding speed.
-    let breath = if fraction.is_none() {
+    let breath = if wavy && fraction.is_none() {
         1.0 + 0.18 * (((now_ms % 2100.0) / 2100.0) * std::f64::consts::TAU).sin() as f32
     } else {
         1.0
     };
-    let amplitude = amplitude * breath;
+    let amplitude = if wavy { lambda * 0.15 * breath } else { 0.0 };
+    // The wave crawls slowly along the arc (one wavelength per 1.6s) —
+    // the M3E wavy "travelling" feel without touching the spin pace.
+    let wave_drift = if wavy {
+        (((now_ms % 1600.0) / 1600.0) * std::f64::consts::TAU) as f32
+    } else {
+        0.0
+    };
 
     div()
         .size(px(size))
@@ -79,18 +109,27 @@ pub fn m3e_circular_indicator(
                     let side = f32::from(bounds.size.width.min(bounds.size.height));
                     let cx_f = f32::from(bounds.center().x);
                     let cy_f = f32::from(bounds.center().y);
-                    let r_track = side / 2.0 - track_stroke / 2.0 - 1.0;
-                    // The active arc's mean radius clears the track's inner
-                    // edge by the 1.6dp gap, plus room for the wave crests.
-                    let r_active =
-                        r_track - track_stroke / 2.0 - 1.6 - stroke / 2.0 - amplitude.max(0.0);
+
+                    // Radii. At spec sizes the active arc clears the
+                    // track's inner edge by the 1.6dp gap plus wave
+                    // crests; compact sizes share ONE radius (the arc
+                    // rides over the track — no gap, no wave).
+                    let (r_track, r_active) = if size >= 40.0 {
+                        let r_track = side / 2.0 - track_stroke / 2.0 - 1.0;
+                        let r_active =
+                            r_track - track_stroke / 2.0 - 1.6 - stroke / 2.0 - amplitude.max(0.0);
+                        (r_track, r_active)
+                    } else {
+                        let r = side / 2.0 - stroke.max(track_stroke) / 2.0 - 1.0;
+                        (r, r)
+                    };
 
                     // ── The track: a full stroked circle ──────────────
                     let track_point = |deg: f32| {
                         let a = deg.to_radians();
                         point(px(cx_f + r_track * a.cos()), px(cy_f + r_track * a.sin()))
                     };
-                    let mut track = PathBuilder::stroke(px(track_stroke));
+                    let mut track = stroked(track_stroke);
                     track.move_to(track_point(0.0));
                     for i in 1..=72 {
                         track.line_to(track_point(i as f32 * 5.0));
@@ -101,25 +140,39 @@ pub fn m3e_circular_indicator(
                     }
 
                     // ── The active arc: rotating (optionally wavy) sweep ─
-                    let arc_point = |deg: f32| {
-                        // The wave is anchored to the arc's own angle, so
-                        // the crests travel with the rotation.
+                    // The wave phase is anchored to the arc's start in
+                    // ARC-LENGTH PIXELS (deg → px via r·θ): the crest
+                    // count around the ring stays fixed at
+                    // circumference/λ regardless of size, and the drift
+                    // slides the crests along the arc slowly.
+                    let arc_point = move |start: f32, deg: f32| {
                         let a = deg.to_radians();
                         let r = r_active
                             + if wavy {
+                                // Phase in radians: arc-length px → cycles
+                                // (÷λ) → radians (×TAU), plus the slow drift.
                                 amplitude
-                                    * ((deg / lambda.max(1.0) * 2.0 * std::f32::consts::PI).sin())
+                                    * (((deg - start).to_radians() * r_active / lambda.max(1.0)
+                                        * std::f32::consts::TAU
+                                        + wave_drift)
+                                        .sin())
                             } else {
                                 0.0
                             };
                         point(px(cx_f + r * a.cos()), px(cy_f + r * a.sin()))
                     };
-                    let mut active = PathBuilder::stroke(px(stroke));
+                    let mut active = stroked(stroke);
                     let start = rotation_deg;
-                    let steps = ((sweep_deg / 2.5).ceil() as usize).max(8);
-                    active.move_to(arc_point(start));
+                    // Sample finely enough to resolve the wave (≈0.75px
+                    // per step); coarse for the straight arc.
+                    let step_deg = if wavy { 1.5 } else { 3.0 };
+                    let steps = ((sweep_deg / step_deg).ceil() as usize).max(8);
+                    active.move_to(arc_point(start, start));
                     for i in 1..=steps {
-                        active.line_to(arc_point(start + sweep_deg * i as f32 / steps as f32));
+                        active.line_to(arc_point(
+                            start,
+                            start + sweep_deg * i as f32 / steps as f32,
+                        ));
                     }
                     if let Ok(path) = active.build() {
                         window.paint_path(path, color(ColorRole::PRIMARY));
@@ -181,11 +234,16 @@ pub fn m3e_linear_indicator(now_ms: f64, fraction: f32, wavy: bool) -> AnyElemen
     // Wavy: a stroked sine strip on a straight track. The strip is
     // width-fluid — the wave is drawn across the element's own bounds.
     let mid_y = total_h / 2.0;
-    // Fraction / travel are resolved inside the paint closure, where the
-    // real element width is known.
     let indeterminate = fraction <= 0.02;
     let frac = fraction.clamp(0.0, 1.0);
-    let phase = ((now_ms % 1100.0) / 1100.0) as f32;
+    // Travel phase, eased (smoothstep) so the segment decelerates out and
+    // accelerates in — no teleport jump at the loop point.
+    let raw_phase = ((now_ms % 1100.0) / 1100.0) as f32;
+    let phase = raw_phase * raw_phase * (3.0 - 2.0 * raw_phase);
+    // The wave crawls slowly along the strip (one wavelength per 1.6s);
+    // the phase is anchored to the SEGMENT's local x, so the wave rides
+    // with the segment instead of sliding under it.
+    let wave_drift = (((now_ms % 1600.0) / 1600.0) * std::f64::consts::TAU) as f32;
     let amp = if indeterminate {
         3.0 * (0.55 + 0.45 * (((now_ms % 1400.0) / 1400.0) * std::f64::consts::TAU).sin() as f32)
     } else {
@@ -214,31 +272,43 @@ pub fn m3e_linear_indicator(now_ms: f64, fraction: f32, wavy: bool) -> AnyElemen
                     if width <= 2.0 {
                         return;
                     }
-                    let (travel, clip_w) = if indeterminate {
-                        // A 30% segment travelling across the track.
+                    // The segment's left edge and width; the visible span
+                    // is clipped to the track (handles both the entry from
+                    // the left and the exit to the right).
+                    let (seg_left, seg_w) = if indeterminate {
                         let seg = width * 0.30;
                         ((width * 1.30) * phase - seg, seg)
                     } else {
                         (0.0, width * frac)
                     };
-                    let clip_w = clip_w.min(width - travel.max(0.0));
-                    if clip_w <= 1.0 {
+                    let x0 = seg_left.max(0.0);
+                    let x1 = (seg_left + seg_w).min(width);
+                    let vis = x1 - x0;
+                    if vis <= 1.0 {
                         return;
                     }
                     let lambda = 40.0_f32;
-                    let mut wave = PathBuilder::stroke(px(4.0));
+                    let drift_cycles = wave_drift / std::f32::consts::TAU;
+                    let mut wave = stroked(4.0);
                     let mut first = true;
-                    let steps = ((clip_w / 2.0).ceil() as usize).max(8);
+                    let steps = ((vis / 2.0).ceil() as usize).max(8);
                     let ox = f32::from(bounds.origin.x);
                     let oy = f32::from(bounds.origin.y);
                     for i in 0..=steps {
-                        let x = ox + clip_w * i as f32 / steps as f32;
-                        let y = oy + mid_y + amp * ((x / lambda * std::f32::consts::TAU).sin());
+                        let x_abs = x0 + vis * i as f32 / steps as f32;
+                        // local_x: distance from the segment's left edge —
+                        // the wave is fixed to the segment and only the
+                        // slow drift moves it.
+                        let local_x = x_abs - seg_left;
+                        let y = oy
+                            + mid_y
+                            + amp
+                                * ((local_x / lambda + drift_cycles) * std::f32::consts::TAU).sin();
                         if first {
-                            wave.move_to(point(px(x), px(y)));
+                            wave.move_to(point(px(ox + x_abs), px(y)));
                             first = false;
                         } else {
-                            wave.line_to(point(px(x), px(y)));
+                            wave.line_to(point(px(ox + x_abs), px(y)));
                         }
                     }
                     if let Ok(path) = wave.build() {
