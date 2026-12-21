@@ -63,10 +63,12 @@ enum JavaRuntimeState {
 // The icon/symbol/color helpers + the canonical widget set live in the GUI
 // library (`src/lib/gui`) — re-exported here so every `use super::*` consumer
 // (settings, dialogs, skins…) keeps working unchanged.
-pub(super) use folamc_ui_kit::gui::tokens::{radius, sp, R_CARD, R_ROW, SP_2, SP_3, SP_5};
+pub(super) use folamc_ui_kit::gui::tokens::{
+    radius, sp, R_CARD, R_LIST, R_ROW, SP_2, SP_3, SP_4, SP_5,
+};
 pub(super) use folamc_ui_kit::gui::widgets::{
     action_button, avatar_initial, block_card, empty_state, icon_badge, info_row, menu_item,
-    menu_select, menu_trigger, section_header, status_chip,
+    menu_select, menu_trigger, m3_list, m3_row_body, m3_list_row, section_header, status_chip,
 };
 pub(super) use folamc_ui_kit::gui::{button_icon, hex_rgba, role_icon, symbol};
 
@@ -688,7 +690,9 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
         );
 
     MaterialCard::new(format!("java-discover-item-{index}"), CardVariant::Filled)
-        .rounded(px(22.0))
+        // The M3 lists-spec row container: 16dp radius, its own rounded
+        // rectangle per row (tokens::R_LIST).
+        .rounded(radius(R_LIST))
         .w_full()
         .h(px(150.0))
         .accessibility_label(row.title.clone())
@@ -699,7 +703,7 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
                 div()
                     .absolute()
                     .inset_0()
-                    .rounded(px(22.0))
+                    .rounded(radius(R_LIST))
                     .bg(tint),
             )
         })
@@ -707,11 +711,12 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
             div()
                 .relative()
                 .size_full()
-                .p(rem(12.0))
+                // The lists spec's baseline leading padding: 16dp.
+                .p(sp(SP_4))
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(rem(14.0))
+                .gap(sp(SP_4))
                 .child(icon_box)
                 .child(
                     div()
@@ -2673,11 +2678,13 @@ impl JavaClientView {
                             let opacity = raw_p.clamp(0.0, 1.0);
                             div()
                                 .opacity(opacity)
-                                // uniform_list rows have no gap support, and
-                                // picture 4 wants the cards flush: the row is
-                                // exactly the card's height, so cards stack
-                                // with no seam between them.
-                                .h(px(150.0))
+                                // uniform_list rows have no gap support, so
+                                // the M3 lists-spec sliver between the rows'
+                                // own containers is baked into each row's
+                                // height: card 150 + 4px gap (tokens::
+                                // LIST_ROW_GAP), the same separated-
+                                // container look as every other list.
+                                .h(px(154.0))
                                 .child(catalog_card(&row, index, view.clone()))
                                 .into_any_element()
                         })
@@ -2968,8 +2975,11 @@ impl JavaClientView {
         let notice_banner = self.render_notice_banner(cx);
 
         let mut content = div().flex_1().min_h_0().flex().flex_col();
-        // m3/5: fixed-height notice slot so the banner never pushes the list
-        // down when it appears or is dismissed.
+        // m3/5 + picture 1: the notice slot COLLAPSES to 10px when there is
+        // no banner — the old always-reserved 40px left a dead band between
+        // the Sort by / View controls and the first card. When a banner is
+        // up, the slot keeps the banner's own height so the list never
+        // jumps between the two states.
         let notice_slot = match notice_banner {
             Some(banner) => div()
                 .w_full()
@@ -2977,7 +2987,7 @@ impl JavaClientView {
                 .flex()
                 .items_center()
                 .child(banner),
-            None => div().w_full().h(px(40.0)),
+            None => div().w_full().h(px(10.0)),
         };
         content = content.child(notice_slot);
         content =
