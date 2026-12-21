@@ -42,8 +42,21 @@ pub const R_CHIP: f32 = 8.0;
 pub const R_ROW: f32 = 14.0;
 /// Block cards and dialogs.
 pub const R_CARD: f32 = 20.0;
+/// M3 list-item containers (the lists spec's own-container rows).
+pub const R_LIST: f32 = 16.0;
 
 /// Token corner radius (px) as `Pixels`.
 pub fn radius(v: f32) -> Pixels {
     px(v)
 }
+
+// ─── M3 list metrics (m3.material.io/components/lists/specs) ───────────────
+
+/// One-line list item height (48dp).
+pub const H_LIST_1LINE: f32 = 48.0;
+/// Two-line list item height (64dp).
+pub const H_LIST_2LINE: f32 = 64.0;
+/// The thin background sliver between a list's own-container rows — the
+/// separated-container look of the spec's contained-list demos (use as the
+/// gap of the list's column and, for `uniform_list`, the extra row height).
+pub const LIST_ROW_GAP: f32 = 4.0;

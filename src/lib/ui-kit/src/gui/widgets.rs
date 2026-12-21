@@ -16,13 +16,17 @@
 //! - [`menu_trigger`]   — the standard dropdown trigger (tonal, caret)
 //! - [`menu_item`]     — a dropdown item deep-linked into a view handler
 //! - [`menu_select`]    — a `label: value` trigger for single-choice menus
+//! - [`m3_list_row`]    — the M3 lists-spec row: its own rounded container
+//! - [`m3_list`]        — the M3 lists-spec column: own-container rows + 4px gaps
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use gpui_kit_material::prelude::*;
 
 use super::symbols::{button_icon, hex_rgba, role_icon};
-use super::tokens::{radius, sp, R_CARD, SP_1, SP_2, SP_3, SP_5};
+use super::tokens::{
+    radius, sp, R_CARD, R_LIST, SP_1, SP_2, SP_3, SP_4, SP_5, LIST_ROW_GAP,
+};
 
 /// Apply an M3 type role (family, size, line height and weight).
 pub fn m3_type<E: Styled>(element: E, role: TypeRole) -> E {
@@ -147,6 +151,42 @@ pub fn info_row(label: &str, value: String) -> Div {
                 .truncate()
                 .child(value),
         )
+}
+
+/// The M3 lists-spec row container: its OWN rounded rectangle (16dp
+/// radius), full width, the spec's row height — the anatomy every list in
+/// the spec screenshots wears (each row a separate rounded container, a
+/// thin background sliver between them, no dividers). Pair with
+/// [`m3_row_body`] for the canonical inner layout, and [`m3_list`] for the
+/// column. `height` takes the spec's one-line (48) / two-line (64) values
+/// from [`super::tokens::H_LIST_1LINE`] / [`super::tokens::H_LIST_2LINE`].
+pub fn m3_list_row(id: impl Into<ElementId>, height: f32) -> MaterialCard {
+    MaterialCard::new(id, CardVariant::Filled)
+        .rounded(radius(R_LIST))
+        .w_full()
+        .h(px(height))
+}
+
+/// The canonical M3 list-row body: 16dp leading/trailing padding, content
+/// vertically centered, 16dp between the leading icon/avatar and the text
+/// (the lists spec's baseline paddings). Chain children onto it; add
+/// `.justify_between()` when a trailing element must hug the right edge.
+pub fn m3_row_body() -> Div {
+    div()
+        .w_full()
+        .h_full()
+        .px(sp(SP_4))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(sp(SP_4))
+}
+
+/// The M3 lists-spec column: own-container rows separated by the thin 4px
+/// background sliver of the spec's contained-list demos. This is the list
+/// wrapper every plain scrollable list in the launcher uses.
+pub fn m3_list() -> Div {
+    div().flex().flex_col().gap(px(LIST_ROW_GAP))
 }
 
 /// The standard settings block card: icon badge + title heading one line,
