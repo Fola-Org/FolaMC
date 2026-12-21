@@ -129,21 +129,28 @@ public final class ModeSelectView extends ScrollView {
 
         // The hero tile with the engine logo — the real marks, not letters:
         // the Horizon logo (the Rust reimplementation's own icon) for the
-        // Rust engine, and the Minecraft wordmark for the Java Edition card.
+        // Rust engine, and the Minecraft grass block for the Java Edition
+        // card. The grass block ships in res/raw (the build script copies that
+        // directory; it compiles drawable XML only), so it is decoded here the
+        // same way the preset skins are.
         FrameLayout heroTile = new FrameLayout(activity);
         heroTile.setBackground(Ui.rounded(activity, hero, 20));
         int heroSize = Ui.dp(activity, 64);
         android.widget.ImageView logo = new android.widget.ImageView(activity);
-        logo.setImageResource(java
-                ? R.drawable.ic_minecraft_logo
-                : R.drawable.ic_horizon);
+        if (java) {
+            android.graphics.Bitmap block = android.graphics.BitmapFactory.decodeResource(
+                    activity.getResources(), R.raw.grass_block);
+            logo.setImageBitmap(block);
+        } else {
+            logo.setImageResource(R.drawable.ic_horizon);
+        }
         logo.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
         int logoInset = Ui.dp(activity, java ? 8 : 12);
         FrameLayout.LayoutParams logoLp = new FrameLayout.LayoutParams(
                 heroSize - 2 * logoInset, heroSize - 2 * logoInset, Gravity.CENTER);
         logo.setLayoutParams(logoLp);
         heroTile.addView(logo, logoLp);
-        logo.setContentDescription(java ? "Minecraft" : "Horizon");
+        logo.setContentDescription(java ? "Minecraft grass block" : "Horizon");
         card.addView(heroTile, new LinearLayout.LayoutParams(heroSize, heroSize));
 
         TextView name = Ui.text(activity,
