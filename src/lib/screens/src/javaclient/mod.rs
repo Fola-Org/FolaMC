@@ -3117,9 +3117,11 @@ impl Render for JavaClientView {
         // be clicked or scrolled. This is the "Create instance was still
         // clickable inside Settings" bug: the split button and every
         // dropdown menu used to stay mounted under the page, and pointer
-        // events fell through to them. When the page closes, the launcher
-        // UI mounts right back.
-        let (topbar, rail, center): (AnyElement, AnyElement, AnyElement) = if self.settings.open {
+        // events fell through to them. The fullscreen game-version picker
+        // is the same class of overlay, so it destroys the page too. When
+        // both close, the launcher UI mounts right back.
+        let chrome_destroyed = self.settings.open || self.dialogs.version_picker_open;
+        let (topbar, rail, center): (AnyElement, AnyElement, AnyElement) = if chrome_destroyed {
             (div().into_any_element(), div().into_any_element(), div().into_any_element())
         } else {
             (
@@ -3315,7 +3317,7 @@ impl Render for JavaClientView {
             .child(icon_editor_dialog)
             .child(preparing_dialog)
             .child(java_picker_dialog)
-            .child(if self.settings.open {
+            .child(if chrome_destroyed {
                 // The overlays belong to the launcher page (context menus,
                 // group dialogs, drag ghosts) — destroyed with it.
                 div().into_any_element()

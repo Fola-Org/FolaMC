@@ -204,7 +204,7 @@ fn handle_line(line: &str, stack: &mut Vec<String>, versions: &mut Vec<UpdateRel
             });
             versions.last_mut().expect("just pushed")
         };
-        release.artifacts.push((key.clone(), value));
+        release.artifacts.push((key.clone(), value.clone()));
         let update_key = platform_update_key();
         if key.eq_ignore_ascii_case(update_key) {
             release.update_artifact = Some(value);
