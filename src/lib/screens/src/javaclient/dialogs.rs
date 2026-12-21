@@ -414,11 +414,13 @@ fn destination_row_body(
     );
     div()
         .w_full()
-        .p(rem(12.0))
+        // The lists spec's two-line row anatomy: 16dp leading/trailing
+        // padding, 16dp between the leading badge and the text block.
+        .px(sp(SP_4))
         .flex()
         .flex_row()
         .items_center()
-        .gap(rem(12.0))
+        .gap(sp(SP_4))
         .child(
             div()
                 .size(rem(34.0))
@@ -1703,7 +1705,8 @@ impl JavaClientView {
             .map(|p| p.cfg.name.clone())
             .unwrap_or_else(|| "the new instance".to_string());
 
-        let mut rows = div().flex().flex_col().gap(rem(8.0));
+        // The M3 lists-spec column: own-container rows + the 4px sliver.
+        let mut rows = m3_list();
         let mut row_idx = 0usize;
 
         // Every existing group (each row slides in 45ms after the last —
@@ -1720,7 +1723,7 @@ impl JavaClientView {
                 SharedString::from(format!("java-dest-group-{group}").leak()),
                 CardVariant::Filled,
             )
-            .rounded(px(16.0))
+            .rounded(radius(R_LIST))
             .on_click({
                 let view = view.clone();
                 move |_, _, cx| {
@@ -1746,7 +1749,7 @@ impl JavaClientView {
         // No group — always offered, even with zero groups.
         let no_group_sel = !new_group && selected.is_none();
         let no_group_card = MaterialCard::new("java-dest-nogroup", CardVariant::Filled)
-            .rounded(px(16.0))
+            .rounded(radius(R_LIST))
             .on_click({
                 let view = view.clone();
                 move |_, _, cx| {
@@ -1771,7 +1774,7 @@ impl JavaClientView {
         // Create new group — reveals the name input when selected.
         let new_group_sel = new_group;
         let new_group_card = MaterialCard::new("java-dest-newgroup", CardVariant::Filled)
-            .rounded(px(16.0))
+            .rounded(radius(R_LIST))
             .on_click({
                 let view = view.clone();
                 move |_, _, cx| {
@@ -2267,13 +2270,15 @@ impl JavaClientView {
                 );
             } else {
                 let now = self.now_ms();
+                // The M3 lists-spec column: own-container rows + the 4px
+                // sliver (the scroll cap stays).
                 let mut list = div()
                     .id("java-search-results")
                     .max_h(rem(320.0))
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .gap(rem(8.0))
+                    .gap(px(LIST_ROW_GAP))
                     .pb(rem(4.0));
                 for (index, item) in results.into_iter().enumerate() {
                     let (raw_p, _eased_p) = self.content_anim_progress(now, index);
@@ -2309,7 +2314,7 @@ impl JavaClientView {
                         ),
                         CardVariant::Filled,
                     )
-                    .rounded(px(16.0))
+                    .rounded(radius(R_LIST))
                     .w_full()
                     .accessibility_label(item.title.clone())
                     .on_click(move |_, window, cx| {
@@ -2321,11 +2326,13 @@ impl JavaClientView {
                     .child(
                         div()
                             .w_full()
-                            .p(px(9.0))
+                            // The lists spec's baseline leading padding.
+                            .px(sp(SP_4))
+                            .py(px(8.0))
                             .flex()
                             .flex_row()
                             .items_center()
-                            .gap(rem(10.0))
+                            .gap(sp(SP_4))
                             .child(
                                 div()
                                     .size(px(42.0))
@@ -3098,21 +3105,24 @@ impl JavaClientView {
             );
 
         if !self.dialogs.import_paths.is_empty() {
-            let mut list = div().flex().flex_col().gap(rem(8.0));
+            // The M3 lists-spec column: own-container rows + the 4px sliver.
+            let mut list = m3_list();
             for (i, path) in self.dialogs.import_paths.iter().enumerate() {
                 let view_row = view.clone();
                 list = list.child(
                     MaterialCard::new(format!("java-import-row-{i}"), CardVariant::Filled)
-                        .rounded(px(16.0))
+                        .rounded(radius(R_LIST))
+                        .w_full()
+                        .h(px(H_LIST_1LINE))
                         .child(
                             div()
                                 .w_full()
+                                .h_full()
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .gap(rem(8.0))
-                                .px(rem(12.0))
-                                .py(rem(8.0))
+                                .gap(sp(SP_4))
+                                .px(sp(SP_4))
                                 .child(role_icon("folder", 20.0, ColorRole::PRIMARY))
                                 .child(
                                     div().flex_1().min_w_0().overflow_hidden().child(
