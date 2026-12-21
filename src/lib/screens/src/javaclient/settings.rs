@@ -365,9 +365,13 @@ pub(super) struct SettingsState {
 pub(super) struct UpdateUi {
     /// A check is running right now.
     pub checking: bool,
-    /// The newest version the last check saw (None = never checked this
-    /// session; the persisted `known_latest` covers older sessions).
+    /// The newest release the last check saw (None = never checked this
+    /// session; the persisted `known_latest` covers older sessions). This
+    /// is the index's `VERSION_STR` — display only.
     pub latest: Option<String>,
+    /// The verid that came with `latest` — the number the outdated
+    /// comparison actually runs on (against `crate::version::VERID`).
+    pub latest_verid: Option<u64>,
     /// Release date accompanying `latest` (the assets repo's last index
     /// change, from the GitHub API).
     pub release_date: Option<String>,
@@ -4713,11 +4717,12 @@ impl JavaClientView {
                 this.settings.update.checking = false;
                 match index {
                     Ok(index) => {
-                        let latest = index.latest().map(|r| r.version.clone());
-                        let artifact = index
-                            .latest()
-                            .and_then(|r| r.update_artifact.clone());
-                        this.settings.update.latest = latest.clone();
+                        let latest = index.latest();
+                        let version = latest.map(|r| r.version.clone());
+                        let verid = latest.map(|r| r.verid);
+                        let artifact = latest.and_then(|r| r.update_artifact.clone());
+                        this.settings.update.latest = version.clone();
+                        this.settings.update.latest_verid = verid;
                         this.settings.update.artifact = artifact;
                         this.settings.update.release_date = date.clone();
                         this.settings.update.error = None;
@@ -4726,12 +4731,12 @@ impl JavaClientView {
                         // "release date : date").
                         this.settings.data.updater.last_check =
                             Some(chrono::Local::now().format("%Y-%m-%d %H:%M").to_string());
-                        this.settings.data.updater.known_latest = latest.clone();
+                        this.settings.data.updater.known_latest = version.clone();
+                        this.settings.data.updater.known_latest_verid = verid;
                         this.settings.data.updater.known_release_date = date;
                         let _ = crate::launcher::data::save_settings(&this.settings.data);
-                        if let Some(v) = &latest {
-                            let current = crate::version::version();
-                            if crate::launcher::update::is_newer(&current, v) {
+                        if let Some(v) = &version {
+                            if index.is_outdated(crate::version::VERID) {
                                 this.set_notice(format!("Update available: FolaMC {v}"), false, cx);
                             } else {
                                 this.settings.update.status =
@@ -4834,16 +4839,21 @@ impl JavaClientView {
             .latest
             .clone()
             .or_else(|| self.settings.data.updater.known_latest.clone());
+        let latest_verid = self
+            .settings
+            .update
+            .latest_verid
+            .or(self.settings.data.updater.known_latest_verid);
         let release_date = self
             .settings
             .update
             .release_date
             .clone()
             .or_else(|| self.settings.data.updater.known_release_date.clone());
-        let newer = latest
-            .as_deref()
-            .map(|v| crate::launcher::update::is_newer(&current, v))
-            .unwrap_or(false);
+        // The outdated check runs on verids (the index's numeric keys vs
+        // the build's `VERID`), never on the display strings.
+        let newer = latest_verid
+            .is_some_and(|verid| verid > crate::version::VERID);
 
         // The facts block: version / release date / last check.
         let mut facts = div().flex().flex_col().gap(rem(10.0)).child(

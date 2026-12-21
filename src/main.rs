@@ -126,7 +126,11 @@ fn main() -> Result<()> {
         )
         .init();
 
-    tracing::info!("Starting FolaMC launcher v{}", version::version());
+    tracing::info!(
+        "Starting FolaMC launcher v{} (update track {})",
+        version::version(),
+        version::VERID
+    );
     tracing::debug!("Log filter active: {}", filter);
 
     // Ensure the folamc data folder tree exists before UI starts.

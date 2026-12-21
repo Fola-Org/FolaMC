@@ -744,9 +744,15 @@ pub struct UpdaterSettings {
     #[serde(default)]
     pub last_check: Option<String>,
     /// The latest version the last check saw, so the menu can say
-    /// "update available" before the next network round-trip.
+    /// "update available" before the next network round-trip. This is the
+    /// index's `VERSION_STR` — display only.
     #[serde(default)]
     pub known_latest: Option<String>,
+    /// The verid the last check saw alongside `known_latest` — the number
+    /// the outdated comparison actually uses (`version.rs`'s `VERID` vs
+    /// this). Persisted so the badge survives restarts without a re-check.
+    #[serde(default)]
+    pub known_latest_verid: Option<u64>,
     /// The release date reported with `known_latest` (the assets repo's
     /// last index change, ISO 8601).
     #[serde(default)]
@@ -763,6 +769,7 @@ impl Default for UpdaterSettings {
         Self {
             last_check: None,
             known_latest: None,
+            known_latest_verid: None,
             known_release_date: None,
             auto_check: true,
         }

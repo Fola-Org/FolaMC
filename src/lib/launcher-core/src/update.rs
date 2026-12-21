@@ -2,20 +2,23 @@
 //!
 //! The launcher reads `Binary/index.json` from the assets repo
 //! (<https://github.com/Fola-Org/FolaAssets>) and offers the artifact the
-//! `{OS}_UPDATE` key points at:
+//! `{OS}_UPDATE` key points at. Releases live under **numeric verids**, not
+//! version strings — every key under `launcher > folamc` is a track number
+//! (`1`, `2`, `3`…) and the version users see is that key's `VERSION_STR`:
 //!
 //! ```text
 //! {
 //!     launcher{
 //!         folamc{
-//!             0.1.0{
-//!                 ANDROID=Binary/APKS/0.1.0/folamc.apk
-//!                 WINDOWS_UPDATE=Binary/WINDOWS/0.1.0/Update/folamc.msi
-//!                 WINDOWS=Binary/WINDOWS/0.1.0/folamc.msi
-//!                 LINUX_UPDATE=Binary/LINUX/0.1.0/Update/folamc.zip
-//!                 LINUX=Binary/LINUX/0.1.0/folamc.zip
-//!                 MACOS_UPDATE=Binary/MACOS/0.1.0/Update/folamc.dmg
-//!                 MACOS=Binary/MACOS/0.1.0/folamc.dmg
+//!             1{
+//!                 VERSION_STR=0.1.0
+//!                 ANDROID=Binary/APKS/1/folamc.apk
+//!                 WINDOWS_UPDATE=Binary/WINDOWS/1/Update/folamc.msi
+//!                 WINDOWS=Binary/WINDOWS/1/folamc.msi
+//!                 LINUX_UPDATE=Binary/LINUX/1/Update/folamc.zip
+//!                 LINUX=Binary/LINUX/1/folamc.zip
+//!                 MACOS_UPDATE=Binary/MACOS/1/Update/folamc.dmg
+//!                 MACOS=Binary/MACOS/1/folamc.dmg
 //!             }
 //!         }
 //!     }
@@ -23,6 +26,10 @@
 //! ```
 //!
 //! Key semantics (per the assets repo README discussion):
+//! - The build's own verid lives in `src/version.rs` (`VERID`). A newer
+//!   verid in the index than `VERID` → the launcher is outdated; equal or
+//!   lower → latest. `VERSION_STR` is only ever a display label, never a
+//!   comparison input — bumping the verid is what marks a release.
 //! - `_UPDATE` entries are what the launcher's Update menu downloads and
 //!   installs on top of the running install.
 //! - The bare OS names (`WINDOWS` / `LINUX` / `MACOS`) are installer
@@ -51,9 +58,16 @@ pub const ASSETS_BASE_URL: &str = "https://raw.githubusercontent.com/Fola-Org/Fo
 const ASSETS_COMMIT_DATE_URL: &str =
     "https://api.github.com/repos/Fola-Org/FolaAssets/commits?path=Binary/index.json&per_page=1";
 
-/// One published version and its downloadable artifacts.
+/// One published release and its downloadable artifacts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UpdateRelease {
+    /// The release's track number — the numeric key it lives under in
+    /// the index (`launcher > folamc > <verid>`). This is the ONLY thing
+    /// compared against the build's `VERID` when deciding outdated vs
+    /// latest.
+    pub verid: u64,
+    /// The release's display label — its `VERSION_STR` leaf (or the key
+    /// itself for legacy version-string keys). Never used for ordering.
     pub version: String,
     /// The `{OS}_UPDATE` artifact for THIS platform (the repo-relative
     /// path), or `ANDROID` on Android. `None` when the version publishes
@@ -64,26 +78,33 @@ pub struct UpdateRelease {
     pub artifacts: Vec<(String, String)>,
 }
 
-/// The parsed index: every version the assets repo currently publishes,
+/// The parsed index: every release the assets repo currently publishes,
 /// in file order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UpdateIndex {
-    pub versions: Vec<UpdateRelease>,
+    pub releases: Vec<UpdateRelease>,
 }
 
 impl UpdateIndex {
-    /// The newest version, by [`is_newer`].
+    /// The newest release — the highest verid the index publishes.
     pub fn latest(&self) -> Option<&UpdateRelease> {
-        self.versions
-            .iter()
-            .fold(None::<&UpdateRelease>, |best, release| match best {
-                Some(b) if !is_newer(&b.version, &release.version) => Some(b),
+        self.releases.iter().fold(None::<&UpdateRelease>, |best, release| {
+            match best {
+                Some(b) if b.verid >= release.verid => Some(b),
                 _ => Some(release),
-            })
+            }
+        })
     }
 
-    pub fn find(&self, version: &str) -> Option<&UpdateRelease> {
-        self.versions.iter().find(|r| r.version == version)
+    /// Whether the build identified by `current_verid` is outdated: the
+    /// index publishes a HIGHER verid than the build's. Equal or lower
+    /// (or an empty index) → the build is the latest there is.
+    pub fn is_outdated(&self, current_verid: u64) -> bool {
+        self.latest().is_some_and(|latest| latest.verid > current_verid)
+    }
+
+    pub fn find(&self, verid: u64) -> Option<&UpdateRelease> {
+        self.releases.iter().find(|r| r.verid == verid)
     }
 }
 
@@ -101,43 +122,21 @@ pub fn platform_update_key() -> &'static str {
     }
 }
 
-/// Whether `candidate` is a newer release than `current`. Both are dotted
-/// numeric versions with an optional build tag (`0.1.0`, `0.1.0_03a`).
-/// Numeric segments compare numerically; on a tie, the higher numeric
-/// build tag wins (an in-dev `_03a` build is newer than a bare `0.1.0`).
-pub fn is_newer(current: &str, candidate: &str) -> bool {
-    fn parts(v: &str) -> (Vec<u64>, u64) {
-        let mut base: Vec<u64> = Vec::new();
-        let mut build = 0u64;
-        for seg in v.split(['.', '_']) {
-            let seg = seg.trim();
-            let parsed = seg.parse::<u64>().ok().or_else(|| {
-                let digits: String =
-                    seg.chars().take_while(|c| c.is_ascii_digit()).collect();
-                digits.parse::<u64>().ok()
-            });
-            match (parsed, base.len() < 3) {
-                (Some(n), true) => base.push(n),
-                (Some(n), false) => build = build.saturating_mul(100).saturating_add(n.min(99)),
-                (None, _) => {}
-            }
-        }
-        (base, build)
-    }
-    let (current_base, current_build) = parts(current);
-    let (candidate_base, candidate_build) = parts(candidate);
-    if candidate_base != current_base {
-        return candidate_base > current_base;
-    }
-    candidate_build > current_build
-}
-
 /// Parse the assets repo's hand-written index (bare keys, `KEY=VALUE`
-/// leaves, brace blocks). Only the `launcher > folamc > <version>` subtree
+/// leaves, brace blocks). Only the `launcher > folamc > <verid>` subtree
 /// is collected; anything else is skipped.
+///
+/// Each release key is a numeric verid (`1`, `2`, `3`…). A key that is
+/// not a number is kept as a verid-0 legacy entry (its display version
+/// falls back to the key text), so an old index still parses — it simply
+/// never wins an outdated comparison against a real verid.
 pub fn parse_index(text: &str) -> UpdateIndex {
-    let mut versions: Vec<UpdateRelease> = Vec::new();
+    let mut releases: Vec<UpdateRelease> = Vec::new();
     let mut stack: Vec<String> = Vec::new();
+    // The release block currently being filled: (raw index key, position
+    // in `releases`). Valid only while `stack[2]` still names that key —
+    // the key check makes stale entries self-invalidating.
+    let mut open: Option<(String, usize)> = None;
     for raw in text.lines() {
         let line = raw.trim();
         // Closing braces: `}`, `} }`, or a section that opened and closed
@@ -154,17 +153,22 @@ pub fn parse_index(text: &str) -> UpdateIndex {
             // A line like `}` followed by more content is rare; hand it to
             // the normal handling below.
             let line = rest;
-            handle_line(line, &mut stack, &mut versions);
+            handle_line(line, &mut stack, &mut open, &mut releases);
             continue;
         }
-        handle_line(line, &mut stack, &mut versions);
+        handle_line(line, &mut stack, &mut open, &mut releases);
     }
-    UpdateIndex { versions }
+    UpdateIndex { releases }
 }
 
 /// One line of the index: a `name{` section opener, a `KEY=VALUE` leaf, or
 /// an inline opener/closer combination.
-fn handle_line(line: &str, stack: &mut Vec<String>, versions: &mut Vec<UpdateRelease>) {
+fn handle_line(
+    line: &str,
+    stack: &mut Vec<String>,
+    open: &mut Option<(String, usize)>,
+    releases: &mut Vec<UpdateRelease>,
+) {
     // Split the line at its first brace: everything before may be one or
     // more section names (`launcher{`), everything after is the next
     // line-equivalent (rare inline content) — recurse on it.
@@ -179,11 +183,11 @@ fn handle_line(line: &str, stack: &mut Vec<String>, versions: &mut Vec<UpdateRel
             stack.push(name.trim_end_matches(':').to_string());
         }
         if !rest.trim().is_empty() {
-            handle_line(rest, stack, versions);
+            handle_line(rest, stack, open, releases);
         }
         return;
     }
-    // A leaf line: KEY=VALUE. Only artifacts under launcher>folamc>version.
+    // A leaf line: KEY=VALUE. Only artifacts under launcher>folamc>release.
     if let Some(eq) = line.find('=') {
         let key = line[..eq].trim().trim_end_matches(':').to_string();
         let value = line[eq + 1..].trim().to_string();
@@ -193,18 +197,35 @@ fn handle_line(line: &str, stack: &mut Vec<String>, versions: &mut Vec<UpdateRel
         if !in_tree || key.is_empty() || value.is_empty() {
             return;
         }
-        let version = stack[2].clone();
-        let release = if let Some(existing) = versions.iter_mut().find(|r| r.version == version) {
-            existing
-        } else {
-            versions.push(UpdateRelease {
-                version: version.clone(),
-                update_artifact: None,
-                artifacts: Vec::new(),
-            });
-            versions.last_mut().expect("just pushed")
+        let raw_key = stack[2].clone();
+        // Same block as the previous leaf → keep filling that release.
+        let index = match open.as_ref() {
+            Some((key, idx)) if *key == raw_key => *idx,
+            _ => {
+                // Numeric keys are verids; anything else (a legacy dotted
+                // version key) becomes verid 0 so it never outranks a real
+                // track number.
+                releases.push(UpdateRelease {
+                    verid: raw_key.parse::<u64>().unwrap_or(0),
+                    // Display fallback for indexes without VERSION_STR:
+                    // the key itself (legacy format) — VERSION_STR replaces
+                    // it below.
+                    version: raw_key.clone(),
+                    update_artifact: None,
+                    artifacts: Vec::new(),
+                });
+                let idx = releases.len() - 1;
+                *open = Some((raw_key, idx));
+                idx
+            }
         };
-        release.artifacts.push((key.clone(), value.clone()));
+        let release = &mut releases[index];
+        if key.eq_ignore_ascii_case("VERSION_STR") {
+            // The version users see — display only, never an ordering input.
+            release.version = value.clone();
+        } else {
+            release.artifacts.push((key.clone(), value.clone()));
+        }
         let update_key = platform_update_key();
         if key.eq_ignore_ascii_case(update_key) {
             release.update_artifact = Some(value);
@@ -437,23 +458,25 @@ mod tests {
 {
     launcher{
         folamc{
-            0.1.0{
-                ANDROID=Binary/APKS/0.1.0/folamc.apk
-                WINDOWS_UPDATE=Binary/WINDOWS/0.1.0/Update/folamc.msi
-                WINDOWS=Binary/WINDOWS/0.1.0/folamc.msi
-                LINUX_UPDATE=Binary/LINUX/0.1.0/Update/folamc.zip
-                LINUX=Binary/LINUX/0.1.0/folamc.zip
-                MACOS_UPDATE=Binary/MACOS/0.1.0/Update/folamc.dmg
-                MACOS=Binary/MACOS/0.1.0/folamc.dmg
+            1{
+                VERSION_STR=0.1.0
+                ANDROID=Binary/APKS/1/folamc.apk
+                WINDOWS_UPDATE=Binary/WINDOWS/1/Update/folamc.msi
+                WINDOWS=Binary/WINDOWS/1/folamc.msi
+                LINUX_UPDATE=Binary/LINUX/1/Update/folamc.zip
+                LINUX=Binary/LINUX/1/folamc.zip
+                MACOS_UPDATE=Binary/MACOS/1/Update/folamc.dmg
+                MACOS=Binary/MACOS/1/folamc.dmg
             }
-            0.1.1{
-                ANDROID=Binary/APKS/0.1.1/folamc.apk
-                WINDOWS_UPDATE=Binary/WINDOWS/0.1.1/Update/folamc.msi
-                WINDOWS=Binary/WINDOWS/0.1.1/folamc.msi
-                LINUX_UPDATE=Binary/LINUX/0.1.1/Update/folamc.zip
-                LINUX=Binary/LINUX/0.1.1/folamc.zip
-                MACOS_UPDATE=Binary/MACOS/0.1.1/Update/folamc.dmg
-                MACOS=Binary/MACOS/0.1.1/folamc.dmg
+            2{
+                VERSION_STR=0.2.0
+                ANDROID=Binary/APKS/2/folamc.apk
+                WINDOWS_UPDATE=Binary/WINDOWS/2/Update/folamc.msi
+                WINDOWS=Binary/WINDOWS/2/folamc.msi
+                LINUX_UPDATE=Binary/LINUX/2/Update/folamc.zip
+                LINUX=Binary/LINUX/2/folamc.zip
+                MACOS_UPDATE=Binary/MACOS/2/Update/folamc.dmg
+                MACOS=Binary/MACOS/2/folamc.dmg
             }
         }
     }
@@ -463,11 +486,14 @@ mod tests {
     #[test]
     fn parses_the_documented_index_shape() {
         let index = parse_index(SAMPLE);
-        assert_eq!(index.versions.len(), 2);
-        assert_eq!(index.versions[0].version, "0.1.0");
-        assert_eq!(index.versions[0].artifacts.len(), 7);
+        assert_eq!(index.releases.len(), 2);
+        assert_eq!(index.releases[0].verid, 1);
+        assert_eq!(index.releases[0].version, "0.1.0");
+        assert_eq!(index.releases[0].artifacts.len(), 7);
         let latest = index.latest().unwrap();
-        assert_eq!(latest.version, "0.1.1");
+        assert_eq!(latest.verid, 2);
+        // The display version comes from VERSION_STR, never the key.
+        assert_eq!(latest.version, "0.2.0");
         // The key that matters depends on the host platform; every OS has
         // its _UPDATE entry in the sample, so the artifact is found.
         assert!(latest.update_artifact.is_some());
@@ -475,23 +501,67 @@ mod tests {
             .update_artifact
             .as_deref()
             .unwrap()
-            .contains("/Update/"));
+            .contains("/2/"));
     }
 
     #[test]
-    fn version_comparison_is_numeric_with_build_ties() {
-        assert!(is_newer("0.1.0", "0.1.1"));
-        assert!(is_newer("0.1.0", "0.2.0"));
-        assert!(is_newer("0.9.9", "1.0.0"));
-        assert!(!is_newer("0.1.1", "0.1.0"));
-        assert!(!is_newer("0.1.0_03a", "0.1.0"));
-        assert!(is_newer("0.1.0", "0.1.0_04a"));
-        assert!(!is_newer("0.1.0_04a", "0.1.0_04a"));
+    fn outdated_is_verid_comparison_not_version_strings() {
+        let index = parse_index(SAMPLE);
+        // Index tops out at verid 2: only a build on verid 1 is outdated.
+        assert!(index.is_outdated(1));
+        // Equal verid → latest (even though the display strings differ).
+        assert!(!index.is_outdated(2));
+        // A build newer than the index → latest.
+        assert!(!index.is_outdated(3));
+        // An empty index publishes nothing → nothing to be outdated by.
+        assert!(!UpdateIndex::default().is_outdated(1));
     }
 
     #[test]
-    fn garbage_input_yields_no_versions() {
-        assert!(parse_index("").versions.is_empty());
-        assert!(parse_index("not an index at all").versions.is_empty());
+    fn latest_is_highest_verid_regardless_of_file_order() {
+        let shuffled = r#"
+            launcher{
+                folamc{
+                    7{
+                        VERSION_STR=0.1.0
+                    }
+                    3{
+                        VERSION_STR=9.9.9
+                    }
+                }
+            }
+        "#;
+        let index = parse_index(shuffled);
+        let latest = index.latest().unwrap();
+        assert_eq!(latest.verid, 7);
+        assert_eq!(latest.version, "0.1.0");
+        assert_eq!(index.find(3).unwrap().version, "9.9.9");
+    }
+
+    #[test]
+    fn legacy_version_keys_still_parse_as_verid_zero() {
+        let legacy = r#"
+            launcher{
+                folamc{
+                    0.1.0{
+                        LINUX_UPDATE=Binary/LINUX/0.1.0/Update/folamc.zip
+                    }
+                }
+            }
+        "#;
+        let index = parse_index(legacy);
+        let release = index.latest().unwrap();
+        assert_eq!(release.verid, 0);
+        assert_eq!(release.version, "0.1.0");
+        // A real verid build always outranks the legacy entry, and a
+        // verid-0 build against a verid-0 index is equal, not outdated.
+        assert!(!index.is_outdated(1));
+        assert!(!index.is_outdated(0));
+    }
+
+    #[test]
+    fn garbage_input_yields_no_releases() {
+        assert!(parse_index("").releases.is_empty());
+        assert!(parse_index("not an index at all").releases.is_empty());
     }
 }

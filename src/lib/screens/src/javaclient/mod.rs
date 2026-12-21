@@ -989,13 +989,20 @@ impl JavaClientView {
                     .await;
                 let _ = this.update(cx, |this, cx| {
                     if let Ok(index) = index {
-                        let latest = index.latest().map(|r| r.version.clone());
-                        let artifact = index.latest().and_then(|r| r.update_artifact.clone());
-                        this.settings.update.latest = latest.clone();
+                        let latest = index.latest();
+                        let version = latest.map(|r| r.version.clone());
+                        let verid = latest.map(|r| r.verid);
+                        let artifact = latest.and_then(|r| r.update_artifact.clone());
+                        this.settings.update.latest = version.clone();
+                        this.settings.update.latest_verid = verid;
                         this.settings.update.artifact = artifact;
-                        let current = crate::version::version();
-                        if let Some(v) = &latest {
-                            if crate::launcher::update::is_newer(&current, v) {
+                        this.settings.data.updater.known_latest = version.clone();
+                        this.settings.data.updater.known_latest_verid = verid;
+                        // The outdated check compares verids — the index's
+                        // numeric keys vs the build's `VERID` — never the
+                        // display strings.
+                        if index.is_outdated(crate::version::VERID) {
+                            if let Some(v) = &version {
                                 this.set_notice(
                                     format!("Update available: FolaMC {v} — see Settings ▸ Update"),
                                     false,
