@@ -39,6 +39,9 @@ pub(super) enum StepStatus {
 pub(super) struct PreparingStep {
     pub label: String,
     pub status: StepStatus,
+    /// Numbers for the right end of the row while it runs, e.g.
+    /// "451 / 5129 files · 9%"; empty when there is nothing to count.
+    pub detail: String,
 }
 
 /// Which flow is running (the title and the step set follow it).
@@ -55,6 +58,27 @@ impl PrepareFlow {
             PrepareFlow::Modded(k) => format!("Preparing {}", k.label()),
         }
     }
+}
+
+/// "9%" — floor, so 100% only shows once the step is really done.
+fn pct(fraction: f32) -> u32 {
+    (fraction.clamp(0.0, 1.0) * 100.0).floor() as u32
+}
+
+/// The caption for the client-jar step: it is one file, so it shows its
+/// byte progress ("25.1 MB / 25.6 MB · 98%") once the manifest size is
+/// known; nothing before the first byte.
+fn jar_caption(bytes: u64, total: u64) -> String {
+    if total == 0 {
+        return String::new();
+    }
+    let fraction = (bytes as f32 / total as f32).clamp(0.0, 1.0);
+    format!(
+        "{} / {} · {}%",
+        super::settings::human_bytes(bytes),
+        super::settings::human_bytes(total),
+        pct(fraction)
+    )
 }
 
 /// The whole preparing-dialog state (one flow at a time).
@@ -113,14 +137,17 @@ impl PreparingState {
                 PreparingStep {
                     label: format!("Download Minecraft {game_version} jar"),
                     status: StepStatus::Running(0.0),
+                    detail: String::new(),
                 },
                 PreparingStep {
                     label: "Download the Minecraft index".to_string(),
                     status: StepStatus::Pending,
+                    detail: String::new(),
                 },
                 PreparingStep {
                     label: "Download assets into objects".to_string(),
                     status: StepStatus::Pending,
+                    detail: String::new(),
                 },
             ],
             PrepareFlow::Modded(kind) => {
@@ -133,14 +160,17 @@ impl PreparingState {
                     PreparingStep {
                         label: format!("Check the Minecraft {game_version} jar"),
                         status: StepStatus::Pending,
+                        detail: String::new(),
                     },
                     PreparingStep {
                         label: format!("Check the Minecraft {game_version} index"),
                         status: StepStatus::Pending,
+                        detail: String::new(),
                     },
                     PreparingStep {
                         label: format!("Download {} {lv} jar", kind.label()),
                         status: StepStatus::Running(0.0),
+                        detail: String::new(),
                     },
                 ]
             }
@@ -162,14 +192,20 @@ impl PreparingState {
                 // The jar step now reports a REAL fraction while the jar
                 // streams in (0 stays the flat indeterminate run bar; the
                 // linear indicator goes wavy from 10%).
+                let jar_frac = if snap.jar_total > 0 {
+                    (snap.jar_bytes as f32 / snap.jar_total as f32).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
                 self.steps[0].status = if snap.jar_done {
                     StepStatus::Done
-                } else if snap.jar_total > 0 && snap.jar_bytes > 0 {
-                    StepStatus::Running(
-                        (snap.jar_bytes as f32 / snap.jar_total as f32).clamp(0.0, 1.0),
-                    )
                 } else {
-                    StepStatus::Running(0.0)
+                    StepStatus::Running(jar_frac)
+                };
+                self.steps[0].detail = if snap.jar_done {
+                    String::new()
+                } else {
+                    jar_caption(snap.jar_bytes, snap.jar_total)
                 };
                 if snap.jar_done {
                     self.steps[1].status = if snap.index_done {
@@ -185,6 +221,18 @@ impl PreparingState {
                         }
                     } else {
                         (snap.objects_done as f32 / snap.objects_total as f32).clamp(0.0, 1.0)
+                    };
+                    // Files for the asset step: "451 / 5129 files · 8%", the
+                    // count the user marked in picture 4.
+                    self.steps[2].detail = if snap.objects_total == 0 || snap.index_done && frac >= 1.0 {
+                        String::new()
+                    } else {
+                        format!(
+                            "{} / {} files · {}%",
+                            snap.objects_done,
+                            snap.objects_total,
+                            pct(frac)
+                        )
                     };
                     self.steps[2].status = if snap.index_done && frac >= 1.0 {
                         StepStatus::Done
@@ -202,10 +250,12 @@ impl PreparingState {
                     let snap = handle.snapshot();
                     if snap.jar_done {
                         self.mark_done(0);
-                    } else if snap.jar_total > 0 && snap.jar_bytes > 0 {
-                        self.steps[0].status = StepStatus::Running(
-                            (snap.jar_bytes as f32 / snap.jar_total as f32).clamp(0.0, 1.0),
-                        );
+                        self.steps[0].detail = String::new();
+                    } else if snap.jar_total > 0 {
+                        let jar_frac =
+                            (snap.jar_bytes as f32 / snap.jar_total as f32).clamp(0.0, 1.0);
+                        self.steps[0].status = StepStatus::Running(jar_frac);
+                        self.steps[0].detail = jar_caption(snap.jar_bytes, snap.jar_total);
                     }
                     if snap.index_done {
                         self.mark_done(1);
@@ -221,6 +271,12 @@ impl PreparingState {
                 let frac = (done as f32 / total as f32).clamp(0.0, 1.0);
                 self.steps[0].status = StepStatus::Done;
                 self.steps[1].status = StepStatus::Done;
+                self.steps[2].detail = if frac >= 1.0 {
+                    String::new()
+                } else {
+                    // The loader step fetches jars: "3 / 12 files · 25%".
+                    format!("{} / {} files · {}%", done, total, pct(frac))
+                };
                 self.steps[2].status = if frac >= 1.0 {
                     StepStatus::Done
                 } else {
@@ -240,6 +296,7 @@ impl PreparingState {
         self.running = false;
         for step in &mut self.steps {
             step.status = StepStatus::Done;
+            step.detail = String::new();
         }
         self.jar_path = jar_path;
         self.open = false;
@@ -254,6 +311,9 @@ impl PreparingState {
             .find(|s| matches!(s.status, StepStatus::Running(_)))
         {
             step.status = StepStatus::Failed(message);
+            // The numbers belong to the running row only; a frozen
+            // "217 / 5129 files · 4%" next to the error would be noise.
+            step.detail = String::new();
         }
     }
 }
@@ -2181,8 +2241,17 @@ impl JavaClientView {
                                     _ => ColorRole::ON_SURFACE,
                                 }))
                                 .child(step.label.clone()),
-                        ),
-                );
+                        )
+                        .child(div().flex_1())
+                        .when(!step.detail.is_empty(), |row| {
+                            // Picture 4: the numbers at the right end of the
+                            // active row — "451 / 5129 files · 8%".
+                            row.child(
+                                m3_type(div(), TypeRole::LabelMedium)
+                                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                    .child(step.detail.clone()),
+                            )
+                        }));
 
             if is_running {
                 // The M3 Expressive linear indicator under the active row.
