@@ -945,9 +945,15 @@ impl JavaClientView {
                 }))
                 .on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                        // Position the context menu where the click landed.
-                        this.group_menu_anchor = Some((ev.position.x.into(), ev.position.y.into()));
+                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                        // Position the context menu where the click landed,
+                        // clamped so the popup can't leave the window.
+                        let (x, y) = clamp_menu_anchor(
+                            window,
+                            ev.position.x.into(),
+                            ev.position.y.into(),
+                        );
+                        this.group_menu_anchor = Some((x, y));
                         this.open_group_menu(&group_for_menu, cx);
                     }),
                 )
@@ -1292,9 +1298,13 @@ impl JavaClientView {
                     )
                     .on_mouse_down(
                         MouseButton::Right,
-                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                            this.tile_menu_anchor =
-                                Some((ev.position.x.into(), ev.position.y.into()));
+                        cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                            let (x, y) = clamp_menu_anchor(
+                                window,
+                                ev.position.x.into(),
+                                ev.position.y.into(),
+                            );
+                            this.tile_menu_anchor = Some((x, y));
                             this.open_tile_menu(&rel_for_menu, cx);
                         }),
                     )
@@ -1713,6 +1723,36 @@ impl JavaClientView {
 
 /// The M3E menu entrance: fade + a 6px drop toward the anchor on the
 /// fast-effects token — context menus and dropdowns never pop in dead.
+/// Clamp a context-menu anchor so the popup stays inside the window even
+/// when the user right-clicks near an edge (MenuPopup used to re-fit it;
+/// our own surface needs this up front).
+fn clamp_menu_anchor(window: &Window, x: f32, y: f32) -> (f32, f32) {
+    let vp = window.viewport_size();
+    (
+        x.min(f32::from(vp.width) - 248.0).max(0.0),
+        y.min(f32::from(vp.height) - 208.0).max(0.0),
+    )
+}
+
+/// The context-menu entrance: 320 ms on the bouncy spatial token with the
+/// overshoot UNCLAMPED, so the menu drops past its rest point and springs
+/// back — the reference video's anchored grow, with real bounce. (The
+/// external MenuPopup clips its height to a clamped reveal, which can
+/// never overshoot, and fades on the fast token — hence one-frame pops.)
+pub(super) fn context_menu_enter(id: impl Into<ElementId>, child: impl IntoElement) -> AnyElement {
+    let anim = gpui_kit::Animation::new(std::time::Duration::from_millis(320)).with_easing(
+        folamc_ui_kit::xml::motion::easing(
+            folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL,
+        ),
+    );
+    div()
+        .with_animation(id, anim, |el, d| {
+            el.opacity(d.clamp(0.0, 1.0)).mt(px(-8.0 * (1.0 - d)))
+        })
+        .child(child)
+        .into_any_element()
+}
+
 pub(super) fn menu_enter(id: impl Into<ElementId>, child: impl IntoElement) -> AnyElement {
     let anim = gpui_kit::Animation::new(std::time::Duration::from_millis(240)).with_easing(
         folamc_ui_kit::xml::motion::easing(folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL),
@@ -1753,7 +1793,6 @@ impl JavaClientView {
         let rel_del = rel.clone();
         let rel_open = rel.clone();
         let (x, y) = self.tile_menu_anchor.unwrap_or((0.0, 0.0));
-        let anchor = div().absolute().left(px(x)).top(px(y)).size(px(1.0));
         let menu = MaterialMenu::new("java-tile-menu-items").items([
             menu_item(format!("Open {name}"), "open_in_new", false, &view, {
                 move |this, _window, cx| {
@@ -1786,22 +1825,40 @@ impl JavaClientView {
                 },
             ),
         ]);
+        // Full-window catcher BEHIND the popup: click anywhere to close.
+        // The popup is a later sibling, so clicks on menu items never
+        // reach the catcher (and can't close the menu before they land).
         div()
             .absolute()
-            .left(px(x))
-            .top(px(y))
-            .child(menu_enter(
-                "java-tile-menu-enter",
-                MenuPopup::new("java-tile-menu-popup", anchor, menu)
-                    .open(self.open_menu == Some("java-tile-menu-popup"))
-                    .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-                        if !open {
-                            this.open_tile_menu_slug = None;
-                            this.open_menu = None;
-                            cx.notify();
-                        }
-                    })),
-            ))
+            .size_full()
+            .top_0()
+            .left_0()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.open_tile_menu_slug = None;
+                    this.open_menu = None;
+                    cx.notify();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _, _, cx| {
+                    this.open_tile_menu_slug = None;
+                    this.open_menu = None;
+                    cx.notify();
+                }),
+            )
+            .child(
+                div().absolute().left(px(x)).top(px(y)).child(context_menu_enter(
+                    "java-tile-menu-enter",
+                    div()
+                        .rounded(px(16.0))
+                        .bg(color(ColorRole::SURFACE_CONTAINER))
+                        .shadow_xl()
+                        .child(menu),
+                )),
+            )
             .into_any_element()
     }
 
@@ -1819,7 +1876,6 @@ impl JavaClientView {
             .map(|g| g.collapsed)
             .unwrap_or(false);
         let (x, y) = self.group_menu_anchor.unwrap_or((0.0, 0.0));
-        let anchor = div().absolute().left(px(x)).top(px(y)).size(px(1.0));
         let menu = MaterialMenu::new("java-group-menu-items").items([
             menu_item(
                 if collapsed { "Expand" } else { "Collapse" },
@@ -1863,20 +1919,35 @@ impl JavaClientView {
         ]);
         div()
             .absolute()
-            .left(px(x))
-            .top(px(y))
-            .child(menu_enter(
-                "java-group-menu-enter",
-                MenuPopup::new("java-group-menu-popup", anchor, menu)
-                    .open(self.open_menu == Some("java-group-menu-popup"))
-                    .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-                        if !open {
-                            this.open_group_menu_id = None;
-                            this.open_menu = None;
-                            cx.notify();
-                        }
-                    })),
-            ))
+            .size_full()
+            .top_0()
+            .left_0()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.open_group_menu_id = None;
+                    this.open_menu = None;
+                    cx.notify();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _, _, cx| {
+                    this.open_group_menu_id = None;
+                    this.open_menu = None;
+                    cx.notify();
+                }),
+            )
+            .child(
+                div().absolute().left(px(x)).top(px(y)).child(context_menu_enter(
+                    "java-group-menu-enter",
+                    div()
+                        .rounded(px(16.0))
+                        .bg(color(ColorRole::SURFACE_CONTAINER))
+                        .shadow_xl()
+                        .child(menu),
+                )),
+            )
             .into_any_element()
     }
 }
