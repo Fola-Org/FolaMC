@@ -971,7 +971,13 @@ impl JavaClientView {
         // the catalog one). The Settings ▸ Update menu shows the result.
         if view.settings.data.updater.auto_check {
             cx.spawn(async move |this, cx| {
-                let index = crate::launcher::update::fetch_index().await;
+                // reqwest futures need a live Tokio reactor at poll time;
+                // GPUI's executors are smol-based. The blocking twin builds
+                // its own runtime, so run it off the main thread.
+                let index = cx
+                    .background_executor()
+                    .spawn(async move { crate::launcher::update::fetch_index_blocking() })
+                    .await;
                 let _ = this.update(cx, |this, cx| {
                     if let Ok(index) = index {
                         let latest = index.latest().map(|r| r.version.clone());

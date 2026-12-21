@@ -263,6 +263,50 @@ pub async fn fetch_release_date() -> Option<String> {
     Some(date)
 }
 
+// ─── Blocking wrappers (GPUI callers) ──────────────────────────────────────
+//
+// reqwest's futures need a live Tokio reactor at poll time, but GPUI's
+// executors are smol-based — awaiting these async helpers directly on them
+// panics with "there is no reactor running" (the foreground executor IS the
+// main thread, so the startup auto-check took the whole launcher down).
+// Every network helper in launcher-core therefore has a `_blocking` twin
+// (see `elyby::authenticate_blocking`): it builds a private current-thread
+// runtime with `.enable_all()` and `block_on`s the async form. Callers run
+// the twin on `cx.background_executor()`; feature-unified tokio (reqwest
+// pulls `net`/`time`) supplies the IO + timer drivers.
+
+/// Blocking wrapper of [`fetch_index`] for GPUI's background executor.
+pub fn fetch_index_blocking() -> Result<UpdateIndex> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("building the FolaAssets index runtime")?;
+    rt.block_on(fetch_index())
+}
+
+/// Blocking wrapper of [`fetch_release_date`] for GPUI's background
+/// executor. `None` when even the runtime could not be built (the menu then
+/// just leaves the line out, same as an unreachable API).
+pub fn fetch_release_date_blocking() -> Option<String> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()?;
+    rt.block_on(fetch_release_date())
+}
+
+/// Blocking wrapper of [`download_update`] for GPUI's background executor.
+pub fn download_update_blocking(
+    rel_path: &str,
+    progress: &(dyn Fn(u64, u64) + Send + Sync),
+) -> Result<PathBuf> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("building the update download runtime")?;
+    rt.block_on(download_update(rel_path, progress))
+}
+
 /// `.../launcher/update` — where downloaded update artifacts land.
 pub fn update_dir() -> Result<PathBuf> {
     let dir = crate::config::launcher_root()?.join("update");

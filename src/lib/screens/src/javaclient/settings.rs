@@ -4690,8 +4690,17 @@ impl JavaClientView {
         self.settings.update.error = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let index = crate::launcher::update::fetch_index().await;
-            let date = crate::launcher::update::fetch_release_date().await;
+            // reqwest futures need a live Tokio reactor at poll time; GPUI's
+            // executors are smol-based, so the blocking twins (each with
+            // their own runtime) run on the background executor.
+            let index = cx
+                .background_executor()
+                .spawn(async move { crate::launcher::update::fetch_index_blocking() })
+                .await;
+            let date = cx
+                .background_executor()
+                .spawn(async move { crate::launcher::update::fetch_release_date_blocking() })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 this.settings.update.checking = false;
                 match index {
@@ -4764,7 +4773,7 @@ impl JavaClientView {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    crate::launcher::update::download_update(&rel, &progress).await
+                    crate::launcher::update::download_update_blocking(&rel, &progress)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
