@@ -2045,13 +2045,13 @@ impl JavaClientView {
 
         if !running {
             dialog = dialog
-                .action(
+                .action(super::dialogs::hover_text_button(
                     material_button("java-preparing-cancel", ButtonVariant::Text)
                         .child("Cancel")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.close_preparing(cx);
                         })),
-                )
+                ))
                 .action(
                     material_button("java-preparing-retry", ButtonVariant::Filled)
                         .icon(button_icon("refresh"))

@@ -199,8 +199,9 @@ pub fn m3e_circular_indicator(
 /// wavelength (10dp total wave height). Both are width-fluid.
 pub fn m3e_linear_indicator(now_ms: f64, fraction: f32, wavy: bool) -> AnyElement {
     let f = fraction.clamp(0.0, 1.0);
-    // The wave "starts" at 10%: amplitude ramps 0→1 across 10%→20%.
-    let wave_ramp = ((f - 0.10) / 0.10).clamp(0.0, 1.0);
+    // The wave "starts" at 5%: amplitude ramps 0→1 across 5%→15%
+    // (user spec: earlier than the old 10%→20% ramp).
+    let wave_ramp = ((f - 0.05) / 0.10).clamp(0.0, 1.0);
     if !wavy || f <= 0.02 || wave_ramp <= 0.0 {
         linear_flat(now_ms, f)
     } else {
