@@ -1871,6 +1871,75 @@ pub(super) fn context_menu_enter(id: impl Into<ElementId>, child: impl IntoEleme
         .into_any_element()
 }
 
+/// A context menu's two layers in one wrapper, in a fixed order:
+/// 1. the full-window catcher (click anywhere to close), then
+/// 2. the menu surface at the click point.
+/// They are SIBLINGS on purpose. When the surface was the catcher's
+/// child, a press on a menu item bubbled to the catcher, which closed
+/// the menu before the release could land on the item — the click fell
+/// through to the tile underneath (video 2: "Edit Group List" opened an
+/// instance instead). The surface also stops propagation so nothing
+/// below the layer reacts to presses inside the menu.
+impl JavaClientView {
+    /// A context menu's two layers in one wrapper, in a fixed order:
+    /// 1. the full-window catcher (click anywhere to close), then
+    /// 2. the menu surface at the click point.
+    /// They are SIBLINGS on purpose. When the surface was the catcher's
+    /// child, a press on a menu item bubbled to the catcher, which closed
+    /// the menu before the release could land on the item — the click fell
+    /// through to the tile underneath (video 2: "Edit Group List" opened
+    /// an instance instead). The surface stops propagation so no handler
+    /// below the layer reacts to presses inside the menu.
+    pub(super) fn context_menu_layer(
+        &self,
+        enter_id: &'static str,
+        x: f32,
+        y: f32,
+        menu: impl IntoElement,
+        close: fn(&mut Self, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .absolute()
+            .size_full()
+            .top_0()
+            .left_0()
+            .child(
+                div()
+                    .absolute()
+                    .size_full()
+                    .top_0()
+                    .left_0()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _: &MouseDownEvent, _, cx| close(this, cx)),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, _: &MouseDownEvent, _, cx| close(this, cx)),
+                    ),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(context_menu_enter(
+                        enter_id,
+                        div()
+                            .rounded(px(16.0))
+                            .bg(color(ColorRole::SURFACE_CONTAINER))
+                            .shadow_xl()
+                            .child(menu),
+                    )),
+            )
+            .into_any_element()
+    }
+}
+
 pub(super) fn menu_enter(id: impl Into<ElementId>, child: impl IntoElement) -> AnyElement {
     let anim = gpui_kit::Animation::new(std::time::Duration::from_millis(240)).with_easing(
         folamc_ui_kit::xml::motion::easing(folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL),
@@ -1943,41 +2012,18 @@ impl JavaClientView {
                 },
             ),
         ]);
-        // Full-window catcher BEHIND the popup: click anywhere to close.
-        // The popup is a later sibling, so clicks on menu items never
-        // reach the catcher (and can't close the menu before they land).
-        div()
-            .absolute()
-            .size_full()
-            .top_0()
-            .left_0()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.open_tile_menu_slug = None;
-                    this.open_menu = None;
-                    cx.notify();
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, _, _, cx| {
-                    this.open_tile_menu_slug = None;
-                    this.open_menu = None;
-                    cx.notify();
-                }),
-            )
-            .child(
-                div().absolute().left(px(x)).top(px(y)).child(context_menu_enter(
-                    "java-tile-menu-enter",
-                    div()
-                        .rounded(px(16.0))
-                        .bg(color(ColorRole::SURFACE_CONTAINER))
-                        .shadow_xl()
-                        .child(menu),
-                )),
-            )
-            .into_any_element()
+        self.context_menu_layer(
+            "java-tile-menu-enter",
+            x,
+            y,
+            menu,
+            |this, cx| {
+                this.open_tile_menu_slug = None;
+                this.open_menu = None;
+                cx.notify();
+            },
+            cx,
+        )
     }
 
     /// The group header context menu — Collapse/Expand, Delete, Edit Group List.
@@ -2035,38 +2081,18 @@ impl JavaClientView {
                 },
             ),
         ]);
-        div()
-            .absolute()
-            .size_full()
-            .top_0()
-            .left_0()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.open_group_menu_id = None;
-                    this.open_menu = None;
-                    cx.notify();
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, _, _, cx| {
-                    this.open_group_menu_id = None;
-                    this.open_menu = None;
-                    cx.notify();
-                }),
-            )
-            .child(
-                div().absolute().left(px(x)).top(px(y)).child(context_menu_enter(
-                    "java-group-menu-enter",
-                    div()
-                        .rounded(px(16.0))
-                        .bg(color(ColorRole::SURFACE_CONTAINER))
-                        .shadow_xl()
-                        .child(menu),
-                )),
-            )
-            .into_any_element()
+        self.context_menu_layer(
+            "java-group-menu-enter",
+            x,
+            y,
+            menu,
+            |this, cx| {
+                this.open_group_menu_id = None;
+                this.open_menu = None;
+                cx.notify();
+            },
+            cx,
+        )
     }
 }
 
