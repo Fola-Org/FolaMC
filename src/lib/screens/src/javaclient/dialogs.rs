@@ -2744,6 +2744,12 @@ impl JavaClientView {
                         })
                 }));
             let lv_popup = MenuPopup::new("java-loader-version-popup", lv_trigger, lv_menu)
+                // Picture 3: the dropdown must sit ABOVE its trigger, aligned
+                // with the trigger's end edge (the green box) — not flipped
+                // up-left over the instance-name field (the red box). The
+                // trigger sits at the bottom of the dialog, so a bottom
+                // anchor pins the menu above it on every size.
+                .anchor(Anchor::BottomRight)
                 .open(self.open_menu == Some("java-loader-version-popup"))
                 .on_open_change(cx.listener(|this, open: &bool, _, cx| {
                     this.set_menu_open("java-loader-version-popup", *open, cx);
