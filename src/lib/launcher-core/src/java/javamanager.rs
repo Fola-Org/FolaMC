@@ -686,7 +686,6 @@ async fn download_mojang_manifest_async(
                 Err(last_err.unwrap_or_else(|| anyhow!("downloading Mojang runtime file {name}")))
             }));
         }
-<<<<<<< HEAD
         for handle in handles {
             let bytes = handle
                 .await
@@ -695,28 +694,6 @@ async fn download_mojang_manifest_async(
             if let Some(cb) = on_progress {
                 cb(done, total.max(done));
             }
-=======
-        let bytes = client
-            .get(&url)
-            .send()
-            .await
-            .and_then(|r| r.error_for_status())
-            .map_err(|e| anyhow!("downloading Mojang runtime file {name}: {e}"))?
-            .bytes()
-            .await
-            .map_err(|e| anyhow!("reading Mojang runtime file {name}: {e}"))?;
-        std::fs::write(&safe, &bytes).with_context(|| format!("writing {}", safe.display()))?;
-        #[cfg(unix)]
-        if executable {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&safe, std::fs::Permissions::from_mode(0o755));
-        }
-        #[cfg(not(unix))]
-        let _ = executable;
-        done += bytes.len() as u64;
-        if let Some(cb) = on_progress {
-            cb(done, total.max(done));
->>>>>>> 4b49c4eb98d8544b434eb4ebff06951a9fc92402
         }
     }
     Ok(())
