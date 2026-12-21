@@ -832,13 +832,13 @@ fn extract_archive(archive: &Path, dir: &Path) -> Result<()> {
 /// A zip local-file-header entry, parsed by hand (the crate tree has no
 /// `zip` dependency and one is not needed for provider archives: they are
 /// plain stored/deflate entries without encryption or zip64 extremes).
-struct ZipEntry {
-    method: u16,
-    crc: u32,
-    compressed_size: u64,
-    uncompressed_size: u64,
-    name: String,
-    data_offset: u64,
+pub(crate) struct ZipEntry {
+    pub(crate) method: u16,
+    pub(crate) crc: u32,
+    pub(crate) compressed_size: u64,
+    pub(crate) uncompressed_size: u64,
+    pub(crate) name: String,
+    pub(crate) data_offset: u64,
 }
 
 fn read_u16(b: &[u8], at: usize) -> Option<u16> {
@@ -851,7 +851,7 @@ fn read_u32(b: &[u8], at: usize) -> Option<u32> {
 /// Parse every local file header of a zip file. Entries with sizes of
 /// `0xFFFFFFFF` (streamed zips with a data descriptor) are rejected — the
 /// provider archives carry plain local headers.
-fn parse_zip_entries(data: &[u8]) -> Result<Vec<ZipEntry>> {
+pub(crate) fn parse_zip_entries(data: &[u8]) -> Result<Vec<ZipEntry>> {
     let mut entries = Vec::new();
     let mut at = 0usize;
     while at + 4 <= data.len() {
@@ -891,7 +891,7 @@ fn parse_zip_entries(data: &[u8]) -> Result<Vec<ZipEntry>> {
     Ok(entries)
 }
 
-fn crc32(data: &[u8]) -> u32 {
+pub(crate) fn crc32(data: &[u8]) -> u32 {
     // CRC-32 (IEEE) table-driven, matching the zip specification.
     let mut table = [0u32; 256];
     for (i, slot) in table.iter_mut().enumerate() {
@@ -1080,7 +1080,7 @@ fn read_tar_octal(field: &[u8]) -> Result<u64> {
 
 /// Join `name` under `dir`, refusing absolute paths, `..` components and
 /// Windows drive prefixes (the zip-slip guard).
-fn safe_join(dir: &Path, name: &str) -> Result<PathBuf> {
+pub(crate) fn safe_join(dir: &Path, name: &str) -> Result<PathBuf> {
     let name = name.replace('\\', "/");
     if name.starts_with('/') {
         bail!("archive entry {name:?} is absolute");

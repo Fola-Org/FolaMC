@@ -627,18 +627,50 @@ impl JavaClientView {
             .and_then(|hex| u32::from_str_radix(hex.trim_start_matches('#'), 16).ok())
             .unwrap_or(0x6750A4);
         let symbol_name = cfg.icon_symbol.as_deref().unwrap_or("deployed_code");
-        // The customise action: an Edit button in the same design as the
-        // home menu's Create instance (Filled, icon + label) — it replaces
-        // the old Ready / Not prepared chip and opens the visual
-        // `<instancename>.json` editor (icon, name, jar, index, LWJGL, log).
+        // The customise action: an Edit split button in the same design
+        // as the home menu's Create instance — the main click opens the
+        // visual `<instancename>.json` editor (icon, name, jar, index,
+        // LWJGL, log, modloader); the dropdown carries the Export
+        // action (the Export Instance popup).
         let rel_for_edit = det.rel.clone();
-        let edit_action = material_button("java-details-edit", ButtonVariant::Filled)
-            .icon(button_icon("edit"))
-            .child("Edit")
-            .on_click(cx.listener(move |this, _, window, cx| {
-                let rel = rel_for_edit.clone();
-                this.open_profile_editor(&rel, window, cx);
-            }));
+        let edit_menu = {
+            let view = cx.entity().downgrade();
+            let rel_for_menu = det.rel.clone();
+            MaterialMenu::new("java-details-edit-menu")
+                .item({
+                    let view = view.clone();
+                    let rel = rel_for_menu.clone();
+                    menu_item("Customise instance", "edit", false, &view, move |this, window, cx| {
+                        let rel = rel.clone();
+                        this.open_profile_editor(&rel, window, cx);
+                    })
+                })
+                .item({
+                    let view = view.clone();
+                    let rel = rel_for_menu.clone();
+                    menu_item("Export instance…", "upload", false, &view, move |this, _window, cx| {
+                        this.open_export_dialog(&rel, cx);
+                    })
+                })
+        };
+        let edit_action = SplitButton::new(
+            "java-details-edit",
+            "Edit",
+            "Customise or export this instance",
+        )
+        .icon(button_icon("edit"))
+        .menu(edit_menu)
+        .variant(ButtonVariant::Filled)
+        .button_size(ButtonSize::Medium)
+        .open(self.edit_menu_open)
+        .on_toggle(cx.listener(|this, open: &bool, _, cx| {
+            this.edit_menu_open = *open;
+            cx.notify();
+        }))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            let rel = rel_for_edit.clone();
+            this.open_profile_editor(&rel, window, cx);
+        }));
         let group_label = match det.rel.split_once('/') {
             Some((group, _)) => format!("in {group}"),
             None => "No group".to_string(),

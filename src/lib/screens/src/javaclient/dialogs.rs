@@ -1327,7 +1327,7 @@ impl JavaClientView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Select a modpack file (.mrpack)".into()),
+            prompt: Some("Select a modpack (.mrpack, .zip, .fmcpack, .fmczip)".into()),
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await {
@@ -1414,30 +1414,87 @@ impl JavaClientView {
         if self.dialogs.creating {
             return;
         }
-        let name = path
+        // All four formats ship through here (.mrpack / .zip / .fmcpack /
+        // .fmczip). Inspect first: the manifest (mrpack-style) or the
+        // bundled fola.instance.json tells the game version + loader, so
+        // the created instance is right before anything installs.
+        let file_name = path
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("Modpack")
             .to_string();
-        let mut cfg = InstanceConfig::new_java(
-            &name,
-            "Modpack",
-            self.dialogs.game_version.as_str(),
-            "Latest",
-            self.dialogs.icon_seed,
-        );
-        if cfg.game_version.is_empty() {
-            cfg.game_version = FALLBACK_GAME_VERSIONS[0].into();
-        }
-        cfg.modpack_file = Some(path.to_string_lossy().to_string());
-        // §3.1: the destination (an existing group, a new group, or No
-        // group) is chosen before the instance is created.
-        self.dialogs.destination_pending = Some(DestinationPending {
-            cfg,
-            modpack: Some(path),
-        });
-        self.open_destination_dialog(cx);
+        self.dialogs.creating = true;
         cx.notify();
+        cx.spawn(async move |this, cx| {
+            let inspect_path = path.clone();
+            let inspected = cx
+                .background_executor()
+                .spawn(async move {
+                    crate::launcher::java::modpack::inspect_modpack_blocking(&inspect_path)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.dialogs.creating = false;
+                let info = match inspected {
+                    Ok(info) => info,
+                    Err(e) => {
+                        this.set_notice(format!("Could not read the modpack: {e:#}"), true, cx);
+                        cx.notify();
+                        return;
+                    }
+                };
+                // The manifest first (mrpack/fmcpack + bundled exports
+                // that carried one), then the fola.instance.json marker,
+                // then the file name fallbacks.
+                let manifest = info.manifest.as_ref();
+                let marker = info.instance_cfg.as_ref();
+                let name = manifest
+                    .filter(|m| !m.name.is_empty())
+                    .map(|m| m.name.clone())
+                    .or_else(|| marker.map(|c| c.name.clone()))
+                    .unwrap_or_else(|| file_name);
+                let game_version = manifest
+                    .filter(|m| !m.game_version.is_empty())
+                    .map(|m| m.game_version.clone())
+                    .or_else(|| marker.map(|c| c.game_version.clone()))
+                    .unwrap_or_else(|| FALLBACK_GAME_VERSIONS[0].into());
+                let loader = manifest
+                    .filter(|m| m.loader != "Vanilla" && !m.loader.is_empty())
+                    .map(|m| m.loader.clone())
+                    .or_else(|| {
+                        marker
+                            .map(|c| c.loader.clone())
+                            .filter(|l| l != "Modpack" && !l.is_empty())
+                    })
+                    .unwrap_or_else(|| "Vanilla".into());
+                let loader_version = manifest
+                    .filter(|m| !m.loader_version.is_empty())
+                    .map(|m| m.loader_version.clone())
+                    .or_else(|| {
+                        marker
+                            .map(|c| c.loader_version.clone())
+                            .filter(|v| v != "Stable" && !v.is_empty())
+                    })
+                    .unwrap_or_default();
+                let seed = name
+                    .bytes()
+                    .fold(17u32, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u32));
+                let mut cfg = InstanceConfig::new_java(&name, &loader, game_version, "Stable", seed);
+                if !loader_version.is_empty() {
+                    cfg.loader_version = loader_version;
+                }
+                cfg.modpack_file = Some(path.to_string_lossy().to_string());
+                // §3.1: the destination (an existing group, a new group, or No
+                // group) is chosen before the instance is created.
+                this.dialogs.destination_pending = Some(DestinationPending {
+                    cfg,
+                    modpack: Some(path),
+                });
+                this.open_destination_dialog(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn submit_custom_instance(&mut self, cx: &mut Context<Self>) {
@@ -1635,8 +1692,11 @@ impl JavaClientView {
                         this.close_create_dialog(cx);
                         this.refresh_instances();
                         match modpack {
-                            Some(_) => {
-                                this.set_notice(format!("Installed modpack: {name}"), false, cx);
+                            Some(pack_path) => {
+                                // The real install: pack content first (the
+                                // "Installing …" dialog), then the game
+                                // parts' prepare flow takes over inside it.
+                                this.start_modpack_install(&rel, &name, pack_path, cx);
                             }
                             None => {
                                 this.set_notice(format!("Created instance {name}"), false, cx);

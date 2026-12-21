@@ -30,6 +30,7 @@ mod details;
 mod dialogs;
 mod home_bg;
 pub(super) mod launch;
+mod modpack;
 mod modpage;
 mod preparing;
 pub(crate) mod settings;
@@ -37,6 +38,7 @@ mod skin3d;
 mod skins;
 use dialogs::{AddAccountMethod, JavaDialogs};
 use launch::{LaunchUi, LiveGame, ProfileEditor};
+use modpack::{ExportDialog, ModpackJob};
 use modpage::ModPage;
 use settings::SettingsState;
 use skin3d::SkinTexture;
@@ -500,6 +502,12 @@ pub struct JavaClientView {
     profile_editor: ProfileEditor,
     // The Discover mod page (a mod's project content + install flow).
     mod_page: ModPage,
+    // The modpack import job + the Export Instance popup.
+    modpack_job: ModpackJob,
+    export_dialog: ExportDialog,
+    /// The details header's Edit dropdown menu (the split button next
+    /// to Play) is open.
+    edit_menu_open: bool,
     skin_state: SkinState,
     // The fullscreen Settings page (three groups; see `settings`).
     settings: SettingsState,
@@ -941,6 +949,9 @@ impl JavaClientView {
             live_games: HashMap::new(),
             profile_editor: ProfileEditor::new(),
             mod_page: ModPage::new(),
+            modpack_job: ModpackJob::new(),
+            export_dialog: ExportDialog::new(),
+            edit_menu_open: false,
             skin_state: SkinState::new(now),
             settings: SettingsState::new(stored),
             settings_panel_t: M3Motion::spatial(0.0, now),
@@ -3147,7 +3158,8 @@ impl Render for JavaClientView {
         // Console tab stream (tick_live_games polls the child + shows new
         // lines each frame).
         let games_live = self.tick_live_games(now_ms);
-        if animating || games_live {
+        let job_live = self.tick_modpack_job(now_ms);
+        if animating || games_live || job_live {
             window.request_animation_frame();
             cx.notify();
         }
@@ -3317,6 +3329,18 @@ impl Render for JavaClientView {
         } else {
             div().into_any_element()
         };
+        // The modpack import job + the Export Instance popup.
+        let modpack_job_dialog = if self.modpack_job.open {
+            self.render_modpack_job_dialog(window, cx)
+                .into_any_element()
+        } else {
+            div().into_any_element()
+        };
+        let export_dialog = if self.export_dialog.open {
+            self.render_export_dialog(window, cx).into_any_element()
+        } else {
+            div().into_any_element()
+        };
         // Confirmation for removing a managed Java from Settings ▸ Java
         // installation. It must paint above the Settings page that opens it.
         let java_remove_dialog = if self.settings.java_remove_confirm.is_some() {
@@ -3390,6 +3414,8 @@ impl Render for JavaClientView {
             .child(launching_dialog)
             .child(profile_editor_dialog)
             .child(mod_page_dialog)
+            .child(modpack_job_dialog)
+            .child(export_dialog)
             .child(if chrome_destroyed {
                 // The overlays belong to the launcher page (context menus,
                 // group dialogs, drag ghosts) — destroyed with it.
