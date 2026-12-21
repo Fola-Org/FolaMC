@@ -1365,7 +1365,10 @@ const GROUPLESS_TARGET: &str = "";
 pub(super) struct TileDrag {
     pub rel: String,
     pub position: Point<Pixels>,
-    /// Grows while held; the drag only starts after ~250 ms.
+    /// Where the press began — >6px of travel from here starts the drag
+    /// immediately (quick grabs sometimes never picked up before).
+    pub press: Point<Pixels>,
+    /// Grows while held; the drag also starts after ~250 ms of hold.
     pub held_ms: f64,
     pub active: bool,
 }
@@ -1412,12 +1415,30 @@ impl JavaClientView {
         let now = self.now_ms();
         if let Some(drag) = &mut self.tile_drag {
             drag.position = position;
-            if !drag.active && drag.held_ms > 250.0 {
-                drag.active = true;
+            if !drag.active {
+                // Start on hold OR >6px of travel from the press point, so
+                // a decisive grab always picks the card up immediately.
+                let dx = f32::from(position.x - drag.press.x);
+                let dy = f32::from(position.y - drag.press.y);
+                if dx * dx + dy * dy > 36.0 || drag.held_ms > 250.0 {
+                    drag.active = true;
+                }
             }
+            if drag.active {
+                // The ghost sticks to the mouse: the old spring chase
+                // (stiffness 380) lagged frames behind on fast moves
+                // ("turtle/snake"), so pin the value directly.
+                self.ghost_x.value = f32::from(position.x);
+                self.ghost_y.value = f32::from(position.y);
+                self.ghost_x.to = f32::from(position.x);
+                self.ghost_y.to = f32::from(position.y);
+                self.ghost_x.unsettled = false;
+                self.ghost_y.unsettled = false;
+            }
+        } else {
+            self.ghost_x.set_target(f32::from(position.x), now);
+            self.ghost_y.set_target(f32::from(position.y), now);
         }
-        self.ghost_x.set_target(f32::from(position.x), now);
-        self.ghost_y.set_target(f32::from(position.y), now);
         let ghost_live = self.tile_drag.as_ref().map(|d| d.active).unwrap_or(false)
             || self.tile_drop_anim.is_some();
         if ghost_live {
