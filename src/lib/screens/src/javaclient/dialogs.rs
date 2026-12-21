@@ -1029,16 +1029,19 @@ impl JavaClientView {
             )
             .child(
                 TextField::new("java-add-ely-user", &user)
+                    .label("Username")
                     .w_full()
                     .variant(TextFieldVariant::Outlined),
             )
             .child(
                 TextField::new("java-add-ely-pass", &pass)
+                    .label("Password")
                     .w_full()
                     .variant(TextFieldVariant::Outlined),
             )
             .child(
                 TextField::new("java-add-ely-otp", &otp)
+                    .label("2FA code")
                     .w_full()
                     .variant(TextFieldVariant::Outlined),
             )
@@ -1135,6 +1138,7 @@ impl JavaClientView {
             )
             .child(
                 TextField::new("java-add-offline-name", &name)
+                    .label("Player name")
                     .w_full()
                     .variant(TextFieldVariant::Outlined),
             )
@@ -1791,8 +1795,8 @@ impl JavaClientView {
         if new_group {
             let input = self.ensure_destination_group_input(window, cx);
             let field = TextField::new("java-dest-new-group-input", &input)
+                .label("Group name")
                 .w_full()
-                .placeholder("Group name")
                 .variant(TextFieldVariant::Outlined)
                 .shape(TextFieldShape::Rounded);
             rows = rows.child(field);
@@ -2781,9 +2785,9 @@ impl JavaClientView {
                             .flex()
                             .flex_col()
                             .gap(rem(8.0))
-                            .child(field_label("Instance name"))
                             .child(
                                 TextField::new("java-custom-name", &name_input)
+                                    .label("Instance name")
                                     .w_full()
                                     .variant(TextFieldVariant::Outlined)
                                     .shape(TextFieldShape::Rounded),

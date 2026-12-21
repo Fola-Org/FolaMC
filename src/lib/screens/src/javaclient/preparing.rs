@@ -2546,8 +2546,8 @@ impl JavaClientView {
         let view = cx.entity().downgrade();
         let input = Self::ensure_group_input(&mut self.create_group_input, window, cx);
         let field = TextField::new("java-create-group-input", &input)
+            .label("Group name")
             .w_full()
-            .placeholder("Group name")
             .variant(TextFieldVariant::Outlined)
             .shape(TextFieldShape::Rounded);
         MaterialDialog::new("java-create-group-dialog")
