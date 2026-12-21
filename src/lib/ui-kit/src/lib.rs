@@ -1,3 +1,8 @@
+// The `#[test]` expansion in `xml/render.rs` nests deeper than the default
+// 128-step macro limit (the gpui test macro re-expands its input), which
+// broke `cargo test -p folamc-ui-kit` outright.
+#![recursion_limit = "1024"]
+
 //! FolaMC's shared Material 3 Expressive widget library.
 //!
 //! Everything here is app-agnostic: tokens, the canonical widget anatomy,

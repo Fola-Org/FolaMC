@@ -469,7 +469,12 @@ fn type_role(name: &str) -> Option<TypeRole> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    // `use gpui_kit::*` (inherited via `use super::*`) glob-imports GPUI's
+    // `test` attribute macro, which shadows Rust's built-in `#[test]` and
+    // then re-expands itself until rustc blows its stack (upstream's own
+    // note in gpui-kit's lib.rs: test modules should import Kit types
+    // explicitly). So this module imports only what it uses — no globs.
+    use super::{motion, parse_hex, NodeDoc, XmlScreen};
 
     #[test]
     fn parses_a_screen_with_inline_tokens_and_animations() {

@@ -161,7 +161,13 @@ pub fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    // Import explicitly, no globs: GPUI's `test` attribute macro shadows
+    // Rust's built-in `#[test]` when glob-imported (see xml/render.rs).
+    use super::{
+        easing, spring_policy, token, MotionToken, BUILTIN_TOKENS, EXPRESSIVE_BOUNCY_SPATIAL,
+        EXPRESSIVE_DEFAULT_SPATIAL, EXPRESSIVE_FAST_EFFECTS, EXPRESSIVE_FAST_SPATIAL,
+        EXPRESSIVE_SLOW_SPATIAL,
+    };
 
     #[test]
     fn built_in_tokens_resolve_by_name() {
