@@ -231,7 +231,7 @@ public final class MainView extends FrameLayout {
         TextView name = Ui.text(activity, "Not signed in", 13, theme.onBackground, true);
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        name.setMaxWidth(Ui.dp(activity, 120));
+        name.setMaxWidth(Ui.dp(activity, 96));
         chip.addView(name, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -247,7 +247,7 @@ public final class MainView extends FrameLayout {
         TextView status = Ui.text(activity, "Not signed in", 12, theme.onSurfaceVariant, false);
         status.setSingleLine(true);
         status.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        status.setMaxWidth(Ui.dp(activity, 110));
+        status.setMaxWidth(Ui.dp(activity, 96));
         chip.addView(status, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -282,7 +282,14 @@ public final class MainView extends FrameLayout {
                 TextView name = (TextView) chip.getTag(R.id.tag_account_name);
                 TextView statusView = (TextView) chip.getTag(R.id.tag_account_status);
                 View dotView = (View) chip.getTag(R.id.tag_account_dot);
+                // Signed out, the name and status both read "Not signed in" -
+                // rendering the same string twice pushed the chip past the
+                // topbar's width and clipped it mid-word at the screen edge.
+                // Collapse to the single status line; the username only
+                // earns its place when someone is actually signed in.
+                boolean signedOut = "Not signed in".equals(username);
                 name.setText(username);
+                name.setVisibility(signedOut ? View.GONE : View.VISIBLE);
                 statusView.setText(status);
                 try {
                     dotView.getBackground().setColorFilter(
