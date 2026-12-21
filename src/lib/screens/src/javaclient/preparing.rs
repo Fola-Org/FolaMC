@@ -2254,13 +2254,17 @@ impl JavaClientView {
     }
 }
 
-/// The circular download indicator now rides the canonical M3E spec
-/// implementation in the GUI kit (`gui::progress`): a stroked track ring +
-/// rotating active arc, wavy per the design example (amplitude 15% of the
-/// wavelength, 1.6dp gap, 4dp stroke at spec sizes) with the calm 1400ms
-/// lap. `fraction` drives the determinate sweep.
+/// The circular download indicator now wears the Gemini-web look (user's
+/// video 4): a single blue comet arc — bright head, fading tail, one lap
+/// per second, no track ring — from `gui::progress::gemini_spinner`.
+/// `fraction` still drives a determinate sweep (90°→330°) for the byte
+/// progress.
 pub(super) fn m3_circular_download(size: f32, now_ms: f64, fraction: f32) -> impl IntoElement {
-    folamc_ui_kit::gui::progress::m3e_circular_indicator(size, now_ms, Some(fraction), true)
+    if fraction > 0.0 {
+        folamc_ui_kit::gui::progress::gemini_spinner(size, now_ms, Some(fraction))
+    } else {
+        folamc_ui_kit::gui::progress::gemini_spinner(size, now_ms, None)
+    }
 }
 
 /// The M3 Expressive linear indicator delegates to the GUI kit's spec
