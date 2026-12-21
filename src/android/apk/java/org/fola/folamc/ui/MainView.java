@@ -266,9 +266,14 @@ public final class MainView extends FrameLayout {
                     return;
                 }
                 JSONObject accounts = FolaApp.get().accounts();
-                String username = accounts.optString("username", "Not signed in");
-                String status = accounts.optString("status", "Not signed in");
-                String dot = accounts.optString("status_dot", "#9CA3AF");
+                // org.json's optString() only returns the fallback for a
+                // *missing* key. The Rust bridge emits `"username": null`
+                // when nobody is signed in, and JSONObject.NULL.toString()
+                // is the literal string "null" — so the fallback never fired
+                // and the chip rendered "null • Not signed in".
+                String username = textOr(accounts, "username", "Not signed in");
+                String status = textOr(accounts, "status", "Not signed in");
+                String dot = textOr(accounts, "status_dot", "#9CA3AF");
 
                 TextView name = (TextView) chip.getTag(R.id.tag_account_name);
                 TextView statusView = (TextView) chip.getTag(R.id.tag_account_status);
@@ -285,6 +290,19 @@ public final class MainView extends FrameLayout {
                 }
             }
         });
+    }
+
+    /**
+     * optString() that treats JSON null (and blank values) as absent.
+     * JSONObject.NULL is a sentinel whose toString() is "null", so the
+     * plain optString(key, fallback) never falls back for a null field.
+     */
+    private static String textOr(JSONObject object, String key, String fallback) {
+        if (object == null || !object.has(key) || object.isNull(key)) {
+            return fallback;
+        }
+        String value = object.optString(key, fallback);
+        return (value == null || value.trim().isEmpty()) ? fallback : value;
     }
 
     private LinearLayout findAccountChip() {
@@ -410,18 +428,20 @@ public final class MainView extends FrameLayout {
                                       final Destination dest, final int index) {
         final LinearLayout item = Ui.column(activity, 0);
         item.setGravity(Gravity.CENTER_HORIZONTAL);
-        item.setPadding(Ui.dp(activity, 4), Ui.dp(activity, 8),
-                Ui.dp(activity, 4), Ui.dp(activity, 4));
+        // No side padding: the label needs every dp of the ~60dp a phone
+        // gives each of the six destinations.
+        item.setPadding(0, Ui.dp(activity, 8), 0, Ui.dp(activity, 4));
 
         FrameLayout iconWrap = new FrameLayout(activity);
         LinearLayout.LayoutParams iconWrapLp = new LinearLayout.LayoutParams(
-                Ui.dp(activity, 64), Ui.dp(activity, 32));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 32));
         iconWrapLp.gravity = Gravity.CENTER_HORIZONTAL;
 
         final View pill = new View(activity);
         pill.setBackground(Ui.rounded(activity, theme.secondaryContainer, Ui.dp(activity, 16)));
+        // Centre a 64dp pill rather than stretching it across the whole item.
         iconWrap.addView(pill, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                Ui.dp(activity, 64), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
 
         final ImageView icon = new ImageView(activity);
         icon.setImageResource(dest.icon);
@@ -431,10 +451,16 @@ public final class MainView extends FrameLayout {
         iconWrap.addView(icon, iconLp);
         item.addView(iconWrap, iconWrapLp);
 
-        final TextView label = Ui.text(activity, dest.label, 12,
+        // Six destinations share roughly 60dp each on a phone, which is
+        // narrower than "Instances" or "Discover" set at 12sp. Clipping
+        // mid-word with no ellipsis reads as broken, so let the label
+        // shrink to fit and ellipsize at the end as a last resort.
+        final TextView label = Ui.text(activity, dest.label, 11,
                 theme.onSurfaceVariant, false);
         label.setGravity(Gravity.CENTER_HORIZONTAL);
         label.setSingleLine(true);
+        label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        label.setMaxLines(1);
         item.addView(label, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
