@@ -1847,8 +1847,13 @@ impl JavaClientView {
     fn render_home(&mut self, now_ms: f64, cx: &mut Context<Self>) -> AnyElement {
         let p_hero = self.entrance_hero.sample(now_ms);
         let p_footer = self.entrance_footer.sample(now_ms);
-        let hero_p = p_hero.clamp(0.0, 1.0);
-        let footer_p = p_footer.clamp(0.0, 1.0);
+        // No clamping: the bouncy spring (damping 0.65) travels past 1.0 on
+        // arrival — that overshoot IS the M3 Expressive bounce. Clamping it
+        // made every entrance settle dead on target with zero bounce.
+        // Opacity still clamps (it can't exceed 1) but position rides the
+        // spring value freely, so the element springs past its rest offset.
+        let hero_p = p_hero;
+        let footer_p = p_footer;
         let view = cx.entity().downgrade();
 
         // Menu actions for the expressive split button.

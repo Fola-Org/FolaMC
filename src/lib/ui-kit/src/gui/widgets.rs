@@ -375,18 +375,19 @@ pub fn menu_select<V: 'static>(
     let popup = MenuPopup::new(format!("{id}-popup"), trigger, menu)
         .open(open)
         .on_open_change(on_open_change);
-    // Every dropdown gets the M3E menu entrance (fade + 6px drop) — no
+    // Every dropdown gets the M3E menu entrance: fade + a springy drop
+    // that overshoots past its anchor on the bouncy spatial token — no
     // dead pops anywhere in the launcher.
-    let anim = gpui_kit::Animation::new(std::time::Duration::from_millis(160)).with_easing(
-        crate::xml::motion::easing(crate::xml::motion::EXPRESSIVE_FAST_EFFECTS),
+    let anim = gpui_kit::Animation::new(std::time::Duration::from_millis(240)).with_easing(
+        crate::xml::motion::easing(crate::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL),
     );
     div()
         .with_animation(
             SharedString::from(format!("{id}-menu-enter").leak()),
             anim,
             |el, d| {
-                let t = d.clamp(0.0, 1.0);
-                el.opacity(t).mt(px(-6.0 * (1.0 - t)))
+                // Unclamped d: the bezier overshoots past 1.0 (the bounce).
+                el.opacity(d.clamp(0.0, 1.0)).mt(px(-6.0 * (1.0 - d)))
             },
         )
         .child(popup)

@@ -484,6 +484,19 @@ fn destination_row_body(
         )
 }
 
+/// Hover feedback for dialog text buttons (Cancel / Back). The stock
+/// MaterialButton draws no state layer for its Text variant, so the
+/// destination dialog's Cancel read as dead on hover. This wraps the
+/// button in a rounded container that washes its background at 8% on
+/// hover — the same state layer Material 3 specifies.
+pub(super) fn hover_text_button(button: impl IntoElement) -> impl IntoElement {
+    div()
+        .id(ElementId::Name(SharedString::from("hoverable-text-btn")))
+        .rounded(px(20.0))
+        .hover(|d| d.bg(color(ColorRole::ON_SURFACE).opacity(0.08)))
+        .child(button)
+}
+
 /// M3E entrance stagger for dialog content (rows/cards slide in one
 /// after another instead of popping in dead) — same anatomy as the
 /// preparing dialog's step rows.
@@ -499,10 +512,11 @@ fn stagger_in(id: impl Into<ElementId>, delay_ms: u64, child: impl IntoElement) 
     };
     div()
         .with_animation(id, anim, move |el, d| {
+            // Unclamped t: the spring overshoot past 1.0 is the bounce.
             let t = if gate > 0.0 {
-                ((d - gate) / (1.0 - gate)).clamp(0.0, 1.0)
+                (d - gate) / (1.0 - gate)
             } else {
-                d.clamp(0.0, 1.0)
+                d
             };
             el.opacity(t.clamp(0.0, 1.0)).mt(px(8.0 * (1.0 - t)))
         })
@@ -1812,11 +1826,13 @@ impl JavaClientView {
                 ),
             )
             .action(
-                material_button("java-dest-cancel", ButtonVariant::Text)
-                    .child("Cancel")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.close_destination_dialog(cx);
-                    })),
+                hover_text_button(
+                    material_button("java-dest-cancel", ButtonVariant::Text)
+                        .child("Cancel")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.close_destination_dialog(cx);
+                        })),
+                ),
             )
             .action(
                 material_button("java-dest-create", ButtonVariant::Filled)
