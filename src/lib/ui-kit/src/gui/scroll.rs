@@ -24,13 +24,20 @@
 //!   and children as before.
 //! - Virtualized lists: `smooth_scroll_virtual("my-list", uniform_list(..))`
 //!   tracks a keyed [`UniformListScrollHandle`] and wraps the list.
+//!
+//! Every pane also overlays the M3 scrollbar slider on its right edge — a
+//! slim always-visible pill the user can grab and drag (see
+//! [`m3_scrollbar``]). Dragging the thumb moves the handle directly; the
+//! glide re-anchors on the next wheel notch (external moves cancel an
+//! in-flight glide).
 
 use std::{cell::RefCell, rc::Rc, time::Instant};
 
-use gpui_kit::base::ScrollbarHandle;
+use gpui_kit::base::{Scrollbar, ScrollbarAxis, ScrollbarHandle, ScrollbarMode, ScrollbarStyles};
 use gpui_kit::base::StyledExt as _;
 
 use gpui_kit::*;
+use gpui_kit_material::prelude::*;
 
 // ─── The wheel claim: the innermost smooth pane owns the scroll ────────────
 
@@ -299,6 +306,69 @@ impl Element for SmoothWheel {
     }
 }
 
+// ─── The M3 scrollbar slider ────────────────────────────────────────────────
+
+/// The scrollbar's M3 look: a slim always-visible pill in on-surface-variant
+/// that grows on hover and turns primary while grabbed, an invisible track
+/// (the user grabs the thumb, not a big bar).
+fn m3_scrollbar_styles(styles: ScrollbarStyles) -> ScrollbarStyles {
+    // Idle thumb: quiet — 55% on-surface-variant.
+    let mut idle: Hsla = color(ColorRole::ON_SURFACE_VARIANT).into();
+    idle.a = 0.55;
+    // Hover: clearer — 80% on-surface.
+    let mut hovered: Hsla = color(ColorRole::ON_SURFACE).into();
+    hovered.a = 0.8;
+    // Grabbed: primary, the M3 "active" state.
+    let grabbed: Hsla = color(ColorRole::PRIMARY).into();
+    styles
+        .thumb(|thumb| {
+            thumb
+                .bg(idle)
+                .width(px(6.0))
+                .inset(px(3.0))
+                .radius(px(3.0))
+                .min_length(px(48.0))
+        })
+        .thumb_hover(|thumb| {
+            thumb
+                .bg(hovered)
+                .width(px(8.0))
+                .inset(px(2.0))
+                .radius(px(4.0))
+        })
+        .thumb_active(|thumb| {
+            thumb
+                .bg(grabbed)
+                .width(px(8.0))
+                .inset(px(2.0))
+                .radius(px(4.0))
+        })
+}
+
+/// The pane's right-edge slider overlay: the draggable scrollbar thumb
+/// over the full pane area (absolute, so it never affects layout).
+/// `window.is_inspector_picking` hides it (same as GPUI's own scrollbars).
+fn m3_scrollbar_overlay<H: ScrollbarHandle + Clone + 'static>(
+    id: &ElementId,
+    handle: &H,
+    window: &mut Window,
+    cx: &App,
+) -> Option<Div> {
+    if window.is_inspector_picking(cx) {
+        return None;
+    }
+    Some(
+        div().absolute().inset_0().child(
+            Scrollbar::new(handle)
+                .id((id.clone(), "scrollbar"))
+                .axis(ScrollbarAxis::Vertical)
+                .viewport_from_layout()
+                .mode(ScrollbarMode::Always)
+                .styles(m3_scrollbar_styles),
+        ),
+    )
+}
+
 // ─── Plain column lists: smooth_scroll_list ────────────────────────────────
 
 /// A smooth-scrolling column list — the drop-in replacement for
@@ -368,20 +438,26 @@ impl RenderOnce for SmoothScrollList {
             .restrict_scroll_to_axis()
             .child(SmoothWheel::new(
                 (self.id.clone(), "wheel"),
-                Rc::new(handle),
+                Rc::new(handle.clone()),
                 content,
             ));
 
         // The wrapper: the caller's outer layout lives here, the scrolled
-        // axis clipped so the pane can shrink inside flex parents.
-        div()
+        // axis clipped so the pane can shrink inside flex parents. The
+        // right-edge slider overlays it.
+        let pane_id = self.id.clone();
+        let mut root = div()
             .id(self.id)
             .size_full()
             .refine_style(&root_style)
             .relative()
             .flex()
             .flex_col()
-            .child(area)
+            .child(area);
+        if let Some(slider) = m3_scrollbar_overlay(&pane_id, &handle, window, cx) {
+            root = root.child(slider);
+        }
+        root
     }
 }
 
@@ -430,7 +506,8 @@ impl RenderOnce for SmoothVirtualList {
         // (so the glide can drive it) and to fill the pane wrapper.
         let list = self.list.track_scroll(&handle).flex_1().min_h_0();
 
-        div()
+        // The pane wrapper + the right-edge slider overlay.
+        let mut root = div()
             .id(self.id.clone())
             .refine_style(&self.style)
             .relative()
@@ -438,9 +515,13 @@ impl RenderOnce for SmoothVirtualList {
             .flex_col()
             .child(SmoothWheel::new(
                 (self.id.clone(), "wheel"),
-                Rc::new(handle),
+                Rc::new(handle.clone()),
                 list,
-            ))
+            ));
+        if let Some(slider) = m3_scrollbar_overlay(&self.id, &handle, window, cx) {
+            root = root.child(slider);
+        }
+        root
     }
 }
 
@@ -650,6 +731,38 @@ mod tests {
             assert!(
                 final_top.as_f32() <= -2099.0 && final_top.as_f32() >= -2101.0,
                 "the glide clamped at the end (top={final_top:?})"
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn scrollbar_thumb_drag_moves_the_list(cx: &mut TestAppContext) {
+        let window = open_tall_list(cx, 60);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+
+            // The slider strip hugs the pane's right edge; the rows are
+            // full-width, so a row's right edge IS the strip's outer edge.
+            let right = window.find("row-2").bounds().right() - px(6.0);
+            // The pane top: row 2 sits 80px into the (unscrolled) list.
+            let top = window.find("row-2").bounds().origin.y - px(80.0);
+            // At rest the thumb rides the top of the track (48px long).
+            let thumb = point(right, top + px(20.0));
+
+            // Grab the thumb and drag it down the track.
+            window.drag(thumb, point(right, top + px(120.0)), cx);
+            let scrolled = window.find("row-0").bounds().origin.y;
+            assert!(
+                scrolled < px(-50.0),
+                "dragging the slider down scrolled the list (top={scrolled:?})"
+            );
+
+            // Drag it back up: the list returns toward the top.
+            window.drag(point(right, top + px(120.0)), thumb, cx);
+            let back = window.find("row-0").bounds().origin.y;
+            assert!(
+                back > scrolled,
+                "dragging the slider back up scrolled the list back (top={back:?})"
             );
         });
     }
