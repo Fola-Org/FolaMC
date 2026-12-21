@@ -2909,7 +2909,8 @@ impl JavaClientView {
             || self.settings.java_duplicating;
         let checked_count = self.settings.java_checked.len();
 
-        let mut installed_list = div().flex().flex_col().gap(px(6.0));
+        // The M3 lists-spec column: own-container rows + the 4px sliver.
+        let mut installed_list = m3_list();
         if installed_rows.is_empty() {
             installed_list = installed_list.child(
                 div()
@@ -2984,18 +2985,19 @@ impl JavaClientView {
                 };
                 installed_list = installed_list.child(
                     MaterialCard::new(format!("java-set-managed-row-{idx}"), CardVariant::Filled)
-                        .rounded(radius(R_ROW))
+                        .rounded(radius(R_LIST))
                         .w_full()
+                        .h(px(H_LIST_1LINE))
                         .selected(is_checked)
                         .child(
                             div()
                                 .w_full()
-                                .px(rem(14.0))
-                                .py(px(8.0))
+                                .h_full()
+                                .px(sp(SP_4))
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .gap(rem(10.0))
+                                .gap(sp(SP_4))
                                 .child(
                                     m3_type(div(), TypeRole::TitleSmall)
                                         .text_color(color(ColorRole::ON_SURFACE))
