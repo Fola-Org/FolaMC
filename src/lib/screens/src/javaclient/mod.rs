@@ -76,6 +76,26 @@ pub(super) use folamc_ui_kit::gui::widgets::m3_type;
 /// The kit's non-divider content slot lays children flush against the
 /// surface edge, so dialog bodies opt into the same padding as the
 /// headline and actions.
+/// M3 shared-axis transition for the details<->instances swap: opening a
+/// tile slides the details page in from the right, going back slides the
+/// list in from the left, both on the emphasized spatial token with a
+/// soft overshoot — before this the swap was a hard cut.
+pub(super) fn nav_transition(id: &'static str, child: impl IntoElement, dir: f32) -> AnyElement {
+    let anim = gpui_kit::Animation::new(std::time::Duration::from_millis(320)).with_easing(
+        folamc_ui_kit::xml::motion::easing(
+            folamc_ui_kit::xml::motion::EXPRESSIVE_DEFAULT_SPATIAL,
+        ),
+    );
+    div()
+        .with_animation(id, anim, move |el, d| {
+            // Unclamped d: the slide overshoots ~2px past its rest point
+            // and settles — a little life instead of a linear stop.
+            el.opacity(d.clamp(0.0, 1.0)).ml(px(dir * 24.0 * (1.0 - d)))
+        })
+        .child(child)
+        .into_any_element()
+}
+
 pub(super) fn dialog_content(content: impl IntoElement) -> impl IntoElement {
     div()
         .w_full()
@@ -2999,10 +3019,20 @@ impl Render for JavaClientView {
             1 => {
                 // The Instances tab hosts both the group list and (when a
                 // tile was clicked) the instance details view (plan §6).
+                // The swap rides a shared-axis slide (open: from the right,
+                // back: from the left) instead of a hard cut.
                 if self.open_instance.is_some() {
-                    self.render_instance_details(now_ms, cx)
+                    nav_transition(
+                        "java-details-nav",
+                        self.render_instance_details(now_ms, cx),
+                        1.0,
+                    )
                 } else {
-                    self.render_instances_tab(now_ms, cx)
+                    nav_transition(
+                        "java-instances-nav",
+                        self.render_instances_tab(now_ms, cx),
+                        -1.0,
+                    )
                 }
             }
             2 => self.render_discover(now_ms, window, cx),
