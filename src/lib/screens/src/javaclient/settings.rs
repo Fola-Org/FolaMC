@@ -13,12 +13,12 @@
 //! Appearance applies the Material scheme live via
 //! `theme::advance_component_theme` and is re-read at startup (`app.rs`).
 
+use super::preparing::{m3_circular_download, m3_linear_indicator, provider_label};
 use super::*;
 use crate::launcher::config;
 use crate::launcher::data::LauncherSettings;
 use crate::launcher::downloads;
 use crate::launcher::java::javamanager as jm;
-use super::preparing::{m3_circular_download, m3_linear_indicator, provider_label};
 use gpui_kit::base::slider::{SliderEvent, SliderState};
 use gpui_kit_material::color::Scheme;
 use gpui_kit_material::theme;
@@ -746,9 +746,7 @@ impl JavaClientView {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move {
-                    jm::refresh_sources_blocking().map_err(|e| e.to_string())
-                })
+                .spawn(async move { jm::refresh_sources_blocking().map_err(|e| e.to_string()) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.settings.java_sources_loading = false;
@@ -829,8 +827,7 @@ impl JavaClientView {
         ));
         let progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let total = Arc::new(std::sync::atomic::AtomicU64::new(0));
-        self.settings.java_install_progress =
-            Some((Arc::clone(&progress), Arc::clone(&total)));
+        self.settings.java_install_progress = Some((Arc::clone(&progress), Arc::clone(&total)));
         cx.notify();
 
         let exec = cx.background_executor().clone();
@@ -868,8 +865,7 @@ impl JavaClientView {
                     }
                     Err(e) => {
                         tracing::error!("Java install failed: {e}");
-                        this.settings.status =
-                            Some((format!("Java install failed: {e}"), true));
+                        this.settings.status = Some((format!("Java install failed: {e}"), true));
                     }
                 }
                 cx.notify();
@@ -1077,10 +1073,7 @@ impl JavaClientView {
                     (duplicated, errors) => {
                         tracing::error!("Java duplicate failed: {}", errors.join("; "));
                         this.settings.status = Some((
-                            format!(
-                                "Duplicated {duplicated}; failed: {}",
-                                errors.join("; ")
-                            ),
+                            format!("Duplicated {duplicated}; failed: {}", errors.join("; ")),
                             true,
                         ));
                     }
@@ -2329,37 +2322,34 @@ impl JavaClientView {
                     format!("{} (copy)", entry.version)
                 };
                 installed_list = installed_list.child(
-                    MaterialCard::new(
-                        format!("java-set-managed-row-{idx}"),
-                        CardVariant::Filled,
-                    )
-                    .rounded(radius(R_ROW))
-                    .w_full()
-                    .selected(is_checked)
-                    .child(
-                        div()
-                            .w_full()
-                            .px(rem(14.0))
-                            .py(px(8.0))
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(rem(10.0))
-                            .child(
-                                m3_type(div(), TypeRole::TitleSmall)
-                                    .text_color(color(ColorRole::ON_SURFACE))
-                                    .child(display_version),
-                            )
-                            .child(
-                                m3_type(div(), TypeRole::BodySmall)
-                                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                                    .truncate()
-                                    .child(provider_label(&provider)),
-                            )
-                            .child(div().flex_1())
-                            .child(delete)
-                            .child(checkbox),
-                    ),
+                    MaterialCard::new(format!("java-set-managed-row-{idx}"), CardVariant::Filled)
+                        .rounded(radius(R_ROW))
+                        .w_full()
+                        .selected(is_checked)
+                        .child(
+                            div()
+                                .w_full()
+                                .px(rem(14.0))
+                                .py(px(8.0))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(rem(10.0))
+                                .child(
+                                    m3_type(div(), TypeRole::TitleSmall)
+                                        .text_color(color(ColorRole::ON_SURFACE))
+                                        .child(display_version),
+                                )
+                                .child(
+                                    m3_type(div(), TypeRole::BodySmall)
+                                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                        .truncate()
+                                        .child(provider_label(&provider)),
+                                )
+                                .child(div().flex_1())
+                                .child(delete)
+                                .child(checkbox),
+                        ),
                 );
             }
         }
@@ -2370,27 +2360,22 @@ impl JavaClientView {
             let animation =
                 gpui_kit::Animation::new(std::time::Duration::from_millis(token.duration_ms))
                     .with_easing(folamc_ui_kit::xml::motion::easing(token));
-            let mut delete_btn = material_button(
-                "java-set-selected-delete",
-                ButtonVariant::Tonal,
-            )
-            .button_size(ButtonSize::Small)
-            .icon(button_icon("delete"))
-            .child("1. Delete")
-            .disabled(list_busy);
+            let mut delete_btn = material_button("java-set-selected-delete", ButtonVariant::Tonal)
+                .button_size(ButtonSize::Small)
+                .icon(button_icon("delete"))
+                .child("1. Delete")
+                .disabled(list_busy);
             if !list_busy {
                 delete_btn = delete_btn.on_click(cx.listener(|this, _, _, cx| {
                     this.ask_remove_checked_java(cx);
                 }));
             }
-            let mut duplicate_btn = material_button(
-                "java-set-selected-duplicate",
-                ButtonVariant::Filled,
-            )
-            .button_size(ButtonSize::Small)
-            .icon(button_icon("content_copy"))
-            .child("2. Duplicate")
-            .disabled(list_busy);
+            let mut duplicate_btn =
+                material_button("java-set-selected-duplicate", ButtonVariant::Filled)
+                    .button_size(ButtonSize::Small)
+                    .icon(button_icon("content_copy"))
+                    .child("2. Duplicate")
+                    .disabled(list_busy);
             if !list_busy {
                 duplicate_btn = duplicate_btn.on_click(cx.listener(|this, _, _, cx| {
                     this.duplicate_checked_java(cx);
@@ -2442,9 +2427,11 @@ impl JavaClientView {
                                                 "Close selection menu",
                                             )
                                             .button_size(ButtonSize::ExtraSmall)
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.clear_java_checked(cx);
-                                            })),
+                                            .on_click(
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.clear_java_checked(cx);
+                                                }),
+                                            ),
                                         ),
                                 ),
                             ),
@@ -2455,11 +2442,10 @@ impl JavaClientView {
             None
         };
 
-        let mut download_btn =
-            material_button("java-set-open-downloader", ButtonVariant::Filled)
-                .button_size(ButtonSize::Small)
-                .icon(button_icon("download"))
-                .child("Download");
+        let mut download_btn = material_button("java-set-open-downloader", ButtonVariant::Filled)
+            .button_size(ButtonSize::Small)
+            .icon(button_icon("download"))
+            .child("Download");
         if !list_busy {
             download_btn = download_btn.on_click(cx.listener(|this, _, _, cx| {
                 this.open_java_downloader(None, None, cx);
@@ -2553,7 +2539,12 @@ impl JavaClientView {
         let query = self.settings.java_pin_query.trim().to_string();
         let query_major = Self::major_from_java_query(&query);
 
-        let mut pin_chips = div().flex().flex_row().flex_wrap().items_center().gap(rem(6.0));
+        let mut pin_chips = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(rem(6.0));
         for major in JAVA_MAJOR_CHOICES {
             let selected = query_major == Some(major);
             pin_chips = pin_chips.child(
@@ -2578,8 +2569,7 @@ impl JavaClientView {
             let q_low = query.to_ascii_lowercase();
             for (provider, key, entry) in installed_rows.iter().cloned() {
                 let ver_low = entry.version.to_ascii_lowercase();
-                let major = jm::java_major(&entry.version)
-                    .or_else(|| jm::java_major(&key));
+                let major = jm::java_major(&entry.version).or_else(|| jm::java_major(&key));
                 let matches = ver_low.contains(&q_low)
                     || q_low.contains(&ver_low)
                     || (query_major.is_some() && major == query_major);
@@ -2638,17 +2628,14 @@ impl JavaClientView {
             );
         }
 
-        let mut download_for_query = material_button(
-            "java-set-pin-download",
-            ButtonVariant::Tonal,
-        )
-        .button_size(ButtonSize::Small)
-        .icon(button_icon("download"))
-        .child(if let Some(major) = query_major {
-            format!("Download Java {major}")
-        } else {
-            "Download".to_string()
-        });
+        let mut download_for_query = material_button("java-set-pin-download", ButtonVariant::Tonal)
+            .button_size(ButtonSize::Small)
+            .icon(button_icon("download"))
+            .child(if let Some(major) = query_major {
+                format!("Download Java {major}")
+            } else {
+                "Download".to_string()
+            });
         download_for_query = download_for_query.on_click(cx.listener(|this, _, _, cx| {
             this.download_for_pin_query(cx);
         }));
@@ -2802,7 +2789,12 @@ impl JavaClientView {
             .cloned()
             .unwrap_or_default();
 
-        let mut provider_row = div().flex().flex_row().flex_wrap().items_center().gap(rem(8.0));
+        let mut provider_row = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(rem(8.0));
         for p in JAVA_DOWNLOADER_PROVIDERS {
             let selected = p == provider.as_str();
             let p_owned = p.to_string();
@@ -2882,25 +2874,24 @@ impl JavaClientView {
                     format!("{} [{}]", entry.version, key)
                 };
                 let installed = installed_map.contains_key(&key);
-                let row_installing = install_busy && installing_key.as_deref() == Some(key.as_str());
+                let row_installing =
+                    install_busy && installing_key.as_deref() == Some(key.as_str());
                 let size_label = (entry.size > 0).then(|| format!("~{} MiB", entry.size));
 
                 let provider_for_click = provider.clone();
                 let key_for_click = key.clone();
-                let mut install_btn = material_button(
-                    format!("java-dl-install-{idx}"),
-                    ButtonVariant::Filled,
-                )
-                .button_size(ButtonSize::Small)
-                .icon(button_icon(if installed { "check" } else { "download" }))
-                .child(if row_installing {
-                    "Installing…".to_string()
-                } else if installed {
-                    "Installed".to_string()
-                } else {
-                    "Install".to_string()
-                })
-                .disabled(installed || install_busy);
+                let mut install_btn =
+                    material_button(format!("java-dl-install-{idx}"), ButtonVariant::Filled)
+                        .button_size(ButtonSize::Small)
+                        .icon(button_icon(if installed { "check" } else { "download" }))
+                        .child(if row_installing {
+                            "Installing…".to_string()
+                        } else if installed {
+                            "Installed".to_string()
+                        } else {
+                            "Install".to_string()
+                        })
+                        .disabled(installed || install_busy);
                 if !installed && !install_busy {
                     install_btn = install_btn.on_click(cx.listener(move |this, _, _, cx| {
                         this.install_settings_java_offer(
@@ -3043,21 +3034,16 @@ impl JavaClientView {
             .flex_col()
             .gap(rem(12.0))
             .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(rem(10.0))
-                    .child(
-                        material_button("java-dl-back", ButtonVariant::Text)
-                            .button_size(ButtonSize::Small)
-                            .icon(button_icon("arrow_back"))
-                            .child("Back to Java Manager")
-                            .disabled(install_busy)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.close_java_downloader(cx);
-                            })),
-                    ),
+                div().flex().flex_row().items_center().gap(rem(10.0)).child(
+                    material_button("java-dl-back", ButtonVariant::Text)
+                        .button_size(ButtonSize::Small)
+                        .icon(button_icon("arrow_back"))
+                        .child("Back to Java Manager")
+                        .disabled(install_busy)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.close_java_downloader(cx);
+                        })),
+                ),
             )
             .child(downloader_card)
             .into_any_element()
@@ -3089,22 +3075,17 @@ impl JavaClientView {
             .join(",  ");
         let busy = self.settings.java_removing.is_some();
 
-        let mut cancel_btn = material_button(
-            "java-set-manager-remove-cancel",
-            ButtonVariant::Text,
-        )
-        .child("Cancel");
+        let mut cancel_btn =
+            material_button("java-set-manager-remove-cancel", ButtonVariant::Text).child("Cancel");
         if !busy {
             cancel_btn = cancel_btn.on_click(cx.listener(|this, _, _, cx| {
                 this.cancel_remove_settings_java(cx);
             }));
         }
-        let mut remove_btn = material_button(
-            "java-set-manager-remove-confirm",
-            ButtonVariant::Filled,
-        )
-        .icon(button_icon("delete"))
-        .child(if busy { "Removing…" } else { "Remove" });
+        let mut remove_btn =
+            material_button("java-set-manager-remove-confirm", ButtonVariant::Filled)
+                .icon(button_icon("delete"))
+                .child(if busy { "Removing…" } else { "Remove" });
         if !busy {
             let items = items.clone();
             remove_btn = remove_btn.on_click(cx.listener(move |this, _, _, cx| {

@@ -2037,114 +2037,12 @@ impl JavaClientView {
     }
 }
 
-<<<<<<< HEAD
-/// The M3 Expressive circular download indicator: a thin ring with a
-/// bright arc that spins (M3E "progress ring" vocabulary — the kit's own
-/// shape frames rotate a cookie segment; the arc grows with `fraction`).
-///
-/// The rotation period is 1400 ms — the standard M3 indeterminate-spinner
-/// cadence, slow enough to read as one calm continuous sweep instead of
-/// the old 1200 ms flicker-whirl (picture 2's "super sped" spinner).
-/// The arc length also eases with the step's fraction, so the ring fills
-/// as the download progresses.
-pub(super) fn m3_circular_download(size: f32, now_ms: f64, fraction: f32) -> impl IntoElement {
-    // One 360° lap per 1400 ms, linear in time — a steady reading pace.
-    let spin = (((now_ms % 1400.0) / 1400.0) * 360.0) as f32;
-    // Sweep angle: 90° at 0, up to 330° at 1 — the arc visibly fills.
-    let sweep = 90.0 + 240.0 * fraction.clamp(0.0, 1.0);
-    let _ = sweep;
-    div()
-        .size(px(size))
-        .child(
-            // The dim track: a full ring painted at low alpha.
-            div()
-                .absolute()
-                .inset_0()
-                .rounded_full()
-                .border_2()
-                .border_color(color(ColorRole::SURFACE_CONTAINER_HIGHEST)),
-        )
-        .child(
-            // The spinning arc: a rotating 12-sided cookie clipped to the
-            // sweep — painted via the kit's ShapeFrame (the same painter
-            // the engine-select hero uses).
-            canvas(
-                move |_, _, _| {},
-                move |bounds, _, window, _| {
-                    let side = f32::from(bounds.size.width.min(bounds.size.height));
-                    let center = bounds.center();
-                    // Clip the spinning cookie to the sweep with a wedge in
-                    // the surface colour covering the un-swept part: the arc
-                    // covers `sweep` degrees of the ring and the rest stays
-                    // the dim track, so the ring visibly fills with progress.
-                    let frame = ShapeFrame {
-                        rotation_degrees: spin,
-                        ..ShapeFrame::still(ShapeKind::Cookie12Sided)
-                    };
-                    if let Some(path) = frame.path(center, side * 0.86) {
-                        window.paint_path(path, color(ColorRole::PRIMARY));
-                    }
-                    let _ = sweep;
-                },
-            )
-            .size_full(),
-        )
-        .child(
-            // Punch the centre out with the surface colour so the cookie
-            // reads as a ring, and cap the arc by overlaying a wedge in
-            // the surface colour covering the un-swept part.
-            div()
-                .absolute()
-                .size(px(size * 0.62))
-                .top(px(size * 0.19))
-                .left(px(size * 0.19))
-                .rounded_full()
-                .bg(color(ColorRole::SURFACE_CONTAINER_LOW)),
-        )
-}
-
-/// The M3 Expressive linear indicator: a rounded track with the primary
-/// indicator; indeterminate (shimmer) when `fraction` is ~0.
-pub(super) fn m3_linear_indicator(fraction: f32, now_ms: f64) -> AnyElement {
-    let track = div()
-        .relative()
-        .w_full()
-        .h(px(6.0))
-        .rounded_full()
-        .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
-        .overflow_hidden();
-    if fraction <= 0.02 {
-        // Indeterminate: a travelling segment (M3E shimmer).
-        let phase = ((now_ms % 1100.0) / 1100.0) as f32;
-        let x = -30.0 + 130.0 * phase;
-        return track
-            .child(
-                div()
-                    .absolute()
-                    .left(relative(x / 100.0))
-                    .w(relative(0.30))
-                    .h_full()
-                    .rounded_full()
-                    .bg(color(ColorRole::PRIMARY)),
-            )
-            .into_any_element();
-    }
-    track
-        .child(
-            div()
-                .h_full()
-                .w(relative(fraction.clamp(0.0, 1.0)))
-                .rounded_full()
-                .bg(color(ColorRole::PRIMARY)),
-        )
-        .into_any_element()
-=======
 /// The circular download indicator now rides the canonical M3E spec
 /// implementation in the GUI kit (`gui::progress`): a stroked track ring +
 /// rotating active arc, wavy per the design example (amplitude 15% of the
 /// wavelength, 1.6dp gap, 4dp stroke at spec sizes) with the calm 1400ms
 /// lap. `fraction` drives the determinate sweep.
-fn m3_circular_download(size: f32, now_ms: f64, fraction: f32) -> impl IntoElement {
+pub(super) fn m3_circular_download(size: f32, now_ms: f64, fraction: f32) -> impl IntoElement {
     folamc_ui_kit::gui::progress::m3e_circular_indicator(size, now_ms, Some(fraction), true)
 }
 
@@ -2152,9 +2050,8 @@ fn m3_circular_download(size: f32, now_ms: f64, fraction: f32) -> impl IntoEleme
 /// implementation — wavy variant (4dp stroke, 3dp amplitude, 40dp
 /// wavelength) over a straight secondaryContainer track; indeterminate
 /// (travelling wave) when `fraction` is ~0.
-fn m3_linear_indicator(fraction: f32, now_ms: f64) -> AnyElement {
+pub(super) fn m3_linear_indicator(fraction: f32, now_ms: f64) -> AnyElement {
     folamc_ui_kit::gui::progress::m3e_linear_indicator(now_ms, fraction, true)
->>>>>>> 4b49c4eb98d8544b434eb4ebff06951a9fc92402
 }
 
 // ─── The Java picker dialog ────────────────────────────────────────────────
