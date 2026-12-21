@@ -241,6 +241,9 @@ fn clear_dir_contents(dir: &Path) -> anyhow::Result<u64> {
 
 pub(super) struct SettingsState {
     pub open: bool,
+    /// Back was pressed: the panel spring is on its way out and the page
+    /// unmounts once it settles (see the motion tick).
+    pub closing: bool,
     pub section: usize,
     /// Live copy of `settings.json`; every control edits + persists this.
     pub data: LauncherSettings,
@@ -322,6 +325,7 @@ impl SettingsState {
     pub(super) fn new(data: LauncherSettings) -> Self {
         Self {
             open: false,
+            closing: false,
             section: SECTION_ACCOUNT,
             data,
             storage: None,
@@ -421,6 +425,7 @@ impl JavaClientView {
     pub(super) fn open_settings(&mut self, section: usize, cx: &mut Context<Self>) {
         let now = self.now_ms();
         self.settings.open = true;
+        self.settings.closing = false;
         self.settings.section = section.min(SECTION_MAX);
         // Reload from disk so the page always edits the persisted truth.
         self.settings.data = crate::launcher::data::load_settings().unwrap_or_default();
@@ -448,7 +453,13 @@ impl JavaClientView {
     }
 
     pub(super) fn close_settings(&mut self, cx: &mut Context<Self>) {
-        self.settings.open = false;
+        // Shared-axis exit: the panel slides back out to the right and
+        // fades on the same spring it entered with; the motion tick
+        // unmounts it once the spring settles. Before this the page was
+        // dropped on the same frame, so Back never animated.
+        let now = self.now_ms();
+        self.settings.closing = true;
+        self.settings_panel_t.set_target(0.0, now);
         self.sync_discord_presence();
         cx.notify();
     }
@@ -1325,13 +1336,38 @@ impl JavaClientView {
             .gap(rem(12.0))
             .px(rem(24.0))
             .child(
-                IconButton::new(
-                    "java-settings-back",
-                    button_icon("arrow_back"),
-                    "Back to the launcher",
-                )
-                .button_size(ButtonSize::Small)
-                .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
+                // Press feedback for the back arrow: a round state layer
+                // lights up and the icon dips while the button is held,
+                // then the page slides out on release.
+                div()
+                    .id("java-settings-back-press")
+                    .rounded_full()
+                    .when(self.settings_back_pressed, |el| {
+                        el.bg(color(ColorRole::ON_SURFACE).opacity(0.10))
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.settings_back_pressed = true;
+                            cx.notify();
+                        }),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.settings_back_pressed = false;
+                            cx.notify();
+                        }),
+                    )
+                    .child(
+                        IconButton::new(
+                            "java-settings-back",
+                            button_icon("arrow_back"),
+                            "Back to the launcher",
+                        )
+                        .button_size(ButtonSize::Small)
+                        .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
+                    ),
             )
             .child(
                 m3_type(div(), TypeRole::TitleLarge)
@@ -1363,9 +1399,11 @@ impl JavaClientView {
             .absolute()
             .inset_0()
             .bg(color(ColorRole::SURFACE))
-            .opacity((0.2 + 0.8 * panel_p).clamp(0.0, 1.0))
-            // A small settle from below as the page opens; 0 at rest.
-            .pt(px(10.0 * (1.0 - panel_p)))
+            // Shared axis: the page slides in from the right and fades up
+            // as it opens, and slides back out to the right as it closes
+            // (the same spring drives panel_p both ways).
+            .opacity(panel_p.clamp(0.0, 1.0))
+            .ml(px(40.0 * (1.0 - panel_p)))
             .flex()
             .flex_col()
             .child(top)

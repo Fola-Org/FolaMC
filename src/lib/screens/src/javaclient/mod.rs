@@ -471,6 +471,8 @@ pub struct JavaClientView {
     // The fullscreen Settings page (three groups; see `settings`).
     settings: SettingsState,
     settings_panel_t: M3Motion,
+    /// The Settings back arrow is held down (press feedback).
+    settings_back_pressed: bool,
     /// Expressive slide/fade for switching sections from the Settings menu.
     /// Sampled only while the page is open and the spring is unsettled.
     settings_section_t: M3Motion,
@@ -882,6 +884,7 @@ impl JavaClientView {
             skin_state: SkinState::new(now),
             settings: SettingsState::new(stored),
             settings_panel_t: M3Motion::spatial(0.0, now),
+            settings_back_pressed: false,
             settings_section_t: M3Motion::spatial(1.0, now),
             settings_section_dir: 1.0,
             home_bg: home_bg::HomeBackground::new(0x2A10_F3C1 & 0xFFFF, now),
@@ -1469,6 +1472,12 @@ impl JavaClientView {
                 if m.unsettled {
                     animating = true;
                 }
+            }
+            // Back was pressed and the exit spring has settled: unmount.
+            if self.settings.closing && !self.settings_panel_t.unsettled {
+                self.settings.open = false;
+                self.settings.closing = false;
+                animating = true;
             }
         }
         // The 3D skin preview's idle spin only ticks while the Skins tab is
