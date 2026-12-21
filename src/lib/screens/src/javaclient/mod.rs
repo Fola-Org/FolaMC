@@ -29,11 +29,13 @@ use std::ops::Range;
 mod details;
 mod dialogs;
 mod home_bg;
+pub(super) mod launch;
 mod preparing;
 pub(crate) mod settings;
 mod skin3d;
 mod skins;
 use dialogs::{AddAccountMethod, JavaDialogs};
+use launch::{LaunchUi, LiveGame, ProfileEditor};
 use settings::SettingsState;
 use skin3d::SkinTexture;
 use skins::SkinState;
@@ -64,12 +66,12 @@ enum JavaRuntimeState {
 // library (`src/lib/gui`) — re-exported here so every `use super::*` consumer
 // (settings, dialogs, skins…) keeps working unchanged.
 pub(super) use folamc_ui_kit::gui::tokens::{
-    radius, sp, H_LIST_1LINE, H_LIST_2LINE, LIST_ROW_GAP, R_CARD, R_LIST, R_ROW, SP_2, SP_3,
-    SP_4, SP_5,
+    radius, sp, H_LIST_1LINE, H_LIST_2LINE, LIST_ROW_GAP, R_CARD, R_LIST, R_ROW, SP_2, SP_3, SP_4,
+    SP_5,
 };
 pub(super) use folamc_ui_kit::gui::widgets::{
-    action_button, avatar_initial, block_card, empty_state, icon_badge, info_row, menu_item,
-    menu_select, menu_trigger, m3_list, m3_row_body, m3_list_row, section_header, status_chip,
+    action_button, avatar_initial, block_card, empty_state, icon_badge, info_row, m3_list,
+    m3_list_row, m3_row_body, menu_item, menu_select, menu_trigger, section_header, status_chip,
 };
 pub(super) use folamc_ui_kit::gui::{button_icon, hex_rgba, role_icon, symbol};
 
@@ -85,9 +87,7 @@ pub(super) use folamc_ui_kit::gui::widgets::m3_type;
 /// soft overshoot — before this the swap was a hard cut.
 pub(super) fn nav_transition(id: &'static str, child: impl IntoElement, dir: f32) -> AnyElement {
     let anim = gpui_kit::Animation::new(std::time::Duration::from_millis(320)).with_easing(
-        folamc_ui_kit::xml::motion::easing(
-            folamc_ui_kit::xml::motion::EXPRESSIVE_DEFAULT_SPATIAL,
-        ),
+        folamc_ui_kit::xml::motion::easing(folamc_ui_kit::xml::motion::EXPRESSIVE_DEFAULT_SPATIAL),
     );
     div()
         .with_animation(id, anim, move |el, d| {
@@ -487,6 +487,12 @@ pub struct JavaClientView {
     content_anim_start_ms: f64,
 
     dialogs: JavaDialogs,
+    // The launch pipeline's UI state: the "Launching Minecraft" popup,
+    // the running games (keyed by rel, each with its live console) and
+    // the visual <instancename>.json editor.
+    launch: LaunchUi,
+    live_games: HashMap<String, LiveGame>,
+    profile_editor: ProfileEditor,
     skin_state: SkinState,
     // The fullscreen Settings page (three groups; see `settings`).
     settings: SettingsState,
@@ -700,13 +706,7 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
         // The logo palette: a translucent accent wash sits between the
         // card surface and the content (first child paints lowest).
         .when_some(card_tint, |card, tint| {
-            card.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(radius(R_LIST))
-                    .bg(tint),
-            )
+            card.child(div().absolute().inset_0().rounded(radius(R_LIST)).bg(tint))
         })
         .child(
             div()
@@ -923,6 +923,9 @@ impl JavaClientView {
             focus_handle: cx.focus_handle(),
             content_anim_start_ms: now,
             dialogs,
+            launch: LaunchUi::new(),
+            live_games: HashMap::new(),
+            profile_editor: ProfileEditor::new(),
             skin_state: SkinState::new(now),
             settings: SettingsState::new(stored),
             settings_panel_t: M3Motion::spatial(0.0, now),
@@ -1606,9 +1609,7 @@ impl JavaClientView {
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
         if self.discover_search.is_none() {
-            let input = cx.new(|cx| {
-                InputState::new(window, cx)
-            });
+            let input = cx.new(|cx| InputState::new(window, cx));
             cx.observe(&input, |this, input, cx| {
                 let value = input.read(cx).value().to_string();
                 if this.discover_query != value {
@@ -3117,7 +3118,11 @@ impl Render for JavaClientView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now_ms = self.now_ms();
         let animating = self.tick_motions(now_ms);
-        if animating {
+        // A running game keeps requesting frames — that is what makes the
+        // Console tab stream (tick_live_games polls the child + shows new
+        // lines each frame).
+        let games_live = self.tick_live_games(now_ms);
+        if animating || games_live {
             window.request_animation_frame();
             cx.notify();
         }
@@ -3140,7 +3145,11 @@ impl Render for JavaClientView {
         // both close, the launcher UI mounts right back.
         let chrome_destroyed = self.settings.open || self.dialogs.version_picker_open;
         let (topbar, rail, center): (AnyElement, AnyElement, AnyElement) = if chrome_destroyed {
-            (div().into_any_element(), div().into_any_element(), div().into_any_element())
+            (
+                div().into_any_element(),
+                div().into_any_element(),
+                div().into_any_element(),
+            )
         } else {
             (
                 self.render_topbar(cx).into_any_element(),
@@ -3265,6 +3274,18 @@ impl Render for JavaClientView {
         } else {
             div().into_any_element()
         };
+        // The "Launching Minecraft" popup and the visual profile editor
+        // (both sit above the client page).
+        let launching_dialog = if self.launch.open {
+            self.render_launching_dialog(window, cx).into_any_element()
+        } else {
+            div().into_any_element()
+        };
+        let profile_editor_dialog = if self.profile_editor.open {
+            self.render_profile_editor(window, cx).into_any_element()
+        } else {
+            div().into_any_element()
+        };
         // Confirmation for removing a managed Java from Settings ▸ Java
         // installation. It must paint above the Settings page that opens it.
         let java_remove_dialog = if self.settings.java_remove_confirm.is_some() {
@@ -3335,6 +3356,8 @@ impl Render for JavaClientView {
             .child(icon_editor_dialog)
             .child(preparing_dialog)
             .child(java_picker_dialog)
+            .child(launching_dialog)
+            .child(profile_editor_dialog)
             .child(if chrome_destroyed {
                 // The overlays belong to the launcher page (context menus,
                 // group dialogs, drag ghosts) — destroyed with it.

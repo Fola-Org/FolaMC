@@ -1,0 +1,1336 @@
+//! The launch pipeline's UI side: the "Launching Minecraft" popup, the
+//! running game processes with their live console streams, and the
+//! instance's visual `<instancename>.json` editor.
+//!
+//! The flow (the spec the Play button implements):
+//!
+//! 1. **Load** the instance's `<instancename>.json` (the launcher writes
+//!    the defaults the first time; after that the file is the user's).
+//! 2. **Check the connection**. Online → the active Microsoft account's
+//!    token is refreshed before launch. Offline → the offline flow: with
+//!    no signed-in account the launch cancels; with a Microsoft account
+//!    the user may create an offline profile for this session and play.
+//! 3. **Start** the client jar with the instance folder as its home and
+//!    switch to the Console tab — the game's output streams there live.
+
+use gpui_kit::component::input::InputState;
+use gpui_kit::PathPromptOptions;
+use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use super::details::{detail_tabs, DetailTab};
+use super::*;
+use crate::launcher::java::launch::{self, LaunchProfile, LAUNCHER_ICON_PRESETS};
+
+/// The console keeps at most this many lines per running game.
+const CONSOLE_LINE_CAP: usize = 1000;
+/// How many lines the console tab paints.
+pub(super) const CONSOLE_VISIBLE: usize = 200;
+
+fn empty_profile() -> LaunchProfile {
+    LaunchProfile {
+        icon: String::new(),
+        name: String::new(),
+        client_jar_file: String::new(),
+        index: String::new(),
+        lwjgl: String::new(),
+        log: String::new(),
+    }
+}
+
+fn push_capped(buf: &Arc<Mutex<Vec<String>>>, line: impl Into<String>) {
+    if let Ok(mut buf) = buf.lock() {
+        buf.push(line.into());
+        let overflow = buf.len().saturating_sub(CONSOLE_LINE_CAP);
+        if overflow > 0 {
+            buf.drain(0..overflow);
+        }
+    }
+}
+
+// ─── A running game ─────────────────────────────────────────────────────────
+
+/// One live game process, keyed by the instance's rel folder. The reader
+/// threads append to `lines`; the UI tick polls `child` for exit.
+#[derive(Clone)]
+pub(super) struct LiveGame {
+    pub rel: String,
+    pub name: String,
+    pub pid: u32,
+    /// The child handle (`None` once it exited — the handle is dropped).
+    pub child: Arc<Mutex<Option<std::process::Child>>>,
+    /// The game's merged stdout + stderr (capped ring).
+    pub lines: Arc<Mutex<Vec<String>>>,
+}
+
+impl LiveGame {
+    pub(super) fn is_running(&self) -> bool {
+        self.child
+            .lock()
+            .map(|guard| guard.is_some())
+            .unwrap_or(false)
+    }
+}
+
+// ─── The launching popup's state ────────────────────────────────────────────
+
+/// One phase of the launch flow (the popup renders it as a step row).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LaunchStep {
+    /// Reading `<instancename>.json`.
+    Profile,
+    /// Probing connectivity.
+    Connection,
+    /// Refreshing the Microsoft token / resolving the offline profile.
+    Account,
+    /// Spawning the game process.
+    Starting,
+}
+
+impl LaunchStep {
+    fn label(self) -> &'static str {
+        match self {
+            LaunchStep::Profile => "Read the launch profile",
+            LaunchStep::Connection => "Check the connection",
+            LaunchStep::Account => "Prepare the account",
+            LaunchStep::Starting => "Start the game",
+        }
+    }
+
+    fn detail(self) -> &'static str {
+        match self {
+            LaunchStep::Profile => "Reading the instance's own launch profile file",
+            LaunchStep::Connection => "Deciding online / offline mode",
+            LaunchStep::Account => "Refreshing the Microsoft token or switching offline",
+            LaunchStep::Starting => "Launching the client jar with this instance as its home",
+        }
+    }
+
+    fn ordinal(self) -> usize {
+        match self {
+            LaunchStep::Profile => 0,
+            LaunchStep::Connection => 1,
+            LaunchStep::Account => 2,
+            LaunchStep::Starting => 3,
+        }
+    }
+}
+
+/// The "Launching Minecraft" popup.
+pub(super) struct LaunchUi {
+    pub open: bool,
+    pub rel: String,
+    pub step: LaunchStep,
+    /// The profile step 1 loaded (kept for the offline prompt's continue).
+    pub profile: Option<LaunchProfile>,
+    pub error: Option<String>,
+    /// Offline + Microsoft account → the create-offline-profile form.
+    pub offline_prompt: bool,
+    pub offline_input: Option<Entity<InputState>>,
+}
+
+impl LaunchUi {
+    pub(super) fn new() -> Self {
+        Self {
+            open: false,
+            rel: String::new(),
+            step: LaunchStep::Profile,
+            profile: None,
+            error: None,
+            offline_prompt: false,
+            offline_input: None,
+        }
+    }
+}
+
+// ─── The visual profile editor's state ──────────────────────────────────────
+
+/// The visual `<instancename>.json` editor: one row per field of the
+/// profile file (icon, name, jar, index, LWJGL, log) — never a raw text
+/// area.
+pub(super) struct ProfileEditor {
+    pub open: bool,
+    pub rel: String,
+    pub profile: LaunchProfile,
+    pub name_input: Option<Entity<InputState>>,
+    pub jar_input: Option<Entity<InputState>>,
+    pub index_input: Option<Entity<InputState>>,
+    pub lwjgl_input: Option<Entity<InputState>>,
+    pub log_input: Option<Entity<InputState>>,
+    /// The current ICON value (`launcher:N` or a file path).
+    pub icon: String,
+    /// A path picked by a Browse… action, waiting to be written into its
+    /// input on the next render (the async picker has no Window; the
+    /// render does).
+    pub pending: Option<(&'static str, String)>,
+    pub error: Option<String>,
+    pub saving: bool,
+}
+
+impl ProfileEditor {
+    pub(super) fn new() -> Self {
+        Self {
+            open: false,
+            rel: String::new(),
+            profile: empty_profile(),
+            name_input: None,
+            jar_input: None,
+            index_input: None,
+            lwjgl_input: None,
+            log_input: None,
+            icon: String::new(),
+            pending: None,
+            error: None,
+            saving: false,
+        }
+    }
+}
+
+// ─── The launch flow ────────────────────────────────────────────────────────
+
+impl JavaClientView {
+    /// Play: run the launch pipeline for the open instance's `rel`.
+    pub(super) fn start_launch(&mut self, rel: &str, cx: &mut Context<Self>) {
+        let Some(det) = self.open_instance.clone() else {
+            return;
+        };
+        if let Some(live) = self.live_games.get(rel) {
+            if live.is_running() {
+                self.set_notice(
+                    format!(
+                        "{} is already running — its console is on the Console tab.",
+                        live.name
+                    ),
+                    true,
+                    cx,
+                );
+                return;
+            }
+        }
+        let cfg = det.cfg.clone();
+        self.launch = LaunchUi {
+            open: true,
+            rel: rel.to_string(),
+            step: LaunchStep::Profile,
+            profile: None,
+            error: None,
+            offline_prompt: false,
+            offline_input: None,
+        };
+        cx.notify();
+
+        let rel_owned = rel.to_string();
+        let cfg_for_profile = cfg.clone();
+        cx.spawn(async move |this, cx| {
+            // ── Step 1: read (or initialise) the launch profile.
+            let rel_for_profile = rel_owned.clone();
+            let profile_result = cx
+                .background_executor()
+                .spawn(async move {
+                    let dir = crate::launcher::config::java_instances_dir()?
+                        .join(&rel_for_profile);
+                    launch::load_or_init_profile(&dir, &cfg_for_profile)
+                })
+                .await;
+            let profile = match profile_result {
+                Ok(profile) => profile,
+                Err(e) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.launch.error =
+                            Some(format!("Could not read the launch profile: {e:#}"));
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.launch.step = LaunchStep::Connection;
+                this.launch.profile = Some(profile.clone());
+                cx.notify();
+            });
+
+            // ── Step 2: connectivity.
+            let online = cx
+                .background_executor()
+                .spawn(async move { launch::internet_online() })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.launch.step = LaunchStep::Account;
+                cx.notify();
+            });
+
+            if online {
+                // ── Online: refresh the account (Microsoft tokens expire
+                //    hourly — a refresh before launch keeps the session
+                //    valid), then start.
+                let account_result = cx
+                    .background_executor()
+                    .spawn(async move { launch::refresh_active_account_blocking() })
+                    .await;
+                match account_result {
+                    Ok(account) => {
+                        Self::finish_launch(
+                            this.clone(),
+                            rel_owned,
+                            cfg,
+                            profile,
+                            account,
+                            cx,
+                        )
+                        .await;
+                    }
+                    Err(e) => {
+                        let _ = this.update(cx, |this, cx| {
+                            this.launch.error = Some(e.to_string());
+                            cx.notify();
+                        });
+                    }
+                }
+            } else {
+                // ── Offline: the offline flow. No signed-in account →
+                //    cancel. A Microsoft account → offer creating an
+                //    offline profile for this session. An existing
+                //    offline / Ely.By account plays as-is.
+                match crate::launcher::data::active_account_kind() {
+                    Some("microsoft") => {
+                        let _ = this.update(cx, |this, cx| {
+                            this.launch.offline_prompt = true;
+                            this.launch.offline_input = None;
+                            cx.notify();
+                        });
+                    }
+                    Some(_) => {
+                        match launch::active_launch_account(true) {
+                            Some(account) => {
+                                Self::finish_launch(
+                                    this.clone(),
+                                    rel_owned,
+                                    cfg,
+                                    profile,
+                                    account,
+                                    cx,
+                                )
+                                .await;
+                            }
+                            None => {
+                                let _ = this.update(cx, |this, cx| {
+                                    this.launch.error = Some(
+                                        "You are offline and no account is signed in — the launch was cancelled."
+                                            .into(),
+                                    );
+                                    cx.notify();
+                                });
+                            }
+                        }
+                    }
+                    None => {
+                        let _ = this.update(cx, |this, cx| {
+                            this.launch.error = Some(
+                                "You are offline and not logged in with a Microsoft account — the launch was cancelled."
+                                    .into(),
+                            );
+                            cx.notify();
+                        });
+                    }
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// The offline prompt's "Play offline" — create the offline profile
+    /// and continue the flow with it.
+    pub(super) fn confirm_offline_launch(&mut self, cx: &mut Context<Self>) {
+        let name = self
+            .launch
+            .offline_input
+            .as_ref()
+            .map(|i| i.read(cx).value().trim().to_string())
+            .unwrap_or_default();
+        let Some(profile) = self.launch.profile.clone() else {
+            return;
+        };
+        let rel = self.launch.rel.clone();
+        let Some(det) = self.open_instance.clone() else {
+            return;
+        };
+        let cfg = det.cfg.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { launch::offline_account_named(&name) })
+                .await;
+            match result {
+                Ok(account) => {
+                    Self::finish_launch(this, rel, cfg, profile, account, cx).await;
+                }
+                Err(e) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.launch.error = Some(e.to_string());
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Steps 3–4 shared by the online and offline branches: build the
+    /// plan, spawn the game with the instance folder as its home, and
+    /// hand the process to the live console.
+    async fn finish_launch(
+        this: WeakEntity<Self>,
+        rel: String,
+        cfg: InstanceConfig,
+        profile: LaunchProfile,
+        account: launch::LaunchAccount,
+        cx: &mut AsyncApp,
+    ) {
+        let _ = this.update(cx, |this, cx| {
+            this.launch.step = LaunchStep::Starting;
+            cx.notify();
+        });
+
+        let rel_for_spawn = rel.clone();
+        let cfg_for_spawn = cfg.clone();
+        let profile_for_spawn = profile.clone();
+        let spawn_result = cx
+            .background_executor()
+            .spawn(async move {
+                let dir = crate::launcher::config::java_instances_dir()?.join(&rel_for_spawn);
+                let settings = crate::launcher::data::load_settings().unwrap_or_default();
+                let plan = launch::build_launch_plan(
+                    &dir,
+                    &cfg_for_spawn,
+                    &profile_for_spawn,
+                    &account,
+                    &settings.java,
+                )?;
+                let wrapper = launch::launch_wrapper(&settings.java);
+                let mut child = launch::spawn_game(&plan, wrapper.as_deref())?;
+                let pid = child.id();
+                let stdout = child.stdout.take();
+                let stderr = child.stderr.take();
+                anyhow::Ok((plan, child, pid, stdout, stderr))
+            })
+            .await;
+
+        let (plan, child, pid, stdout, stderr) = match spawn_result {
+            Ok(parts) => parts,
+            Err(e) => {
+                let _ = this.update(cx, |this, cx| {
+                    this.launch.error = Some(format!("{e:#}"));
+                    cx.notify();
+                });
+                return;
+            }
+        };
+
+        // The console's shared line buffer + the reader threads that fill
+        // it (the game's stdout and stderr, merged, capped).
+        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+        push_capped(
+            &lines,
+            format!(
+                "[FolaMC] Launching {} — {} {}",
+                profile.name, cfg.loader, cfg.game_version
+            ),
+        );
+        push_capped(
+            &lines,
+            format!("[FolaMC] Java: {}", plan.java_exe.to_string_lossy()),
+        );
+        push_capped(&lines, format!("[FolaMC] {}", launch::plan_command(&plan)));
+        if let Some(stdout) = stdout {
+            let sink = Arc::clone(&lines);
+            std::thread::spawn(move || {
+                for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                    push_capped(&sink, line);
+                }
+            });
+        }
+        if let Some(stderr) = stderr {
+            let sink = Arc::clone(&lines);
+            std::thread::spawn(move || {
+                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                    push_capped(&sink, line);
+                }
+            });
+        }
+
+        let live_name = profile.name.clone();
+        let _ = this.update(cx, |this, cx| {
+            this.live_games.insert(
+                rel.clone(),
+                LiveGame {
+                    rel: rel.clone(),
+                    name: live_name.clone(),
+                    pid,
+                    child: Arc::new(Mutex::new(Some(child))),
+                    lines: Arc::clone(&lines),
+                },
+            );
+            this.launch.open = false;
+            this.launch.offline_prompt = false;
+            // The spec: switch to the Console tab — the game's output
+            // shows there, live.
+            if let Some(det) = this.open_instance.clone() {
+                if let Some(console_tab) = detail_tabs(&det.cfg)
+                    .iter()
+                    .position(|t| *t == DetailTab::Console)
+                {
+                    this.set_details_tab(console_tab, cx);
+                }
+            }
+            this.set_notice(
+                format!(
+                    "{} is starting — its output streams on the Console tab.",
+                    live_name
+                ),
+                false,
+                cx,
+            );
+            cx.notify();
+        });
+    }
+
+    /// Kill a running game (the console's Stop button).
+    pub(super) fn stop_live_game(&mut self, rel: &str, cx: &mut Context<Self>) {
+        let Some(live) = self.live_games.get(rel).cloned() else {
+            return;
+        };
+        if let Ok(mut guard) = live.child.lock() {
+            if let Some(child) = guard.as_mut() {
+                let _ = child.kill();
+            }
+        }
+        self.set_notice(format!("Stopping {}…", live.name), false, cx);
+        cx.notify();
+    }
+
+    /// Poll the running games each frame (try_wait is non-blocking):
+    /// exited processes get their exit line + dropped handle. Returns
+    /// true while any game runs (the caller keeps requesting frames —
+    /// that is what makes the console stream).
+    pub(super) fn tick_live_games(&mut self, _now_ms: f64) -> bool {
+        let running: Vec<LiveGame> = self
+            .live_games
+            .values()
+            .filter(|live| live.is_running())
+            .cloned()
+            .collect();
+        for live in running {
+            let exited = if let Ok(mut guard) = live.child.lock() {
+                match guard.as_mut().map(std::process::Child::try_wait) {
+                    Some(Ok(Some(status))) => {
+                        let code = status
+                            .code()
+                            .map(|c| format!("code {c}"))
+                            .unwrap_or_else(|| "a signal".into());
+                        push_capped(&live.lines, format!("[FolaMC] The game exited ({code})."));
+                        *guard = None;
+                        true
+                    }
+                    _ => false,
+                }
+            } else {
+                false
+            };
+            if !exited && live.is_running() {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The "Launching Minecraft" popup.
+    pub(super) fn render_launching_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let view = cx.entity().downgrade();
+        let step = self.launch.step;
+        let error = self.launch.error.clone();
+        let offline_prompt = self.launch.offline_prompt;
+        let profile = self.launch.profile.clone().unwrap_or_else(empty_profile);
+        let name = profile.name.clone();
+        let jar_name = profile
+            .client_jar_file
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(&profile.client_jar_file)
+            .to_string();
+
+        // The step rows: done steps wear a check, the running one a
+        // spinner, the rest an empty ring.
+        let steps = [
+            LaunchStep::Profile,
+            LaunchStep::Connection,
+            LaunchStep::Account,
+            LaunchStep::Starting,
+        ];
+        let mut body = div().flex().flex_col().gap(rem(12.0));
+        for current in steps {
+            let done = current.ordinal() < step.ordinal();
+            let active = current.ordinal() == step.ordinal();
+            let (leading, line_color) = if done {
+                (
+                    role_icon("check_circle", 20.0, ColorRole::PRIMARY),
+                    ColorRole::ON_SURFACE,
+                )
+            } else if active {
+                (
+                    role_icon("progress_activity", 20.0, ColorRole::PRIMARY),
+                    ColorRole::ON_SURFACE,
+                )
+            } else {
+                (
+                    role_icon(
+                        "radio_button_unchecked",
+                        20.0,
+                        ColorRole::ON_SURFACE_VARIANT,
+                    ),
+                    ColorRole::ON_SURFACE_VARIANT,
+                )
+            };
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(rem(10.0))
+                    .child(leading)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(rem(1.0))
+                            .child(
+                                m3_type(div(), TypeRole::TitleSmall)
+                                    .text_color(color(line_color))
+                                    .child(current.label()),
+                            ),
+                    ),
+            );
+            if active {
+                body = body.child(
+                    div().pl(rem(30.0)).child(
+                        m3_type(div(), TypeRole::BodySmall)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .child(current.detail()),
+                    ),
+                );
+            }
+        }
+
+        // The jar line under the steps: which client file launches.
+        body = body.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(rem(8.0))
+                .child(role_icon(
+                    "deployed_code",
+                    16.0,
+                    ColorRole::ON_SURFACE_VARIANT,
+                ))
+                .child(
+                    m3_type(div(), TypeRole::LabelMedium)
+                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                        .truncate()
+                        .child(jar_name),
+                ),
+        );
+
+        // The offline branch's inline form: create an offline profile
+        // for this launch and play.
+        if offline_prompt {
+            let input = self.ensure_offline_launch_input(window, cx);
+            let field = TextField::new("java-launch-offline-name", &input)
+                .label("Player name")
+                .w_full()
+                .variant(TextFieldVariant::Outlined)
+                .shape(TextFieldShape::Rounded);
+            body = body.child(
+                div()
+                    .mt(rem(6.0))
+                    .p(rem(12.0))
+                    .rounded(px(18.0))
+                    .bg(color(ColorRole::SURFACE_CONTAINER_HIGH))
+                    .flex()
+                    .flex_col()
+                    .gap(rem(10.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(rem(8.0))
+                            .child(role_icon("cloud_off", 18.0, ColorRole::ON_SURFACE_VARIANT))
+                            .child(
+                                m3_type(div(), TypeRole::TitleSmall)
+                                    .text_color(color(ColorRole::ON_SURFACE))
+                                    .child("You are offline"),
+                            ),
+                    )
+                    .child(
+                        m3_type(div(), TypeRole::BodySmall)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .child(
+                                "Play on an offline profile: pick the name you want in the game.",
+                            ),
+                    )
+                    .child(field)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(rem(8.0))
+                            .child(
+                                material_button("java-launch-offline-cancel", ButtonVariant::Text)
+                                    .child("Cancel")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.launch.open = false;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                material_button("java-launch-offline-go", ButtonVariant::Filled)
+                                    .icon(button_icon("play_arrow"))
+                                    .child("Play offline")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.confirm_offline_launch(cx);
+                                    })),
+                            ),
+                    ),
+            );
+        }
+
+        if let Some(error) = error {
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(rem(8.0))
+                    .p(rem(12.0))
+                    .rounded(px(18.0))
+                    .bg(color(ColorRole::ERROR_CONTAINER))
+                    .child(role_icon("error", 18.0, ColorRole::ON_ERROR_CONTAINER))
+                    .child(
+                        m3_type(div(), TypeRole::BodySmall)
+                            .text_color(color(ColorRole::ON_ERROR_CONTAINER))
+                            .flex_1()
+                            .min_w_0()
+                            .child(error),
+                    ),
+            );
+        }
+
+        let dialog = MaterialDialog::new("java-launching-dialog")
+            .size(DialogSize::Medium)
+            .width(480.0)
+            .headline("Launching Minecraft")
+            .close_button("Close")
+            .content(dialog_content(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(rem(10.0))
+                    .child(
+                        m3_type(div(), TypeRole::LabelLarge)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .child(name),
+                    )
+                    .child(body),
+            ))
+            .on_dismiss(move |_window, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.launch.open = false;
+                    cx.notify();
+                });
+            });
+        self.dialog_layer(
+            "java-launching-dialog",
+            dialog,
+            |this, cx| {
+                this.launch.open = false;
+                cx.notify();
+            },
+            cx,
+        )
+    }
+
+    fn ensure_offline_launch_input(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        if self.launch.offline_input.is_none() {
+            let suggested = crate::launcher::data::active_username().unwrap_or_default();
+            let input = cx.new(|cx| InputState::new(window, cx));
+            input.update(cx, |state, cx| {
+                state.set_value(suggested, window, cx);
+            });
+            self.launch.offline_input = Some(input);
+        }
+        self.launch.offline_input.clone().unwrap()
+    }
+
+    // ─── The visual profile editor ───────────────────────────────────────
+
+    /// Open the visual `<instancename>.json` editor for an instance.
+    pub(super) fn open_profile_editor(
+        &mut self,
+        rel: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(base) = crate::launcher::config::java_instances_dir().ok() else {
+            return;
+        };
+        let dir = base.join(rel);
+        let Some(det) = self.open_instance.clone() else {
+            return;
+        };
+        let profile = match launch::load_or_init_profile(&dir, &det.cfg) {
+            Ok(profile) => profile,
+            Err(e) => {
+                self.set_notice(
+                    format!("Could not read the launch profile: {e:#}"),
+                    true,
+                    cx,
+                );
+                return;
+            }
+        };
+        let icon = profile.icon.clone();
+        // Fresh inputs pre-filled from the profile (the editor is visual —
+        // the fields ARE the json's keys).
+        let mut make_input = |value: String| -> Entity<InputState> {
+            let input = cx.new(|cx| InputState::new(window, cx));
+            input.update(cx, |state, cx| {
+                state.set_value(value, window, cx);
+            });
+            input
+        };
+        self.profile_editor = ProfileEditor {
+            open: true,
+            rel: rel.to_string(),
+            profile: profile.clone(),
+            name_input: Some(make_input(profile.name.clone())),
+            jar_input: Some(make_input(profile.client_jar_file.clone())),
+            index_input: Some(make_input(profile.index.clone())),
+            lwjgl_input: Some(make_input(profile.lwjgl.clone())),
+            log_input: Some(make_input(profile.log.clone())),
+            icon,
+            pending: None,
+            error: None,
+            saving: false,
+        };
+        cx.notify();
+    }
+
+    /// Browse for one of the editor's path fields. The picked path is
+    /// applied to the input on the next render (the async picker carries
+    /// no Window; `set_value` needs one).
+    pub(super) fn profile_editor_pick_path(&mut self, field: &'static str, cx: &mut Context<Self>) {
+        let (files, directories, prompt) = match field {
+            "jar" => (true, false, "Select the client jar"),
+            "index" => (true, false, "Select the asset index"),
+            "lwjgl" => (false, true, "Select the libraries (LWJGL) folder"),
+            _ => (false, true, "Select the log folder"),
+        };
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files,
+            directories,
+            multiple: false,
+            prompt: Some(prompt.into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await {
+                if let Some(path) = paths.first() {
+                    let value = path.to_string_lossy().to_string();
+                    let _ = this.update(cx, |this, cx| {
+                        if this.profile_editor.open {
+                            this.profile_editor.pending = Some((field, value));
+                            cx.notify();
+                        }
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Apply a pending picked path to its input (render-time — the
+    /// Window is available here).
+    fn apply_profile_editor_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((field, value)) = self.profile_editor.pending.clone() else {
+            return;
+        };
+        self.profile_editor.pending = None;
+        let target = match field {
+            "jar" => &self.profile_editor.jar_input,
+            "index" => &self.profile_editor.index_input,
+            "lwjgl" => &self.profile_editor.lwjgl_input,
+            _ => &self.profile_editor.log_input,
+        };
+        if let Some(input) = target.clone() {
+            input.update(cx, |state, cx| {
+                state.set_value(value, window, cx);
+            });
+        }
+    }
+
+    /// Pick a custom icon file (png / svg / ico) for the ICON field.
+    pub(super) fn profile_editor_pick_icon(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Select an icon file (.png, .svg, .ico)".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await {
+                if let Some(path) = paths.first() {
+                    let value = path.to_string_lossy().to_string();
+                    let _ = this.update(cx, |this, cx| {
+                        if this.profile_editor.open {
+                            this.profile_editor.icon = value;
+                            cx.notify();
+                        }
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Save the editor: write `<instancename>.json` and mirror the name +
+    /// icon back into `instance.json` (so the tile + header follow).
+    pub(super) fn submit_profile_editor(&mut self, cx: &mut Context<Self>) {
+        let read = |input: &Option<Entity<InputState>>| -> String {
+            input
+                .as_ref()
+                .map(|i| i.read(cx).value().trim().to_string())
+                .unwrap_or_default()
+        };
+        let rel = self.profile_editor.rel.clone();
+        let icon = self.profile_editor.icon.trim().to_string();
+        let mut profile = self.profile_editor.profile.clone();
+        profile.name = read(&self.profile_editor.name_input);
+        profile.client_jar_file = read(&self.profile_editor.jar_input);
+        profile.index = read(&self.profile_editor.index_input);
+        profile.lwjgl = read(&self.profile_editor.lwjgl_input);
+        profile.log = read(&self.profile_editor.log_input);
+        profile.icon = icon;
+
+        if profile.name.is_empty() {
+            self.profile_editor.error = Some("The instance needs a name.".into());
+            cx.notify();
+            return;
+        }
+        if profile.client_jar_file.is_empty() {
+            self.profile_editor.error =
+                Some("CLIENT_JAR_FILE is required — the game needs its client jar.".into());
+            cx.notify();
+            return;
+        }
+        self.profile_editor.saving = true;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let base = crate::launcher::config::java_instances_dir()?;
+                    let dir = base.join(&rel);
+                    launch::save_profile(&dir, &profile)?;
+                    // Mirror NAME + ICON into instance.json so the tile,
+                    // the header and the Home card follow the edit.
+                    instances::update_instance_by_rel(&rel, |cfg| {
+                        cfg.name = profile.name.clone();
+                        match launch::resolve_icon(&profile.icon) {
+                            launch::IconRef::Preset { symbol, bg } => {
+                                cfg.icon_symbol = Some(symbol.to_string());
+                                cfg.icon_bg = Some(format!("#{bg:06X}"));
+                                cfg.icon_image = None;
+                            }
+                            launch::IconRef::File(path) => {
+                                cfg.icon_image = Some(path.to_string_lossy().to_string());
+                            }
+                        }
+                    })?;
+                    anyhow::Ok(())
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.profile_editor.saving = false;
+                match result {
+                    Ok(()) => {
+                        this.profile_editor.open = false;
+                        this.refresh_instances();
+                        this.rescan_open_details();
+                        this.set_notice(
+                            "Instance updated — the launch profile is saved.",
+                            false,
+                            cx,
+                        );
+                    }
+                    Err(e) => {
+                        this.profile_editor.error = Some(format!("{e:#}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The visual editor: one row per key of `<instancename>.json` —
+    /// ICON, NAME, CLIENT_JAR_FILE, INDEX, LWJGL, LOG. Every path field
+    /// has its own Browse…; the icon offers the four launcher presets
+    /// and a custom file.
+    pub(super) fn render_profile_editor(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.apply_profile_editor_pending(window, cx);
+
+        let view = cx.entity().downgrade();
+        let editor = &self.profile_editor;
+        let file_stem = editor
+            .rel
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or("instance")
+            .to_string();
+
+        // The icon preview + presets + custom-file action.
+        let icon_value = editor.icon.clone();
+        let preview: AnyElement = match launch::resolve_icon(&icon_value) {
+            launch::IconRef::Preset {
+                symbol: symbol_name,
+                bg,
+            } => div()
+                .size(rem(44.0))
+                .rounded(px(16.0))
+                .bg(hex_rgba(bg, 1.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    MaterialIcon::from(symbol(symbol_name))
+                        .size(px(22.0))
+                        .color(Hsla::from(hex_rgba(0xFFFFFF, 1.0))),
+                )
+                .into_any_element(),
+            launch::IconRef::File(path) => {
+                let path = PathBuf::from(path);
+                if path.is_file() {
+                    img(path)
+                        .size(rem(44.0))
+                        .rounded(px(16.0))
+                        .object_fit(ObjectFit::Cover)
+                        .into_any_element()
+                } else {
+                    div()
+                        .size(rem(44.0))
+                        .rounded(px(16.0))
+                        .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(role_icon(
+                            "broken_image",
+                            20.0,
+                            ColorRole::ON_SURFACE_VARIANT,
+                        ))
+                        .into_any_element()
+                }
+            }
+        };
+
+        let mut presets = div().flex().flex_row().gap(rem(8.0));
+        for preset in LAUNCHER_ICON_PRESETS.iter() {
+            let selected = icon_value == preset.id;
+            let id = preset.id;
+            let symbol_name = preset.symbol;
+            let bg = preset.bg;
+            presets = presets.child(
+                div()
+                    .id(SharedString::from(format!("java-profile-icon-{id}")))
+                    .size(rem(40.0))
+                    .rounded(px(14.0))
+                    .bg(hex_rgba(bg, 1.0))
+                    .when(selected, |el| {
+                        el.border_2().border_color(color(ColorRole::PRIMARY))
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        MaterialIcon::from(symbol(symbol_name))
+                            .size(px(20.0))
+                            .color(Hsla::from(hex_rgba(0xFFFFFF, 1.0))),
+                    )
+                    .on_mouse_down(MouseButton::Left, {
+                        let view = view.clone();
+                        move |_, _, cx| {
+                            let _ = view.update(cx, |this, cx| {
+                                this.profile_editor.icon = id.to_string();
+                                cx.notify();
+                            });
+                        }
+                    }),
+            );
+        }
+
+        let name_input = editor.name_input.clone().unwrap();
+        let jar_input = editor.jar_input.clone().unwrap();
+        let index_input = editor.index_input.clone().unwrap();
+        let lwjgl_input = editor.lwjgl_input.clone().unwrap();
+        let log_input = editor.log_input.clone().unwrap();
+
+        // A labelled path field: label + input + Browse action.
+        let path_field = |id: &'static str,
+                          label: &'static str,
+                          icon_name: &'static str,
+                          input: Entity<InputState>,
+                          field: &'static str,
+                          view: WeakEntity<JavaClientView>|
+         -> AnyElement {
+            let field_view = view;
+            div()
+                .flex()
+                .flex_col()
+                .gap(rem(6.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(rem(6.0))
+                        .child(role_icon(icon_name, 16.0, ColorRole::ON_SURFACE_VARIANT))
+                        .child(
+                            m3_type(div(), TypeRole::LabelLarge)
+                                .text_color(color(ColorRole::ON_SURFACE))
+                                .child(label),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(rem(8.0))
+                        .child(
+                            TextField::new(SharedString::from(id), &input)
+                                .label("")
+                                .w_full()
+                                .variant(TextFieldVariant::Outlined)
+                                .shape(TextFieldShape::Rounded),
+                        )
+                        .child(
+                            material_button(
+                                SharedString::from(format!("{id}-browse")),
+                                ButtonVariant::Tonal,
+                            )
+                            .icon(button_icon("folder_open"))
+                            .child("Browse")
+                            .on_click(move |_, _, cx| {
+                                let _ = field_view.update(cx, |this, cx| {
+                                    this.profile_editor_pick_path(field, cx);
+                                });
+                            }),
+                        ),
+                )
+                .into_any_element()
+        };
+
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(rem(16.0))
+            // ICON
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(rem(8.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(rem(6.0))
+                            .child(role_icon("interests", 16.0, ColorRole::ON_SURFACE_VARIANT))
+                            .child(
+                                m3_type(div(), TypeRole::LabelLarge)
+                                    .text_color(color(ColorRole::ON_SURFACE))
+                                    .child("ICON"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(rem(12.0))
+                            .child(preview)
+                            .child(
+                                div().flex().flex_col().gap(rem(8.0)).child(presets).child(
+                                    material_button(
+                                        "java-profile-icon-custom",
+                                        ButtonVariant::Tonal,
+                                    )
+                                    .icon(button_icon("image"))
+                                    .child("Use a custom icon file")
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
+                                            this.profile_editor_pick_icon(cx);
+                                        },
+                                    )),
+                                ),
+                            ),
+                    ),
+            )
+            // NAME
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(rem(6.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(rem(6.0))
+                            .child(role_icon("badge", 16.0, ColorRole::ON_SURFACE_VARIANT))
+                            .child(
+                                m3_type(div(), TypeRole::LabelLarge)
+                                    .text_color(color(ColorRole::ON_SURFACE))
+                                    .child("NAME"),
+                            ),
+                    )
+                    .child(
+                        TextField::new("java-profile-name", &name_input)
+                            .label("The instance's name")
+                            .w_full()
+                            .variant(TextFieldVariant::Outlined)
+                            .shape(TextFieldShape::Rounded),
+                    ),
+            )
+            .child(path_field(
+                "java-profile-jar",
+                "CLIENT_JAR_FILE",
+                "deployed_code",
+                jar_input,
+                "jar",
+                view.clone(),
+            ))
+            .child(path_field(
+                "java-profile-index",
+                "INDEX",
+                "list_alt",
+                index_input,
+                "index",
+                view.clone(),
+            ))
+            .child(path_field(
+                "java-profile-lwjgl",
+                "LWJGL",
+                "widgets",
+                lwjgl_input,
+                "lwjgl",
+                view.clone(),
+            ))
+            .child(path_field(
+                "java-profile-log",
+                "LOG",
+                "terminal",
+                log_input,
+                "log",
+                view.clone(),
+            ))
+            .children(if let Some(error) = editor.error.clone() {
+                Some(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(rem(8.0))
+                        .p(rem(12.0))
+                        .rounded(px(18.0))
+                        .bg(color(ColorRole::ERROR_CONTAINER))
+                        .child(role_icon("error", 18.0, ColorRole::ON_ERROR_CONTAINER))
+                        .child(
+                            m3_type(div(), TypeRole::BodySmall)
+                                .text_color(color(ColorRole::ON_ERROR_CONTAINER))
+                                .flex_1()
+                                .min_w_0()
+                                .child(error),
+                        ),
+                )
+            } else {
+                None
+            })
+            .child(
+                m3_type(div(), TypeRole::BodySmall)
+                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                    .child(format!(
+                        "Saved to the instance's own {file_stem}.json — every launch reads it back."
+                    )),
+            );
+
+        let dialog = MaterialDialog::new("java-profile-editor")
+            .size(DialogSize::Medium)
+            .width(560.0)
+            .headline("Edit instance")
+            .close_button("Close")
+            .content(dialog_content(body))
+            .action(
+                material_button("java-profile-cancel", ButtonVariant::Text)
+                    .child("Cancel")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.profile_editor.open = false;
+                        cx.notify();
+                    })),
+            )
+            .action(
+                material_button("java-profile-save", ButtonVariant::Filled)
+                    .icon(button_icon("save"))
+                    .child(if self.profile_editor.saving {
+                        "Saving…"
+                    } else {
+                        "Save"
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.submit_profile_editor(cx);
+                    })),
+            )
+            .on_dismiss(move |_window, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.profile_editor.open = false;
+                    cx.notify();
+                });
+            });
+        self.dialog_layer(
+            "java-profile-editor",
+            dialog,
+            |this, cx| {
+                this.profile_editor.open = false;
+                cx.notify();
+            },
+            cx,
+        )
+    }
+}

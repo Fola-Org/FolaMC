@@ -26,6 +26,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::launch::CONSOLE_VISIBLE;
 use super::*;
 
 // ─── State ──────────────────────────────────────────────────────────────────
@@ -626,11 +627,18 @@ impl JavaClientView {
             .and_then(|hex| u32::from_str_radix(hex.trim_start_matches('#'), 16).ok())
             .unwrap_or(0x6750A4);
         let symbol_name = cfg.icon_symbol.as_deref().unwrap_or("deployed_code");
-        let (status_dot, status_label) = if cfg.prepared {
-            (0x4FCB6B, "Ready")
-        } else {
-            (0xF5D35A, "Not prepared")
-        };
+        // The customise action: an Edit button in the same design as the
+        // home menu's Create instance (Filled, icon + label) — it replaces
+        // the old Ready / Not prepared chip and opens the visual
+        // `<instancename>.json` editor (icon, name, jar, index, LWJGL, log).
+        let rel_for_edit = det.rel.clone();
+        let edit_action = material_button("java-details-edit", ButtonVariant::Filled)
+            .icon(button_icon("edit"))
+            .child("Edit")
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let rel = rel_for_edit.clone();
+                this.open_profile_editor(&rel, window, cx);
+            }));
         let group_label = match det.rel.split_once('/') {
             Some((group, _)) => format!("in {group}"),
             None => "No group".to_string(),
@@ -648,21 +656,12 @@ impl JavaClientView {
         }));
 
         let primary_action = if cfg.prepared {
+            let rel_for_play = det.rel.clone();
             material_button("java-details-play", ButtonVariant::Filled)
                 .icon(button_icon("play_arrow"))
                 .child("Play")
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_notice(
-                        format!(
-                            "{} — the launch pipeline lands with the engine",
-                            this.open_instance
-                                .as_ref()
-                                .map(|d| d.cfg.name.clone())
-                                .unwrap_or_default()
-                        ),
-                        false,
-                        cx,
-                    );
+                    this.start_launch(&rel_for_play, cx);
                 }))
         } else {
             let rel = det.rel.clone();
@@ -737,7 +736,7 @@ impl JavaClientView {
                             )),
                     ),
             )
-            .child(status_chip(status_dot, status_label))
+            .child(edit_action)
             .child(primary_action);
 
         // ── Tab shelf + the Add more... action (§8) ─────────────────────
@@ -894,12 +893,98 @@ impl JavaClientView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match tab {
-            DetailTab::Console => self.render_details_console(det),
+            DetailTab::Console => self.render_details_console(det, cx),
             _ => self.render_details_list(tab, det, cx),
         }
     }
 
-    fn render_details_console(&mut self, det: &OpenInstance) -> AnyElement {
+    fn render_details_console(&mut self, det: &OpenInstance, cx: &mut Context<Self>) -> AnyElement {
+        // A live (or just-finished) game session for THIS instance
+        // streams here — its merged stdout + stderr, plus the launcher's
+        // own launch/exit lines.
+        if let Some(live) = self.live_games.get(&det.rel) {
+            let running = live.is_running();
+            let snapshot: Vec<String> = live
+                .lines
+                .lock()
+                .map(|buf| buf[buf.len().saturating_sub(CONSOLE_VISIBLE)..].to_vec())
+                .unwrap_or_default();
+            let total = snapshot.len();
+
+            let mut header = div().flex().flex_row().items_center().gap(rem(8.0));
+            header = header
+                .child(role_icon("terminal", 16.0, ColorRole::ON_SURFACE_VARIANT))
+                .child(
+                    m3_type(div(), TypeRole::LabelLarge)
+                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                        .flex_1()
+                        .min_w_0()
+                        .child(format!(
+                            "{} — last {} lines{} (pid {})",
+                            live.name,
+                            total,
+                            if running {
+                                " · live"
+                            } else {
+                                " · session ended"
+                            },
+                            live.pid
+                        )),
+                );
+            if running {
+                let live_rel = live.rel.clone();
+                let stop_pid = live.pid;
+                header = header.child(
+                    material_button(
+                        SharedString::from(format!("java-console-stop-{stop_pid}")),
+                        ButtonVariant::Tonal,
+                    )
+                    .button_size(ButtonSize::Small)
+                    .icon(button_icon("stop"))
+                    .child("Stop")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.stop_live_game(&live_rel, cx);
+                    })),
+                );
+            } else {
+                header = header.child(status_chip(0x4FCB6B, "Exited"));
+            }
+
+            let mut lines = div().flex().flex_col().gap(rem(1.0));
+            for line in snapshot.iter() {
+                let is_fola = line.starts_with("[FolaMC]");
+                lines = lines.child(
+                    m3_type(div(), TypeRole::BodySmall)
+                        .text_color(color(if is_fola {
+                            ColorRole::PRIMARY
+                        } else {
+                            ColorRole::ON_SURFACE_VARIANT
+                        }))
+                        .child(line.clone()),
+                );
+            }
+
+            return div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(rem(8.0))
+                .child(header)
+                .child(
+                    div()
+                        .id("java-details-console-scroll")
+                        .w_full()
+                        .rounded(px(16.0))
+                        .bg(color(ColorRole::SURFACE_CONTAINER))
+                        .p(rem(14.0))
+                        .overflow_y_scroll()
+                        .max_h(px(560.0))
+                        .child(lines),
+                )
+                .into_any_element();
+        }
+
+        // No live session — the tail of the instance's own logs/latest.log.
         let Some(console) = &det.console else {
             return empty_state(
                 "terminal",
