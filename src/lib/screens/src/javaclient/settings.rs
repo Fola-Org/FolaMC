@@ -2410,9 +2410,14 @@ impl JavaClientView {
             })
             .child(
                 div().flex().flex_row().items_end().gap(rem(8.0)).child(
+                    // Picture 6: the default variant renders the underline
+                    // style — every other settings input carries the
+                    // outlined rounded shape, so this one matches too.
                     TextField::new("java-set-palette-name", &palette_name_input)
                         .label("Name this palette")
-                        .w(px(260.0)),
+                        .w(px(260.0))
+                        .variant(TextFieldVariant::Outlined)
+                        .shape(TextFieldShape::Rounded),
                 )
                 .child(
                     material_button("java-set-palette-save", ButtonVariant::Filled)
