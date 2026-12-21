@@ -2777,13 +2777,11 @@ impl JavaClientView {
             .w_full()
             .variant(TextFieldVariant::Outlined)
             .shape(TextFieldShape::Rounded);
-        MaterialDialog::new("java-create-group-dialog")
+        let surface = MaterialDialog::new("java-create-group-dialog")
             .size(DialogSize::Small)
             .width(380.0)
             .headline("Create group")
             .close_button("Cancel")
-            .animation(DialogAnimation::SlideUp)
-            .modal(self.create_group_open)
             .content(dialog_content(
                 div()
                     .flex()
@@ -2820,7 +2818,19 @@ impl JavaClientView {
                         cx.notify();
                     });
                 }
-            })
+            });
+        // FolaMC's dialog layer: centered + the scrim fade / surface rise
+        // the kit modal never played (mounted already-open). See
+        // `dialog_layer`.
+        self.dialog_layer(
+            "java-create-group-dialog",
+            surface,
+            |this, cx| {
+                this.create_group_open = false;
+                cx.notify();
+            },
+            cx,
+        )
     }
 
     /// Edit Group List: every group as a **full-width banner** you hold and
@@ -2998,24 +3008,23 @@ impl JavaClientView {
             banners = banners.child(row);
         }
 
-        MaterialDialog::new("java-group-list-editor")
+        let surface = MaterialDialog::new("java-group-list-editor")
             .size(DialogSize::Medium)
             .width(520.0)
             .headline("Edit Group List")
             .close_button("Done")
-            .animation(DialogAnimation::SlideUp)
-            .modal(self.group_editor_open)
             .content(dialog_content(
                 div()
                     .flex()
                     .flex_col()
                     .gap(rem(14.0))
-                    // The dialog surface draws in a window-level overlay
-                    // (deferred + anchored), so the root view's mouse
-                    // listeners never see events while this modal is open —
-                    // hit-testing runs against the overlay's own tree.
-                    // Without these handlers the banner drag can never arm
-                    // or track, which is why Group Priority looked dead.
+                    // This dialog now paints in FolaMC's own layer (in-tree,
+                    // not the kit's window-level host), so the root view's
+                    // listeners WOULD see events again — the surface wrapper
+                    // in `dialog_layer` stops propagation for them, and
+                    // these content handlers still track the banner drag.
+                    // Without them the banner drag can never arm or track,
+                    // which is why Group Priority looked dead.
                     .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
                         if this.banner_hold.is_some()
                             && this.tick_banner_hold(ev.position)
@@ -3044,15 +3053,28 @@ impl JavaClientView {
                 let view = view.clone();
                 move |_window, cx| {
                     let _ = view.update(cx, |this, cx| {
-                        // Closing mid-drag (Done, scrim, Escape) must not
-                        // leave a stale hold/drag behind.
+                        // Closing mid-drag (Done, scrim) must not leave a
+                        // stale hold/drag behind.
                         this.banner_hold = None;
                         this.banner_drag = None;
                         this.group_editor_open = false;
                         cx.notify();
                     });
                 }
-            })
+            });
+        self.dialog_layer(
+            "java-group-list-editor",
+            surface,
+            |this, cx| {
+                // Closing mid-drag (Done, scrim) must not leave a stale
+                // hold/drag behind.
+                this.banner_hold = None;
+                this.banner_drag = None;
+                this.group_editor_open = false;
+                cx.notify();
+            },
+            cx,
+        )
     }
 
     /// Banner press: start the hold timer; drag activates after 250 ms.

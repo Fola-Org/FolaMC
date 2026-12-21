@@ -2124,8 +2124,6 @@ impl JavaClientView {
             .width(560.0)
             .headline("Create instance")
             .close_button("Close")
-            .animation(DialogAnimation::SlideUp)
-            .modal(self.dialogs.create_open)
             .content(dialog_content(body))
             .on_dismiss({
                 let view = view.clone();
@@ -2157,7 +2155,15 @@ impl JavaClientView {
                         })),
                 );
         }
-        dialog
+        // FolaMC's dialog layer: centered + the scrim fade / surface rise
+        // the kit modal never played (mounted already-open). See
+        // `dialog_layer` in preparing.rs.
+        self.dialog_layer(
+            "java-create-dialog",
+            dialog,
+            |this, cx| this.close_create_dialog(cx),
+            cx,
+        )
     }
 
     fn render_choose_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
