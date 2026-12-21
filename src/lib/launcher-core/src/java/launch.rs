@@ -123,6 +123,16 @@ pub struct LaunchProfile {
     /// Where the game's logs go (defaults to `<instance>/minecraft/logs`).
     #[serde(rename = "LOG")]
     pub log: String,
+    /// The modloader this instance launches with ("Vanilla", "Fabric",
+    /// "Quilt", "NeoForge", "Forge") — how modloaders work: the loader
+    /// jar + its companion libraries live under the LWJGL libraries root
+    /// (Maven-style, see `java/loaders.rs`), the classpath picks them up,
+    /// and the loader's own main class replaces the vanilla one.
+    #[serde(rename = "MODLOADER", default)]
+    pub modloader: Option<String>,
+    /// The modloader's version ("0.16.9", "21.1.77", …; empty = Vanilla).
+    #[serde(rename = "MODLOADER_VERSION", default)]
+    pub modloader_version: Option<String>,
 }
 
 impl LaunchProfile {
@@ -134,7 +144,33 @@ impl LaunchProfile {
         self.index = self.index.trim().to_string();
         self.lwjgl = self.lwjgl.trim().to_string();
         self.log = self.log.trim().to_string();
+        self.modloader = self
+            .modloader
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        self.modloader_version = self
+            .modloader_version
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
         self
+    }
+
+    /// The loader a launch runs: the profile's MODLOADER, falling back to
+    /// the instance config's loader (profiles written before the field
+    /// existed).
+    pub fn loader_label(&self, cfg: &InstanceConfig) -> String {
+        self.modloader.clone().unwrap_or_else(|| cfg.loader.clone())
+    }
+
+    /// The loader version a launch records (profile first, then config).
+    pub fn loader_version(&self, cfg: &InstanceConfig) -> String {
+        self.modloader_version
+            .clone()
+            .unwrap_or_else(|| cfg.loader_version.clone())
     }
 }
 
@@ -183,6 +219,9 @@ pub fn default_profile(instance_dir: &Path, cfg: &InstanceConfig) -> LaunchProfi
         index,
         lwjgl,
         log,
+        modloader: Some(cfg.loader.clone()).filter(|l| !l.is_empty()),
+        modloader_version: Some(cfg.loader_version.clone())
+            .filter(|v| !v.is_empty() && v != "Stable"),
     }
 }
 
@@ -491,6 +530,12 @@ pub fn build_launch_plan(
     let assets_dir = config::assets_dir()?;
     let index_id = cfg.game_version.clone();
 
+    // The modloader this launch uses: the profile's MODLOADER field wins
+    // (the user may have switched it in the editor); older profiles fall
+    // back to the instance config's loader. Fabric / Quilt boot through
+    // their Knot mains, which then bring in the loader jars from the
+    // classpath (all under the LWJGL root, Maven-style).
+    let loader = LoaderKind::from_label(&profile.loader_label(cfg));
     let mut args = vec![
         "--username".to_string(),
         account.username.clone(),
@@ -524,7 +569,7 @@ pub fn build_launch_plan(
         java_exe: resolve_java_exe(cfg, settings)?,
         jvm_args,
         classpath,
-        main_class: main_class_for(LoaderKind::from_label(&cfg.loader)).to_string(),
+        main_class: main_class_for(loader).to_string(),
         args,
         cwd,
     })
@@ -661,6 +706,49 @@ mod tests {
         assert!(profile.index.contains("1.21.4.json"));
         assert!(profile.lwjgl.ends_with("download"));
         assert!(profile.log.ends_with("my-pack/minecraft/logs"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn modloader_fields_round_trip_and_fall_back() {
+        // The MODLOADER keys persist and old files fall back to the
+        // instance config's loader.
+        let dir = std::env::temp_dir().join(format!("folamc-loader-{}", std::process::id()));
+        let instance = dir.join("modded");
+        std::fs::create_dir_all(&instance).unwrap();
+        let mut profile = default_profile(
+            &instance,
+            &InstanceConfig::new_java("Modded", "Fabric", "1.21.4", "0.16.9", 1),
+        );
+        assert_eq!(
+            profile.loader_label(&InstanceConfig::new_java("m", "Vanilla", "1.21.4", "", 0)),
+            "Fabric"
+        );
+        assert_eq!(
+            profile.loader_version(&InstanceConfig::new_java("m", "Fabric", "1.21.4", "", 0)),
+            "0.16.9"
+        );
+
+        // The user switches the instance to Quilt in the editor.
+        profile.modloader = Some("Quilt".into());
+        profile.modloader_version = Some("0.29.0-beta.1".into());
+        save_profile(&instance, &profile).unwrap();
+        let back = read_profile(&instance).unwrap();
+        assert_eq!(back.modloader.as_deref(), Some("Quilt"));
+        assert_eq!(back.modloader_version.as_deref(), Some("0.29.0-beta.1"));
+
+        // A pre-MODLOADER profile (old file) still parses and falls back.
+        let legacy = r#"{ "modded": { "ICON": "launcher:1", "NAME": "Modded",
+            "CLIENT_JAR_FILE": "/x.jar", "INDEX": "/i.json", "LWJGL": "/l", "LOG": "/g" } }"#;
+        std::fs::write(instance.join("modded.json"), legacy).unwrap();
+        let old = read_profile(&instance).unwrap();
+        assert!(old.modloader.is_none());
+        assert_eq!(
+            old.loader_label(&InstanceConfig::new_java(
+                "m", "NeoForge", "1.21.4", "21.1.77", 0
+            )),
+            "NeoForge"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 }

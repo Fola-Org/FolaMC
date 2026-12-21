@@ -36,6 +36,8 @@ fn empty_profile() -> LaunchProfile {
         index: String::new(),
         lwjgl: String::new(),
         log: String::new(),
+        modloader: None,
+        modloader_version: None,
     }
 }
 
@@ -158,6 +160,11 @@ pub(super) struct ProfileEditor {
     pub index_input: Option<Entity<InputState>>,
     pub lwjgl_input: Option<Entity<InputState>>,
     pub log_input: Option<Entity<InputState>>,
+    /// The MODLOADER row: the selected loader label + its version field.
+    pub loader: String,
+    pub loader_input: Option<Entity<InputState>>,
+    /// True while the loader's version menu is open.
+    pub loader_menu_open: bool,
     /// The current ICON value (`launcher:N` or a file path).
     pub icon: String,
     /// A path picked by a Browse… action, waiting to be written into its
@@ -179,6 +186,9 @@ impl ProfileEditor {
             index_input: None,
             lwjgl_input: None,
             log_input: None,
+            loader: String::new(),
+            loader_input: None,
+            loader_menu_open: false,
             icon: String::new(),
             pending: None,
             error: None,
@@ -810,6 +820,8 @@ impl JavaClientView {
             }
         };
         let icon = profile.icon.clone();
+        let loader = profile.loader_label(&det.cfg);
+        let loader_version = profile.loader_version(&det.cfg);
         // Fresh inputs pre-filled from the profile (the editor is visual —
         // the fields ARE the json's keys).
         let mut make_input = |value: String| -> Entity<InputState> {
@@ -828,6 +840,9 @@ impl JavaClientView {
             index_input: Some(make_input(profile.index.clone())),
             lwjgl_input: Some(make_input(profile.lwjgl.clone())),
             log_input: Some(make_input(profile.log.clone())),
+            loader,
+            loader_input: Some(make_input(loader_version)),
+            loader_menu_open: false,
             icon,
             pending: None,
             error: None,
@@ -879,6 +894,7 @@ impl JavaClientView {
             "jar" => &self.profile_editor.jar_input,
             "index" => &self.profile_editor.index_input,
             "lwjgl" => &self.profile_editor.lwjgl_input,
+            "loader_version" => &self.profile_editor.loader_input,
             _ => &self.profile_editor.log_input,
         };
         if let Some(input) = target.clone() {
@@ -923,6 +939,7 @@ impl JavaClientView {
         };
         let rel = self.profile_editor.rel.clone();
         let icon = self.profile_editor.icon.trim().to_string();
+        let loader = self.profile_editor.loader.trim().to_string();
         let mut profile = self.profile_editor.profile.clone();
         profile.name = read(&self.profile_editor.name_input);
         profile.client_jar_file = read(&self.profile_editor.jar_input);
@@ -930,6 +947,15 @@ impl JavaClientView {
         profile.lwjgl = read(&self.profile_editor.lwjgl_input);
         profile.log = read(&self.profile_editor.log_input);
         profile.icon = icon;
+        // The MODLOADER row: the picked loader + its version (Vanilla
+        // clears both — it has no version).
+        if loader.is_empty() || loader == "Vanilla" {
+            profile.modloader = None;
+            profile.modloader_version = None;
+        } else {
+            profile.modloader = Some(loader.clone());
+            profile.modloader_version = Some(read(&self.profile_editor.loader_input));
+        }
 
         if profile.name.is_empty() {
             self.profile_editor.error = Some("The instance needs a name.".into());
@@ -952,10 +978,20 @@ impl JavaClientView {
                     let base = crate::launcher::config::java_instances_dir()?;
                     let dir = base.join(&rel);
                     launch::save_profile(&dir, &profile)?;
-                    // Mirror NAME + ICON into instance.json so the tile,
-                    // the header and the Home card follow the edit.
+                    // Mirror NAME + ICON + MODLOADER into instance.json so
+                    // the tile, the header and the Home card follow the
+                    // edit (and the prepare flows know the loader).
                     instances::update_instance_by_rel(&rel, |cfg| {
                         cfg.name = profile.name.clone();
+                        if let Some(loader) = profile.modloader.as_deref() {
+                            cfg.loader = loader.to_string();
+                        } else {
+                            cfg.loader = "Vanilla".to_string();
+                        }
+                        cfg.loader_version = profile
+                            .modloader_version
+                            .clone()
+                            .unwrap_or_else(|| "Stable".to_string());
                         match launch::resolve_icon(&profile.icon) {
                             launch::IconRef::Preset { symbol, bg } => {
                                 cfg.icon_symbol = Some(symbol.to_string());
@@ -1098,6 +1134,159 @@ impl JavaClientView {
         let index_input = editor.index_input.clone().unwrap();
         let lwjgl_input = editor.lwjgl_input.clone().unwrap();
         let log_input = editor.log_input.clone().unwrap();
+        let loader_input = editor.loader_input.clone().unwrap();
+        let loader_label_now = editor.loader.clone();
+        let loader_menu_open = editor.loader_menu_open;
+
+        // The MODLOADER row: how modloaders work here — the loader jar +
+        // companion libraries sit under the LWJGL root, and the loader's
+        // own main class (Fabric/Quilt KnotClient) boots the game. The
+        // loader itself is a menu; its version a field, with the
+        // catalog's live loader versions one click away.
+        let loaders = ["Vanilla", "Fabric", "Quilt", "NeoForge", "Forge"];
+        let game_version = self
+            .open_instance
+            .as_ref()
+            .map(|d| d.cfg.game_version.clone())
+            .unwrap_or_default();
+        let loader_versions: Vec<String> = {
+            let catalog = &self.catalog;
+            let game_version = &game_version;
+            let list = match loader_label_now.as_str() {
+                "Fabric" => catalog.loader_versions.fabric.clone(),
+                "Quilt" => catalog.loader_versions.quilt.clone(),
+                "NeoForge" => catalog.loader_versions.neoforge.clone(),
+                // Forge builds are keyed by game version — this
+                // instance's version first, then any other version's
+                // builds as a fallback.
+                "Forge" => catalog
+                    .loader_versions
+                    .forge
+                    .get(game_version)
+                    .cloned()
+                    .or_else(|| catalog.loader_versions.forge.values().next().cloned())
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            list.into_iter().take(8).collect()
+        };
+        let has_loader_versions = !loader_versions.is_empty() && loader_label_now != "Vanilla";
+
+        let mut loader_menu =
+            MaterialMenu::new("java-profile-loader-menu").items(loaders.iter().map(|label| {
+                let picked = label.to_string();
+                menu_item(
+                    SharedString::from(format!("java-profile-loader-{label}")),
+                    "extension",
+                    *label == loader_label_now,
+                    &view,
+                    move |this, _, cx| {
+                        this.profile_editor.loader = picked.clone();
+                        // Vanilla clears the version field with the pick.
+                        if picked == "Vanilla" {
+                            this.profile_editor.loader_menu_open = false;
+                        }
+                        cx.notify();
+                    },
+                )
+            }));
+        if has_loader_versions {
+            let version_view = view.clone();
+            loader_menu = loader_menu
+                .item(
+                    MaterialMenuItem::new("Pick a version")
+                        .disabled(true)
+                        .divider(true),
+                )
+                .items(loader_versions.iter().map(|version| {
+                    let version = version.clone();
+                    menu_item(
+                        SharedString::from(format!("java-profile-loader-ver-{version}")),
+                        "history",
+                        false,
+                        &version_view,
+                        move |this, _, cx| {
+                            this.profile_editor.loader_menu_open = false;
+                            this.profile_editor.pending = Some(("loader_version", version.clone()));
+                            cx.notify();
+                        },
+                    )
+                }));
+        }
+        let loader_row = div()
+            .flex()
+            .flex_col()
+            .gap(rem(6.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(rem(6.0))
+                    .child(role_icon("extension", 16.0, ColorRole::ON_SURFACE_VARIANT))
+                    .child(
+                        m3_type(div(), TypeRole::LabelLarge)
+                            .text_color(color(ColorRole::ON_SURFACE))
+                            .child("MODLOADER"),
+                    )
+                    .child(
+                        m3_type(div(), TypeRole::LabelMedium)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .child("— the loader jar + libraries live under LWJGL"),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(rem(8.0))
+                    .child(
+                        MenuPopup::new(
+                            "java-profile-loader",
+                            menu_trigger(
+                                "java-profile-loader-trigger",
+                                loader_label_now.clone(),
+                                "expand_more",
+                            ),
+                            loader_menu,
+                        )
+                        .open(loader_menu_open)
+                        .on_open_change({
+                            let view = view.clone();
+                            move |open: &bool, _, cx| {
+                                let _ = view.update(cx, |this, cx| {
+                                    this.profile_editor.loader_menu_open = *open;
+                                    cx.notify();
+                                });
+                            }
+                        }),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(rem(4.0))
+                            .when(loader_label_now != "Vanilla", |row| {
+                                row.child(
+                                    m3_type(div(), TypeRole::LabelMedium)
+                                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                        .child("MODLOADER_VERSION"),
+                                )
+                            })
+                            .when(loader_label_now != "Vanilla", |row| {
+                                row.child(
+                                    TextField::new("java-profile-loader-version", &loader_input)
+                                        .label("e.g. 0.16.9")
+                                        .w_full()
+                                        .variant(TextFieldVariant::Outlined)
+                                        .shape(TextFieldShape::Rounded),
+                                )
+                            }),
+                    ),
+            );
 
         // A labelled path field: label + input + Browse action.
         let path_field = |id: &'static str,
@@ -1245,6 +1434,7 @@ impl JavaClientView {
                 "index",
                 view.clone(),
             ))
+            .child(loader_row)
             .child(path_field(
                 "java-profile-lwjgl",
                 "LWJGL",
