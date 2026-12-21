@@ -1673,7 +1673,10 @@ impl JavaClientView {
         };
 
         let mut steps_col = div().flex().flex_col().gap(rem(14.0));
-        for step in preparing.steps.iter() {
+        // The bouncy entrance token for the step rows (M3E expressive
+        // damping 0.65 — rows land with the jelly overshoot).
+        let bouncy_token = folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL;
+        for (step_idx, step) in preparing.steps.iter().enumerate() {
             let (icon_el, frac, is_running) = match &step.status {
                 StepStatus::Pending => (
                     role_icon("schedule", 20.0, ColorRole::ON_SURFACE_VARIANT).into_any_element(),
@@ -1745,7 +1748,31 @@ impl JavaClientView {
                         .child(message.clone()),
                 );
             }
-            steps_col = steps_col.child(row);
+            // Every step row enters on the bouncy spring, staggered 90ms
+            // apart — appear + slide-up with overshoot, never a static pop.
+            let delay_ms = 90 * step_idx as u64;
+            let row_anim = gpui_kit::Animation::new(std::time::Duration::from_millis(
+                delay_ms + bouncy_token.duration_ms,
+            ))
+            .with_easing(folamc_ui_kit::xml::motion::easing(bouncy_token));
+            let gate = if delay_ms == 0 {
+                0.0
+            } else {
+                (delay_ms as f32 / (delay_ms + bouncy_token.duration_ms) as f32).clamp(0.0, 0.9)
+            };
+            steps_col = steps_col.child(
+                div()
+                    .id(SharedString::from(format!("preparing-step-row-{step_idx}")))
+                    .with_animation("preparing-step-enter", row_anim, move |el, delta| {
+                        let t = if gate > 0.0 {
+                            ((delta - gate) / (1.0 - gate)).clamp(0.0, 1.0)
+                        } else {
+                            delta.clamp(0.0, 1.0)
+                        };
+                        el.mt(px(8.0 * (1.0 - t))).opacity(t.clamp(0.0, 1.0))
+                    })
+                    .child(row),
+            );
         }
 
         let mut body = div().flex().flex_col().gap(rem(16.0)).child(steps_col);
@@ -1805,106 +1832,21 @@ impl JavaClientView {
     }
 }
 
-/// The M3 Expressive circular download indicator: a thin ring with a
-/// bright arc that spins (M3E "progress ring" vocabulary — the kit's own
-/// shape frames rotate a cookie segment; the arc grows with `fraction`).
-///
-/// The rotation period is 1400 ms — the standard M3 indeterminate-spinner
-/// cadence, slow enough to read as one calm continuous sweep instead of
-/// the old 1200 ms flicker-whirl (picture 2's "super sped" spinner).
-/// The arc length also eases with the step's fraction, so the ring fills
-/// as the download progresses.
+/// The circular download indicator now rides the canonical M3E spec
+/// implementation in the GUI kit (`gui::progress`): a stroked track ring +
+/// rotating active arc, wavy per the design example (amplitude 15% of the
+/// wavelength, 1.6dp gap, 4dp stroke at spec sizes) with the calm 1400ms
+/// lap. `fraction` drives the determinate sweep.
 fn m3_circular_download(size: f32, now_ms: f64, fraction: f32) -> impl IntoElement {
-    // One 360° lap per 1400 ms, linear in time — a steady reading pace.
-    let spin = (((now_ms % 1400.0) / 1400.0) * 360.0) as f32;
-    // Sweep angle: 90° at 0, up to 330° at 1 — the arc visibly fills.
-    let sweep = 90.0 + 240.0 * fraction.clamp(0.0, 1.0);
-    let _ = sweep;
-    div()
-        .size(px(size))
-        .child(
-            // The dim track: a full ring painted at low alpha.
-            div()
-                .absolute()
-                .inset_0()
-                .rounded_full()
-                .border_2()
-                .border_color(color(ColorRole::SURFACE_CONTAINER_HIGHEST)),
-        )
-        .child(
-            // The spinning arc: a rotating 12-sided cookie clipped to the
-            // sweep — painted via the kit's ShapeFrame (the same painter
-            // the engine-select hero uses).
-            canvas(
-                move |_, _, _| {},
-                move |bounds, _, window, _| {
-                    let side = f32::from(bounds.size.width.min(bounds.size.height));
-                    let center = bounds.center();
-                    // Clip the spinning cookie to the sweep with a wedge in
-                    // the surface colour covering the un-swept part: the arc
-                    // covers `sweep` degrees of the ring and the rest stays
-                    // the dim track, so the ring visibly fills with progress.
-                    let frame = ShapeFrame {
-                        rotation_degrees: spin,
-                        ..ShapeFrame::still(ShapeKind::Cookie12Sided)
-                    };
-                    if let Some(path) = frame.path(center, side * 0.86) {
-                        window.paint_path(path, color(ColorRole::PRIMARY));
-                    }
-                    let _ = sweep;
-                },
-            )
-            .size_full(),
-        )
-        .child(
-            // Punch the centre out with the surface colour so the cookie
-            // reads as a ring, and cap the arc by overlaying a wedge in
-            // the surface colour covering the un-swept part.
-            div()
-                .absolute()
-                .size(px(size * 0.62))
-                .top(px(size * 0.19))
-                .left(px(size * 0.19))
-                .rounded_full()
-                .bg(color(ColorRole::SURFACE_CONTAINER_LOW)),
-        )
+    folamc_ui_kit::gui::progress::m3e_circular_indicator(size, now_ms, Some(fraction), true)
 }
 
-/// The M3 Expressive linear indicator: a rounded track with the primary
-/// indicator; indeterminate (shimmer) when `fraction` is ~0.
+/// The M3 Expressive linear indicator delegates to the GUI kit's spec
+/// implementation — wavy variant (4dp stroke, 3dp amplitude, 40dp
+/// wavelength) over a straight secondaryContainer track; indeterminate
+/// (travelling wave) when `fraction` is ~0.
 fn m3_linear_indicator(fraction: f32, now_ms: f64) -> AnyElement {
-    let track = div()
-        .relative()
-        .w_full()
-        .h(px(6.0))
-        .rounded_full()
-        .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
-        .overflow_hidden();
-    if fraction <= 0.02 {
-        // Indeterminate: a travelling segment (M3E shimmer).
-        let phase = ((now_ms % 1100.0) / 1100.0) as f32;
-        let x = -30.0 + 130.0 * phase;
-        return track
-            .child(
-                div()
-                    .absolute()
-                    .left(relative(x / 100.0))
-                    .w(relative(0.30))
-                    .h_full()
-                    .rounded_full()
-                    .bg(color(ColorRole::PRIMARY)),
-            )
-            .into_any_element();
-    }
-    track
-        .child(
-            div()
-                .h_full()
-                .w(relative(fraction.clamp(0.0, 1.0)))
-                .rounded_full()
-                .bg(color(ColorRole::PRIMARY)),
-        )
-        .into_any_element()
+    folamc_ui_kit::gui::progress::m3e_linear_indicator(now_ms, fraction, true)
 }
 
 // ─── The Java picker dialog ────────────────────────────────────────────────
@@ -1996,9 +1938,7 @@ impl JavaClientView {
                 .iter()
                 .map(|key| {
                     let entry = provider_map.and_then(|m| m.get(key));
-                    let major = entry
-                        .and_then(|e| jm::java_major(&e.version))
-                        .unwrap_or(0);
+                    let major = entry.and_then(|e| jm::java_major(&e.version)).unwrap_or(0);
                     let shown = entry.map(|e| e.version.as_str()).unwrap_or(key.as_str());
                     if major > 0 && major == latest_major {
                         format!("Java {major} - {shown} (Latest)")
@@ -2086,7 +2026,15 @@ impl JavaClientView {
             );
         }
 
+        // The picker's controls enter on the bouncy spring (a short
+        // slide-up with the M3E overshoot) instead of snapping with the
+        // dialog surface.
+        let bouncy_token = folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL;
+        let body_anim =
+            gpui_kit::Animation::new(std::time::Duration::from_millis(bouncy_token.duration_ms))
+                .with_easing(folamc_ui_kit::xml::motion::easing(bouncy_token));
         let body = div()
+            .id("java-picker-body")
             .flex()
             .flex_col()
             .gap(rem(20.0))
@@ -2107,7 +2055,11 @@ impl JavaClientView {
                     .when(busy, |d| {
                         d.child(m3_linear_indicator(progress_frac, now_ms))
                     }),
-            );
+            )
+            .with_animation("java-picker-body-enter", body_anim, |el, delta| {
+                el.mt(px(10.0 * (1.0 - delta.clamp(0.0, 1.0))))
+                    .opacity(delta.clamp(0.0, 1.0))
+            });
 
         let can_install = !busy && selected_entry.is_some();
         let mut cancel_btn =

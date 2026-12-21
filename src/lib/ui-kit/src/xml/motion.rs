@@ -70,12 +70,24 @@ pub const EXPRESSIVE_FAST_EFFECTS: MotionToken = MotionToken {
     spring_damping: 1.00,
 };
 
+/// The M3E *bouncy* tier: a spring with lower damping (0.65) whose
+/// overshoot is deliberately visible — hero blocks, cards and step rows
+/// land with a little jelly wobble instead of just settling. Same family
+/// as the spatial tokens, one damping step springier.
+pub const EXPRESSIVE_BOUNCY_SPATIAL: MotionToken = MotionToken {
+    duration_ms: 600,
+    bezier: [0.34, 1.56, 0.28, 1.00],
+    spring_response_ms: 600,
+    spring_damping: 0.65,
+};
+
 /// Every built-in token, in declaration order.
-pub const BUILTIN_TOKENS: [(&str, MotionToken); 4] = [
+pub const BUILTIN_TOKENS: [(&str, MotionToken); 5] = [
     ("expressive_fast_spatial", EXPRESSIVE_FAST_SPATIAL),
     ("expressive_default_spatial", EXPRESSIVE_DEFAULT_SPATIAL),
     ("expressive_slow_spatial", EXPRESSIVE_SLOW_SPATIAL),
     ("expressive_fast_effects", EXPRESSIVE_FAST_EFFECTS),
+    ("expressive_bouncy_spatial", EXPRESSIVE_BOUNCY_SPATIAL),
 ];
 
 /// Look up a built-in token by name.

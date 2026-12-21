@@ -133,6 +133,9 @@ pub(super) fn relative_time(iso: &str) -> String {
 
 const SPATIAL_STIFF: f32 = 380.0;
 const SPATIAL_DAMP: f32 = 0.80;
+/// The M3E *bouncy* tier: one damping step springier than the spatial
+/// tokens (0.65), so entrances land with a visible jelly overshoot.
+const BOUNCY_DAMP: f32 = 0.65;
 
 /// Analytical unit-mass damped spring. The built-in Material components own
 /// all of their own motion; this small spring gives the hero blocks and skin
@@ -167,6 +170,12 @@ impl M3Motion {
 
     pub(super) fn spatial(initial: f32, now_ms: f64) -> Self {
         Self::new(initial, now_ms, SPATIAL_STIFF, SPATIAL_DAMP)
+    }
+
+    /// The bouncy variant — lower damping, visible overshoot (M3E's
+    /// expressive "bouncy" springs).
+    pub(super) fn bouncy(initial: f32, now_ms: f64) -> Self {
+        Self::new(initial, now_ms, SPATIAL_STIFF, BOUNCY_DAMP)
     }
 
     pub(super) fn set_target(&mut self, target: f32, now_ms: f64) {
@@ -834,8 +843,10 @@ impl JavaClientView {
             settings_section_t: M3Motion::spatial(1.0, now),
             settings_section_dir: 1.0,
             home_bg: home_bg::HomeBackground::new(0x2A10_F3C1 & 0xFFFF, now),
-            entrance_hero: M3Motion::spatial(0.0, now),
-            entrance_footer: M3Motion::spatial(0.0, now),
+            // The Home hero + footer land bouncy (M3E expressive damping
+            // 0.65): a visible overshoot, not just a settle.
+            entrance_hero: M3Motion::bouncy(0.0, now),
+            entrance_footer: M3Motion::bouncy(0.0, now),
         };
 
         // QoL: probe for a JDK/JRE on the background executor; Home shows a
@@ -1605,12 +1616,25 @@ impl JavaClientView {
     fn render_rail(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         // The rail itself is a shared component (lib/javasidemenu); the
         // client only supplies its state and the two actions.
-        folamc_ui_kit::javasidemenu::java_side_menu(
+        let menu = folamc_ui_kit::javasidemenu::java_side_menu(
             cx.entity().downgrade(),
             self.nav_value(),
             |this, nav, cx| this.set_selected_nav(nav, cx),
             |this, cx| this.open_create_dialog(cx),
-        )
+        );
+        // One-shot bouncy entrance (shared-axis: slides in from the left
+        // edge with the M3E overshoot); keyed to this element's id, so it
+        // plays on mount, not per frame.
+        let token = folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL;
+        let anim = gpui_kit::Animation::new(std::time::Duration::from_millis(token.duration_ms))
+            .with_easing(folamc_ui_kit::xml::motion::easing(token));
+        div()
+            .id("java-rail")
+            .with_animation("java-rail-enter", anim, |el, delta| {
+                el.ml(px(-8.0 * (1.0 - delta.clamp(0.0, 1.0))))
+                    .opacity(delta.clamp(0.0, 1.0))
+            })
+            .child(menu)
     }
 
     fn install_catalog_project(&mut self, item: &CatalogItem, cx: &mut Context<Self>) {
@@ -1694,52 +1718,67 @@ impl JavaClientView {
         } else {
             ColorRole::ON_SECONDARY_CONTAINER
         };
+        // The banner drops in on the bouncy spring (slide + overshoot) —
+        // a notice never just appears.
+        let token = folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL;
+        let anim = gpui_kit::Animation::new(std::time::Duration::from_millis(token.duration_ms))
+            .with_easing(folamc_ui_kit::xml::motion::easing(token));
         Some(
-            MaterialCard::new("java-notice-banner", CardVariant::Filled)
-                .rounded(px(16.0))
-                .w_full()
+            div()
+                .id("java-notice-anim")
+                .with_animation("java-notice-enter", anim, |el, delta| {
+                    el.mt(px(-12.0 * (1.0 - delta.clamp(0.0, 1.0))))
+                        .opacity(delta.clamp(0.0, 1.0))
+                })
                 .child(
-                    div()
+                    MaterialCard::new("java-notice-banner", CardVariant::Filled)
+                        .rounded(px(16.0))
                         .w_full()
-                        .px(rem(12.0))
-                        .py(px(8.0))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(rem(8.0))
                         .child(
                             div()
-                                .size(px(24.0))
-                                .rounded_full()
-                                .bg(color(role_bg))
+                                .w_full()
+                                .px(rem(12.0))
+                                .py(px(8.0))
                                 .flex()
+                                .flex_row()
                                 .items_center()
-                                .justify_center()
-                                .child(role_icon(
-                                    if is_error { "error" } else { "check" },
-                                    15.0,
-                                    role_fg,
-                                )),
-                        )
-                        .child(
-                            div().flex_1().min_w_0().child(
-                                m3_type(div(), TypeRole::LabelLarge)
-                                    .text_color(color(ColorRole::ON_SURFACE))
-                                    .child(msg),
-                            ),
-                        )
-                        .child(
-                            IconButton::new(
-                                "java-notice-close",
-                                button_icon("close"),
-                                "Dismiss notice",
-                            )
-                            .button_size(ButtonSize::Small)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.notice = None;
-                                this.notice_gen = this.notice_gen.wrapping_add(1);
-                                cx.notify();
-                            })),
+                                .gap(rem(8.0))
+                                .child(
+                                    div()
+                                        .size(px(24.0))
+                                        .rounded_full()
+                                        .bg(color(role_bg))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(role_icon(
+                                            if is_error { "error" } else { "check" },
+                                            15.0,
+                                            role_fg,
+                                        )),
+                                )
+                                .child(
+                                    div().flex_1().min_w_0().child(
+                                        m3_type(div(), TypeRole::LabelLarge)
+                                            .text_color(color(ColorRole::ON_SURFACE))
+                                            .child(msg),
+                                    ),
+                                )
+                                .child(
+                                    IconButton::new(
+                                        "java-notice-close",
+                                        button_icon("close"),
+                                        "Dismiss notice",
+                                    )
+                                    .button_size(ButtonSize::Small)
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
+                                            this.notice = None;
+                                            this.notice_gen = this.notice_gen.wrapping_add(1);
+                                            cx.notify();
+                                        },
+                                    )),
+                                ),
                         ),
                 )
                 .into_any_element(),

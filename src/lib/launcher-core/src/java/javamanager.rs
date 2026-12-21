@@ -408,11 +408,7 @@ fn download_archive(url: &str, dir: &Path, on_progress: Option<ProgressFn<'_>>) 
 
 /// True when `url` points at a single `.zip` / `.tar(.gz)` archive.
 fn is_archive_link(url: &str) -> bool {
-    let path = url
-        .split('?')
-        .next()
-        .unwrap_or(url)
-        .to_ascii_lowercase();
+    let path = url.split('?').next().unwrap_or(url).to_ascii_lowercase();
     path.ends_with(".zip")
         || path.ends_with(".tar")
         || path.ends_with(".tar.gz")
@@ -463,10 +459,7 @@ async fn download_mojang_manifest_async(
         if meta.get("type").and_then(|t| t.as_str()) != Some("file") {
             continue;
         }
-        let Some(url) = meta
-            .pointer("/downloads/raw/url")
-            .and_then(|u| u.as_str())
-        else {
+        let Some(url) = meta.pointer("/downloads/raw/url").and_then(|u| u.as_str()) else {
             continue;
         };
         let executable = meta
@@ -500,8 +493,7 @@ async fn download_mojang_manifest_async(
             .bytes()
             .await
             .map_err(|e| anyhow!("reading Mojang runtime file {name}: {e}"))?;
-        std::fs::write(&safe, &bytes)
-            .with_context(|| format!("writing {}", safe.display()))?;
+        std::fs::write(&safe, &bytes).with_context(|| format!("writing {}", safe.display()))?;
         #[cfg(unix)]
         if executable {
             use std::os::unix::fs::PermissionsExt;
