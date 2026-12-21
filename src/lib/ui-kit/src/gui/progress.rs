@@ -222,18 +222,9 @@ fn linear_flat(now_ms: f64, fraction: f32) -> AnyElement {
         .bg(color(ColorRole::SECONDARY_CONTAINER))
         .overflow_hidden();
     if fraction <= 0.02 {
-        let phase = ((now_ms % 1100.0) / 1100.0) as f32;
-        let x = -30.0 + 130.0 * phase;
         return track
-            .child(
-                div()
-                    .absolute()
-                    .left(relative(x / 100.0))
-                    .w(relative(0.30))
-                    .h_full()
-                    .rounded_full()
-                    .bg(color(ColorRole::PRIMARY)),
-            )
+            .child(mui_indeterminate_bar(now_ms, 0.0, -35.0, 100.0, 100.0, -90.0))
+            .child(mui_indeterminate_bar(now_ms, 1150.0, -200.0, 100.0, 107.0, -8.0))
             .into_any_element();
     }
     track
@@ -245,6 +236,37 @@ fn linear_flat(now_ms: f64, fraction: f32) -> AnyElement {
                 .bg(color(ColorRole::PRIMARY)),
         )
         .into_any_element()
+}
+
+/// One bar of MUI's Linear indeterminate: a 2.1s ease-in-out cycle that
+/// slides the bar's edges from (left0, right0) to (left1, right1) during
+/// the first 60% of the cycle and holds, offset by `delay_ms` for the
+/// second bar. Edges are percentages of the track (negative = past the
+/// end, clipped); the bar is whatever lies between them, as in MUI's
+/// keyframes.
+fn mui_indeterminate_bar(
+    now_ms: f64,
+    delay_ms: f64,
+    left0: f32,
+    right0: f32,
+    left1: f32,
+    right1: f32,
+) -> Div {
+    const CYCLE_MS: f64 = 2100.0;
+    let t = (((now_ms + delay_ms) % CYCLE_MS) / CYCLE_MS) as f32;
+    let t = if t >= 0.6 { 1.0 } else { t / 0.6 };
+    // CSS ease-in-out.
+    let e = if t < 0.5 {
+        2.0 * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(2) / 2.0
+    };
+    div()
+        .absolute()
+        .left(relative((left0 + (left1 - left0) * e) / 100.0))
+        .right(relative((right0 + (right1 - right0) * e) / 100.0))
+        .h_full()
+        .bg(color(ColorRole::PRIMARY))
 }
 
 /// The wavy variant: a stroked sine strip on a straight track, amplitude
