@@ -276,6 +276,11 @@ pub(super) struct CatalogRowVm {
     /// Icon cache path resolved when the row model was built; icons that
     /// were still downloading arrive as `None` and re-dirty the list.
     pub icon_path: Option<PathBuf>,
+    /// The card's palette seed, extracted from the logo itself (picture
+    /// 4): the dominant color of the cached icon file, falling back to the
+    /// API accent when the icon is missing or undecodable. `None` before
+    /// the icon lands — the row re-dirties when it does.
+    pub accent: Option<u32>,
 }
 
 impl CatalogRowVm {
@@ -291,6 +296,14 @@ impl CatalogRowVm {
             .take(3)
             .cloned()
             .collect();
+        // Picture 4: every card takes its palette from ITS OWN logo. The
+        // cached icon is decoded at thumbnail scale and its dominant
+        // color becomes the seed; the API accent only covers a missing or
+        // undecodable icon file.
+        let accent = icon_path
+            .as_deref()
+            .and_then(crate::launcher::java::catalog::dominant_icon_color)
+            .or(item.accent);
         Self {
             author_label: format!("by {}", item.author),
             updated_label: relative_time(&item.updated_at),
@@ -301,6 +314,7 @@ impl CatalogRowVm {
             title: item.title.clone(),
             description: item.description.clone(),
             icon_path,
+            accent,
             item,
         }
     }
@@ -495,10 +509,16 @@ pub struct JavaClientView {
 fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientView>) -> AnyElement {
     let item = Rc::clone(&row.item);
     let item_for_click = Rc::clone(&row.item);
-    let accent_bg = item
-        .accent
+    // Picture 4: the card wears a palette generated from its own logo —
+    // the dominant icon color tints the surface (a translucent wash over
+    // the theme surface, so dark and light themes both stay readable) and
+    // backs the icon square, while tags/buttons keep their theme roles
+    // for guaranteed contrast. Cards stop being one long grey block.
+    let accent = row.accent;
+    let accent_bg = accent
         .map(|c| rgba((c << 8) | 0x55))
         .unwrap_or_else(|| color(ColorRole::SURFACE_CONTAINER_HIGHEST));
+    let card_tint = accent.map(|c| rgba((c << 8) | 0x12));
 
     let icon = if let Some(path) = row.icon_path.clone() {
         img(path)
@@ -672,8 +692,20 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
         .w_full()
         .h(px(150.0))
         .accessibility_label(row.title.clone())
+        // The logo palette: a translucent accent wash sits between the
+        // card surface and the content (first child paints lowest).
+        .when_some(card_tint, |card, tint| {
+            card.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(22.0))
+                    .bg(tint),
+            )
+        })
         .child(
             div()
+                .relative()
                 .size_full()
                 .p(rem(12.0))
                 .flex()
@@ -2600,9 +2632,11 @@ impl JavaClientView {
                             let opacity = raw_p.clamp(0.0, 1.0);
                             div()
                                 .opacity(opacity)
-                                // uniform_list rows have no gap support:
-                                // fixed height = card 150 + 10px gap.
-                                .h(px(160.0))
+                                // uniform_list rows have no gap support, and
+                                // picture 4 wants the cards flush: the row is
+                                // exactly the card's height, so cards stack
+                                // with no seam between them.
+                                .h(px(150.0))
                                 .child(catalog_card(&row, index, view.clone()))
                                 .into_any_element()
                         })

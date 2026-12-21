@@ -739,6 +739,68 @@ pub fn download_icon_blocking(url: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// The dominant color of a cached project icon, as `0xRRGGBB` — the seed
+/// for a Discover card's palette (picture 4: every card painted the same
+/// surface grey, so the list read as one long boring block; each card now
+/// tints itself from its own logo).
+///
+/// The icon is decoded at thumbnail scale, then the most common
+/// sufficiently-saturated color bucket wins; a washed-out logo (no bucket
+/// carrying at least half the colorful pixels) falls back to the plain
+/// pixel average, so even a monochrome icon contributes a subtle tint.
+/// `None` only when the file cannot be decoded (e.g. a webp the `image`
+/// build has no codec for) — the caller keeps its previous accent then.
+pub fn dominant_icon_color(path: &std::path::Path) -> Option<u32> {
+    let img = image::open(path).ok()?;
+    let thumb = img.thumbnail(24, 24).to_rgb8();
+    // 4 bits per channel: 16^3 buckets is plenty for a 24px thumb.
+    let mut buckets = [0u32; 4096];
+    let mut colorful = 0u32;
+    let mut sum = (0u64, 0u64, 0u64);
+    let mut count = 0u64;
+    for px in thumb.pixels() {
+        let (r, g, b) = (px[0] as u32, px[1] as u32, px[2] as u32);
+        sum.0 += r as u64;
+        sum.1 += g as u64;
+        sum.2 += b as u64;
+        count += 1;
+        let max = r.max(g).max(b);
+        let min = r.min(g).min(b);
+        // Colorful pixels only: enough saturation and not near-black, so
+        // white art backgrounds and dark outlines cannot dominate.
+        if max - min > 40 && max > 60 {
+            let idx = (((r >> 4) as usize) << 8)
+                | (((g >> 4) as usize) << 4)
+                | ((b >> 4) as usize);
+            buckets[idx] += 1;
+            colorful += 1;
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+    let mut best = 0usize;
+    let mut best_count = 0u32;
+    for (i, &c) in buckets.iter().enumerate() {
+        if c > best_count {
+            best_count = c;
+            best = i;
+        }
+    }
+    if colorful > 0 && (best_count as u32) * 2 >= colorful {
+        let r = (((best >> 8) & 0xF) as u32) * 17;
+        let g = (((best >> 4) & 0xF) as u32) * 17;
+        let b = ((best & 0xF) as u32) * 17;
+        return Some((r << 16) | (g << 8) | b);
+    }
+    // Fallback: the average pixel — a muted tint that still follows the
+    // logo instead of the flat surface grey.
+    let r = (sum.0 / count) as u32;
+    let g = (sum.1 / count) as u32;
+    let b = (sum.2 / count) as u32;
+    Some((r << 16) | (g << 8) | b)
+}
+
 async fn get_json(
     client: &reqwest::Client,
     url: &str,
