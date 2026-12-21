@@ -744,20 +744,43 @@ async fn get_json(
     url: &str,
     query: &[(&str, String)],
 ) -> Result<Value, String> {
-    let response = client
-        .get(url)
-        .query(query)
-        .send()
-        .await
-        .map_err(|e| format!("request failed: {e}"))?;
-    let status = response.status();
-    if !status.is_success() {
-        return Err(format!("HTTP {status}"));
+    // Every catalog endpoint flows through here, and the user's network
+    // drops connections mid-flight ("error sending request" on all four
+    // search endpoints at once, then a clean retry works). Read the body
+    // as raw bytes and parse locally — a truncated stream surfaces as a
+    // plain read error that the retry loop absorbs instead of reqwest's
+    // opaque decoder error — and try 3 times with linear backoff.
+    let mut last_err = String::new();
+    for attempt in 0..3u32 {
+        let outcome = async {
+            let response = client
+                .get(url)
+                .query(query)
+                .send()
+                .await
+                .map_err(|e| format!("request failed: {e}"))?;
+            let status = response.status();
+            if !status.is_success() {
+                return Err(format!("HTTP {status}"));
+            }
+            let body = response
+                .bytes()
+                .await
+                .map_err(|e| format!("reading body: {e}"))?;
+            serde_json::from_slice::<Value>(&body).map_err(|e| format!("invalid JSON: {e}"))
+        }
+        .await;
+        match outcome {
+            Ok(v) => return Ok(v),
+            Err(e) => {
+                last_err = e;
+                if attempt < 2 {
+                    tokio::time::sleep(Duration::from_millis(400 * (attempt as u64 + 1))).await;
+                }
+            }
+        }
     }
-    response
-        .json::<Value>()
-        .await
-        .map_err(|e| format!("invalid JSON: {e}"))
+    Err(last_err)
 }
 
 fn run_minecraft() -> Result<FetchOutcome, String> {

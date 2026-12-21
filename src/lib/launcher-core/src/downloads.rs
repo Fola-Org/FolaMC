@@ -204,28 +204,69 @@ pub async fn download_client_jar_progress(
         return Ok(dest);
     }
 
-    let response = client
-        .get(&jar_url)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .error_for_status()
-        .map_err(|e| e.to_string())?;
-    let mut stream = response.bytes_stream();
-    let mut bytes: Vec<u8> = Vec::with_capacity(expected_size.min(64 * 1024 * 1024) as usize);
-    while let Some(chunk) = futures_util::StreamExt::next(&mut stream).await {
-        let chunk = chunk.map_err(|e| e.to_string())?;
-        if let Some(p) = progress {
-            p.note_jar_bytes(chunk.len() as u64);
+    // The jar is the biggest single fetch of the prepare flow and the user's
+    // connection cuts it mid-stream ("error decoding response body" straight
+    // from reqwest's decompression layer, one bad chunk killing the whole
+    // prepare). Three full attempts with backoff; the progress bar stays
+    // monotonic by only reporting bytes beyond what earlier attempts
+    // already pushed through.
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut last_err = String::new();
+    let mut notified: u64 = 0;
+    for attempt in 0..3u32 {
+        bytes.clear();
+        let outcome = async {
+            let response = client
+                .get(&jar_url)
+                .send()
+                .await
+                .map_err(|e| e.to_string())?
+                .error_for_status()
+                .map_err(|e| e.to_string())?;
+            let mut stream = response.bytes_stream();
+            let mut buf: Vec<u8> =
+                Vec::with_capacity(expected_size.min(64 * 1024 * 1024) as usize);
+            while let Some(chunk) = futures_util::StreamExt::next(&mut stream).await {
+                let chunk = chunk.map_err(|e| e.to_string())?;
+                buf.extend_from_slice(&chunk);
+                if let Some(p) = progress {
+                    // High-water mark: a retry restarts from 0, so only
+                    // report what goes beyond the previous attempt's best.
+                    if buf.len() as u64 > notified {
+                        let delta = buf.len() as u64 - notified;
+                        p.note_jar_bytes(delta);
+                        notified = buf.len() as u64;
+                    }
+                }
+            }
+            if expected_size > 0 && buf.len() as u64 != expected_size {
+                return Err(format!(
+                    "downloaded {} bytes but the manifest says {expected_size}",
+                    buf.len()
+                ));
+            }
+            Ok(buf)
         }
-        bytes.extend_from_slice(&chunk);
+        .await;
+        match outcome {
+            Ok(buf) => {
+                bytes = buf;
+                break;
+            }
+            Err(e) => {
+                tracing::warn!("client jar download failed (attempt {}/3): {e}", attempt + 1);
+                last_err = e;
+                if attempt < 2 {
+                    tokio::time::sleep(std::time::Duration::from_millis(
+                        600 * (attempt as u64 + 1),
+                    ))
+                    .await;
+                }
+            }
+        }
     }
-
-    if expected_size > 0 && bytes.len() as u64 != expected_size {
-        return Err(format!(
-            "downloaded {} bytes but the manifest says {expected_size}",
-            bytes.len()
-        ));
+    if bytes.is_empty() {
+        return Err(format!("downloading the client jar: {last_err}"));
     }
 
     if let Some(parent) = dest.parent() {
