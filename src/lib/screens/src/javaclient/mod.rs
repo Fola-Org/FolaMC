@@ -30,12 +30,14 @@ mod details;
 mod dialogs;
 mod home_bg;
 pub(super) mod launch;
+mod modpage;
 mod preparing;
 pub(crate) mod settings;
 mod skin3d;
 mod skins;
 use dialogs::{AddAccountMethod, JavaDialogs};
 use launch::{LaunchUi, LiveGame, ProfileEditor};
+use modpage::ModPage;
 use settings::SettingsState;
 use skin3d::SkinTexture;
 use skins::SkinState;
@@ -496,6 +498,8 @@ pub struct JavaClientView {
     launch: LaunchUi,
     live_games: HashMap<String, LiveGame>,
     profile_editor: ProfileEditor,
+    // The Discover mod page (a mod's project content + install flow).
+    mod_page: ModPage,
     skin_state: SkinState,
     // The fullscreen Settings page (three groups; see `settings`).
     settings: SettingsState,
@@ -617,7 +621,14 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
                 .on_click(move |_, _, cx| {
                     let item = Rc::clone(&item_for_click);
                     let _ = view.update(cx, |this, cx| {
-                        this.install_catalog_project(item.as_ref(), cx)
+                        // Mods open the mod page (project content from the
+                        // provider + the instance install flow); modpacks
+                        // keep the create-instance flow.
+                        if item.kind == CatalogKind::Mod {
+                            this.open_mod_page(item.clone(), cx);
+                        } else {
+                            this.install_catalog_project(item.as_ref(), cx)
+                        }
                     });
                 }),
         )
@@ -929,6 +940,7 @@ impl JavaClientView {
             launch: LaunchUi::new(),
             live_games: HashMap::new(),
             profile_editor: ProfileEditor::new(),
+            mod_page: ModPage::new(),
             skin_state: SkinState::new(now),
             settings: SettingsState::new(stored),
             settings_panel_t: M3Motion::spatial(0.0, now),
@@ -3299,6 +3311,12 @@ impl Render for JavaClientView {
         } else {
             div().into_any_element()
         };
+        // The Discover mod page (opened by a mod's Install button).
+        let mod_page_dialog = if self.mod_page.open {
+            self.render_mod_page(window, cx).into_any_element()
+        } else {
+            div().into_any_element()
+        };
         // Confirmation for removing a managed Java from Settings ▸ Java
         // installation. It must paint above the Settings page that opens it.
         let java_remove_dialog = if self.settings.java_remove_confirm.is_some() {
@@ -3371,6 +3389,7 @@ impl Render for JavaClientView {
             .child(java_picker_dialog)
             .child(launching_dialog)
             .child(profile_editor_dialog)
+            .child(mod_page_dialog)
             .child(if chrome_destroyed {
                 // The overlays belong to the launcher page (context menus,
                 // group dialogs, drag ghosts) — destroyed with it.

@@ -6,4 +6,5 @@ pub mod instances;
 pub mod javamanager;
 pub mod launch;
 pub mod layout;
+pub mod modinstall;
 pub mod loaders;
