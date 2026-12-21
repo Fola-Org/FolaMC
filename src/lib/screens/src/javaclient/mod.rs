@@ -1432,6 +1432,20 @@ impl JavaClientView {
         if self.tick_tile_drag(now_ms) {
             animating = true;
         }
+        // The banner hold (Edit Group List): keep the frame loop alive
+        // while the pointer is held so the REAL-TIME hold timer can arm
+        // the drag on a still hold, and the pinned ghost rides the latest
+        // pointer position every frame. The old timer only advanced on
+        // mouse-move events, so holding still never armed the drag and
+        // the dragged banner never appeared (video 1).
+        if self.banner_hold.is_some() {
+            if self.banner_drag.is_none() {
+                if self.arm_banner_drag(now_ms) {
+                    animating = true;
+                }
+            }
+            animating = true;
+        }
         // The drag ghost springs (tile card / group banner) + the drop
         // dive + the just-moved pop-ins: all keep the frame loop alive
         // only while they are actually in flight.

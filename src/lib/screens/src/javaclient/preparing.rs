@@ -2867,7 +2867,7 @@ impl JavaClientView {
             let held = self
                 .banner_hold
                 .as_ref()
-                .map(|h| h.name == *group && h.held_ms > 250.0)
+                .map(|h| h.name == *group && (h.held_ms(now_ms) > 250.0 || h.moved_far()))
                 .unwrap_or(false);
             // Make-room shift: banners between the dragged banner's home
             // index and the live drop target slide one row (56px + gap) so
@@ -3077,7 +3077,9 @@ impl JavaClientView {
         )
     }
 
-    /// Banner press: start the hold timer; drag activates after 250 ms.
+    /// Banner press: park the ghost at the banner; the drag arms after a
+    /// 250 ms hold or 6px of travel (the frame loop arms a still hold —
+    /// see `arm_banner_drag`).
     pub(super) fn banner_pressed(
         &mut self,
         group: &str,
@@ -3085,12 +3087,18 @@ impl JavaClientView {
         idx: usize,
         cx: &mut Context<Self>,
     ) {
+        let now = self.now_ms();
         self.banner_hold = Some(BannerHold {
             name: group.to_string(),
             idx,
-            held_ms: 0.0,
+            pressed_ms: now,
             press: position,
+            position,
         });
+        // Park the ghost springs on the banner so the pickup glides from
+        // it to the cursor instead of teleporting.
+        self.ghost_x = M3Motion::spatial(f32::from(position.x), now);
+        self.ghost_y = M3Motion::spatial(f32::from(position.y), now);
         cx.notify();
     }
 
@@ -3117,43 +3125,80 @@ impl JavaClientView {
         cx.notify();
     }
 
+    /// Arm the banner drag once the hold has lasted long enough (or the
+    /// pointer already moved far). Returns whether it JUST armed.
+    ///
+    /// Called from mouse moves AND the frame loop: the old timer only
+    /// advanced on mouse-move events, so a still hold never armed and the
+    /// dragged banner never appeared (video 1).
+    pub(super) fn arm_banner_drag(&mut self, now: f64) -> bool {
+        let Some(hold) = self.banner_hold.as_ref() else {
+            return false;
+        };
+        if self.banner_drag.is_some() {
+            return false;
+        }
+        let held = now - hold.pressed_ms;
+        let moved_far = hold.moved_far();
+        if held <= 250.0 && !moved_far {
+            return false;
+        }
+        // Freeze the list geometry NOW, while the recorded row bounds are
+        // still unperturbed (the make-room shift only exists once a drag
+        // is live). The target index then reads the frozen numbers, so it
+        // can no longer feed back into the bounds and jitter — the old
+        // bounds-derived target made the whole list glitch the moment a
+        // drag started (video 1).
+        let groups_len = group_folders(&self.instances_layout).len();
+        let (origin_y, pitch) = match self.banner_bounds.lock().ok().map(|b| b.clone()) {
+            Some(bounds) if bounds.len() >= 2 => {
+                let first = f32::from(bounds[0].1);
+                let second = f32::from(bounds[1].1);
+                (first, (second - first).max(1.0))
+            }
+            Some(bounds) if !bounds.is_empty() => (f32::from(bounds[0].1), BANNER_PITCH),
+            _ => (0.0, BANNER_PITCH),
+        };
+        let idx = hold.idx.min(groups_len.saturating_sub(1));
+        self.banner_drag = Some(BannerDrag {
+            name: hold.name.clone(),
+            target_idx: idx,
+            origin_y,
+            pitch,
+        });
+        true
+    }
+
     pub(super) fn tick_banner_hold(&mut self, position: Point<Pixels>) -> bool {
         let now = self.now_ms();
-        let (name, idx, held_ms, moved_far) = match &mut self.banner_hold {
-            Some(h) => {
-                h.held_ms += 16.0;
-                let dx = f32::from(position.x - h.press.x);
-                let dy = f32::from(position.y - h.press.y);
-                (h.name.clone(), h.idx, h.held_ms, dx * dx + dy * dy > 36.0)
-            }
-            None => return false,
-        };
-        // The banner ghost chases the pointer on the same spatial springs
-        // the tile ghost uses (a drag can never use both at once).
-        self.ghost_x.set_target(f32::from(position.x), now);
-        self.ghost_y.set_target(f32::from(position.y), now);
-        if held_ms > 250.0 || moved_far {
-            self.banner_drag = Some(BannerDrag {
-                name: name.clone(),
-                target_idx: idx,
-            });
+        let mut changed = false;
+        if let Some(hold) = &mut self.banner_hold {
+            hold.position = position;
         }
+        changed |= self.arm_banner_drag(now);
+        // The ghost pins to the pointer — the same direct pin the tile
+        // ghost uses. The old spring chase read as a "snake" that lagged
+        // frames behind on fast moves (video 1).
+        self.ghost_x.value = f32::from(position.x);
+        self.ghost_x.to = f32::from(position.x);
+        self.ghost_x.unsettled = false;
+        self.ghost_y.value = f32::from(position.y);
+        self.ghost_y.to = f32::from(position.y);
+        self.ghost_y.unsettled = false;
         if let Some(drag) = &mut self.banner_drag {
-            // Update the target index from the pointer Y against the
-            // recorded banner bounds.
-            let y = f32::from(position.y);
-            let mut target = 0usize;
-            if let Ok(bounds) = self.banner_bounds.lock() {
-                for (i, (_, oy, oh)) in bounds.iter().enumerate() {
-                    if y >= f32::from(*oy) && y <= f32::from(*oy) + f32::from(*oh) {
-                        target = i;
-                    }
-                }
+            // Target index from the FROZEN geometry — stable while the
+            // rows shift around the ghost. The pointer picks the row whose
+            // center it is nearest to.
+            let y_rel = f32::from(position.y) - drag.origin_y;
+            let max = group_folders(&self.instances_layout).len().saturating_sub(1);
+            let target = (((y_rel - BANNER_ROW_H / 2.0) / drag.pitch).round() as i32)
+                .clamp(0, max as i32) as usize;
+            if target != drag.target_idx {
+                drag.target_idx = target;
+                changed = true;
             }
-            drag.target_idx = target;
-            return true;
         }
-        false
+        changed
     }
 
     pub(super) fn move_group(&mut self, group: &str, dir: i32, cx: &mut Context<Self>) {
@@ -3227,39 +3272,47 @@ impl JavaClientView {
         } else {
             None
         };
-        // The group-editor banner ghost: the held banner rides the same
-        // springs while it is being dragged up/down the priority list.
-        let banner_ghost = self.banner_drag.as_ref().map(|drag| {
-            let x = f32::from(self.ghost_x.value);
-            let y = f32::from(self.ghost_y.value);
-            div()
-                .absolute()
-                .left(px(x - 120.0))
-                .top(px(y - 28.0))
-                .w(px(240.0))
-                .h(px(56.0))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(rem(10.0))
-                .pl(rem(14.0))
-                .rounded(px(16.0))
-                .bg(color(ColorRole::SECONDARY_CONTAINER))
-                .border_1()
-                .border_color(color(ColorRole::PRIMARY))
-                .shadow_xl()
-                .child(role_icon(
-                    "drag_indicator",
-                    18.0,
-                    ColorRole::ON_SECONDARY_CONTAINER,
-                ))
-                .child(role_icon("folder", 18.0, ColorRole::PRIMARY))
-                .child(
-                    m3_type(div(), TypeRole::TitleSmall)
-                        .text_color(color(ColorRole::ON_SECONDARY_CONTAINER))
-                        .child(drag.name.clone()),
-                )
-                .into_any_element()
+        // The group-editor banner ghost: the held banner rides the pointer
+        // from the moment the grab reads as a drag (short hold or 6px of
+        // travel) — video 1: click-and-hold showed nothing until the old
+        // per-event timer crossed 250 ms, which a still hold never did.
+        // The position is the live pointer (pinned, no spring lag).
+        let banner_ghost = self.banner_hold.as_ref().and_then(|hold| {
+            if hold.held_ms(now) <= 120.0 && !hold.moved_far() {
+                return None;
+            }
+            let x = f32::from(hold.position.x);
+            let y = f32::from(hold.position.y);
+            Some(
+                div()
+                    .absolute()
+                    .left(px(x - 120.0))
+                    .top(px(y - 28.0))
+                    .w(px(240.0))
+                    .h(px(BANNER_ROW_H))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(rem(10.0))
+                    .pl(rem(14.0))
+                    .rounded(px(16.0))
+                    .bg(color(ColorRole::SECONDARY_CONTAINER))
+                    .border_1()
+                    .border_color(color(ColorRole::PRIMARY))
+                    .shadow_xl()
+                    .child(role_icon(
+                        "drag_indicator",
+                        18.0,
+                        ColorRole::ON_SECONDARY_CONTAINER,
+                    ))
+                    .child(role_icon("folder", 18.0, ColorRole::PRIMARY))
+                    .child(
+                        m3_type(div(), TypeRole::TitleSmall)
+                            .text_color(color(ColorRole::ON_SECONDARY_CONTAINER))
+                            .child(hold.name.clone()),
+                    )
+                    .into_any_element(),
+            )
         });
         div()
             .size_full()
@@ -3411,8 +3464,49 @@ impl JavaClientView {
 
 /// A banner being held (before the drag threshold).
 #[derive(Clone, Debug)]
+pub(super) struct BannerHold {
+    pub name: String,
+    pub idx: usize,
+    /// When the press started — the hold timer reads real elapsed time
+    /// from the frame loop, not "+16 ms per mouse-move event" (a still
+    /// hold used to never arm).
+    pub pressed_ms: f64,
+    /// Where the press began — >6px of travel starts the drag without
+    /// waiting out the 250 ms hold.
+    pub press: Point<Pixels>,
+    /// The live pointer position — the ghost pins to it every frame.
+    pub position: Point<Pixels>,
+}
+
+impl BannerHold {
+    pub(super) fn held_ms(&self, now: f64) -> f64 {
+        now - self.pressed_ms
+    }
+
+    /// Whether the pointer traveled more than 6px from the press point —
+    /// the same decisive-grab threshold the tile drag uses.
+    pub(super) fn moved_far(&self) -> bool {
+        let dx = f32::from(self.position.x - self.press.x);
+        let dy = f32::from(self.position.y - self.press.y);
+        dx * dx + dy * dy > 36.0
+    }
+}
+
+/// A banner being dragged, with the list geometry frozen when it armed:
+/// the first row's top edge and the row pitch (both window px). The target
+/// index math reads these frozen numbers so the make-room shift can never
+/// feed back into the hit-testing (the old bounds-derived target jittered).
+#[derive(Clone, Debug)]
+pub(super) struct BannerDrag {
+    pub name: String,
+    pub target_idx: usize,
+    pub origin_y: f32,
+    pub pitch: f32,
+}
+
 /// A move blocked by an existing instance with the same name in the
 /// destination group — the "Instance exists" dialog resolves it.
+#[derive(Clone, Debug)]
 pub(super) struct DupMove {
     pub rel: String,
     pub group: Option<String>,
@@ -3426,19 +3520,8 @@ impl DupMove {
     }
 }
 
-pub(super) struct BannerHold {
-    pub name: String,
-    pub idx: usize,
-    pub held_ms: f64,
-    /// Where the press began — >6px of travel starts the drag without
-    /// waiting out the 250 ms hold (the modal dialog swallows most
-    /// mouse-move events, so the hold timer alone rarely fired).
-    pub press: Point<Pixels>,
-}
-
-/// A banner being dragged.
-#[derive(Clone, Debug)]
-pub(super) struct BannerDrag {
-    pub name: String,
-    pub target_idx: usize,
-}
+/// Banner geometry (video 1's drag): the row height is fixed at 56px and
+/// the row gap comes from the theme rem, so 66px is the expected pitch;
+/// arming a drag snapshots the real pitch and falls back to this.
+const BANNER_ROW_H: f32 = 56.0;
+const BANNER_PITCH: f32 = BANNER_ROW_H + 10.0;
