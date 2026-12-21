@@ -16,10 +16,12 @@
 use super::preparing::{m3_circular_download, m3_linear_indicator, provider_label};
 use super::*;
 use crate::launcher::config;
-use crate::launcher::data::LauncherSettings;
-use crate::launcher::downloads;
+use crate::launcher::data::{CustomPalette, LauncherSettings};
 use crate::launcher::java::javamanager as jm;
+use crate::launcher::palette;
+use crate::launcher::downloads;
 use gpui_kit::base::slider::{SliderEvent, SliderState};
+use gpui_kit::PathPromptOptions;
 use gpui_kit_material::color::Scheme;
 use gpui_kit_material::theme;
 use std::path::Path;
@@ -146,13 +148,33 @@ pub(crate) fn parse_theme_contrast(name: &str) -> Contrast {
     }
 }
 
+/// The seed "Background palettes" paints with before a picture or the
+/// wallpaper has been read (a mid violet, close to Material's baseline).
+pub(crate) const DEFAULT_BACKGROUND_SEED: u32 = 0x6750_a4;
+
 /// The kit `Scheme` a settings block paints. Shared by the startup init
 /// (`app.rs`) and the live Appearance controls.
 pub fn theme_scheme_of(settings: &LauncherSettings) -> Scheme {
-    parse_theme_id(&settings.appearance.theme).scheme(
-        parse_theme_mode(&settings.appearance.mode),
-        parse_theme_contrast(&settings.appearance.contrast),
-    )
+    let appearance = &settings.appearance;
+    let mode = parse_theme_mode(&appearance.mode);
+    let contrast = parse_theme_contrast(&appearance.contrast);
+    // "Background palettes": the palette is generated from the saved seed
+    // (the colour the picture or wallpaper was reduced to) with the kit's
+    // Material dynamic colour, in the same mode and contrast as before.
+    if appearance.background_palettes {
+        if let Some(seed) = palette::parse_seed(&appearance.background_seed) {
+            let level = match contrast {
+                Contrast::Medium => 0.5,
+                Contrast::High => 1.0,
+                Contrast::Standard => 0.0,
+            };
+            return gpui_kit_material::color::dynamic::SeedScheme::new(seed)
+                .dark(mode == ThemeMode::Dark)
+                .contrast(level)
+                .scheme();
+        }
+    }
+    parse_theme_id(&appearance.theme).scheme(mode, contrast)
 }
 
 /// Advance the live Material paint toward `scheme`, scheduling the follow-up
@@ -315,6 +337,12 @@ pub(super) struct SettingsState {
     // ── Rust settings group ─────────────────────────────────────────────
     /// Rust engine JVM args + renderer env inputs.
     pub rust_args_input: Option<Entity<InputState>>,
+    /// The "Save this palette as…" name field (created on demand).
+    pub palette_name_input: Option<Entity<InputState>>,
+    /// The desktop wallpaper found by the last generation (None = none
+    /// found, or not looked for yet). Cached so the render never shells
+    /// out to gsettings/xfconf; refreshed by `generate_background_seed`.
+    pub wallpaper_path: Option<PathBuf>,
     pub rust_env_input: Option<Entity<InputState>>,
     /// Engine memory + resolution-scale sliders.
     pub rust_mem_slider: Option<Entity<SliderState>>,
@@ -363,6 +391,8 @@ impl SettingsState {
             java_pin_query: String::new(),
             java_pin_input: None,
             rust_args_input: None,
+            palette_name_input: None,
+            wallpaper_path: None,
             rust_env_input: None,
             rust_mem_slider: None,
             res_scale_slider: None,
@@ -393,6 +423,7 @@ impl SettingsState {
         self.java_pin_input = None;
         self.java_pin_query.clear();
         self.rust_args_input = None;
+        self.palette_name_input = None;
         self.rust_env_input = None;
         self.rust_mem_slider = None;
         self.res_scale_slider = None;
@@ -494,6 +525,167 @@ impl JavaClientView {
         }
         self.sync_discord_presence();
         cx.notify();
+    }
+
+    // ── Appearance: background palettes + saved palettes ──
+
+    /// Turn "Background palettes" on or off. Off: the palette set is used
+    /// again as before. On: the palette comes from the saved seed right
+    /// away (so ticking it never leaves the page unstyled), then a fresh
+    /// colour is generated from the picture or wallpaper.
+    fn set_background_palettes(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings.data.appearance.background_palettes = on;
+        if on && palette::parse_seed(&self.settings.data.appearance.background_seed).is_none() {
+            self.settings.data.appearance.background_seed =
+                palette::seed_hex(DEFAULT_BACKGROUND_SEED);
+        }
+        let scheme = theme_scheme_of(&self.settings.data);
+        self.save_settings_now(cx);
+        step_theme(scheme, window, cx);
+        if on {
+            self.generate_background_seed(cx);
+        }
+    }
+
+    /// Pick "picture" or "wallpaper" as the source and regenerate.
+    fn set_background_source(&mut self, source: &str, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.data.appearance.background_source != source {
+            self.settings.data.appearance.background_source = source.to_string();
+            self.save_settings_now(cx);
+            self.generate_background_seed(cx);
+        }
+    }
+
+    /// The file picker for "picture".
+    fn choose_background_picture(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Choose a picture to take the palette from".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await {
+                if let Some(path) = paths.into_iter().next() {
+                    let _ = this.update(cx, |this, cx| {
+                        this.settings.data.appearance.background_picture =
+                            path.to_string_lossy().into_owned();
+                        this.settings.data.appearance.background_source = "picture".to_string();
+                        this.save_settings_now(cx);
+                        this.generate_background_seed(cx);
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Reduce the picture or the desktop wallpaper to a seed colour and
+    /// repaint. The decode runs on the executor; the result lands through
+    /// `init_component_theme`, which needs no Window (the interactive
+    /// controls animate through `step_theme` instead).
+    fn generate_background_seed(&mut self, cx: &mut Context<Self>) {
+        let appearance = self.settings.data.appearance.clone();
+        // The wallpaper lookup shells out to the desktop's tools, so it
+        // runs here (a click or a tick), never in the render; the result
+        // is cached for the label.
+        self.settings.wallpaper_path = if appearance.background_source == "picture" {
+            None
+        } else {
+            palette::desktop_wallpaper()
+        };
+        let source = if appearance.background_source == "picture" {
+            Some(PathBuf::from(&appearance.background_picture))
+                .filter(|p| !p.as_os_str().is_empty())
+        } else {
+            self.settings.wallpaper_path.clone()
+        };
+        let Some(path) = source else {
+            self.settings.status = Some((
+                if appearance.background_source == "picture" {
+                    "Choose a picture first.".to_string()
+                } else {
+                    "No desktop wallpaper was found — choose a picture instead.".to_string()
+                },
+                true,
+            ));
+            cx.notify();
+            return;
+        };
+        let shown_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "the picture".to_string());
+        self.settings.status = Some(("Reading the background…".to_string(), false));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let seed = cx
+                .background_executor()
+                .spawn(async move { std::fs::read(&path).ok().and_then(|b| palette::image_seed(&b)) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match seed {
+                    Some(seed) => {
+                        this.settings.data.appearance.background_seed = palette::seed_hex(seed);
+                        this.settings.status =
+                            Some(("Palette generated from the background.".to_string(), false));
+                        this.save_settings_now(cx);
+                        theme::init_component_theme(theme_scheme_of(&this.settings.data), 1.0, cx);
+                    }
+                    None => {
+                        this.settings.status = Some((
+                            format!("Could not read a colour from {shown_name}"),
+                            true,
+                        ));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Save the current background palette under a name.
+    fn save_current_palette(&mut self, name: &str, cx: &mut Context<Self>) {
+        let name = name.trim();
+        let Some(seed) = palette::parse_seed(&self.settings.data.appearance.background_seed) else {
+            self.settings.status = Some(("Generate a palette first.".to_string(), true));
+            cx.notify();
+            return;
+        };
+        if name.is_empty() {
+            self.settings.status = Some(("Give the palette a name first.".to_string(), true));
+            cx.notify();
+            return;
+        }
+        let hex = palette::seed_hex(seed);
+        let list = &mut self.settings.data.custom_palettes;
+        match list.iter_mut().find(|p| p.name.eq_ignore_ascii_case(name)) {
+            Some(existing) => existing.seed = hex,
+            None => list.push(CustomPalette {
+                name: name.to_string(),
+                seed: hex,
+            }),
+        }
+        self.save_settings_status("Palette saved.", cx);
+    }
+
+    /// Apply a saved palette (switches Background palettes on with its seed).
+    fn apply_custom_palette(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(p) = self.settings.data.custom_palettes.get(idx).cloned() {
+            self.settings.data.appearance.background_palettes = true;
+            self.settings.data.appearance.background_seed = p.seed;
+            let scheme = theme_scheme_of(&self.settings.data);
+            self.save_settings_status(&format!("Palette \u{201c}{}\u{201d} applied.", p.name), cx);
+            step_theme(scheme, window, cx);
+        }
+    }
+
+    fn remove_custom_palette(&mut self, idx: usize, cx: &mut Context<Self>) {
+        if idx < self.settings.data.custom_palettes.len() {
+            self.settings.data.custom_palettes.remove(idx);
+            self.save_settings_status("Palette removed.", cx);
+        }
     }
 
     /// Persist the live settings copy to `settings.json`.
@@ -1506,7 +1698,7 @@ impl JavaClientView {
 
         let pane = match section {
             SECTION_ACCOUNT => self.render_settings_account(cx),
-            SECTION_APPEARANCE => self.render_settings_appearance(cx),
+            SECTION_APPEARANCE => self.render_settings_appearance(window, cx),
             SECTION_LAUNCH => self.render_settings_launch(cx),
             SECTION_ADVANCED => self.render_settings_advanced(window, cx),
             SECTION_RESOURCES => self.render_settings_resources(cx),
@@ -1816,7 +2008,11 @@ impl JavaClientView {
 
     // ── Section: Appearance (live Material theme) ───────────────────────────
 
-    fn render_settings_appearance(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_settings_appearance(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let mode = parse_theme_mode(&self.settings.data.appearance.mode);
         let contrast = parse_theme_contrast(&self.settings.data.appearance.contrast);
         let selected_id = parse_theme_id(&self.settings.data.appearance.theme);
@@ -1825,6 +2021,12 @@ impl JavaClientView {
             .find(|(id, _)| *id == selected_id)
             .map(|(_, name)| *name)
             .unwrap_or("Baseline");
+        // "Background palettes": the palette set below is greyed out and
+        // stops taking input; the palette comes from the background block.
+        let background_on = self.settings.data.appearance.background_palettes;
+        let background_source = self.settings.data.appearance.background_source.clone();
+        let background_seed = palette::parse_seed(&self.settings.data.appearance.background_seed)
+            .unwrap_or(DEFAULT_BACKGROUND_SEED);
 
         // Palette swatches: each paints its primary + primary container so
         // the picker shows the real feel of the theme under the current
@@ -1845,11 +2047,15 @@ impl JavaClientView {
             let selected = *theme_id == selected_id;
             let theme_key = theme_name.to_ascii_lowercase();
             let swatch = MaterialCard::new(format!("java-set-theme-{idx}"), CardVariant::Filled)
-                .selected(selected)
+                .selected(selected && !background_on)
                 .rounded(px(14.0))
                 .size(px(52.0))
                 .accessibility_label(*theme_name)
                 .on_click(cx.listener(move |this, _ev, window, cx| {
+                    // The palette set is off while Background palettes is on.
+                    if this.settings.data.appearance.background_palettes {
+                        return;
+                    }
                     this.settings.data.appearance.theme = theme_key.clone();
                     let scheme = theme_scheme_of(&this.settings.data);
                     this.save_settings_status("Theme saved.", cx);
@@ -1888,6 +2094,7 @@ impl JavaClientView {
                 .icon("light", button_icon("light_mode"))
                 .icon("dark", button_icon("dark_mode"))
                 .selected(mode_value)
+                .disabled(background_on)
                 .segmented()
                 .fit_content()
                 .on_change(move |value, window, cx| {
@@ -1914,6 +2121,7 @@ impl JavaClientView {
                     ("high", "High"),
                 ])
                 .selected(contrast_value)
+                .disabled(background_on)
                 .segmented()
                 .fit_content()
                 .on_change(move |value, window, cx| {
@@ -1926,10 +2134,14 @@ impl JavaClientView {
                 }),
         );
 
-        let body = div()
+        // The palette set, greyed while Background palettes is on.
+        let palette_set = div()
             .flex()
             .flex_col()
             .gap(rem(10.0))
+            // Greyed while Background palettes is on; the swatches and the
+            // two groups are disabled by their own guards/flags.
+            .when(background_on, |el| el.opacity(0.38))
             .child(
                 m3_type(div(), TypeRole::LabelLarge)
                     .text_color(color(ColorRole::ON_SURFACE))
@@ -1952,7 +2164,266 @@ impl JavaClientView {
                     .text_color(color(ColorRole::ON_SURFACE))
                     .child("Contrast"),
             )
-            .child(contrast_row)
+            .child(contrast_row);
+
+        // ── Background palettes ──
+        let source_view = cx.entity().downgrade();
+        let source_value: SharedString = if background_source == "picture" {
+            "picture".into()
+        } else {
+            "wallpaper".into()
+        };
+        let source_row = div().flex().flex_row().items_center().child(
+            ConnectedButtonGroup::new("java-set-bg-source", "Take the palette from")
+                .options([
+                    ("picture", "A picture"),
+                    ("wallpaper", "Desktop wallpaper"),
+                ])
+                .icon("picture", button_icon("image"))
+                .icon("wallpaper", button_icon("wallpaper"))
+                .selected(source_value)
+                .disabled(!background_on)
+                .segmented()
+                .fit_content()
+                .on_change(move |value, window, cx| {
+                    let _ = source_view.update(cx, |this, cx| {
+                        this.set_background_source(value, window, cx)
+                    });
+                }),
+        );
+        let picture_label = if background_source == "picture" {
+            let name = Path::new(&self.settings.data.appearance.background_picture)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "No picture chosen yet".to_string());
+            name
+        } else {
+            match &self.settings.wallpaper_path {
+                Some(path) => path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "Desktop wallpaper".to_string()),
+                None => "No desktop wallpaper found".to_string(),
+            }
+        };
+        // The generated palette's preview: its primary + container, as the
+        // swatches above show theirs.
+        let seed_scheme = gpui_kit_material::color::dynamic::SeedScheme::new(background_seed)
+            .dark(mode == ThemeMode::Dark)
+            .scheme();
+        let seed_primary = hex_rgba(seed_scheme.get(ColorRole::PRIMARY).to_argb() & 0xFF_FFFF, 1.0);
+        let seed_container = hex_rgba(
+            seed_scheme.get(ColorRole::PRIMARY_CONTAINER).to_argb() & 0xFF_FFFF,
+            1.0,
+        );
+
+        let mut source_controls = div().flex().flex_col().gap(rem(8.0));
+        if background_source == "picture" {
+            source_controls = source_controls.child(
+                div().flex().flex_row().items_center().gap(rem(10.0)).child(
+                    material_button("java-set-bg-choose", ButtonVariant::Outlined)
+                        .icon(button_icon("folder_open"))
+                        .disabled(!background_on)
+                        .child("Choose picture…")
+                        .on_click(cx.listener(|this, _, _, cx| this.choose_background_picture(cx))),
+                ),
+            );
+        }
+        source_controls = source_controls
+            .child(
+                m3_type(div(), TypeRole::BodySmall)
+                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                    .child(picture_label),
+            )
+            .child(
+                div().flex().flex_row().items_center().gap(rem(10.0)).child(
+                    material_button("java-set-bg-regenerate", ButtonVariant::Tonal)
+                        .icon(button_icon("refresh"))
+                        .disabled(!background_on)
+                        .child("Regenerate")
+                        .on_click(cx.listener(|this, _, _, cx| this.generate_background_seed(cx))),
+                ),
+            );
+
+        let background_block = div()
+            .flex()
+            .flex_col()
+            .gap(rem(10.0))
+            .child(switch_row(
+                cx,
+                "java-set-background-palettes",
+                "Background palettes",
+                "Generate the palette from a picture or the desktop wallpaper. The palette set above is turned off while this is on.",
+                background_on,
+                |this, on, window, cx| {
+                    this.set_background_palettes(*on, window, cx);
+                },
+            ))
+            .when(background_on, |col| {
+                col.child(source_row)
+                    .child(source_controls)
+                    .child(
+                        div().flex().flex_row().items_center().gap(rem(10.0)).child(
+                            // The live preview of the generated palette.
+                            div()
+                                .id("java-set-bg-preview")
+                                .size(px(52.0))
+                                .rounded(px(14.0))
+                                .bg(seed_container)
+                                .border_1()
+                                .border_color(color(ColorRole::OUTLINE_VARIANT))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(div().size(px(24.0)).rounded_full().bg(seed_primary)),
+                        )
+                        .child(
+                            m3_type(div(), TypeRole::BodySmall)
+                                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                .child(format!(
+                                    "Generated from {} · {}",
+                                    if background_source == "picture" {
+                                        "the picture"
+                                    } else {
+                                        "the wallpaper"
+                                    },
+                                    palette::seed_hex(background_seed)
+                                )),
+                        ),
+                    )
+            });
+
+        // ── Your palettes ──
+        let mut saved_row = div().flex().flex_row().flex_wrap().gap(rem(8.0));
+        for (idx, saved) in self.settings.data.custom_palettes.iter().enumerate() {
+            let Some(seed) = palette::parse_seed(&saved.seed) else {
+                continue;
+            };
+            let scheme = gpui_kit_material::color::dynamic::SeedScheme::new(seed)
+                .dark(mode == ThemeMode::Dark)
+                .scheme();
+            let primary = hex_rgba(scheme.get(ColorRole::PRIMARY).to_argb() & 0xFF_FFFF, 1.0);
+            let container = hex_rgba(
+                scheme.get(ColorRole::PRIMARY_CONTAINER).to_argb() & 0xFF_FFFF,
+                1.0,
+            );
+            let is_current = background_on && seed == background_seed;
+            saved_row = saved_row.child(
+                MaterialCard::new(format!("java-set-palette-{idx}"), CardVariant::Filled)
+                    .selected(is_current)
+                    .rounded(px(14.0))
+                    .size(px(52.0))
+                    .accessibility_label(saved.name.clone())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.apply_custom_palette(idx, window, cx)
+                    }))
+                    .child(
+                        div().size_full().p(px(4.0)).child(
+                            div()
+                                .size_full()
+                                .rounded(px(11.0))
+                                .bg(container)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(div().size(px(24.0)).rounded_full().bg(primary)),
+                        ),
+                    ),
+            );
+        }
+        // Remove buttons: a small row of the names with an x each, so a
+        // saved palette can be deleted without a context menu.
+        let mut saved_names = div().flex().flex_col().gap(rem(2.0));
+        for (idx, saved) in self.settings.data.custom_palettes.iter().enumerate() {
+            saved_names = saved_names.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(rem(8.0))
+                    .child(
+                        m3_type(div(), TypeRole::BodyMedium)
+                            .text_color(color(ColorRole::ON_SURFACE))
+                            .child(saved.name.clone()),
+                    )
+                    .child(
+                        m3_type(div(), TypeRole::LabelSmall)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .child(saved.seed.clone()),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        IconButton::new(
+                            format!("java-set-palette-remove-{idx}"),
+                            button_icon("close"),
+                            "Remove this palette",
+                        )
+                        .button_size(ButtonSize::Small)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.remove_custom_palette(idx, cx)
+                        })),
+                    ),
+            );
+        }
+
+        // "Save this palette as…": the name field + Save.
+        let palette_name_input =
+            Self::ensure_settings_input(
+                &mut self.settings.palette_name_input,
+                window,
+                cx,
+                "Name this palette",
+                String::new(),
+                |_this, _value, _cx| {},
+            );
+        let saved_block = div()
+            .flex()
+            .flex_col()
+            .gap(rem(10.0))
+            .child(
+                m3_type(div(), TypeRole::LabelLarge)
+                    .text_color(color(ColorRole::ON_SURFACE))
+                    .child("Your palettes"),
+            )
+            .child(
+                m3_type(div(), TypeRole::BodySmall)
+                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                    .child("Palettes you saved. Click one to use it."),
+            )
+            .when(!self.settings.data.custom_palettes.is_empty(), |col| {
+                col.child(saved_row).child(saved_names)
+            })
+            .child(
+                div().flex().flex_row().items_end().gap(rem(8.0)).child(
+                    TextField::new("java-set-palette-name", &palette_name_input)
+                        .label("Name this palette")
+                        .w(px(260.0)),
+                )
+                .child(
+                    material_button("java-set-palette-save", ButtonVariant::Filled)
+                        .icon(button_icon("bookmark_add"))
+                        .child("Save current palette")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let name = this
+                                .settings
+                                .palette_name_input
+                                .as_ref()
+                                .map(|input| input.read(cx).value().to_string())
+                                .unwrap_or_default();
+                            this.save_current_palette(&name, cx);
+                        })),
+                ),
+            );
+
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(rem(14.0))
+            .child(palette_set)
+            .child(MaterialDivider::new("java-set-appearance-divider-1"))
+            .child(background_block)
+            .child(MaterialDivider::new("java-set-appearance-divider-2"))
+            .child(saved_block)
             .child(
                 m3_type(div(), TypeRole::BodySmall)
                     .text_color(color(ColorRole::ON_SURFACE_VARIANT))
@@ -1963,7 +2434,7 @@ impl JavaClientView {
             "java-set-appearance-block",
             "palette",
             "Appearance",
-            "Material palette, light/dark mode and contrast.",
+            "Material palette, light/dark mode and contrast, or a palette generated from your background.",
             body,
         )
     }
@@ -4263,5 +4734,44 @@ impl JavaClientView {
             .child(info_block)
             .child(errors_block)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // NOTE: no `use super::*` here — it would import gpui-kit's custom
+    // `test` attribute macro, which then shadows the built-in #[test]
+    // (the same note as skin3d.rs).
+    use super::{theme_scheme_of, LauncherSettings};
+    use gpui_kit_material::color::ColorRole;
+
+    #[test]
+    fn background_palettes_switch_the_scheme_to_the_seed() {
+        let mut settings = LauncherSettings::default();
+        let named = theme_scheme_of(&settings);
+        assert_eq!(named, theme_scheme_of(&LauncherSettings::default()));
+
+        // Ticked, with a seed: the scheme is generated from it and differs
+        // from the named palette it replaces.
+        settings.appearance.background_palettes = true;
+        settings.appearance.background_seed = "#b3261e".into();
+        let seeded = theme_scheme_of(&settings);
+        assert_ne!(seeded.get(ColorRole::PRIMARY), named.get(ColorRole::PRIMARY));
+
+        // Ticked, but no usable seed yet: falls back to the named palette
+        // rather than an undefined scheme.
+        settings.appearance.background_seed = "not a colour".into();
+        assert_eq!(theme_scheme_of(&settings), named);
+
+        // Two different seeds give two different palettes.
+        settings.appearance.background_seed = "#146c2e".into();
+        let green = theme_scheme_of(&settings);
+        assert_ne!(green.get(ColorRole::PRIMARY), seeded.get(ColorRole::PRIMARY));
+
+        // And the mode still applies to the generated scheme.
+        settings.appearance.mode = "light".into();
+        assert!(!theme_scheme_of(&settings).is_dark());
+        settings.appearance.mode = "dark".into();
+        assert!(theme_scheme_of(&settings).is_dark());
     }
 }

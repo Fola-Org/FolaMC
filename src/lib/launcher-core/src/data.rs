@@ -685,12 +685,33 @@ pub fn ensure_initialized() -> Result<()> {
 /// Appearance: the Material palette + mode + contrast painted by the kit.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct AppearanceSettings {
-    /// Material palette id ("baseline", "expressive", …).
+    /// Material palette id ("baseline", "expressive", …) — used while
+    /// [`Self::background_palettes`] is off.
     pub theme: String,
     /// "light" | "dark".
     pub mode: String,
     /// "standard" | "medium" | "high".
     pub contrast: String,
+    /// "Background palettes": when on, the palette set above is greyed
+    /// out and the palette is generated from a picture or from the desktop
+    /// wallpaper instead.
+    #[serde(default)]
+    pub background_palettes: bool,
+    /// Where that background comes from: "picture" | "wallpaper".
+    #[serde(default = "default_background_source")]
+    pub background_source: String,
+    /// The picture the user chose (read for "picture" only).
+    #[serde(default)]
+    pub background_picture: String,
+    /// The seed colour (`#rrggbb`) the last generation produced. Kept so
+    /// the palette survives the picture or wallpaper disappearing, and so
+    /// a saved palette is a plain string.
+    #[serde(default)]
+    pub background_seed: String,
+}
+
+fn default_background_source() -> String {
+    "wallpaper".to_string()
 }
 
 impl Default for AppearanceSettings {
@@ -699,8 +720,20 @@ impl Default for AppearanceSettings {
             theme: "baseline".into(),
             mode: "dark".into(),
             contrast: "standard".into(),
+            background_palettes: false,
+            background_source: default_background_source(),
+            background_picture: String::new(),
+            background_seed: String::new(),
         }
     }
+}
+
+/// A palette the user saved from Appearance.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct CustomPalette {
+    pub name: String,
+    /// `#rrggbb`.
+    pub seed: String,
 }
 
 /// Launch behavior: what the client does when it opens / launches a game.
@@ -876,6 +909,10 @@ pub struct LauncherSettings {
     pub java: JavaSettings,
     #[serde(default)]
     pub rust_engine: RustEngineSettings,
+    /// Palettes the user saved from Appearance, in the order they were
+    /// saved.
+    #[serde(default)]
+    pub custom_palettes: Vec<CustomPalette>,
 }
 
 impl Default for LauncherSettings {
@@ -890,6 +927,7 @@ impl Default for LauncherSettings {
             advanced: AdvancedSettings::default(),
             java: JavaSettings::default(),
             rust_engine: RustEngineSettings::default(),
+            custom_palettes: Vec::new(),
         }
     }
 }
@@ -926,6 +964,37 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).expect("create temp home");
         dir
+    }
+
+    #[test]
+    fn an_older_settings_json_still_loads_and_the_new_fields_save() {
+        // A file written before Background palettes existed: no
+        // background_* fields, no custom_palettes.
+        let old = r#"{"engine":null,"version":null,"game_args":"","auto_update":true,
+            "appearance":{"theme":"forest","mode":"light","contrast":"high"}}"#;
+        let settings: LauncherSettings = serde_json::from_str(old).unwrap();
+        assert_eq!(settings.appearance.theme, "forest");
+        assert!(!settings.appearance.background_palettes);
+        assert_eq!(settings.appearance.background_source, "wallpaper");
+        assert!(settings.appearance.background_seed.is_empty());
+        assert!(settings.custom_palettes.is_empty());
+
+        // And the new fields survive a save/load round trip.
+        let mut settings = settings;
+        settings.appearance.background_palettes = true;
+        settings.appearance.background_source = "picture".into();
+        settings.appearance.background_seed = "#1a2b3c".into();
+        settings.custom_palettes.push(CustomPalette {
+            name: "Dusk".into(),
+            seed: "#1a2b3c".into(),
+        });
+        let json = serde_json::to_string(&settings).unwrap();
+        let back: LauncherSettings = serde_json::from_str(&json).unwrap();
+        assert!(back.appearance.background_palettes);
+        assert_eq!(back.appearance.background_source, "picture");
+        assert_eq!(back.appearance.background_seed, "#1a2b3c");
+        assert_eq!(back.custom_palettes.len(), 1);
+        assert_eq!(back.custom_palettes[0].name, "Dusk");
     }
 
     #[test]

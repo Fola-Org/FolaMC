@@ -21,4 +21,5 @@ pub mod discord;
 pub mod downloads;
 pub mod elyby;
 pub mod java;
+pub mod palette;
 pub mod versions;

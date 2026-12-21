@@ -32,4 +32,4 @@ dirs = "5.0"
 
 # Catalog icon pipeline: decode + resize PNGs (and pin animated GIF icons
 # to their first frame).
-image = { version = "0.25", default-features = false, features = ["png", "gif"] }
+image = { version = "0.25", default-features = false, features = ["png", "gif", "jpeg"] }
