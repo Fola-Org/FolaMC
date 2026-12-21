@@ -455,6 +455,21 @@ impl JavaClientView {
     /// deep-links here for `SECTION_ACCOUNT`).
     pub(super) fn open_settings(&mut self, section: usize, cx: &mut Context<Self>) {
         let now = self.now_ms();
+        // Video 2: Settings opens its OWN UI — clear every transient state
+        // that belongs to the page underneath (split-button dropdown,
+        // context menus, drag ghosts). Their owners are not even rendered
+        // while the page is open (see `render`), so nothing stale can
+        // react behind it.
+        self.dropdown_open = false;
+        self.open_menu = None;
+        self.open_tile_menu_slug = None;
+        self.open_group_menu_id = None;
+        self.tile_menu_anchor = None;
+        self.group_menu_anchor = None;
+        self.tile_drag = None;
+        self.tile_drop_anim = None;
+        self.banner_hold = None;
+        self.banner_drag = None;
         self.settings.open = true;
         self.settings.closing = false;
         self.settings.section = section.min(SECTION_MAX);

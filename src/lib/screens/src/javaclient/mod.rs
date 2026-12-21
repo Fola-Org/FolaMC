@@ -3044,47 +3044,61 @@ impl Render for JavaClientView {
             window.focus(&self.focus_handle, cx);
         }
 
-        let topbar = self.render_topbar(cx);
-        let rail = self.render_rail(cx);
-        let center = match self.selected_nav {
-            0 => self.render_home(now_ms, cx),
-            1 => {
-                // The Instances tab hosts both the group list and (when a
-                // tile was clicked) the instance details view (plan §6).
-                // The swap rides a shared-axis slide (open: from the right,
-                // back: from the left) instead of a hard cut.
-                if self.open_instance.is_some() {
-                    nav_transition(
-                        "java-details-nav",
-                        self.render_instance_details(now_ms, cx),
-                        1.0,
-                    )
-                } else {
-                    nav_transition(
-                        "java-instances-nav",
-                        self.render_instances_tab(now_ms, cx),
-                        -1.0,
-                    )
+        // Video 2: Settings opens its OWN UI — the launcher page underneath
+        // is destroyed (not just covered), so nothing behind the page can
+        // be clicked or scrolled. This is the "Create instance was still
+        // clickable inside Settings" bug: the split button and every
+        // dropdown menu used to stay mounted under the page, and pointer
+        // events fell through to them. When the page closes, the launcher
+        // UI mounts right back.
+        let (topbar, rail, center): (AnyElement, AnyElement, AnyElement) = if self.settings.open {
+            (div().into_any_element(), div().into_any_element(), div().into_any_element())
+        } else {
+            (
+                self.render_topbar(cx).into_any_element(),
+                self.render_rail(cx).into_any_element(),
+                match self.selected_nav {
+                    0 => self.render_home(now_ms, cx),
+                    1 => {
+                        // The Instances tab hosts both the group list and (when a
+                        // tile was clicked) the instance details view (plan §6).
+                        // The swap rides a shared-axis slide (open: from the right,
+                        // back: from the left) instead of a hard cut.
+                        if self.open_instance.is_some() {
+                            nav_transition(
+                                "java-details-nav",
+                                self.render_instance_details(now_ms, cx),
+                                1.0,
+                            )
+                        } else {
+                            nav_transition(
+                                "java-instances-nav",
+                                self.render_instances_tab(now_ms, cx),
+                                -1.0,
+                            )
+                        }
+                    }
+                    2 => self.render_discover(now_ms, window, cx),
+                    3 => self.render_skins_tab(now_ms, window, cx),
+                    4 => self.render_placeholder_tab(
+                        now_ms,
+                        "Gallery",
+                        "Screenshots and clips from your instances will show up here.",
+                        "photo_library",
+                        "gallery",
+                        cx,
+                    ),
+                    _ => self.render_placeholder_tab(
+                        now_ms,
+                        "Servers",
+                        "Saved multiplayer servers will show up here.",
+                        "dns",
+                        "servers",
+                        cx,
+                    ),
                 }
-            }
-            2 => self.render_discover(now_ms, window, cx),
-            3 => self.render_skins_tab(now_ms, window, cx),
-            4 => self.render_placeholder_tab(
-                now_ms,
-                "Gallery",
-                "Screenshots and clips from your instances will show up here.",
-                "photo_library",
-                "gallery",
-                cx,
-            ),
-            _ => self.render_placeholder_tab(
-                now_ms,
-                "Servers",
-                "Saved multiplayer servers will show up here.",
-                "dns",
-                "servers",
-                cx,
-            ),
+                .into_any_element(),
+            )
         };
 
         // perf/2: build each dialog tree only while it is open — previously all
@@ -3233,7 +3247,13 @@ impl Render for JavaClientView {
             .child(icon_editor_dialog)
             .child(preparing_dialog)
             .child(java_picker_dialog)
-            .child(self.render_instance_overlays(window, cx))
+            .child(if self.settings.open {
+                // The overlays belong to the launcher page (context menus,
+                // group dialogs, drag ghosts) — destroyed with it.
+                div().into_any_element()
+            } else {
+                self.render_instance_overlays(window, cx)
+            })
             .child(version_picker)
     }
 }
