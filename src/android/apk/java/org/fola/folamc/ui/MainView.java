@@ -732,6 +732,8 @@ public final class MainView extends FrameLayout {
                 // are not finished yet (Gallery, Servers) plus Settings.
                 showMoreSheet();
                 return null;
+            default:
+                return null;
         }
     }
 
