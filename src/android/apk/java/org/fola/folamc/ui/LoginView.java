@@ -13,6 +13,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.fola.folamc.Launcher;
+import org.fola.folamc.R;
 import org.json.JSONObject;
 
 /**
