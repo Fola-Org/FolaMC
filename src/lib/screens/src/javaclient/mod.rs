@@ -64,7 +64,8 @@ enum JavaRuntimeState {
 // library (`src/lib/gui`) — re-exported here so every `use super::*` consumer
 // (settings, dialogs, skins…) keeps working unchanged.
 pub(super) use folamc_ui_kit::gui::tokens::{
-    radius, sp, R_CARD, R_LIST, R_ROW, SP_2, SP_3, SP_4, SP_5,
+    radius, sp, H_LIST_1LINE, H_LIST_2LINE, LIST_ROW_GAP, R_CARD, R_LIST, R_ROW, SP_2, SP_3,
+    SP_4, SP_5,
 };
 pub(super) use folamc_ui_kit::gui::widgets::{
     action_button, avatar_initial, block_card, empty_state, icon_badge, info_row, menu_item,

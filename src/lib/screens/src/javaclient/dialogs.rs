@@ -3339,10 +3339,10 @@ impl JavaClientView {
                             let ver_label = ver.clone();
                             let view_row = view.clone();
                             MaterialCard::new(format!("java-vpick-row-{idx}"), CardVariant::Filled)
-                                .rounded(px(12.0))
+                                .rounded(radius(R_LIST))
                                 .selected(selected)
                                 .w_full()
-                                .h(px(50.0))
+                                .h(px(H_LIST_1LINE))
                                 .accessibility_label(ver.clone())
                                 .on_click(move |_, window, cx| {
                                     let ver = ver.clone();
@@ -3354,12 +3354,12 @@ impl JavaClientView {
                                     div()
                                         .w_full()
                                         .h_full()
-                                        .px(rem(14.0))
+                                        .px(sp(SP_4))
                                         .flex()
                                         .flex_row()
                                         .items_center()
                                         .justify_between()
-                                        .gap(rem(8.0))
+                                        .gap(sp(SP_4))
                                         .child(
                                             m3_type(div(), TypeRole::BodyLarge)
                                                 .text_color(color(ColorRole::ON_SURFACE))
@@ -3370,7 +3370,7 @@ impl JavaClientView {
                                                 .flex()
                                                 .flex_row()
                                                 .items_center()
-                                                .gap(rem(8.0))
+                                                .gap(sp(SP_4))
                                                 .child(
                                                     m3_type(div(), TypeRole::LabelSmall)
                                                         .text_color(color(
@@ -3391,8 +3391,8 @@ impl JavaClientView {
                         })
                         .map(|card| {
                             // uniform_list rows have no gap support: fixed
-                            // height = row 50 + 6px gap.
-                            div().h(px(56.0)).child(card).into_any_element()
+                            // height = 48dp row + the 4px spec sliver.
+                            div().h(px(H_LIST_1LINE + LIST_ROW_GAP)).child(card).into_any_element()
                         })
                         .collect()
                 },
