@@ -73,12 +73,14 @@ pub fn m3e_circular_indicator(
 ) -> AnyElement {
     let stroke = spec_stroke(size);
     let track_stroke = if size >= 40.0 { 4.0 } else { stroke * 0.8 };
-    // One calm lap per 1400ms.
-    let rotation_deg = (((now_ms % 1400.0) / 1400.0) * 360.0) as f32;
-    // Sweep: 90° at rest, 330° at full — the arc visibly fills.
-    let sweep_deg = match fraction {
-        None => 90.0_f32,
-        Some(f) => 90.0 + 240.0 * f.clamp(0.0, 1.0),
+    // Indeterminate: the MUI "circular with track" look from the user's
+    // reference — a ~270° arc with round caps riding the visible track,
+    // one calm lap per 1400ms. Determinate: the arc is value × 360°,
+    // parked at 12 o'clock on the same track (no rotation), so the ring
+    // reads as a real progress gauge.
+    let (rotation_deg, sweep_deg) = match fraction {
+        None => ((((now_ms % 1400.0) / 1400.0) * 360.0) as f32, 270.0_f32),
+        Some(f) => (-90.0, (360.0 * f.clamp(0.0, 1.0)).max(2.0)),
     };
     // The sheet marks wavy + gap only on the 48/52 pair.
     let wavy = wavy && size >= 48.0;
@@ -176,112 +178,6 @@ pub fn m3e_circular_indicator(
                     }
                     if let Ok(path) = active.build() {
                         window.paint_path(path, color(ColorRole::PRIMARY));
-                    }
-                },
-            )
-            .size_full(),
-        )
-        .into_any_element()
-}
-
-/// Butt-capped stroked-path builder (the comet's segments butt-join so
-/// the per-segment alpha fade doesn't double-darken at the joints).
-fn stroked_butt(width: f32) -> PathBuilder {
-    PathBuilder::default().with_style(PathStyle::Stroke(StrokeOptions {
-        line_width: width,
-        line_cap: LineCap::Butt,
-        line_join: LineJoin::Round,
-        ..Default::default()
-    }))
-}
-
-/// The Gemini-web loading spinner (user's video 4): a single open blue
-/// arc (~280° indeterminate), bright head fading into a comet tail,
-/// rotating clockwise one lap per second — no track ring, no center dot.
-///
-/// `fraction` (determinate) grows the sweep from 90° to 330° like the M3
-/// indicator, still wearing the comet fade; `None`/indeterminate runs the
-/// full 280° comet. The tail is painted as ~28 butt-joined segments whose
-/// alpha decays head→tail, which reads exactly like the gradient fade in
-/// the reference at these sizes (a linear gradient across the bounding
-/// box would not follow the arc).
-pub fn gemini_spinner(size: f32, now_ms: f64, fraction: Option<f32>) -> AnyElement {
-    const HEAD: u32 = 0x4285F4; // Google blue, straight from the video.
-    let stroke = (size * 0.115).max(2.0);
-    // One lap per second, clockwise.
-    let rotation_deg = (((now_ms % 1000.0) / 1000.0) * 360.0) as f32;
-    let sweep_deg = match fraction {
-        None => 280.0_f32,
-        Some(f) => 90.0 + 240.0 * f.clamp(0.0, 1.0),
-    };
-
-    div()
-        .size(px(size))
-        .child(
-            canvas(
-                move |_, _, _| {},
-                move |bounds, _, window, _| {
-                    let side = f32::from(bounds.size.width.min(bounds.size.height));
-                    let cx_f = f32::from(bounds.center().x);
-                    let cy_f = f32::from(bounds.center().y);
-                    let r = side / 2.0 - stroke / 2.0 - 1.0;
-
-                    let arc_point = |deg: f32| {
-                        let a = deg.to_radians();
-                        point(px(cx_f + r * a.cos()), px(cy_f + r * a.sin()))
-                    };
-
-                    // Paint tail→head so the bright end is the last (and
-                    // overlaps nothing — segments butt-join exactly).
-                    let segments = 28usize;
-                    for i in 0..segments {
-                        let t_head = i as f32 / (segments - 1) as f32; // 0 = tail
-                        // Comet fade: bright head → pale tail (video).
-                        let alpha = 0.18 + 0.82 * t_head * t_head;
-                        let a0 = rotation_deg + sweep_deg * i as f32 / segments as f32;
-                        let a1 = rotation_deg
-                            + sweep_deg * (i + 1) as f32 / segments as f32;
-                        let mut seg = stroked_butt(stroke);
-                        seg.move_to(arc_point(a0));
-                        seg.line_to(arc_point(a1));
-                        if let Ok(path) = seg.build() {
-                            window.paint_path(
-                                path,
-                                rgba((HEAD << 8) | (255.0 * alpha) as u32),
-                            );
-                        }
-                    }
-
-                    // Round caps on the two ends only.
-                    for (deg, alpha) in [
-                        (rotation_deg, 0.18_f32),
-                        (rotation_deg + sweep_deg, 1.0_f32),
-                    ] {
-                        let a = deg.to_radians();
-                        // A hair of length so the round caps render as a
-                        // dot (zero-length strokes tessellate to nothing).
-                        let hair = 0.4_f32;
-                        let mut styled = PathBuilder::default().with_style(
-                            PathStyle::Stroke(StrokeOptions {
-                                line_width: stroke,
-                                line_cap: LineCap::Round,
-                                ..Default::default()
-                            }),
-                        );
-                        styled.move_to(point(
-                            px(cx_f + (r - hair) * a.cos()),
-                            px(cy_f + (r - hair) * a.sin()),
-                        ));
-                        styled.line_to(point(
-                            px(cx_f + (r + hair) * a.cos()),
-                            px(cy_f + (r + hair) * a.sin()),
-                        ));
-                        if let Ok(path) = styled.build() {
-                            window.paint_path(
-                                path,
-                                rgba((HEAD << 8) | (255.0 * alpha) as u32),
-                            );
-                        }
                     }
                 },
             )

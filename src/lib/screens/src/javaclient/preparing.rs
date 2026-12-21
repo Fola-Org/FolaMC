@@ -2280,16 +2280,14 @@ impl JavaClientView {
     }
 }
 
-/// The circular download indicator now wears the Gemini-web look (user's
-/// video 4): a single blue comet arc — bright head, fading tail, one lap
-/// per second, no track ring — from `gui::progress::gemini_spinner`.
-/// `fraction` still drives a determinate sweep (90°→330°) for the byte
-/// progress.
+/// The circular download indicator: the MUI "circular with track" ring —
+/// a visible track, a ~270° round-capped arc riding it while the byte
+/// count is unknown, and a value × 360° gauge once bytes arrive.
 pub(super) fn m3_circular_download(size: f32, now_ms: f64, fraction: f32) -> impl IntoElement {
     if fraction > 0.0 {
-        folamc_ui_kit::gui::progress::gemini_spinner(size, now_ms, Some(fraction))
+        folamc_ui_kit::gui::progress::m3e_circular_indicator(size, now_ms, Some(fraction), true)
     } else {
-        folamc_ui_kit::gui::progress::gemini_spinner(size, now_ms, None)
+        folamc_ui_kit::gui::progress::m3e_circular_indicator(size, now_ms, None, true)
     }
 }
 
