@@ -17,7 +17,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde_json::Value;
 use sha1_smol::Sha1;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::config;
@@ -319,19 +319,18 @@ pub fn download_objects_blocking(index: &Value, progress: &ProgressHandle) -> Re
             }
         }
         let prefix = &hash[..2.min(hash.len())];
-        pending.push((hash.to_string(), format!("{OBJECT_BASE}/{prefix}/{hash}"), size));
+        pending.push((
+            hash.to_string(),
+            format!("{OBJECT_BASE}/{prefix}/{hash}"),
+            size,
+        ));
     }
     progress.note_objects_done(total - pending.len() as u64);
 
-    let queue = Arc::new(Mutex::new(
-        std::collections::VecDeque::from(std::mem::take(&mut pending)),
-    ));
-    let workers = OBJECT_WORKERS.min(
-        queue
-            .lock()
-            .map(|q| q.len().max(1))
-            .unwrap_or(1),
-    );
+    let queue = Arc::new(Mutex::new(std::collections::VecDeque::from(
+        std::mem::take(&mut pending),
+    )));
+    let workers = OBJECT_WORKERS.min(queue.lock().map(|q| q.len().max(1)).unwrap_or(1));
     let downloaded = Arc::new(AtomicU64::new(0));
 
     std::thread::scope(|scope| {

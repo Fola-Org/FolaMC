@@ -63,12 +63,12 @@ enum JavaRuntimeState {
 // The icon/symbol/color helpers + the canonical widget set live in the GUI
 // library (`src/lib/gui`) — re-exported here so every `use super::*` consumer
 // (settings, dialogs, skins…) keeps working unchanged.
-pub(super) use folamc_ui_kit::gui::{button_icon, hex_rgba, role_icon, symbol};
 pub(super) use folamc_ui_kit::gui::tokens::{radius, sp, R_CARD, R_ROW, SP_2, SP_3, SP_5};
 pub(super) use folamc_ui_kit::gui::widgets::{
-    action_button, avatar_initial, block_card, empty_state, icon_badge, info_row,
-    menu_item, menu_select, menu_trigger, section_header, status_chip,
+    action_button, avatar_initial, block_card, empty_state, icon_badge, info_row, menu_item,
+    menu_select, menu_trigger, section_header, status_chip,
 };
+pub(super) use folamc_ui_kit::gui::{button_icon, hex_rgba, role_icon, symbol};
 
 pub(super) use folamc_ui_kit::gui::widgets::m3_type;
 
@@ -544,11 +544,7 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                 .max_w(px(140.0))
                 .truncate()
-                .child(format!(
-                    "{} · {}",
-                    item.source.label(),
-                    item.kind.label()
-                )),
+                .child(format!("{} · {}", item.source.label(), item.kind.label())),
         );
 
     // Meta row: tags on the left, the numbers on the right — one aligned
@@ -698,8 +694,7 @@ impl JavaClientView {
         let icon_queue: Arc<(Mutex<VecDeque<String>>, Condvar)> =
             Arc::new((Mutex::new(VecDeque::<String>::new()), Condvar::new()));
         let icon_shutdown: Arc<std::sync::atomic::AtomicBool> = Default::default();
-        let (icon_res_tx, icon_res_rx) =
-            mpsc::channel::<(String, Result<PathBuf, String>)>();
+        let (icon_res_tx, icon_res_rx) = mpsc::channel::<(String, Result<PathBuf, String>)>();
         let icon_res_rx = Arc::new(Mutex::new(icon_res_rx));
         for _ in 0..3 {
             let q = icon_queue.clone();
@@ -715,10 +710,7 @@ impl JavaClientView {
                         }
                         // Wait, but wake periodically to re-check the flag.
                         let (g, _timeout) = cvar
-                            .wait_timeout(
-                                guard,
-                                std::time::Duration::from_millis(500),
-                            )
+                            .wait_timeout(guard, std::time::Duration::from_millis(500))
                             .unwrap();
                         guard = g;
                     }
@@ -1112,11 +1104,7 @@ impl JavaClientView {
                     && versions.iter().any(|v| v.id == self.dialogs.game_version);
                 self.catalog.versions = versions;
                 if !keep {
-                    if let Some(first) = self
-                        .catalog
-                        .versions
-                        .iter()
-                        .find(|v| v.kind == "release")
+                    if let Some(first) = self.catalog.versions.iter().find(|v| v.kind == "release")
                     {
                         self.dialogs.game_version = first.id.clone();
                     }
@@ -1259,11 +1247,8 @@ impl JavaClientView {
         let total;
         let mut items: Vec<CatalogItem> = if live_active {
             let k = kind.unwrap();
-            let live_ready = self
-                .live_search
-                .key
-                .as_ref()
-                .is_some_and(|(src, kind, q)| {
+            let live_ready =
+                self.live_search.key.as_ref().is_some_and(|(src, kind, q)| {
                     *src == source && *kind == k && *q == query_lower
                 });
             if live_ready {
@@ -1434,8 +1419,7 @@ impl JavaClientView {
                     // perf/1: a keystroke must not restart the entrance
                     // stagger, and the actual filtering is debounced so fast
                     // typing does not re-filter per character.
-                    this.discover_search_debounce =
-                        this.discover_search_debounce.wrapping_add(1);
+                    this.discover_search_debounce = this.discover_search_debounce.wrapping_add(1);
                     let gen = this.discover_search_debounce;
                     cx.spawn(async move |this, cx| {
                         cx.background_executor()
@@ -1538,8 +1522,7 @@ impl JavaClientView {
                         // "Add account" menu); then add/update/logout.
                         let username = crate::launcher::data::active_username()
                             .unwrap_or_else(|| "Not signed in".into());
-                        let kind_label = match crate::launcher::data::active_account_kind()
-                        {
+                        let kind_label = match crate::launcher::data::active_account_kind() {
                             Some("microsoft") => "Microsoft account",
                             Some("elyby") => "Ely.By account",
                             Some("offline") => "Offline profile",
@@ -1579,15 +1562,9 @@ impl JavaClientView {
                             )
                             .supporting_text("Refreshes your Microsoft token")
                             .divider(true),
-                            menu_item(
-                                "Logout",
-                                "logout",
-                                false,
-                                &view,
-                                |this, _window, cx| {
-                                    this.logout(cx);
-                                },
-                            ),
+                            menu_item("Logout", "logout", false, &view, |this, _window, cx| {
+                                this.logout(cx);
+                            }),
                         ]);
                         let account_trigger =
                             menu_trigger("java-account", username.clone(), "account_circle")
@@ -1660,7 +1637,9 @@ impl JavaClientView {
             loader,
             version.clone(),
             "Stable",
-            item.id.bytes().fold(17u32, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u32)),
+            item.id
+                .bytes()
+                .fold(17u32, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u32)),
         );
         cfg.icon_symbol = Some(match item.kind {
             CatalogKind::Modpack => "inventory_2".into(),
@@ -1915,52 +1894,71 @@ impl JavaClientView {
             );
 
         // QoL: JDK probe warning — dismissible, shows while no Java runtime
-        // is found (see `find_java_runtime`).
-        let jdk_warning: Option<AnyElement> =
-            if matches!(self.java_runtime, JavaRuntimeState::Missing)
-                && !self.jdk_warning_dismissed
-            {
-                Some(
-                    MaterialCard::new("java-jdk-warning", CardVariant::Filled)
-                        .rounded(px(16.0))
-                        .w(px(560.0))
-                        .child(
-                            div()
-                                .px(rem(12.0))
-                                .py(px(8.0))
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(rem(8.0))
-                                .child(role_icon("warning", 16.0, ColorRole::ERROR))
-                                .child(
-                                    div().flex_1().min_w_0().child(
-                                        m3_type(div(), TypeRole::BodySmall)
-                                            .text_color(color(ColorRole::ON_SURFACE))
-                                            .child(
-                                                "No Java runtime found — install JDK 17 or \
-                                                 21 to play Minecraft.",
-                                            ),
-                                    ),
-                                )
-                                .child(
-                                    IconButton::new(
-                                        "java-jdk-close",
-                                        button_icon("close"),
-                                        "Dismiss Java runtime warning",
+        // is found (see `find_java_runtime`). It enters with the expressive
+        // fast-spatial slide+fade (the same M3E token the XML screens use)
+        // so the warning also animates instead of snapping in.
+        let jdk_warning: Option<AnyElement> = if matches!(
+            self.java_runtime,
+            JavaRuntimeState::Missing
+        ) && !self.jdk_warning_dismissed
+        {
+            let token = folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_SPATIAL;
+            let animation =
+                gpui_kit::Animation::new(std::time::Duration::from_millis(token.duration_ms))
+                    .with_easing(folamc_ui_kit::xml::motion::easing(token));
+            Some(
+                div()
+                    .id("java-jdk-warning-anim")
+                    .with_animation("java-jdk-warning-enter", animation, |el, delta| {
+                        // Expressive entrance: slide up 10pt + fade, with
+                        // the token's overshoot acting as the bounce.
+                        el.mt(px(10.0 * (1.0 - delta)))
+                            .opacity(delta.clamp(0.0, 1.0))
+                    })
+                    .child(
+                        MaterialCard::new("java-jdk-warning", CardVariant::Filled)
+                            .rounded(px(16.0))
+                            .w(px(560.0))
+                            .child(
+                                div()
+                                    .px(rem(12.0))
+                                    .py(px(8.0))
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(rem(8.0))
+                                    .child(role_icon("warning", 16.0, ColorRole::ERROR))
+                                    .child(
+                                        div().flex_1().min_w_0().child(
+                                            m3_type(div(), TypeRole::BodySmall)
+                                                .text_color(color(ColorRole::ON_SURFACE))
+                                                .child(
+                                                    "No Java runtime found — install JDK 17 or \
+                                                         21 to play Minecraft.",
+                                                ),
+                                        ),
                                     )
-                                    .button_size(ButtonSize::Small)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.jdk_warning_dismissed = true;
-                                        cx.notify();
-                                    })),
-                                ),
-                        )
-                        .into_any_element(),
-                )
-            } else {
-                None
-            };
+                                    .child(
+                                        IconButton::new(
+                                            "java-jdk-close",
+                                            button_icon("close"),
+                                            "Dismiss Java runtime warning",
+                                        )
+                                        .button_size(ButtonSize::Small)
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.jdk_warning_dismissed = true;
+                                                cx.notify();
+                                            }),
+                                        ),
+                                    ),
+                            ),
+                    )
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
 
         // QoL: "Your instances" rail, refreshed after create/import/install
         // (`refresh_instances`).
@@ -1982,75 +1980,88 @@ impl JavaClientView {
                 let bg = cfg
                     .icon_bg
                     .as_deref()
-                    .and_then(|hex| {
-                        u32::from_str_radix(hex.trim_start_matches('#'), 16).ok()
-                    })
+                    .and_then(|hex| u32::from_str_radix(hex.trim_start_matches('#'), 16).ok())
                     .unwrap_or(0x6750A4);
                 let symbol_name = cfg.icon_symbol.as_deref().unwrap_or("deployed_code");
-                let card = MaterialCard::new(format!("java-home-instance-{idx}"), CardVariant::Filled)
-                    .rounded(px(16.0))
-                    .w(px(196.0))
-                    .flex_shrink_0()
-                    .child(
-                        div()
-                            .w_full()
-                            .p(rem(12.0))
-                            .flex()
-                            .flex_col()
-                            .gap(rem(8.0))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(rem(10.0))
-                                    .child(
-                                        div()
-                                            .size(rem(36.0))
-                                            .rounded(px(13.0))
-                                            .bg(hex_rgba(bg, 1.0))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .child(
-                                                MaterialIcon::from(symbol(symbol_name))
-                                                    .size(px(19.0))
-                                                    .color(Hsla::from(hex_rgba(0xFFFFFF, 1.0))),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .flex()
-                                            .flex_col()
-                                            .gap(rem(1.0))
-                                            .child(
-                                                div().overflow_hidden().child(
-                                                    m3_type(div(), TypeRole::TitleSmall)
-                                                        .text_color(color(ColorRole::ON_SURFACE))
-                                                        .child(cfg.name.clone()),
+                // Every Home instance card enters on the shared expressive
+                // ease-out-back stagger (content_anim_progress), so no card
+                // ever appears statically — they pop in one after another
+                // with the M3E overshoot, offset by 6pt for the first few.
+                let (card_raw, card_eased) = self.content_anim_progress(now_ms, idx);
+                let card_slide = 6.0 * (1.0 - card_eased);
+                let card_opacity = (0.3 + 0.7 * card_eased).clamp(0.0, 1.0);
+                let _ = card_raw;
+                let card =
+                    MaterialCard::new(format!("java-home-instance-{idx}"), CardVariant::Filled)
+                        .rounded(px(16.0))
+                        .w(px(196.0))
+                        .flex_shrink_0()
+                        .mt(px(card_slide))
+                        .opacity(card_opacity)
+                        .child(
+                            div()
+                                .w_full()
+                                .p(rem(12.0))
+                                .flex()
+                                .flex_col()
+                                .gap(rem(8.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(rem(10.0))
+                                        .child(
+                                            div()
+                                                .size(rem(36.0))
+                                                .rounded(px(13.0))
+                                                .bg(hex_rgba(bg, 1.0))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .child(
+                                                    MaterialIcon::from(symbol(symbol_name))
+                                                        .size(px(19.0))
+                                                        .color(Hsla::from(hex_rgba(0xFFFFFF, 1.0))),
                                                 ),
-                                            )
-                                            .child(
-                                                m3_type(div(), TypeRole::BodySmall)
-                                                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                                                    .child(format!(
-                                                        "{} · {}",
-                                                        cfg.loader, cfg.game_version
-                                                    )),
-                                            ),
-                                    ),
-                            )
-                            .child(
-                                m3_type(div(), TypeRole::BodySmall)
-                                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                                    .child(format!(
-                                        "Created {}",
-                                        relative_time(&cfg.created_at)
-                                    )),
-                            ),
-                    );
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .flex()
+                                                .flex_col()
+                                                .gap(rem(1.0))
+                                                .child(
+                                                    div().overflow_hidden().child(
+                                                        m3_type(div(), TypeRole::TitleSmall)
+                                                            .text_color(color(
+                                                                ColorRole::ON_SURFACE,
+                                                            ))
+                                                            .child(cfg.name.clone()),
+                                                    ),
+                                                )
+                                                .child(
+                                                    m3_type(div(), TypeRole::BodySmall)
+                                                        .text_color(color(
+                                                            ColorRole::ON_SURFACE_VARIANT,
+                                                        ))
+                                                        .child(format!(
+                                                            "{} · {}",
+                                                            cfg.loader, cfg.game_version
+                                                        )),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    m3_type(div(), TypeRole::BodySmall)
+                                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                        .child(format!(
+                                            "Created {}",
+                                            relative_time(&cfg.created_at)
+                                        )),
+                                ),
+                        );
                 // §6: the card's main body opens the details view; the
                 // card has no secondary controls, so the whole card is
                 // the click target.
@@ -2078,9 +2089,7 @@ impl JavaClientView {
                 .child(
                     m3_type(div(), TypeRole::BodySmall)
                         .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                        .child(
-                            "No instances yet — create one with N, or install from Discover.",
-                        ),
+                        .child("No instances yet — create one with N, or install from Discover."),
                 )
                 .into_any_element()
         } else {
@@ -2166,7 +2175,7 @@ impl JavaClientView {
                             .gap(rem(12.0))
                             .child(hero)
                             .child(action_block)
-                            .when_some(jdk_warning, |el, warning| el.child(warning))
+                            .when_some(jdk_warning, |el, warning| el.child(warning)),
                     )
                     .child(instances_section)
                     .child(footer),
@@ -2187,10 +2196,7 @@ impl JavaClientView {
 
         if tab > 1 {
             let tab_label = DISCOVER_TABS[tab].0;
-            let p = self
-                .content_anim_progress(now_ms, 0)
-                .1
-                .clamp(0.0, 1.0);
+            let p = self.content_anim_progress(now_ms, 0).1.clamp(0.0, 1.0);
             return div()
                 .flex_1()
                 .min_h_0()
@@ -2240,9 +2246,13 @@ impl JavaClientView {
         if loading && self.discover_rows.is_empty() {
             let mut rows = div().flex().flex_col().gap(rem(10.0));
             for i in 0..5 {
-                rows = rows.child(
-                    div().opacity(0.72).child(
-                        MaterialCard::new(format!("java-discover-skeleton-{i}"), CardVariant::Filled)
+                rows =
+                    rows.child(
+                        div().opacity(0.72).child(
+                            MaterialCard::new(
+                                format!("java-discover-skeleton-{i}"),
+                                CardVariant::Filled,
+                            )
                             .rounded(px(22.0))
                             .w_full()
                             .child(
@@ -2265,11 +2275,9 @@ impl JavaClientView {
                                             .flex_col()
                                             .gap(rem(8.0))
                                             .child(
-                                                div()
-                                                    .w(px(210.0))
-                                                    .h(px(15.0))
-                                                    .rounded_full()
-                                                    .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST)),
+                                                div().w(px(210.0)).h(px(15.0)).rounded_full().bg(
+                                                    color(ColorRole::SURFACE_CONTAINER_HIGHEST),
+                                                ),
                                             )
                                             .child(
                                                 div()
@@ -2294,8 +2302,8 @@ impl JavaClientView {
                                             .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST)),
                                     ),
                             ),
-                    ),
-                );
+                        ),
+                    );
             }
             return div()
                 .flex_1()
@@ -2310,15 +2318,15 @@ impl JavaClientView {
                         .flex_row()
                         .items_center()
                         .gap(rem(8.0))
-                        .child(role_icon(
-                            "progress_activity",
-                            20.0,
-                            ColorRole::PRIMARY,
-                        ))
+                        .child(role_icon("progress_activity", 20.0, ColorRole::PRIMARY))
                         .child(
                             m3_type(div(), TypeRole::LabelLarge)
                                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                                .child(format!("Loading {} from {}…", DISCOVER_TABS[tab].0, source.label())),
+                                .child(format!(
+                                    "Loading {} from {}…",
+                                    DISCOVER_TABS[tab].0,
+                                    source.label()
+                                )),
                         ),
                 )
                 .child(div().flex_1().min_h_0().overflow_hidden().child(rows))
@@ -2349,13 +2357,20 @@ impl JavaClientView {
             } else if !query.trim().is_empty() {
                 (
                     format!("No matches for \u{201c}{}\u{201d}", query.trim()),
-                    format!("Nothing in the cached {} {} list matched. Try another search or source.", source.label(), DISCOVER_TABS[tab].0.to_lowercase()),
+                    format!(
+                        "Nothing in the cached {} {} list matched. Try another search or source.",
+                        source.label(),
+                        DISCOVER_TABS[tab].0.to_lowercase()
+                    ),
                     "search_off",
                 )
             } else if !self.fetch_errors.is_empty() && !loading {
                 (
                     format!("Could not load {}", DISCOVER_TABS[tab].0),
-                    self.fetch_errors.last().cloned().unwrap_or_else(|| "Network unavailable.".into()),
+                    self.fetch_errors
+                        .last()
+                        .cloned()
+                        .unwrap_or_else(|| "Network unavailable.".into()),
                     "cloud_off",
                 )
             } else {
@@ -2367,7 +2382,11 @@ impl JavaClientView {
             };
             let retry_view = view.clone();
             let retry_live = live_query;
-            let retry_label = if live_query { "Try again" } else { "Fetch again" };
+            let retry_label = if live_query {
+                "Try again"
+            } else {
+                "Fetch again"
+            };
             let retry_btn = material_button("java-discover-retry", ButtonVariant::Tonal)
                 .button_size(ButtonSize::Medium)
                 .icon(button_icon("refresh"))
@@ -2423,8 +2442,7 @@ impl JavaClientView {
                     range
                         .map(|index| {
                             let row = this.discover_rows[index].clone();
-                            let (raw_p, _eased_p) =
-                                this.content_anim_progress(now, index);
+                            let (raw_p, _eased_p) = this.content_anim_progress(now, index);
                             let opacity = raw_p.clamp(0.0, 1.0);
                             div()
                                 .opacity(opacity)
@@ -2471,9 +2489,7 @@ impl JavaClientView {
                 self.ensure_live_search(source, k, &query, cx);
             }
         }
-        let loading = kind
-            .map(|k| self.loading_for(source, k))
-            .unwrap_or(false)
+        let loading = kind.map(|k| self.loading_for(source, k)).unwrap_or(false)
             || (live_active && self.live_search.loading);
 
         self.ensure_discover_items(source, kind, &query, sort_idx, view_count);
@@ -2528,11 +2544,7 @@ impl JavaClientView {
                             .items_center()
                             .justify_center()
                             .when(loading, |el| {
-                                el.child(role_icon(
-                                    "sync",
-                                    16.0,
-                                    ColorRole::ON_SURFACE_VARIANT,
-                                ))
+                                el.child(role_icon("sync", 16.0, ColorRole::ON_SURFACE_VARIANT))
                             }),
                     )
                     .child(
@@ -2588,16 +2600,13 @@ impl JavaClientView {
                     }),
             );
 
-        let search_field = div()
-            .flex_1()
-            .min_w_0()
-            .child(
-                TextField::new("java-discover-search", &search)
-                    .w_full()
-                    .leading_icon(role_icon("search", 22.0, ColorRole::ON_SURFACE_VARIANT))
-                    .variant(TextFieldVariant::Outlined)
-                    .shape(TextFieldShape::Rounded),
-            );
+        let search_field = div().flex_1().min_w_0().child(
+            TextField::new("java-discover-search", &search)
+                .w_full()
+                .leading_icon(role_icon("search", 22.0, ColorRole::ON_SURFACE_VARIANT))
+                .variant(TextFieldVariant::Outlined)
+                .shape(TextFieldShape::Rounded),
+        );
 
         let search_row = div()
             .w_full()
@@ -2609,11 +2618,7 @@ impl JavaClientView {
             .child(source_switch);
 
         // ── Category tabs: horizontally scrollable shelf ───────────────────
-        let mut tab_row = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(rem(8.0));
+        let mut tab_row = div().flex().flex_row().items_center().gap(rem(8.0));
         for (i, (label, icon_name)) in DISCOVER_TABS.iter().enumerate() {
             let selected = tab == i;
             let view_tab = view.clone();
@@ -2736,18 +2741,17 @@ impl JavaClientView {
         // m3/5: fixed-height notice slot so the banner never pushes the list
         // down when it appears or is dismissed.
         let notice_slot = match notice_banner {
-            Some(banner) => div().w_full().h(px(40.0)).flex().items_center().child(banner),
+            Some(banner) => div()
+                .w_full()
+                .h(px(40.0))
+                .flex()
+                .items_center()
+                .child(banner),
             None => div().w_full().h(px(40.0)),
         };
         content = content.child(notice_slot);
-        content = content.child(self.render_discover_list(
-            now_ms,
-            loading,
-            &query,
-            source,
-            tab,
-            cx,
-        ));
+        content =
+            content.child(self.render_discover_list(now_ms, loading, &query, source, tab, cx));
 
         div()
             .flex_1()
@@ -2777,7 +2781,15 @@ impl JavaClientView {
             .into_any_element()
     }
 
-    fn render_placeholder_tab(&mut self, now_ms: f64, title: &str, subtitle: &str, icon_name: &str, now: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn render_placeholder_tab(
+        &mut self,
+        now_ms: f64,
+        title: &str,
+        subtitle: &str,
+        icon_name: &str,
+        now: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let _ = cx;
         let p = self.content_anim_progress(now_ms, 0).1.clamp(0.0, 1.0);
         // Same page anatomy as the other tabs: header row (title + support
@@ -2831,34 +2843,29 @@ impl JavaClientView {
                     .items_center()
                     .justify_center()
                     .child(
-                        div()
-                            .opacity(p)
-                            .mt(px(12.0 * (1.0 - p)))
+                        div().opacity(p).mt(px(12.0 * (1.0 - p))).child(
+                            MaterialCard::new(
+                                format!("java-placeholder-{now}"),
+                                CardVariant::Filled,
+                            )
+                            .rounded(px(28.0))
                             .child(
-                                MaterialCard::new(
-                                    format!("java-placeholder-{now}"),
-                                    CardVariant::Filled,
-                                )
-                                .rounded(px(28.0))
-                                .child(
+                                div().p(rem(28.0)).child(
                                     div()
-                                        .p(rem(28.0))
-                                        .child(
-                                            div()
-                                                .size(px(64.0))
-                                                .rounded(px(22.0))
-                                                .bg(color(ColorRole::SECONDARY_CONTAINER))
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .child(role_icon(
-                                                    icon_name,
-                                                    32.0,
-                                                    ColorRole::ON_SECONDARY_CONTAINER,
-                                                )),
-                                        ),
+                                        .size(px(64.0))
+                                        .rounded(px(22.0))
+                                        .bg(color(ColorRole::SECONDARY_CONTAINER))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(role_icon(
+                                            icon_name,
+                                            32.0,
+                                            ColorRole::ON_SECONDARY_CONTAINER,
+                                        )),
                                 ),
                             ),
+                        ),
                     ),
             )
             .into_any_element()
@@ -2940,7 +2947,8 @@ impl Render for JavaClientView {
             div().into_any_element()
         };
         let icon_editor_dialog = if self.dialogs.icon_editor_open {
-            self.render_icon_editor_dialog(window, cx).into_any_element()
+            self.render_icon_editor_dialog(window, cx)
+                .into_any_element()
         } else {
             div().into_any_element()
         };
@@ -2962,14 +2970,16 @@ impl Render for JavaClientView {
         // create flow (which unmounts beneath it) and asks where the
         // new instance should live before completing creation.
         let destination_dialog = if self.dialogs.destination_open {
-            self.render_destination_dialog(window, cx).into_any_element()
+            self.render_destination_dialog(window, cx)
+                .into_any_element()
         } else {
             div().into_any_element()
         };
         // The Add-account dialog (Settings ▸ Account ▸ "Add account" menu):
         // hosts the Microsoft / Ely.By / offline sign-in forms.
         let add_account_dialog = if self.dialogs.add_account_open {
-            self.render_add_account_dialog(window, cx).into_any_element()
+            self.render_add_account_dialog(window, cx)
+                .into_any_element()
         } else {
             div().into_any_element()
         };
@@ -2983,7 +2993,8 @@ impl Render for JavaClientView {
             div().into_any_element()
         };
         let java_picker_dialog = if self.dialogs.java_picker.open {
-            self.render_java_picker_dialog(window, cx).into_any_element()
+            self.render_java_picker_dialog(window, cx)
+                .into_any_element()
         } else {
             div().into_any_element()
         };
@@ -3015,20 +3026,15 @@ impl Render for JavaClientView {
                 }
             }))
             .child(
-                div()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .child(topbar)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .flex()
-                            .flex_row()
-                            .child(rail)
-                            .child(center),
-                    ),
+                div().size_full().flex().flex_col().child(topbar).child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_row()
+                        .child(rail)
+                        .child(center),
+                ),
             )
             .child(settings_page)
             .child(add_account_dialog)

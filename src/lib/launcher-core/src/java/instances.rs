@@ -125,11 +125,7 @@ pub fn create_java_instance(cfg: &InstanceConfig) -> Result<PathBuf> {
     std::fs::create_dir_all(&base)?;
     let dir = unique_instance_dir(&base, &slugify(&cfg.name));
     write_instance(&dir, cfg)?;
-    tracing::info!(
-        "Created Java instance '{}' at {}",
-        cfg.name,
-        dir.display()
-    );
+    tracing::info!("Created Java instance '{}' at {}", cfg.name, dir.display());
     Ok(dir)
 }
 
@@ -161,10 +157,7 @@ pub fn load_java_instance_entries() -> Vec<InstanceEntry> {
     let mut out: Vec<InstanceEntry> = entries
         .flatten()
         .map(|entry| {
-            let slug = entry
-                .file_name()
-                .to_string_lossy()
-                .to_string();
+            let slug = entry.file_name().to_string_lossy().to_string();
             (slug, entry.path().join("instance.json"))
         })
         .filter(|(_, path)| path.is_file())
@@ -187,7 +180,9 @@ pub fn load_java_instance_entries() -> Vec<InstanceEntry> {
 /// slug. The closure edits the parsed config; the file is rewritten
 /// pretty-printed (the same format `write_instance` produces).
 pub fn update_instance(slug: &str, edit: impl FnOnce(&mut InstanceConfig)) -> Result<()> {
-    let path = config::java_instances_dir()?.join(slug).join("instance.json");
+    let path = config::java_instances_dir()?
+        .join(slug)
+        .join("instance.json");
     anyhow::ensure!(path.is_file(), "instance {slug} has no instance.json");
     let raw = std::fs::read_to_string(&path)?;
     let mut cfg: InstanceConfig = serde_json::from_str(&raw)?;
@@ -266,16 +261,17 @@ pub fn instance_dir_of(slug: &str) -> Result<PathBuf> {
 
 /// Update one instance's `instance.json`, addressed by its folder
 /// **relative to `java/instances/`** (`"<group>/<name>"` or `"<name>"`).
-pub fn update_instance_by_rel(
-    rel: &str,
-    edit: impl FnOnce(&mut InstanceConfig),
-) -> Result<()> {
+pub fn update_instance_by_rel(rel: &str, edit: impl FnOnce(&mut InstanceConfig)) -> Result<()> {
     let rel_path = Path::new(rel);
     anyhow::ensure!(
-        !rel_path.components().any(|c| c == std::path::Component::ParentDir),
+        !rel_path
+            .components()
+            .any(|c| c == std::path::Component::ParentDir),
         "invalid instance path {rel:?}"
     );
-    let path = config::java_instances_dir()?.join(rel_path).join("instance.json");
+    let path = config::java_instances_dir()?
+        .join(rel_path)
+        .join("instance.json");
     anyhow::ensure!(path.is_file(), "instance {rel} has no instance.json");
     let raw = std::fs::read_to_string(&path)?;
     let mut cfg: InstanceConfig = serde_json::from_str(&raw)?;
@@ -289,15 +285,15 @@ pub fn update_instance_by_rel(
 /// `launcher/java/instances/[<group>/]<slug>/`. Returns the instance
 /// folder's path relative to `java/instances/` (so callers can address it
 /// with [`update_instance_by_rel`]) — `"<group>/<slug>"` or `"<slug>"`.
-pub fn create_java_instance_in_group(
-    cfg: &InstanceConfig,
-    group: Option<&str>,
-) -> Result<String> {
+pub fn create_java_instance_in_group(cfg: &InstanceConfig, group: Option<&str>) -> Result<String> {
     let base = config::java_instances_dir()?;
     let root = match group.map(str::trim).filter(|g| !g.is_empty()) {
         Some(group) => {
             // A group folder must never collide with an instance folder.
-            anyhow::ensure!(!group.contains("..") && !group.contains('/') && !group.contains('\\'), "invalid group name");
+            anyhow::ensure!(
+                !group.contains("..") && !group.contains('/') && !group.contains('\\'),
+                "invalid group name"
+            );
             let dir = base.join(group);
             anyhow::ensure!(
                 !dir.join("instance.json").is_file(),

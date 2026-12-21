@@ -369,8 +369,8 @@ fn parse_token(doc: &TokenDoc) -> Option<MotionToken> {
         .parse::<u64>()
         .unwrap_or(fallback.duration_ms);
     let bezier = parse_bezier(&doc.bezier).unwrap_or(fallback.bezier);
-    let (spring_response_ms, spring_damping) = parse_spring(&doc.spring)
-        .unwrap_or((fallback.spring_response_ms, fallback.spring_damping));
+    let (spring_response_ms, spring_damping) =
+        parse_spring(&doc.spring).unwrap_or((fallback.spring_response_ms, fallback.spring_damping));
     Some(MotionToken {
         duration_ms,
         bezier,
@@ -496,10 +496,7 @@ mod tests {
         assert_eq!(screen.doc.div.len(), 1);
         assert_eq!(screen.doc.div[0].div.len(), 4);
         // The file's token declaration overrides the built-in duration.
-        assert_eq!(
-            screen.token("expressive_fast_spatial").duration_ms,
-            350
-        );
+        assert_eq!(screen.token("expressive_fast_spatial").duration_ms, 350);
     }
 
     #[test]

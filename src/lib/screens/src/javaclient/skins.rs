@@ -22,15 +22,51 @@ pub(super) struct SkinPreset {
 /// real Steve, Alex, Ari, Efe, Kai, Makena, Noor, Sunny and Zuri skins
 /// instead of hand-drawn approximations.
 pub(super) const SKIN_PRESETS: [SkinPreset; 9] = [
-    SkinPreset { name: "Steve", asset: "skins/steve.png", slim: false },
-    SkinPreset { name: "Alex", asset: "skins/alex.png", slim: true },
-    SkinPreset { name: "Ari", asset: "skins/ari.png", slim: false },
-    SkinPreset { name: "Efe", asset: "skins/efe.png", slim: false },
-    SkinPreset { name: "Kai", asset: "skins/kai.png", slim: false },
-    SkinPreset { name: "Makena", asset: "skins/makena.png", slim: false },
-    SkinPreset { name: "Noor", asset: "skins/noor.png", slim: false },
-    SkinPreset { name: "Sunny", asset: "skins/sunny.png", slim: false },
-    SkinPreset { name: "Zuri", asset: "skins/zuri.png", slim: false },
+    SkinPreset {
+        name: "Steve",
+        asset: "skins/steve.png",
+        slim: false,
+    },
+    SkinPreset {
+        name: "Alex",
+        asset: "skins/alex.png",
+        slim: true,
+    },
+    SkinPreset {
+        name: "Ari",
+        asset: "skins/ari.png",
+        slim: false,
+    },
+    SkinPreset {
+        name: "Efe",
+        asset: "skins/efe.png",
+        slim: false,
+    },
+    SkinPreset {
+        name: "Kai",
+        asset: "skins/kai.png",
+        slim: false,
+    },
+    SkinPreset {
+        name: "Makena",
+        asset: "skins/makena.png",
+        slim: false,
+    },
+    SkinPreset {
+        name: "Noor",
+        asset: "skins/noor.png",
+        slim: false,
+    },
+    SkinPreset {
+        name: "Sunny",
+        asset: "skins/sunny.png",
+        slim: false,
+    },
+    SkinPreset {
+        name: "Zuri",
+        asset: "skins/zuri.png",
+        slim: false,
+    },
 ];
 
 #[derive(Clone)]
@@ -121,9 +157,9 @@ impl SkinState {
         let key = (self.selection, self.generation);
         if self.texture_key != Some(key) {
             let tex = match self.selection {
-                SkinSelection::Preset(i) => {
-                    Some(SkinTexture::from_preset(&SKIN_PRESETS[i.min(SKIN_PRESETS.len() - 1)]))
-                }
+                SkinSelection::Preset(i) => Some(SkinTexture::from_preset(
+                    &SKIN_PRESETS[i.min(SKIN_PRESETS.len() - 1)],
+                )),
                 SkinSelection::Saved(i) => self
                     .saved
                     .get(i)
@@ -206,8 +242,7 @@ fn saved_skin_card(
         .on_click(move |_, _, cx| {
             let _ = view.update(cx, |this, cx| {
                 let now = this.now_ms();
-                this.skin_state
-                    .select(SkinSelection::Saved(index), now);
+                this.skin_state.select(SkinSelection::Saved(index), now);
                 cx.notify();
             });
         })
@@ -238,11 +273,7 @@ fn saved_skin_card(
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(role_icon(
-                                    "person",
-                                    22.0,
-                                    ColorRole::ON_SURFACE_VARIANT,
-                                ))
+                                .child(role_icon("person", 22.0, ColorRole::ON_SURFACE_VARIANT))
                                 .into_any_element(),
                         }),
                 )
@@ -300,10 +331,7 @@ impl JavaClientView {
         let preview_p = self.skin_state.preview_t.sample(now_ms).clamp(0.0, 1.0);
         // Same nav-switch entrance as Home/Discover: the page fades/settles
         // in when the rail selects Skins, without re-running on skin clicks.
-        let page_p = self
-            .content_anim_progress(now_ms, 0)
-            .1
-            .clamp(0.0, 1.0);
+        let page_p = self.content_anim_progress(now_ms, 0).1.clamp(0.0, 1.0);
         let selection = self.skin_state.selection;
         let view = cx.entity().downgrade();
 
@@ -391,20 +419,16 @@ impl JavaClientView {
                                     (Some((lx, ly)), true) => {
                                         let dx = f32::from(ev.position.x) - lx;
                                         let dy = f32::from(ev.position.y) - ly;
-                                        let yaw = (this.skin_state.preview_yaw
-                                            + dx * 0.6)
-                                            % 360.0;
-                                        let pitch =
-                                            (this.skin_state.preview_pitch - dy * 0.4)
-                                                .clamp(-30.0, 45.0);
+                                        let yaw = (this.skin_state.preview_yaw + dx * 0.6) % 360.0;
+                                        let pitch = (this.skin_state.preview_pitch - dy * 0.4)
+                                            .clamp(-30.0, 45.0);
                                         this.skin_state.preview_yaw = yaw;
                                         this.skin_state.preview_pitch = pitch;
                                         this.skin_state.drag_last = Some((
                                             f32::from(ev.position.x),
                                             f32::from(ev.position.y),
                                         ));
-                                        this.skin_state
-                                            .note_interaction(this.now_ms());
+                                        this.skin_state.note_interaction(this.now_ms());
                                         cx.notify();
                                     }
                                     (Some(_), false) => {
@@ -420,8 +444,7 @@ impl JavaClientView {
                             .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
                                 let dy = f32::from(ev.delta.pixel_delta(px(20.0)).y);
                                 if dy.abs() > f32::EPSILON {
-                                    let zoom = (this.skin_state.preview_zoom
-                                        + dy.signum() * -0.08)
+                                    let zoom = (this.skin_state.preview_zoom + dy.signum() * -0.08)
                                         .clamp(0.6, 1.8);
                                     this.skin_state.preview_zoom = zoom;
                                     this.skin_state.note_interaction(this.now_ms());
@@ -463,8 +486,7 @@ impl JavaClientView {
                                 let now = this.now_ms();
                                 if let SkinSelection::Preset(i) = this.skin_state.selection {
                                     let next = (i + 1) % SKIN_PRESETS.len();
-                                    this.skin_state
-                                        .select(SkinSelection::Preset(next), now);
+                                    this.skin_state.select(SkinSelection::Preset(next), now);
                                     cx.notify();
                                 }
                             })),
@@ -509,11 +531,7 @@ impl JavaClientView {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(role_icon(
-                                    "add",
-                                    22.0,
-                                    ColorRole::ON_SECONDARY_CONTAINER,
-                                )),
+                                .child(role_icon("add", 22.0, ColorRole::ON_SECONDARY_CONTAINER)),
                         )
                         .child(
                             m3_type(div(), TypeRole::LabelLarge)
@@ -531,13 +549,7 @@ impl JavaClientView {
         for (i, skin) in saved_snapshot.into_iter().enumerate() {
             let selected = selection == SkinSelection::Saved(i);
             let thumb = self.skin_state.saved_frame(i);
-            saved_row = saved_row.child(saved_skin_card(
-                i,
-                skin,
-                selected,
-                thumb,
-                view.clone(),
-            ));
+            saved_row = saved_row.child(saved_skin_card(i, skin, selected, thumb, view.clone()));
         }
 
         right = right.child(
@@ -551,7 +563,11 @@ impl JavaClientView {
                         .flex_row()
                         .items_center()
                         .gap(rem(8.0))
-                        .child(role_icon("expand_more", 20.0, ColorRole::ON_SURFACE_VARIANT))
+                        .child(role_icon(
+                            "expand_more",
+                            20.0,
+                            ColorRole::ON_SURFACE_VARIANT,
+                        ))
                         .child(
                             m3_type(div(), TypeRole::TitleMedium)
                                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
@@ -591,8 +607,7 @@ impl JavaClientView {
                 .on_click(move |_, _, cx| {
                     let _ = view_card.update(cx, |this, cx| {
                         let now = this.now_ms();
-                        this.skin_state
-                            .select(SkinSelection::Preset(i), now);
+                        this.skin_state.select(SkinSelection::Preset(i), now);
                         cx.notify();
                     });
                 })
@@ -627,7 +642,11 @@ impl JavaClientView {
                         .flex_row()
                         .items_center()
                         .gap(rem(8.0))
-                        .child(role_icon("expand_more", 20.0, ColorRole::ON_SURFACE_VARIANT))
+                        .child(role_icon(
+                            "expand_more",
+                            20.0,
+                            ColorRole::ON_SURFACE_VARIANT,
+                        ))
                         .child(
                             m3_type(div(), TypeRole::TitleMedium)
                                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))

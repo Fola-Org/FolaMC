@@ -111,10 +111,7 @@ async fn call(path: &str, body: &impl Serialize) -> Result<YggdrasilResponse> {
         .await
         .context("sending the Ely.By request")?;
     let status = resp.status();
-    let text = resp
-        .text()
-        .await
-        .context("reading the Ely.By response")?;
+    let text = resp.text().await.context("reading the Ely.By response")?;
     if !status.is_success() {
         let detail = serde_json::from_str::<YggdrasilError>(&text)
             .map(|e| {
@@ -165,11 +162,7 @@ pub async fn authenticate(username: &str, password: &str, otp: &str) -> Result<E
 }
 
 /// Blocking wrapper of [`authenticate`] for background executors.
-pub fn authenticate_blocking(
-    username: &str,
-    password: &str,
-    otp: &str,
-) -> Result<ElySession> {
+pub fn authenticate_blocking(username: &str, password: &str, otp: &str) -> Result<ElySession> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

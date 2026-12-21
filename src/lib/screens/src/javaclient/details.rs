@@ -73,12 +73,11 @@ pub(super) struct ConsoleSnapshot {
 // ─── Tab model (plan §7) ────────────────────────────────────────────────────
 
 /// One content tab of the details view. The set shown depends on the
-/// instance's type — Vanilla gets Content, Modded gets Mods +
-/// Shaderpacks (plan §7.1 / §7.2).
+/// instance's type — Modded gets Mods + Shaderpacks (plan §7.1 / §7.2);
+/// Vanilla shows the concrete categories directly (picture 4 removed the
+/// old combined Content overview tab).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum DetailTab {
-    /// Vanilla only — the combined "everything installed" overview.
-    Content,
     /// Modded only.
     Mods,
     Screenshots,
@@ -92,7 +91,6 @@ pub(super) enum DetailTab {
 impl DetailTab {
     pub(super) fn label(self) -> &'static str {
         match self {
-            DetailTab::Content => "Content",
             DetailTab::Mods => "Mods",
             DetailTab::Screenshots => "Screenshots",
             DetailTab::Resourcepacks => "Resourcepacks",
@@ -104,7 +102,6 @@ impl DetailTab {
 
     fn icon(self) -> &'static str {
         match self {
-            DetailTab::Content => "inventory_2",
             DetailTab::Mods => "extension",
             DetailTab::Screenshots => "image",
             DetailTab::Resourcepacks => "palette",
@@ -117,7 +114,6 @@ impl DetailTab {
     /// The category a listed entry of this tab wears.
     fn entry_category(self) -> &'static str {
         match self {
-            DetailTab::Content => "Content",
             DetailTab::Mods => "Mod",
             DetailTab::Screenshots => "Screenshot",
             DetailTab::Resourcepacks => "Resource pack",
@@ -134,14 +130,15 @@ impl DetailTab {
     }
 }
 
-/// The tab set for an instance type (plan §7.1 / §7.2): Vanilla shows
-/// Content, Screenshots, Resourcepacks, World, Console; every loader
-/// other than Vanilla counts as Modded and shows Mods + Shaderpacks
-/// instead of Content.
+/// The tab set for an instance type (plan §7.1 / §7.2): Vanilla shows the
+/// concrete category tabs (Mods / Screenshots / Resourcepacks / World /
+/// Console); every loader other than Vanilla adds Shaderpacks too. The
+/// former combined "Content" overview tab is gone (picture 4) — each
+/// category is browsed directly.
 pub(super) fn detail_tabs(cfg: &InstanceConfig) -> Vec<DetailTab> {
     if cfg.loader == "Vanilla" {
         vec![
-            DetailTab::Content,
+            DetailTab::Mods,
             DetailTab::Screenshots,
             DetailTab::Resourcepacks,
             DetailTab::World,
@@ -176,8 +173,8 @@ fn category_dir(mc: &Path, tab: DetailTab) -> Option<PathBuf> {
         DetailTab::Resourcepacks => "resourcepacks",
         DetailTab::Shaderpacks => "shaderpacks",
         DetailTab::World => "saves",
-        // Content lists several folders; Console reads logs.
-        DetailTab::Content | DetailTab::Console => return None,
+        // Console reads logs (no single folder to list).
+        DetailTab::Console => return None,
     };
     Some(mc.join(sub))
 }
@@ -202,24 +199,6 @@ fn scan_dir(dir: &Path, category: &'static str) -> Vec<ContentEntry> {
             }
         })
         .collect();
-    out.sort_by_key(|e| e.name.to_lowercase());
-    out
-}
-
-/// The vanilla Content tab: one overview of everything installed in the
-/// instance, each entry badged with its category (mods, datapacks,
-/// resource packs, shader packs and worlds together).
-fn scan_content_overview(mc: &Path) -> Vec<ContentEntry> {
-    let mut out = Vec::new();
-    for (sub, label) in [
-        ("mods", "Mod"),
-        ("datapacks", "Datapack"),
-        ("resourcepacks", "Resource pack"),
-        ("shaderpacks", "Shader pack"),
-        ("saves", "World"),
-    ] {
-        out.extend(scan_dir(&mc.join(sub), label));
-    }
     out.sort_by_key(|e| e.name.to_lowercase());
     out
 }
@@ -258,7 +237,6 @@ fn rescan_details(det: &mut OpenInstance) {
         return;
     };
     det.entries = match tab {
-        DetailTab::Content => scan_content_overview(&mc),
         DetailTab::Console => Vec::new(),
         other => scan_dir(
             &category_dir(&mc, other).unwrap_or_else(|| mc.clone()),
@@ -394,7 +372,6 @@ impl JavaClientView {
         match tab {
             DetailTab::Mods => 1,          // Mods
             DetailTab::Resourcepacks => 2, // Resource Packs
-            DetailTab::Content => 3,       // Data Packs (the vanilla addable)
             DetailTab::Shaderpacks => 4,   // Shaders
             _ => 0,
         }
@@ -439,9 +416,6 @@ impl JavaClientView {
                 true,
                 false,
                 match other {
-                    DetailTab::Content => {
-                        "Select content to add (.jar mods, .zip packs, world folders)".to_string()
-                    }
                     DetailTab::Mods => "Select mod files (.jar)".to_string(),
                     DetailTab::Resourcepacks => "Select resource packs (.zip)".to_string(),
                     DetailTab::Shaderpacks => "Select shader packs (.zip)".to_string(),
@@ -539,9 +513,8 @@ impl JavaClientView {
 }
 
 /// Copy the picked paths into the instance's category folders (blocking —
-/// runs on the background executor). The Content tab routes by what was
-/// picked: `.jar` files land in mods, `.zip` archives in resourcepacks,
-/// folders in saves.
+/// runs on the background executor). `.jar` files land in mods, `.zip`
+/// archives in resourcepacks, folders in saves.
 fn import_paths_blocking(rel: &str, tab: DetailTab, paths: Vec<PathBuf>) -> anyhow::Result<usize> {
     let base = crate::launcher::config::java_instances_dir()?;
     let mc = base.join(rel).join("minecraft");
@@ -552,22 +525,6 @@ fn import_paths_blocking(rel: &str, tab: DetailTab, paths: Vec<PathBuf>) -> anyh
             DetailTab::Mods => mc.join("mods"),
             DetailTab::Resourcepacks => mc.join("resourcepacks"),
             DetailTab::Shaderpacks => mc.join("shaderpacks"),
-            DetailTab::Content => {
-                if path.is_dir() {
-                    mc.join("saves")
-                } else {
-                    match path
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .map(|e| e.to_lowercase())
-                        .as_deref()
-                    {
-                        Some("jar") => mc.join("mods"),
-                        Some("zip") => mc.join("resourcepacks"),
-                        _ => mc.join("resourcepacks"),
-                    }
-                }
-            }
             // View-only categories never reach here.
             _ => anyhow::bail!("this category does not support adding content"),
         };
@@ -622,7 +579,6 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> anyhow::Result<()> {
 /// `open_menu`, like every other dropdown).
 const fn add_more_popup_id(tab: DetailTab) -> &'static str {
     match tab {
-        DetailTab::Content => "java-details-add-content-popup",
         DetailTab::Mods => "java-details-add-mods-popup",
         DetailTab::Resourcepacks => "java-details-add-resourcepacks-popup",
         DetailTab::Shaderpacks => "java-details-add-shaderpacks-popup",
@@ -661,7 +617,7 @@ impl JavaClientView {
         };
         let cfg = det.cfg.clone();
         let tabs = detail_tabs(&cfg);
-        let active = tabs.get(det.tab).copied().unwrap_or(DetailTab::Content);
+        let active = tabs.get(det.tab).copied().unwrap_or(DetailTab::Mods);
 
         // ── Header ────────────────────────────────────────────────────────
         let bg = cfg
@@ -802,13 +758,12 @@ impl JavaClientView {
             );
         }
 
-        // The Add-more control: a category-aware menu for Mods / Content /
+        // The Add-more control: a category-aware menu for Mods /
         // Resourcepacks / Shaderpacks, a direct import button for World,
         // and nothing for Screenshots / Console.
         let add_control: Option<AnyElement> = if active.supports_add() {
             let browse_label: &'static str = match active {
                 DetailTab::Mods => "Browse mods",
-                DetailTab::Content => "Browse content",
                 DetailTab::Resourcepacks => "Browse resource packs",
                 DetailTab::Shaderpacks => "Browse shaders",
                 _ => "Browse",
@@ -853,15 +808,7 @@ impl JavaClientView {
                     ),
                 ]);
                 let popup_id = add_more_popup_id(active);
-                let trigger = menu_trigger(
-                    if active == DetailTab::Content {
-                        "java-details-add-content"
-                    } else {
-                        "java-details-add"
-                    },
-                    "Add more...",
-                    "add",
-                );
+                let trigger = menu_trigger("java-details-add", "Add more...", "add");
                 Some(
                     div()
                         .child(
@@ -905,7 +852,11 @@ impl JavaClientView {
             .when_some(add_control, |el, add| el.child(add))
             .when_some(busy_line, |el, line| el.child(line));
 
-        // ── The active tab's content, with the subtle switch fade ──────
+        // ── The active tab's content, with an expressive swap ───────
+        // Slide + fade on every tab switch: the pane travels 8pt from the
+        // direction of travel (matching the Settings section slide) while
+        // fading in on the M3 fast-spatial cadence — an animated swap,
+        // never a hard cut.
         let fade = ((now_ms - det.tab_changed_ms) / 260.0).clamp(0.0, 1.0);
         let eased = fade * fade * (3.0 - 2.0 * fade);
         let content = self.render_details_tab_content(active, &det, cx);
@@ -928,7 +879,7 @@ impl JavaClientView {
                     .min_h_0()
                     .overflow_y_scroll()
                     .opacity((eased.clamp(0.0, 1.0)) as f32)
-                    .mt(px((6.0 * (1.0 - eased)) as f32))
+                    .mt(px((8.0 * (1.0 - eased) + 6.0 * (1.0 - eased)) as f32))
                     .child(content),
             )
             .into_any_element()
@@ -1014,11 +965,6 @@ impl JavaClientView {
             // the §8 CTA alongside the header's Add more... action;
             // Screenshots deliberately offers nothing.
             let (icon, title, body): (&str, &str, String) = match tab {
-                DetailTab::Content => (
-                    "inventory_2",
-                    "No content installed",
-                    "Browse or upload projects to get started — .jar files land in mods, .zip packs in resourcepacks, folders in saves.".into(),
-                ),
                 DetailTab::Mods => (
                     "extension",
                     "No mods installed",

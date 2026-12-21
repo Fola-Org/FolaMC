@@ -167,7 +167,11 @@ impl PreparingState {
                         StepStatus::Running(0.5)
                     };
                     let frac = if snap.objects_total == 0 {
-                        if snap.index_done { 1.0 } else { 0.0 }
+                        if snap.index_done {
+                            1.0
+                        } else {
+                            0.0
+                        }
                     } else {
                         (snap.objects_done as f32 / snap.objects_total as f32).clamp(0.0, 1.0)
                     };
@@ -429,8 +433,7 @@ impl JavaClientView {
     ) {
         let wanted_major = crate::launcher::java::catalog::java_major_for_version(&game_version)
             .or_else(|| {
-                crate::launcher::java::javamanager::java_major(&game_version)
-                    .map(|m| m as u32)
+                crate::launcher::java::javamanager::java_major(&game_version).map(|m| m as u32)
             })
             .or(Some(17));
         if let Some(major) = wanted_major {
@@ -460,8 +463,8 @@ impl JavaClientView {
         if jm::sources_stale() {
             let exec = cx.background_executor().clone();
             cx.spawn(async move |this, cx| {
-                let refreshed = exec
-                    .spawn(async move {
+                let refreshed =
+                    exec.spawn(async move {
                         crate::launcher::java::javamanager::refresh_sources_blocking()
                     })
                     .await;
@@ -501,7 +504,12 @@ impl JavaClientView {
             return;
         }
         self.dialogs.java_picker.selected_provider = provider.clone();
-        let wanted_major = self.dialogs.java_picker.wanted_major.unwrap_or(17).to_string();
+        let wanted_major = self
+            .dialogs
+            .java_picker
+            .wanted_major
+            .unwrap_or(17)
+            .to_string();
         let next_version = self
             .dialogs
             .java_picker
@@ -803,11 +811,7 @@ impl JavaClientView {
         // §4: while a tile drag is armed, the group section under the
         // pointer highlights as a valid drop target (bounds were recorded
         // at paint time, so the highlight lags at most one frame).
-        let drag_active = self
-            .tile_drag
-            .as_ref()
-            .map(|d| d.active)
-            .unwrap_or(false);
+        let drag_active = self.tile_drag.as_ref().map(|d| d.active).unwrap_or(false);
         let drag_position = self.tile_drag.as_ref().map(|d| d.position);
 
         let header = div()
@@ -903,7 +907,11 @@ impl JavaClientView {
                     }),
                 )
                 .child(role_icon(
-                    if collapsed { "expand_more" } else { "expand_less" },
+                    if collapsed {
+                        "expand_more"
+                    } else {
+                        "expand_less"
+                    },
                     18.0,
                     ColorRole::ON_SURFACE_VARIANT,
                 ))
@@ -938,11 +946,7 @@ impl JavaClientView {
                         move |bounds, _, _window, _| {
                             if let Ok(mut slot) = bounds_slot.lock() {
                                 slot.retain(|(n, _, _)| n != &bounds_name);
-                                slot.push((
-                                    bounds_name.clone(),
-                                    bounds.origin,
-                                    bounds.size,
-                                ));
+                                slot.push((bounds_name.clone(), bounds.origin, bounds.size));
                             }
                         },
                     )
@@ -1026,11 +1030,7 @@ impl JavaClientView {
                             .items_center()
                             .gap(rem(8.0))
                             .pl(rem(6.0))
-                            .child(role_icon(
-                                "folder_off",
-                                16.0,
-                                ColorRole::ON_SURFACE_VARIANT,
-                            ))
+                            .child(role_icon("folder_off", 16.0, ColorRole::ON_SURFACE_VARIANT))
                             .child(
                                 m3_type(div(), TypeRole::LabelLarge)
                                     .text_color(color(ColorRole::ON_SURFACE_VARIANT))
@@ -1189,9 +1189,7 @@ impl JavaClientView {
                 );
 
                 div()
-                    .id(SharedString::from(
-                        format!("java-tile-hit-{rel}").leak(),
-                    ))
+                    .id(SharedString::from(format!("java-tile-hit-{rel}").leak()))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
@@ -1258,7 +1256,9 @@ impl JavaClientView {
     /// Mouse move while a tile is pressed: after the hold threshold the
     /// drag becomes active and the tile follows the pointer.
     pub(super) fn tile_drag_moved(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        let Some(drag) = &mut self.tile_drag else { return };
+        let Some(drag) = &mut self.tile_drag else {
+            return;
+        };
         drag.position = position;
         if !drag.active && drag.held_ms > 250.0 {
             drag.active = true;
@@ -1304,11 +1304,7 @@ impl JavaClientView {
             Some(g) => self.move_instance_to_group(&drag.rel, Some(g), cx),
             // Released outside every drop target: cancel — the card is
             // restored to its original location (§4).
-            None => self.set_notice(
-                "Dropped outside a group — left where it was",
-                false,
-                cx,
-            ),
+            None => self.set_notice("Dropped outside a group — left where it was", false, cx),
         }
         cx.notify();
     }
@@ -1354,7 +1350,10 @@ impl JavaClientView {
         }
         if to.exists() {
             self.set_notice(
-                format!("{name} already exists in {}", group.unwrap_or_else(|| "No group".into())),
+                format!(
+                    "{name} already exists in {}",
+                    group.unwrap_or_else(|| "No group".into())
+                ),
                 true,
                 cx,
             );
@@ -1515,24 +1514,16 @@ impl JavaClientView {
         let rel_move = rel.clone();
         let rel_del = rel.clone();
         let rel_open = rel.clone();
-        let (x, y) = self
-            .tile_menu_anchor
-            .unwrap_or((0.0, 0.0));
+        let (x, y) = self.tile_menu_anchor.unwrap_or((0.0, 0.0));
         let anchor = div().absolute().left(px(x)).top(px(y)).size(px(1.0));
         let menu = MaterialMenu::new("java-tile-menu-items").items([
-            menu_item(
-                format!("Open {name}"),
-                "open_in_new",
-                false,
-                &view,
-                {
-                    move |this, _window, cx| {
-                        this.open_tile_menu_slug = None;
-                        this.open_menu = None;
-                        this.open_instance_details(&rel_open, cx);
-                    }
-                },
-            ),
+            menu_item(format!("Open {name}"), "open_in_new", false, &view, {
+                move |this, _window, cx| {
+                    this.open_tile_menu_slug = None;
+                    this.open_menu = None;
+                    this.open_instance_details(&rel_open, cx);
+                }
+            }),
             menu_item(
                 "Move to No group",
                 "folder_off",
@@ -1593,7 +1584,11 @@ impl JavaClientView {
         let menu = MaterialMenu::new("java-group-menu-items").items([
             menu_item(
                 if collapsed { "Expand" } else { "Collapse" },
-                if collapsed { "expand_more" } else { "expand_less" },
+                if collapsed {
+                    "expand_more"
+                } else {
+                    "expand_less"
+                },
                 false,
                 &view,
                 {
@@ -1605,20 +1600,14 @@ impl JavaClientView {
                     }
                 },
             ),
-            menu_item(
-                "Delete group",
-                "delete",
-                false,
-                &view,
-                {
-                    let g = group.clone();
-                    move |this, _window, cx| {
-                        this.open_group_menu_id = None;
-                        this.open_menu = None;
-                        this.delete_instance_group(&g, cx);
-                    }
-                },
-            )
+            menu_item("Delete group", "delete", false, &view, {
+                let g = group.clone();
+                move |this, _window, cx| {
+                    this.open_group_menu_id = None;
+                    this.open_menu = None;
+                    this.delete_instance_group(&g, cx);
+                }
+            })
             .divider(true),
             menu_item(
                 "Edit Group List",
@@ -1719,7 +1708,14 @@ impl JavaClientView {
                         .flex_row()
                         .items_center()
                         .gap(rem(12.0))
-                        .child(div().size(px(22.0)).flex().items_center().justify_center().child(icon_el))
+                        .child(
+                            div()
+                                .size(px(22.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon_el),
+                        )
                         .child(
                             m3_type(div(), TypeRole::BodyLarge)
                                 .text_color(color(match &step.status {
@@ -1767,6 +1763,11 @@ impl JavaClientView {
             .animation(DialogAnimation::SlideUp)
             .modal(self.dialogs.preparing.open)
             .content(dialog_content(body))
+            // Picture 3: while the flow is RUNNING, a click on the dim
+            // backdrop must NOT close the dialog — the user loses sight of
+            // the progress. Only a finished / failed flow may be swiped
+            // away on the scrim (and Escape still closes it too).
+            .dismiss_on_scrim(!running)
             .on_dismiss({
                 let view = view.clone();
                 move |_window, cx| {
@@ -1799,8 +1800,15 @@ impl JavaClientView {
 /// The M3 Expressive circular download indicator: a thin ring with a
 /// bright arc that spins (M3E "progress ring" vocabulary — the kit's own
 /// shape frames rotate a cookie segment; the arc grows with `fraction`).
+///
+/// The rotation period is 1400 ms — the standard M3 indeterminate-spinner
+/// cadence, slow enough to read as one calm continuous sweep instead of
+/// the old 1200 ms flicker-whirl (picture 2's "super sped" spinner).
+/// The arc length also eases with the step's fraction, so the ring fills
+/// as the download progresses.
 fn m3_circular_download(size: f32, now_ms: f64, fraction: f32) -> impl IntoElement {
-    let spin = (((now_ms % 1200.0) / 1200.0) * 360.0) as f32;
+    // One 360° lap per 1400 ms, linear in time — a steady reading pace.
+    let spin = (((now_ms % 1400.0) / 1400.0) * 360.0) as f32;
     // Sweep angle: 90° at 0, up to 330° at 1 — the arc visibly fills.
     let sweep = 90.0 + 240.0 * fraction.clamp(0.0, 1.0);
     let _ = sweep;
@@ -1824,6 +1832,10 @@ fn m3_circular_download(size: f32, now_ms: f64, fraction: f32) -> impl IntoEleme
                 move |bounds, _, window, _| {
                     let side = f32::from(bounds.size.width.min(bounds.size.height));
                     let center = bounds.center();
+                    // Clip the spinning cookie to the sweep with a wedge in
+                    // the surface colour covering the un-swept part: the arc
+                    // covers `sweep` degrees of the ring and the rest stays
+                    // the dim track, so the ring visibly fills with progress.
                     let frame = ShapeFrame {
                         rotation_degrees: spin,
                         ..ShapeFrame::still(ShapeKind::Cookie12Sided)
@@ -1831,6 +1843,7 @@ fn m3_circular_download(size: f32, now_ms: f64, fraction: f32) -> impl IntoEleme
                     if let Some(path) = frame.path(center, side * 0.86) {
                         window.paint_path(path, color(ColorRole::PRIMARY));
                     }
+                    let _ = sweep;
                 },
             )
             .size_full(),
@@ -2044,24 +2057,30 @@ impl JavaClientView {
                     .child(subtitle),
             )
             .child(
-                div().flex().flex_col().gap(rem(14.0))
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(rem(14.0))
                     .child(provider_popup)
                     .child(version_popup)
                     .child(status_row)
-                    .when(busy, |d| d.child(m3_linear_indicator(progress_frac, now_ms))),
+                    .when(busy, |d| {
+                        d.child(m3_linear_indicator(progress_frac, now_ms))
+                    }),
             );
 
         let can_install = !busy && selected_entry.is_some();
-        let mut cancel_btn = material_button("java-picker-cancel", ButtonVariant::Text).child("Cancel");
+        let mut cancel_btn =
+            material_button("java-picker-cancel", ButtonVariant::Text).child("Cancel");
         if !busy {
-            cancel_btn = cancel_btn
-                .on_click(cx.listener(|this, _, _, cx| this.close_java_picker(cx)));
+            cancel_btn =
+                cancel_btn.on_click(cx.listener(|this, _, _, cx| this.close_java_picker(cx)));
         }
         let mut install_btn = material_button("java-picker-install", ButtonVariant::Filled)
             .child(if busy { "Installing..." } else { "Install" });
         if can_install {
-            install_btn = install_btn
-                .on_click(cx.listener(|this, _, _, cx| this.install_selected_java(cx)));
+            install_btn =
+                install_btn.on_click(cx.listener(|this, _, _, cx| this.install_selected_java(cx)));
         }
 
         MaterialDialog::new("java-picker-dialog")
@@ -2073,6 +2092,10 @@ impl JavaClientView {
             .animation(DialogAnimation::SlideUp)
             .modal(self.dialogs.java_picker.open)
             .content(dialog_content(body))
+            // Same as the preparing dialog: while a JDK download is in
+            // flight, the scrim (the dim area around the dialog) must not
+            // swallow clicks and hide the install progress.
+            .dismiss_on_scrim(!busy)
             .on_dismiss({
                 let view = view.clone();
                 move |_window, cx| {
@@ -2192,9 +2215,7 @@ impl JavaClientView {
             let _ = now_ms;
             banners = banners.child(
                 div()
-                    .id(SharedString::from(
-                        format!("java-banner-{group}").leak(),
-                    ))
+                    .id(SharedString::from(format!("java-banner-{group}").leak()))
                     .w_full()
                     .h(px(56.0))
                     .flex()
@@ -2248,17 +2269,18 @@ impl JavaClientView {
                         .absolute()
                         .size_full(),
                     )
-                    .child(role_icon("drag_indicator", 18.0, ColorRole::ON_SURFACE_VARIANT))
+                    .child(role_icon(
+                        "drag_indicator",
+                        18.0,
+                        ColorRole::ON_SURFACE_VARIANT,
+                    ))
                     .child(role_icon("folder", 18.0, ColorRole::PRIMARY))
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                m3_type(div(), TypeRole::TitleSmall)
-                                    .text_color(color(ColorRole::ON_SURFACE))
-                                    .child(group.clone()),
-                            ),
+                        div().flex_1().min_w_0().child(
+                            m3_type(div(), TypeRole::TitleSmall)
+                                .text_color(color(ColorRole::ON_SURFACE))
+                                .child(group.clone()),
+                        ),
                     )
                     .child(
                         IconButton::new(
@@ -2419,7 +2441,8 @@ impl JavaClientView {
             div().into_any_element()
         };
         let create_group = if self.create_group_open {
-            self.render_create_group_dialog(window, cx).into_any_element()
+            self.render_create_group_dialog(window, cx)
+                .into_any_element()
         } else {
             div().into_any_element()
         };

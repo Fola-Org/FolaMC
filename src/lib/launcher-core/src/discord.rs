@@ -99,7 +99,10 @@ impl Activity {
 
     /// Engine picker (Java Edition / Rust engine).
     pub fn mode_select() -> Self {
-        Self::new("Choosing an engine", Some("Java Edition · Rust engine".into()))
+        Self::new(
+            "Choosing an engine",
+            Some("Java Edition · Rust engine".into()),
+        )
     }
 
     /// Java client Home tab.
@@ -109,7 +112,10 @@ impl Activity {
 
     /// Discover tab, e.g. ("Modpacks", "Modrinth").
     pub fn discover(tab: &str, source: &str) -> Self {
-        Self::new(format!("Browsing {tab}"), Some(format!("Discover · {source}")))
+        Self::new(
+            format!("Browsing {tab}"),
+            Some(format!("Discover · {source}")),
+        )
     }
 
     /// Skins tab.
@@ -648,7 +654,8 @@ fn reader_loop(mut stream: IpcStream, tx: Sender<ConnEvent>) {
                 break;
             }
             let opcode = u32::from_le_bytes([pending[0], pending[1], pending[2], pending[3]]);
-            let length = u32::from_le_bytes([pending[4], pending[5], pending[6], pending[7]]) as usize;
+            let length =
+                u32::from_le_bytes([pending[4], pending[5], pending[6], pending[7]]) as usize;
             if length > MAX_FRAME_BYTES {
                 let _ = tx.send(ConnEvent::Closed(
                     "Discord IPC frame exceeds the size limit".into(),
@@ -699,10 +706,7 @@ fn activity_json(activity: &Activity) -> Value {
         json!(truncate_utf8(&activity.details, MAX_TEXT_BYTES)),
     );
     if let Some(state) = &activity.state {
-        obj.insert(
-            "state".into(),
-            json!(truncate_utf8(state, MAX_TEXT_BYTES)),
-        );
+        obj.insert("state".into(), json!(truncate_utf8(state, MAX_TEXT_BYTES)));
     }
     obj.insert(
         "assets".into(),
@@ -877,7 +881,10 @@ mod tests {
 
     #[test]
     fn resolve_client_id_passes_through_trimmed_setting() {
-        assert_eq!(resolve_client_id("  123456789012345678  "), "123456789012345678");
+        assert_eq!(
+            resolve_client_id("  123456789012345678  "),
+            "123456789012345678"
+        );
     }
 
     #[test]

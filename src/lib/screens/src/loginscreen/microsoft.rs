@@ -1,10 +1,7 @@
 //! Microsoft OAuth Device Code Login — content only, no card wrapper.
 
+use gpui_kit::component::{notification::NotificationType, WindowExt};
 use gpui_kit::*;
-use gpui_kit::component::{
-    notification::NotificationType,
-    WindowExt,
-};
 use gpui_kit_material::prelude::*;
 use std::sync::mpsc::{self, TryRecvError};
 
@@ -77,54 +74,52 @@ impl MicrosoftLogin {
 
         // Poll the flow's messages (code / status / signed-in) on a light
         // timer so the UI always reflects the current step.
-        cx.spawn(async move |this, cx| {
+        cx.spawn(async move |this, cx| loop {
+            if this.upgrade().is_none() {
+                break;
+            }
+            let mut finished = false;
             loop {
-                if this.upgrade().is_none() {
-                    break;
-                }
-                let mut finished = false;
-                loop {
-                    match rx.try_recv() {
-                        Ok((gen, msg)) => {
-                            let _ = this.update(cx, |this, cx| {
-                                if this.generation != gen {
-                                    return;
+                match rx.try_recv() {
+                    Ok((gen, msg)) => {
+                        let _ = this.update(cx, |this, cx| {
+                            if this.generation != gen {
+                                return;
+                            }
+                            if let Some(code) = msg.strip_prefix("CODE:") {
+                                if let Some((user_code, uri)) = code.split_once(':') {
+                                    this.user_code = Some(user_code.to_string());
+                                    this.verification_uri = Some(uri.to_string());
+                                    this.status_msg = "Waiting for you to sign in...".into();
                                 }
-                                if let Some(code) = msg.strip_prefix("CODE:") {
-                                    if let Some((user_code, uri)) = code.split_once(':') {
-                                        this.user_code = Some(user_code.to_string());
-                                        this.verification_uri = Some(uri.to_string());
-                                        this.status_msg = "Waiting for you to sign in...".into();
-                                    }
-                                } else if let Some(status) = msg.strip_prefix("STATUS:") {
-                                    this.status_msg = status.to_string();
-                                } else if let Some(_name) = msg.strip_prefix("SIGNED_IN:") {
-                                    this.is_polling = false;
-                                    this.rx = None;
-                                    if let Some(parent) = this.parent.upgrade() {
-                                        parent.update(cx, |login, cx| {
-                                            login.complete_sign_in(cx);
-                                        });
-                                    }
-                                    finished = true;
+                            } else if let Some(status) = msg.strip_prefix("STATUS:") {
+                                this.status_msg = status.to_string();
+                            } else if let Some(_name) = msg.strip_prefix("SIGNED_IN:") {
+                                this.is_polling = false;
+                                this.rx = None;
+                                if let Some(parent) = this.parent.upgrade() {
+                                    parent.update(cx, |login, cx| {
+                                        login.complete_sign_in(cx);
+                                    });
                                 }
-                                cx.notify();
-                            });
-                        }
-                        Err(TryRecvError::Empty) => break,
-                        Err(TryRecvError::Disconnected) => {
-                            finished = true;
-                            break;
-                        }
+                                finished = true;
+                            }
+                            cx.notify();
+                        });
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        finished = true;
+                        break;
                     }
                 }
-                if finished {
-                    break;
-                }
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(500))
-                    .await;
             }
+            if finished {
+                break;
+            }
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(500))
+                .await;
         })
         .detach();
     }
@@ -133,9 +128,7 @@ impl MicrosoftLogin {
 impl Render for MicrosoftLogin {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame_now = std::time::Instant::now();
-        let dt = frame_now
-            .duration_since(self.last_frame_time)
-            .as_secs_f32();
+        let dt = frame_now.duration_since(self.last_frame_time).as_secs_f32();
         self.last_frame_time = frame_now;
 
         if !self.started {

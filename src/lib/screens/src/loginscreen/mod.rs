@@ -19,9 +19,9 @@ use std::time::{Duration, Instant};
 pub mod microsoft;
 
 use self::microsoft::MicrosoftLogin;
+use crate::nav::RootNav;
 use folamc_ui_kit::m3pill::{m3_pill, rgba_hex, M3PillState, M3PillVariant};
 use folamc_ui_kit::xml::XmlScreen;
-use crate::nav::RootNav;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LoginScreen {
@@ -62,40 +62,36 @@ pub(crate) fn ms_logo(size: f32) -> Div {
 pub(crate) fn login_shape_deco() -> impl IntoElement {
     use gpui_kit_material::shapes::{ShapeFrame, ShapeKind};
 
-    div()
-        .absolute()
-        .inset_0()
-        .overflow_hidden()
-        .child(
-            canvas(
-                |_, _, _| {},
-                |bounds, _, window, _| {
-                    // Top-right cookie.
-                    let mut center = bounds.center();
-                    center.x = center.x + bounds.size.width * 0.5 - px(46.0);
-                    center.y = center.y - bounds.size.height * 0.5 + px(40.0);
-                    let frame = ShapeFrame {
-                        rotation_degrees: 18.0,
-                        ..ShapeFrame::still(ShapeKind::Cookie12Sided)
-                    };
-                    if let Some(path) = frame.path(center, 92.0) {
-                        window.paint_path(path, rgba_hex(0x7A5AF8, 0.16));
-                    }
-                    // Bottom-left clover.
-                    let mut center = bounds.center();
-                    center.x = center.x - bounds.size.width * 0.5 + px(34.0);
-                    center.y = center.y + bounds.size.height * 0.5 - px(30.0);
-                    let frame = ShapeFrame {
-                        rotation_degrees: -12.0,
-                        ..ShapeFrame::still(ShapeKind::Clover4Leaf)
-                    };
-                    if let Some(path) = frame.path(center, 72.0) {
-                        window.paint_path(path, rgba_hex(0xCFC6FF, 0.12));
-                    }
-                },
-            )
-            .size_full(),
+    div().absolute().inset_0().overflow_hidden().child(
+        canvas(
+            |_, _, _| {},
+            |bounds, _, window, _| {
+                // Top-right cookie.
+                let mut center = bounds.center();
+                center.x = center.x + bounds.size.width * 0.5 - px(46.0);
+                center.y = center.y - bounds.size.height * 0.5 + px(40.0);
+                let frame = ShapeFrame {
+                    rotation_degrees: 18.0,
+                    ..ShapeFrame::still(ShapeKind::Cookie12Sided)
+                };
+                if let Some(path) = frame.path(center, 92.0) {
+                    window.paint_path(path, rgba_hex(0x7A5AF8, 0.16));
+                }
+                // Bottom-left clover.
+                let mut center = bounds.center();
+                center.x = center.x - bounds.size.width * 0.5 + px(34.0);
+                center.y = center.y + bounds.size.height * 0.5 - px(30.0);
+                let frame = ShapeFrame {
+                    rotation_degrees: -12.0,
+                    ..ShapeFrame::still(ShapeKind::Clover4Leaf)
+                };
+                if let Some(path) = frame.path(center, 72.0) {
+                    window.paint_path(path, rgba_hex(0xCFC6FF, 0.12));
+                }
+            },
         )
+        .size_full(),
+    )
 }
 
 fn screen_height(s: LoginScreen) -> f32 {
@@ -281,8 +277,7 @@ impl Render for LoginView {
         self.last_frame_time = frame_now;
 
         let now_ms = self.start_time.elapsed().as_secs_f64() * 1000.0;
-        let pills_unsettled = self.btn_ms_pill.tick(now_ms)
-            || self.btn_notnow_pill.tick(now_ms);
+        let pills_unsettled = self.btn_ms_pill.tick(now_ms) || self.btn_notnow_pill.tick(now_ms);
         if pills_unsettled {
             window.request_animation_frame();
             cx.notify();
@@ -349,6 +344,20 @@ impl Render for LoginView {
         let morph_bg = color(ColorRole::SURFACE_CONTAINER_HIGHEST);
         let card_bg = lerp_rgba(base_bg, morph_bg, p);
 
+        // Picture 1's "black box" fix: on dark themes the card sat on a
+        // plain SURFACE page so both read as the same near-black slab and
+        // the login menu looked like one opaque black box. Three changes:
+        // 1. the page behind the card gets a soft vertical tonal wash
+        //    (SURFACE -> SURFACE_CONTAINER_LOW) so the card clearly floats
+        //    above it instead of merging into the page;
+        // 2. the card wears a 1px OUTLINE_VARIANT border so its silhouette
+        //    is always readable, light theme or dark;
+        // 3. the card keeps the M3E purple shape deco, now clearly inside
+        //    a framed, elevated surface.
+        let page_bg = color(ColorRole::SURFACE);
+        let page_bg_low = color(ColorRole::SURFACE_CONTAINER_LOW);
+        let page_wash = lerp_rgba(page_bg, page_bg_low, 0.5);
+
         let mut card = div()
             .w(px(560.0))
             .h(px(card_h))
@@ -356,15 +365,15 @@ impl Render for LoginView {
             .overflow_hidden()
             .rounded(px(card_radius))
             .bg(card_bg)
+            .border_1()
+            .border_color(color(ColorRole::OUTLINE_VARIANT))
             // Microsoft-purple M3 Expressive shape decoration, painted
             // behind the content.
             .child(login_shape_deco());
 
         if self.transitioning {
-            let old_content =
-                self.render_screen_content(self.prev_screen, now_ms, window, cx);
-            let new_content =
-                self.render_screen_content(self.screen, now_ms, window, cx);
+            let old_content = self.render_screen_content(self.prev_screen, now_ms, window, cx);
+            let new_content = self.render_screen_content(self.screen, now_ms, window, cx);
 
             // Content rides the same spring, so it can slightly overshoot too.
             let old_slide = -16.0 * p_raw;
@@ -399,9 +408,10 @@ impl Render for LoginView {
             .flex()
             .items_center()
             .justify_center()
-            .bg(color(ColorRole::SURFACE))
+            // The tonal wash page (see the black-box fix above): the card
+            // floats on a gently graded surface instead of sinking into a
+            // same-black page.
+            .bg(page_wash)
             .child(card)
     }
 }
-
-
