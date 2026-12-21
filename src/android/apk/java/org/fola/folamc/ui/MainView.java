@@ -60,7 +60,7 @@ public final class MainView extends FrameLayout {
             new Destination("home", "Home", R.drawable.ic_home),
             new Destination("instances", "Instances", R.drawable.ic_folder),
             new Destination("discover", "Discover", R.drawable.ic_explore),
-            new Destination("skins", "Skins", R.drawable.ic_checkroom),
+            new Destination("skins", "Skins", R.drawable.ic_apparel),
             new Destination("more", "More", R.drawable.ic_menu),
     };
 
@@ -206,16 +206,6 @@ public final class MainView extends FrameLayout {
                 }), new LinearLayout.LayoutParams(
                 Ui.dp(activity, 44), Ui.dp(activity, 44)));
 
-        bar.addView(Ui.iconButton(activity, R.drawable.ic_logout, theme.onSurfaceVariant,
-                "Back to engine selection", new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        if (host() != null) {
-                            host().showModeSelect();
-                        }
-                    }
-                }), new LinearLayout.LayoutParams(
-                Ui.dp(activity, 44), Ui.dp(activity, 44)));
 
         return bar;
     }
@@ -228,12 +218,19 @@ public final class MainView extends FrameLayout {
         int vp = Ui.dp(activity, 4);
         chip.setPadding(hp, vp, hp, vp);
 
+        // The chip used to print "Not signed in" twice (bold name + grey
+        // status), which cost ~80dp of a bar that already overflowed a
+        // 360dp phone. Keep one line and let the name take the space; the
+        // status view stays in the tree (hidden) because the account refresh
+        // still writes to it.
         TextView name = Ui.text(activity, "Not signed in", 13, theme.onBackground, true);
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         name.setMaxWidth(Ui.dp(activity, 96));
-        chip.addView(name, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nameLp.weight = 0f;
+        chip.addView(name, nameLp);
 
         View dot = new View(activity);
         dot.setBackground(Ui.dot(activity, FolaTheme.STATUS_OFFLINE, Ui.dp(activity, 8)));
@@ -244,12 +241,9 @@ public final class MainView extends FrameLayout {
         dotLp.gravity = Gravity.CENTER_VERTICAL;
         chip.addView(dot, dotLp);
 
-        TextView status = Ui.text(activity, "Not signed in", 12, theme.onSurfaceVariant, false);
-        status.setSingleLine(true);
-        status.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        status.setMaxWidth(Ui.dp(activity, 96));
-        chip.addView(status, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView status = Ui.text(activity, "", 12, theme.onSurfaceVariant, false);
+        status.setVisibility(View.GONE);
+        chip.addView(status, new LinearLayout.LayoutParams(0, 0));
 
         chip.setTag(R.id.tag_account_name, name);
         chip.setTag(R.id.tag_account_dot, dot);
@@ -282,14 +276,7 @@ public final class MainView extends FrameLayout {
                 TextView name = (TextView) chip.getTag(R.id.tag_account_name);
                 TextView statusView = (TextView) chip.getTag(R.id.tag_account_status);
                 View dotView = (View) chip.getTag(R.id.tag_account_dot);
-                // Signed out, the name and status both read "Not signed in" -
-                // rendering the same string twice pushed the chip past the
-                // topbar's width and clipped it mid-word at the screen edge.
-                // Collapse to the single status line; the username only
-                // earns its place when someone is actually signed in.
-                boolean signedOut = "Not signed in".equals(username);
                 name.setText(username);
-                name.setVisibility(signedOut ? View.GONE : View.VISIBLE);
                 statusView.setText(status);
                 try {
                     dotView.getBackground().setColorFilter(
@@ -338,14 +325,15 @@ public final class MainView extends FrameLayout {
     private void showMoreSheet() {
         FolaTheme.Spec theme = FolaApp.get().theme();
 
-        String[] labels = {"Gallery", "Servers", "Settings"};
+        String[] labels = {"Gallery", "Servers", "Settings", "Engine"};
         String[] subs = {
                 "Screenshots and clips from your instances",
                 "Saved multiplayer servers",
-                "Engine, appearance and account options",
+                "Appearance and account options",
+                "Back to the engine selection screen",
         };
         final int[] icons = {R.drawable.ic_photo_library, R.drawable.ic_dns,
-                R.drawable.ic_settings};
+                R.drawable.ic_settings, R.drawable.ic_swap_horiz};
 
         LinearLayout menu = Ui.column(activity, 0);
         menu.setBackground(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
@@ -381,6 +369,14 @@ public final class MainView extends FrameLayout {
                     }
                     if (index == 2) {
                         openSettings(SettingsLayer.SECTION_PICKER);
+                        return;
+                    }
+                    if (index == 3) {
+                        // The topbar's old "back to engine selection" button
+                        // did not fit on a 360dp phone; the path lives here now.
+                        if (host() != null) {
+                            host().showModeSelect();
+                        }
                         return;
                     }
                     View placeholder = PlaceholderTab.create(activity, labels[index],
