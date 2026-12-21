@@ -39,7 +39,7 @@ mod skins;
 use dialogs::{AddAccountMethod, JavaDialogs};
 use launch::{LaunchUi, LiveGame, ProfileEditor};
 use modpack::{ExportDialog, ModpackJob};
-use modpage::ModPage;
+use modpage::{ModPage, UpdateCheck};
 use settings::SettingsState;
 use skin3d::SkinTexture;
 use skins::SkinState;
@@ -421,6 +421,10 @@ pub struct JavaClientView {
     loading_mr_modpacks: bool,
     loading_cf_mods: bool,
     loading_cf_modpacks: bool,
+    loading_mr_shaders: bool,
+    loading_cf_shaders: bool,
+    loading_mr_resource_packs: bool,
+    loading_cf_resource_packs: bool,
     loading_loaders: bool,
     fetch_errors: Vec<String>,
     /// Generation counter for the notice auto-dismiss timer: a bumped
@@ -502,6 +506,8 @@ pub struct JavaClientView {
     profile_editor: ProfileEditor,
     // The Discover mod page (a mod's project content + install flow).
     mod_page: ModPage,
+    // The "Mod updates" dialog (the details Mods tab's check).
+    update_check: UpdateCheck,
     // The modpack import job + the Export Instance popup.
     modpack_job: ModpackJob,
     export_dialog: ExportDialog,
@@ -555,10 +561,11 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
             .items_center()
             .justify_center()
             .child(role_icon(
-                if item.kind == CatalogKind::Modpack {
-                    "inventory_2"
-                } else {
-                    "extension"
+                match item.kind {
+                    CatalogKind::Modpack => "inventory_2",
+                    CatalogKind::Shader => "auto_awesome",
+                    CatalogKind::ResourcePack => "palette",
+                    CatalogKind::Mod => "extension",
                 },
                 28.0,
                 ColorRole::ON_SURFACE_VARIANT,
@@ -629,10 +636,11 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
                 .on_click(move |_, _, cx| {
                     let item = Rc::clone(&item_for_click);
                     let _ = view.update(cx, |this, cx| {
-                        // Mods open the mod page (project content from the
-                        // provider + the instance install flow); modpacks
-                        // keep the create-instance flow.
-                        if item.kind == CatalogKind::Mod {
+                        // Mods, shader packs and resource packs open the
+                        // content page (project content from the provider +
+                        // the instance install flow); modpacks keep the
+                        // create-instance flow.
+                        if item.kind != CatalogKind::Modpack {
                             this.open_mod_page(item.clone(), cx);
                         } else {
                             this.install_catalog_project(item.as_ref(), cx)
@@ -910,6 +918,10 @@ impl JavaClientView {
             loading_mr_modpacks: false,
             loading_cf_mods: false,
             loading_cf_modpacks: false,
+            loading_mr_shaders: false,
+            loading_cf_shaders: false,
+            loading_mr_resource_packs: false,
+            loading_cf_resource_packs: false,
             loading_loaders: false,
             fetch_errors: Vec::new(),
             notice: None,
@@ -949,6 +961,7 @@ impl JavaClientView {
             live_games: HashMap::new(),
             profile_editor: ProfileEditor::new(),
             mod_page: ModPage::new(),
+            update_check: UpdateCheck::new(),
             modpack_job: ModpackJob::new(),
             export_dialog: ExportDialog::new(),
             edit_menu_open: false,
@@ -1145,6 +1158,10 @@ impl JavaClientView {
             || self.loading_mr_modpacks
             || self.loading_cf_mods
             || self.loading_cf_modpacks
+            || self.loading_mr_shaders
+            || self.loading_cf_shaders
+            || self.loading_mr_resource_packs
+            || self.loading_cf_resource_packs
             || self.loading_loaders
     }
 
@@ -1197,6 +1214,14 @@ impl JavaClientView {
             (CatalogSource::Modrinth, CatalogKind::Mod) => self.loading_mr_mods,
             (CatalogSource::CurseForge, CatalogKind::Modpack) => self.loading_cf_modpacks,
             (CatalogSource::CurseForge, CatalogKind::Mod) => self.loading_cf_mods,
+            (CatalogSource::Modrinth, CatalogKind::Shader) => self.loading_mr_shaders,
+            (CatalogSource::CurseForge, CatalogKind::Shader) => self.loading_cf_shaders,
+            (CatalogSource::Modrinth, CatalogKind::ResourcePack) => {
+                self.loading_mr_resource_packs
+            }
+            (CatalogSource::CurseForge, CatalogKind::ResourcePack) => {
+                self.loading_cf_resource_packs
+            }
         }
     }
 
@@ -1210,6 +1235,10 @@ impl JavaClientView {
         self.loading_mr_modpacks = true;
         self.loading_cf_mods = true;
         self.loading_cf_modpacks = true;
+        self.loading_mr_shaders = true;
+        self.loading_cf_shaders = true;
+        self.loading_mr_resource_packs = true;
+        self.loading_cf_resource_packs = true;
         self.loading_loaders = true;
         self.fetch_errors.clear();
         let (tx, rx) = mpsc::channel::<(FetchJob, Result<FetchOutcome, String>)>();
@@ -1295,6 +1324,22 @@ impl JavaClientView {
                 self.loading_cf_modpacks = false;
                 self.catalog.curseforge_modpacks = items;
             }
+            Ok(FetchOutcome::ModrinthShaders(items)) => {
+                self.loading_mr_shaders = false;
+                self.catalog.modrinth_shaders = items;
+            }
+            Ok(FetchOutcome::CurseForgeShaders(items)) => {
+                self.loading_cf_shaders = false;
+                self.catalog.curseforge_shaders = items;
+            }
+            Ok(FetchOutcome::ModrinthResourcePacks(items)) => {
+                self.loading_mr_resource_packs = false;
+                self.catalog.modrinth_resource_packs = items;
+            }
+            Ok(FetchOutcome::CurseForgeResourcePacks(items)) => {
+                self.loading_cf_resource_packs = false;
+                self.catalog.curseforge_resource_packs = items;
+            }
             Ok(FetchOutcome::LoaderVersions(loaders)) => {
                 self.loading_loaders = false;
                 self.catalog.loader_versions = loaders;
@@ -1304,6 +1349,12 @@ impl JavaClientView {
                     FetchJob::Minecraft => self.loading_minecraft = false,
                     FetchJob::ModrinthMods => self.loading_mr_mods = false,
                     FetchJob::ModrinthModpacks => self.loading_mr_modpacks = false,
+                    FetchJob::ModrinthShaders => self.loading_mr_shaders = false,
+                    FetchJob::CurseForgeShaders => self.loading_cf_shaders = false,
+                    FetchJob::ModrinthResourcePacks => self.loading_mr_resource_packs = false,
+                    FetchJob::CurseForgeResourcePacks => {
+                        self.loading_cf_resource_packs = false
+                    }
                     FetchJob::CurseForgeMods => self.loading_cf_mods = false,
                     FetchJob::CurseForgeModpacks => self.loading_cf_modpacks = false,
                     FetchJob::LoaderVersions => self.loading_loaders = false,
@@ -1312,6 +1363,10 @@ impl JavaClientView {
                     FetchJob::Minecraft => "Minecraft versions",
                     FetchJob::ModrinthMods => "Modrinth mods",
                     FetchJob::ModrinthModpacks => "Modrinth modpacks",
+                    FetchJob::ModrinthShaders => "Modrinth shaders",
+                    FetchJob::CurseForgeShaders => "CurseForge shaders",
+                    FetchJob::ModrinthResourcePacks => "Modrinth resource packs",
+                    FetchJob::CurseForgeResourcePacks => "CurseForge resource packs",
                     FetchJob::CurseForgeMods => "CurseForge mods",
                     FetchJob::CurseForgeModpacks => "CurseForge modpacks",
                     FetchJob::LoaderVersions => "Loader versions",
@@ -1891,6 +1946,8 @@ impl JavaClientView {
         cfg.icon_symbol = Some(match item.kind {
             CatalogKind::Modpack => "inventory_2".into(),
             CatalogKind::Mod => "extension".into(),
+            CatalogKind::Shader => "auto_awesome".into(),
+            CatalogKind::ResourcePack => "palette".into(),
         });
         cfg.icon_bg = Some("#6750A4".into());
         // perf/4: install writes to disk; run it on the background executor
@@ -2461,7 +2518,9 @@ impl JavaClientView {
     ) -> AnyElement {
         let view = cx.entity().downgrade();
 
-        if tab > 1 {
+        // Data Packs (3) and Servers (5) are still placeholders; Modpacks,
+        // Mods, Resource Packs (2) and Shaders (4) are live lists.
+        if tab == 3 || tab == 5 {
             let tab_label = DISCOVER_TABS[tab].0;
             let p = self.content_anim_progress(now_ms, 0).1.clamp(0.0, 1.0);
             return div()
@@ -2602,7 +2661,7 @@ impl JavaClientView {
 
         if self.discover_rows.is_empty() {
             let p = self.content_anim_progress(now_ms, 0).1.clamp(0.0, 1.0);
-            let live_query = tab <= 1 && !query.trim().is_empty();
+            let live_query = matches!(tab, 0 | 1 | 2 | 4) && !query.trim().is_empty();
             let (title, subtitle, icon_name) = if live_query {
                 if let Some(err) = self.live_search.error.clone() {
                     (
@@ -2755,6 +2814,8 @@ impl JavaClientView {
         let kind = match tab {
             0 => Some(CatalogKind::Modpack),
             1 => Some(CatalogKind::Mod),
+            2 => Some(CatalogKind::ResourcePack),
+            4 => Some(CatalogKind::Shader),
             _ => None,
         };
         let live_active = kind.is_some() && !query.trim().is_empty();
@@ -3329,6 +3390,13 @@ impl Render for JavaClientView {
         } else {
             div().into_any_element()
         };
+        // The "Mod updates" dialog (the details Mods tab's check).
+        let update_check_dialog = if self.update_check.open {
+            self.render_update_check_dialog(window, cx)
+                .into_any_element()
+        } else {
+            div().into_any_element()
+        };
         // The modpack import job + the Export Instance popup.
         let modpack_job_dialog = if self.modpack_job.open {
             self.render_modpack_job_dialog(window, cx)
@@ -3414,6 +3482,7 @@ impl Render for JavaClientView {
             .child(launching_dialog)
             .child(profile_editor_dialog)
             .child(mod_page_dialog)
+            .child(update_check_dialog)
             .child(modpack_job_dialog)
             .child(export_dialog)
             .child(if chrome_destroyed {

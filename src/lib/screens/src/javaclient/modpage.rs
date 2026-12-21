@@ -14,7 +14,45 @@ use std::rc::Rc;
 
 use super::*;
 use crate::launcher::java::catalog::CatalogItem;
-use crate::launcher::java::modinstall::{self, ModFile, ModFiles};
+use crate::launcher::java::modinstall::{self, InstalledOrigin, ModFile, ModFiles};
+
+/// One available update the check found.
+#[derive(Clone, Debug)]
+pub(super) struct ModUpdate {
+    pub filename: String,
+    /// The installed version's label.
+    pub current: String,
+    /// The newest matching file on the provider.
+    pub file: ModFile,
+    /// "modrinth" / "curseforge" (from the origin registry).
+    pub source: String,
+    pub project_id: String,
+    /// True once this row was re-downloaded.
+    pub updated: bool,
+}
+
+/// The "Mod updates" dialog's state.
+pub(super) struct UpdateCheck {
+    pub open: bool,
+    pub rel: String,
+    pub checking: bool,
+    pub updates: Vec<ModUpdate>,
+    pub error: Option<String>,
+    pub busy_file: Option<String>,
+}
+
+impl UpdateCheck {
+    pub(super) fn new() -> Self {
+        Self {
+            open: false,
+            rel: String::new(),
+            checking: false,
+            updates: Vec::new(),
+            error: None,
+            busy_file: None,
+        }
+    }
+}
 
 /// The mod page's state.
 pub(super) struct ModPage {
@@ -77,7 +115,8 @@ impl ModPage {
         }
     }
 
-    /// The files matching the current picks.
+    /// The files matching the current picks (an empty provider loader
+    /// list — shader packs — picks "Any").
     pub(super) fn matching(&self) -> Vec<ModFile> {
         let Some(files) = &self.files else {
             return Vec::new();
@@ -85,11 +124,13 @@ impl ModPage {
         let Some(version) = files.game_versions.get(self.game_version) else {
             return Vec::new();
         };
-        let Some(loader) = files.loaders.get(self.loader) else {
-            return Vec::new();
-        };
+        let loader = files
+            .loaders
+            .get(self.loader)
+            .cloned()
+            .unwrap_or_else(|| "Any".into());
         files
-            .matching(version, loader)
+            .matching(version, &loader)
             .into_iter()
             .cloned()
             .collect()
@@ -100,11 +141,16 @@ impl ModPage {
         self.matching().get(self.file).cloned()
     }
 
-    /// The picked (game version, loader) pair.
+    /// The picked (game version, loader) pair — "Any" when the provider
+    /// carries no loader tags.
     pub(super) fn picked_target(&self) -> Option<(String, String)> {
         let files = self.files.as_ref()?;
         let version = files.game_versions.get(self.game_version)?.clone();
-        let loader = files.loaders.get(self.loader)?.clone();
+        let loader = files
+            .loaders
+            .get(self.loader)
+            .cloned()
+            .unwrap_or_else(|| "Any".into());
         Some((version, loader))
     }
 }
@@ -156,6 +202,8 @@ impl JavaClientView {
                             .iter()
                             .position(|l| *l == primary)
                             .unwrap_or(0);
+                        // Shader packs (no loader tags) match any loader.
+                        let _ = "Any";
                         let game_version = files
                             .game_versions
                             .iter()
@@ -186,13 +234,37 @@ impl JavaClientView {
         let Some(file) = self.mod_page.picked_file() else {
             return;
         };
+        let Some((game_version, loader)) = self.mod_page.picked_target() else {
+            return;
+        };
+        let kind = self.mod_page.item.kind;
+        let source = self.mod_page.item.source;
+        let project_id = self.mod_page.item.id.clone();
         let file_label = file.label.clone();
+        let filename = file.filename.clone();
+        let origin = InstalledOrigin {
+            source: match source {
+                crate::launcher::java::catalog::CatalogSource::Modrinth => "modrinth".into(),
+                crate::launcher::java::catalog::CatalogSource::CurseForge => {
+                    "curseforge".into()
+                }
+            },
+            project_id,
+            label: file_label.clone(),
+            game_version,
+            loader,
+        };
         self.mod_page.busy = Some(format!("Downloading {file_label}…"));
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let result = cx
+            let result: anyhow::Result<PathBuf> = cx
                 .background_executor()
-                .spawn(async move { modinstall::download_mod_into_instance_blocking(&rel, &file) })
+                .spawn(async move {
+                    let dest =
+                        modinstall::download_mod_into_instance_blocking(&rel, kind, &file)?;
+                    let _ = modinstall::record_origin_blocking(&rel, &filename, &origin);
+                    anyhow::Ok(dest)
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.mod_page.busy = None;
@@ -209,7 +281,11 @@ impl JavaClientView {
                     }
                     Err(e) => {
                         this.mod_page.error = Some(format!("{e:#}"));
-                        this.set_notice(format!("Could not install {file_label}: {e:#}"), true, cx);
+                        this.set_notice(
+                            format!("Could not install {file_label}: {e:#}"),
+                            true,
+                            cx,
+                        );
                     }
                 }
                 cx.notify();
@@ -529,10 +605,17 @@ impl JavaClientView {
 
             if self.mod_page.picking || self.mod_page.busy.is_some() {
                 let tiles = self.instance_tiles.clone();
+                let require_loader = item.kind
+                    == crate::launcher::java::catalog::CatalogKind::Mod;
                 let mut matched = 0usize;
                 let mut rows = m3_list();
                 for tile in tiles.iter() {
-                    if !modinstall::instance_supports_file(&tile.cfg, &game_version, &loader) {
+                    if !modinstall::instance_supports_content(
+                        &tile.cfg,
+                        &game_version,
+                        &loader,
+                        require_loader,
+                    ) {
                         continue;
                     }
                     matched += 1;
@@ -693,6 +776,377 @@ impl JavaClientView {
             dialog,
             |this, cx| {
                 this.mod_page.open = false;
+                cx.notify();
+            },
+            cx,
+        )
+    }
+}
+
+// ─── The mod update check ───────────────────────────────────────────────────
+
+impl JavaClientView {
+    /// "Check for mod updates": every tracked origin (fola-mods.json)
+    /// queries its provider for the newest file on the instance's
+    /// version + loader; a different label means an update.
+    pub(super) fn check_instance_updates(&mut self, rel: &str, cx: &mut Context<Self>) {
+        let Some(det) = self.open_instance.clone() else {
+            return;
+        };
+        if self.update_check.checking {
+            return;
+        }
+        self.update_check = UpdateCheck {
+            open: true,
+            rel: rel.to_string(),
+            checking: true,
+            updates: Vec::new(),
+            error: None,
+            busy_file: None,
+        };
+        cx.notify();
+
+        let cfg = det.cfg.clone();
+        let rel_owned = rel.to_string();
+        let rel_guard = rel_owned.clone();
+        cx.spawn(async move |this, cx| {
+            let result: anyhow::Result<Vec<ModUpdate>> = cx
+                .background_executor()
+                .spawn(async move {
+                    let origins = modinstall::load_origins_blocking(&rel_owned);
+                    let mut updates = Vec::new();
+                    for (filename, origin) in origins {
+                        let source = match origin.source.as_str() {
+                            "curseforge" => crate::launcher::java::catalog::CatalogSource::CurseForge,
+                            _ => crate::launcher::java::catalog::CatalogSource::Modrinth,
+                        };
+                        let Ok(files) =
+                            modinstall::fetch_mod_files_blocking(source, &origin.project_id)
+                        else {
+                            continue;
+                        };
+                        // The newest file the instance can still run.
+                        let newest = files
+                            .matching(&cfg.game_version, &cfg.loader)
+                            .into_iter()
+                            .next()
+                            .cloned();
+                        if let Some(file) = newest {
+                            if file.label != origin.label {
+                                updates.push(ModUpdate {
+                                    filename,
+                                    current: origin.label,
+                                    file,
+                                    source: origin.source,
+                                    project_id: origin.project_id,
+                                    updated: false,
+                                });
+                            }
+                        }
+                    }
+                    anyhow::Ok(updates)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.update_check.rel != rel_guard {
+                    return;
+                }
+                this.update_check.checking = false;
+                match result {
+                    Ok(updates) => this.update_check.updates = updates,
+                    Err(e) => this.update_check.error = Some(format!("{e:#}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Apply one update: re-download the file into the mods folder and
+    /// refresh its origin row.
+    pub(super) fn apply_mod_update(&mut self, filename: &str, cx: &mut Context<Self>) {
+        let Some(update) = self
+            .update_check
+            .updates
+            .iter()
+            .find(|u| u.filename == filename && !u.updated)
+            .cloned()
+        else {
+            return;
+        };
+        if self.update_check.busy_file.is_some() {
+            return;
+        }
+        self.update_check.busy_file = Some(filename.to_string());
+        cx.notify();
+
+        let rel = self.update_check.rel.clone();
+        let update_file_name = update.filename.clone();
+        let game_version = self
+            .open_instance
+            .as_ref()
+            .map(|d| d.cfg.game_version.clone())
+            .unwrap_or_default();
+        let loader = self
+            .open_instance
+            .as_ref()
+            .map(|d| d.cfg.loader.clone())
+            .unwrap_or_default();
+        cx.spawn(async move |this, cx| {
+            let result: anyhow::Result<()> = cx
+                .background_executor()
+                .spawn(async move {
+                    modinstall::download_mod_into_instance_blocking(
+                        &rel,
+                        crate::launcher::java::catalog::CatalogKind::Mod,
+                        &update.file,
+                    )?;
+                    let origin = modinstall::InstalledOrigin {
+                        source: update.source,
+                        project_id: update.project_id,
+                        label: update.file.label.clone(),
+                        game_version,
+                        loader,
+                    };
+                    modinstall::record_origin_blocking(&rel, &update_file_name, &origin)?;
+                    anyhow::Ok(())
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.update_check.busy_file = None;
+                match result {
+                    Ok(()) => {
+                        if let Some(row) = this
+                            .update_check
+                            .updates
+                            .iter_mut()
+                            .find(|u| u.filename == update.filename)
+                        {
+                            row.updated = true;
+                        }
+                        this.rescan_open_details();
+                        this.set_notice(
+                            format!("Updated {}.", update.filename),
+                            false,
+                            cx,
+                        );
+                    }
+                    Err(e) => {
+                        this.set_notice(
+                            format!("Could not update {}: {e:#}", update.filename),
+                            true,
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Apply every pending update, one after another.
+    pub(super) fn apply_all_mod_updates(&mut self, cx: &mut Context<Self>) {
+        let pending: Vec<String> = self
+            .update_check
+            .updates
+            .iter()
+            .filter(|u| !u.updated)
+            .map(|u| u.filename.clone())
+            .collect();
+        for filename in pending {
+            self.apply_mod_update(&filename, cx);
+        }
+    }
+
+    /// The "Mod updates" dialog.
+    pub(super) fn render_update_check_dialog(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let view = cx.entity().downgrade();
+        let checking = self.update_check.checking;
+        let busy_file = self.update_check.busy_file.clone();
+        let updates = self.update_check.updates.clone();
+        let any_pending = updates.iter().any(|u| !u.updated);
+
+        let mut body = div().flex().flex_col().gap(rem(12.0));
+        if checking {
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(rem(8.0))
+                    .py(rem(6.0))
+                    .child(role_icon("progress_activity", 18.0, ColorRole::PRIMARY))
+                    .child(
+                        m3_type(div(), TypeRole::BodyMedium)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .child("Checking the providers for newer files…"),
+                    ),
+            );
+        } else if updates.is_empty() {
+            body = body.child(
+                empty_state(
+                    "task_alt",
+                    "Everything is up to date",
+                    "No provider has a newer file for this instance's version and loader.",
+                )
+                .w_full()
+                .py(rem(8.0)),
+            );
+        } else {
+            let mut rows = m3_list();
+            for update in &updates {
+                let filename = update.filename.clone();
+                let busy = busy_file.as_deref() == Some(filename.as_str());
+                rows = rows.child(
+                    MaterialCard::new(
+                        SharedString::from(format!("java-update-row-{filename}")),
+                        CardVariant::Filled,
+                    )
+                    .rounded(radius(R_LIST))
+                    .child(
+                        div()
+                            .w_full()
+                            .px(sp(SP_4))
+                            .py(px(8.0))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(sp(SP_4))
+                            .child(
+                                div()
+                                    .size(rem(34.0))
+                                    .rounded(px(12.0))
+                                    .bg(color(if update.updated {
+                                        ColorRole::PRIMARY_CONTAINER
+                                    } else {
+                                        ColorRole::SECONDARY_CONTAINER
+                                    }))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(role_icon(
+                                        if update.updated {
+                                            "task_alt"
+                                        } else {
+                                            "extension"
+                                        },
+                                        18.0,
+                                        if update.updated {
+                                            ColorRole::ON_PRIMARY_CONTAINER
+                                        } else {
+                                            ColorRole::ON_SECONDARY_CONTAINER
+                                        },
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(rem(1.0))
+                                    .child(
+                                        div().overflow_hidden().child(
+                                            m3_type(div(), TypeRole::TitleSmall)
+                                                .text_color(color(ColorRole::ON_SURFACE))
+                                                .truncate()
+                                                .child(filename.clone()),
+                                        ),
+                                    )
+                                    .child(
+                                        m3_type(div(), TypeRole::BodySmall)
+                                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                            .truncate()
+                                            .child(format!(
+                                                "{} → {}",
+                                                update.current, update.file.label
+                                            )),
+                                    ),
+                            )
+                            .child(if update.updated {
+                                m3_type(div(), TypeRole::LabelLarge)
+                                    .text_color(color(ColorRole::PRIMARY))
+                                    .child("Updated")
+                                    .into_any_element()
+                            } else {
+                                material_button(
+                                    SharedString::from(format!("java-update-go-{filename}")),
+                                    ButtonVariant::Filled,
+                                )
+                                .button_size(ButtonSize::Small)
+                                .icon(button_icon("download"))
+                                .child(if busy { "Updating…" } else { "Update" })
+                                .when(busy, |b| b.disabled(true))
+                                .on_click({
+                                    let view = view.clone();
+                                    let filename = filename.clone();
+                                    move |_, _, cx| {
+                                        let _ = view.update(cx, |this, cx| {
+                                            let filename = filename.clone();
+                                            this.apply_mod_update(&filename, cx);
+                                        });
+                                    }
+                                })
+                                .into_any_element()
+                            }),
+                    ),
+                );
+            }
+            body = body.child(rows);
+        }
+        if let Some(error) = self.update_check.error.clone() {
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(rem(8.0))
+                    .p(rem(12.0))
+                    .rounded(px(18.0))
+                    .bg(color(ColorRole::ERROR_CONTAINER))
+                    .child(role_icon("error", 18.0, ColorRole::ON_ERROR_CONTAINER))
+                    .child(
+                        m3_type(div(), TypeRole::BodySmall)
+                            .text_color(color(ColorRole::ON_ERROR_CONTAINER))
+                            .flex_1()
+                            .min_w_0()
+                            .child(error),
+                    ),
+            );
+        }
+
+        let mut dialog = MaterialDialog::new("java-update-check")
+            .size(DialogSize::Medium)
+            .width(560.0)
+            .headline("Mod updates")
+            .close_button("Close")
+            .content(dialog_content(body));
+        if !checking && any_pending {
+            dialog = dialog.action(
+                material_button("java-update-all", ButtonVariant::Filled)
+                    .icon(button_icon("download"))
+                    .child("Update all")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.apply_all_mod_updates(cx);
+                    })),
+            );
+        }
+        let dialog = dialog.on_dismiss(move |_window, cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.update_check.open = false;
+                cx.notify();
+            });
+        });
+        self.dialog_layer(
+            "java-update-check",
+            dialog,
+            |this, cx| {
+                this.update_check.open = false;
                 cx.notify();
             },
             cx,

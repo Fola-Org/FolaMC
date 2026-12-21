@@ -2047,6 +2047,9 @@ impl JavaClientView {
         self.dialogs.icon_symbol_idx = match item.kind {
             crate::launcher::java::catalog::CatalogKind::Modpack => 1,
             crate::launcher::java::catalog::CatalogKind::Mod => 2,
+            // Shader packs + resource packs: "auto_awesome" / "palette".
+            crate::launcher::java::catalog::CatalogKind::Shader => 10,
+            crate::launcher::java::catalog::CatalogKind::ResourcePack => 15,
         };
         if let Some(accent) = item.accent {
             // Pick the nearest palette swatch to the project's accent color.

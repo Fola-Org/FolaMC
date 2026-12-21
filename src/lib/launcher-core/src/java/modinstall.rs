@@ -9,8 +9,9 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 use crate::config;
-use crate::java::catalog::{http_client, CatalogSource};
+use crate::java::catalog::{http_client, CatalogKind, CatalogSource};
 use crate::java::instances::InstanceConfig;
+use serde::{Deserialize, Serialize};
 
 /// The instance-side loader labels (match `InstanceConfig::loader`).
 pub const INSTANCE_LOADERS: [&str; 5] = ["Vanilla", "Fabric", "Quilt", "NeoForge", "Forge"];
@@ -44,13 +45,18 @@ pub struct ModFiles {
 
 impl ModFiles {
     /// The files matching a game version + loader (the Install flow's
-    /// candidate list), newest first.
+    /// candidate list), newest first. Content with no loader tags at all
+    /// (shader packs: their "loaders" are renderer names like iris /
+    /// optifine) matches every loader.
     pub fn matching(&self, game_version: &str, loader: &str) -> Vec<&ModFile> {
         self.files
             .iter()
             .filter(|f| {
                 f.game_versions.iter().any(|v| v == game_version)
-                    && f.loaders.iter().any(|l| l == loader)
+                    && (self.loaders.is_empty()
+                        || loader.is_empty()
+                        || loader == "Any"
+                        || f.loaders.iter().any(|l| l == loader))
             })
             .collect()
     }
@@ -226,7 +232,9 @@ fn finish_mod_files(mut files: ModFiles) -> ModFiles {
         }
     }
     // The loaders pick in instance-label order (Vanilla never applies to
-    // provider content; the rest keep the canonical order).
+    // provider content; the rest keep the canonical order). Shader packs
+    // keep their renderer tags out of the pickers entirely — an empty
+    // loader list means "any".
     loaders.sort_by_key(|l| {
         INSTANCE_LOADERS
             .iter()
@@ -248,11 +256,30 @@ pub fn instance_supports_file(cfg: &InstanceConfig, game_version: &str, loader: 
     cfg.loader == loader && cfg.game_version == game_version
 }
 
+/// The content-page matcher: mods require the same loader + game
+/// version; shader / resource packs only need the game version (any
+/// loader can run them).
+pub fn instance_supports_content(
+    cfg: &InstanceConfig,
+    game_version: &str,
+    loader: &str,
+    require_loader: bool,
+) -> bool {
+    if game_version.is_empty() {
+        return false;
+    }
+    if cfg.game_version != game_version {
+        return false;
+    }
+    !require_loader || cfg.loader == loader
+}
+
 /// Download a mod file into an instance's `minecraft/mods` folder,
 /// streaming through a `.part` file so a partial download never
 /// masquerades as a usable jar. Blocking — background executor only.
 pub fn download_mod_into_instance_blocking(
     rel: &str,
+    kind: CatalogKind,
     file: &ModFile,
 ) -> Result<PathBuf> {
     anyhow::ensure!(!rel.is_empty(), "no instance selected");
@@ -269,7 +296,7 @@ pub fn download_mod_into_instance_blocking(
     let dir = config::java_instances_dir()?
         .join(rel)
         .join("minecraft")
-        .join("mods");
+        .join(kind.install_folder());
     std::fs::create_dir_all(&dir)?;
     let dest = dir.join(&filename);
     download_to_blocking(&file.url, &dest)?;
@@ -306,6 +333,76 @@ pub fn download_to_blocking(url: &str, dest: &Path) -> Result<()> {
             .with_context(|| format!("saving {}", dest.display()))?;
         Ok(())
     })
+}
+
+// ─── The installed-mods origin registry (update checks) ─────────────────────
+
+/// Where an installed content file came from (the update check queries
+/// the same provider for a newer file).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct InstalledOrigin {
+    /// "modrinth" / "curseforge".
+    pub source: String,
+    pub project_id: String,
+    /// The installed version's label (what the provider calls it).
+    pub label: String,
+    pub game_version: String,
+    pub loader: String,
+}
+
+fn origins_path(instance_dir: &Path) -> PathBuf {
+    instance_dir
+        .join("minecraft")
+        .join("fola-mods.json")
+}
+
+/// Record (or replace) one file's origin after an install.
+pub fn record_origin_blocking(
+    rel: &str,
+    filename: &str,
+    origin: &InstalledOrigin,
+) -> Result<()> {
+    let dir = config::java_instances_dir()?.join(rel);
+    let path = origins_path(&dir);
+    let mut map: std::collections::BTreeMap<String, InstalledOrigin> =
+        std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+    map.insert(filename.to_string(), origin.clone());
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&path, serde_json::to_string_pretty(&map)?)?;
+    Ok(())
+}
+
+/// Drop one file's origin (a deleted mod cleans itself up).
+pub fn remove_origin_blocking(rel: &str, filename: &str) -> Result<()> {
+    let dir = config::java_instances_dir()?.join(rel);
+    let path = origins_path(&dir);
+    let mut map: std::collections::BTreeMap<String, InstalledOrigin> =
+        std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+    map.remove(filename);
+    std::fs::write(&path, serde_json::to_string_pretty(&map)?)?;
+    Ok(())
+}
+
+/// Load every tracked origin (filename → where it came from).
+pub fn load_origins_blocking(rel: &str) -> Vec<(String, InstalledOrigin)> {
+    let Ok(dir) = config::java_instances_dir().map(|base| base.join(rel)) else {
+        return Vec::new();
+    };
+    let path = origins_path(&dir);
+    let map: std::collections::BTreeMap<String, InstalledOrigin> =
+        std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+    map.into_iter().collect()
 }
 
 fn str_field(value: &Value, key: &str) -> String {
@@ -404,6 +501,39 @@ mod tests {
         assert_eq!(files.game_versions, vec!["1.21.4", "Java 21"]);
         assert_eq!(files.loaders, vec!["NeoForge"]);
         assert_eq!(files.files[0].label, "JEI 19.2 for 1.21.4");
+    }
+
+    #[test]
+    fn shader_files_without_loader_tags_match_any_loader() {
+        let raw = serde_json::json!([
+            {
+                "name": "Complementary r5.5",
+                "version_number": "5.5",
+                "game_versions": ["1.21.4"],
+                "loaders": ["iris", "optifine"],
+                "files": [
+                    { "url": "https://x/c.zip", "filename": "Complementary.zip",
+                      "primary": true, "size": 5 }
+                ]
+            }
+        ]);
+        let files = parse_modrinth_versions(&raw);
+        // iris / optifine are renderer tags, not instance loaders.
+        assert!(files.loaders.is_empty());
+        assert_eq!(files.matching("1.21.4", "Any").len(), 1);
+        assert_eq!(files.matching("1.21.4", "").len(), 1);
+    }
+
+    #[test]
+    fn content_matcher_relaxes_the_loader_for_packs() {
+        let fabric_121 = InstanceConfig::new_java("F", "Fabric", "1.21", "0.16", 1);
+        let vanilla_121 = InstanceConfig::new_java("V", "Vanilla", "1.21", "Stable", 2);
+        // Shader / resource packs: any loader on the right version.
+        assert!(instance_supports_content(&fabric_121, "1.21", "Fabric", false));
+        assert!(instance_supports_content(&vanilla_121, "1.21", "Fabric", false));
+        assert!(!instance_supports_content(&vanilla_121, "1.20", "Fabric", false));
+        // Mods: loader still required.
+        assert!(!instance_supports_content(&vanilla_121, "1.21", "Fabric", true));
     }
 
     #[test]

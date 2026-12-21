@@ -476,7 +476,8 @@ impl JavaClientView {
     }
 
     /// Delete one listed entry (the manage half of view/manage; works for
-    /// every category except Console).
+    /// every category except Console). Deleted mods also drop out of the
+    /// origin registry so the update check stops tracking them.
     pub(super) fn delete_details_entry(&mut self, name: &str, cx: &mut Context<Self>) {
         let Some(det) = self.open_instance.clone() else {
             return;
@@ -502,6 +503,11 @@ impl JavaClientView {
         };
         match result {
             Ok(()) => {
+                if tab == DetailTab::Mods {
+                    let _ = crate::launcher::java::modinstall::remove_origin_blocking(
+                        &det.rel, name,
+                    );
+                }
                 self.rescan_open_details();
                 self.set_notice(format!("Deleted {name}"), false, cx);
             }
@@ -814,7 +820,7 @@ impl JavaClientView {
                         .into_any_element(),
                 )
             } else {
-                let menu = MaterialMenu::new(format!(
+                let mut menu = MaterialMenu::new(format!(
                     "java-details-add-{}-items",
                     active.label().to_lowercase()
                 ))
@@ -838,6 +844,23 @@ impl JavaClientView {
                         },
                     ),
                 ]);
+                // Mods also carry the update check against their
+                // providers (the fola-mods.json origin registry).
+                if active == DetailTab::Mods {
+                    let rel_for_updates = det.rel.clone();
+                    menu = menu.item(
+                        menu_item(
+                            "Check for mod updates",
+                            "update",
+                            false,
+                            &view_menu,
+                            move |this, _, cx| {
+                                let rel = rel_for_updates.clone();
+                                this.check_instance_updates(&rel, cx);
+                            },
+                        ),
+                    );
+                }
                 let popup_id = add_more_popup_id(active);
                 let trigger = menu_trigger("java-details-add", "Add more...", "add");
                 Some(
