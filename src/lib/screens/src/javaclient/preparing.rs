@@ -1651,9 +1651,33 @@ impl JavaClientView {
             Some(g) => base.join(g),
             None => base.clone(),
         };
-        let new_name = Self::suggest_instance_name(&dest_dir, &name);
+        // Custom rename (video 1): the typed name wins; the suggested
+        // suffix is only the fallback for an empty field. Path separators
+        // in a folder name would escape the destination group.
+        let typed = self
+            .dup_move_input
+            .as_ref()
+            .map(|i| i.read(cx).value().trim().to_string())
+            .unwrap_or_default();
+        let typed = typed.replace(&['/', '\\'][..], " ");
+        let new_name = if typed.is_empty() {
+            Self::suggest_instance_name(&dest_dir, &name)
+        } else {
+            typed
+        };
         let to = dest_dir.join(&new_name);
         if !from.is_dir() {
+            return;
+        }
+        if to.exists() {
+            self.set_notice(
+                format!("\u{201c}{new_name}\u{201d} already exists in {}", dup.group_label()),
+                true,
+                cx,
+            );
+            // Keep the dialog open so the name can be corrected.
+            self.dup_move = Some(dup);
+            cx.notify();
             return;
         }
         if let Some(parent) = to.parent() {
@@ -1661,6 +1685,7 @@ impl JavaClientView {
         }
         match std::fs::rename(&from, &to) {
             Ok(()) => {
+                self.dup_move_input = None;
                 self.refresh_instances();
                 self.set_notice(
                     format!("Moved {name} into {} as {new_name}", dup.group_label()),
@@ -1677,16 +1702,25 @@ impl JavaClientView {
     }
 
     /// The "Instance exists" dialog's Cancel action (also used by the
-    /// scrim / Escape / close button).
+    /// scrim / close button).
     pub(super) fn dismiss_dup_move(&mut self, cx: &mut Context<Self>) {
         self.dup_move = None;
+        // A fresh, re-seeded input next time the dialog opens.
+        self.dup_move_input = None;
         cx.notify();
     }
 
-    /// The "Instance exists" dialog: an instance with the same name is
+    /// The "Instance exists" popup: an instance with the same name is
     /// already in the destination group. Cancel keeps everything as it
-    /// was; Rename moves the copy in under a suffixed name.
-    pub(super) fn render_dup_move_dialog(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// was; Rename moves the copy in under the typed (or suggested) name.
+    /// It rides FolaMC's own dialog layer: centered on the window, with
+    /// the scrim fade + surface rise that kit modals never played, and an
+    /// editable name field instead of a fixed "Rename to X" button.
+    pub(super) fn render_dup_move_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let view = cx.entity().downgrade();
         let Some(dup) = self.dup_move.as_ref() else {
             return div().into_any_element();
@@ -1699,21 +1733,42 @@ impl JavaClientView {
             Some(g) => base.join(g),
             None => base.clone(),
         };
-        let new_name = Self::suggest_instance_name(&dest_dir, &name);
+        let suggested = Self::suggest_instance_name(&dest_dir, &name);
+        // Fresh input per open, pre-filled with the suggested name so the
+        // old flow is still one click — but the field is editable.
+        if self.dup_move_input.is_none() {
+            let input = cx.new(|cx| InputState::new(window, cx));
+            input.update(cx, |state, cx| {
+                state.set_value(&suggested, window, cx);
+            });
+            self.dup_move_input = Some(input);
+        }
+        let input = self.dup_move_input.clone().unwrap();
         let group_label = dup.group_label();
-        MaterialDialog::new("java-instance-exists")
+        let surface = MaterialDialog::new("java-instance-exists")
             .size(DialogSize::Medium)
             .width(460.0)
             .headline("Instance exists")
             .close_button("Cancel")
             .content(dialog_content(
-                div().flex().flex_col().gap(rem(8.0)).child(
-                    m3_type(div(), TypeRole::BodyMedium)
-                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                        .child(format!(
-                            "An instance named \u{201c}{name}\u{201d} is already in {group_label}.                              Rename the moved copy to keep both?"
-                        )),
-                ),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(rem(10.0))
+                    .child(
+                        m3_type(div(), TypeRole::BodyMedium)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .child(format!(
+                                "An instance named \u{201c}{name}\u{201d} is already in {group_label}. Rename the moved copy to keep both?"
+                            )),
+                    )
+                    .child(
+                        TextField::new("java-dup-rename-input", &input)
+                            .label("New name")
+                            .w_full()
+                            .variant(TextFieldVariant::Outlined)
+                            .shape(TextFieldShape::Rounded),
+                    ),
             ))
             .action(
                 material_button("java-dup-cancel", ButtonVariant::Text)
@@ -1725,7 +1780,7 @@ impl JavaClientView {
             .action(
                 material_button("java-dup-rename", ButtonVariant::Filled)
                     .icon(button_icon("drive_file_rename_outline"))
-                    .child(format!("Rename to \u{201c}{new_name}\u{201d}"))
+                    .child("Rename")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.rename_dup_move(cx);
                     })),
@@ -1735,8 +1790,13 @@ impl JavaClientView {
                 move |_window, cx| {
                     let _ = view.update(cx, |this, cx| this.dismiss_dup_move(cx));
                 }
-            })
-            .into_any_element()
+            });
+        self.dialog_layer(
+            "java-instance-exists",
+            surface,
+            |this, cx| this.dismiss_dup_move(cx),
+            cx,
+        )
     }
 
     /// Move an instance folder into `group` (None = the instances root).
@@ -1995,6 +2055,76 @@ impl JavaClientView {
                             .shadow_xl()
                             .child(menu),
                     )),
+            )
+            .into_any_element()
+    }
+
+    /// A modal dialog's full-window layer, drawn by FolaMC instead of the
+    /// kit's Dialog host: an occluding scrim (click anywhere to dismiss)
+    /// with the centered dialog surface on top.
+    ///
+    /// Why not `MaterialDialog::modal`: a kit modal overlay mounted
+    /// already-open adopts its motion channel's first target instantly
+    /// (gpui-base transitions adopt the first value), so its SlideUp never
+    /// played — every dialog popped in dead (video 1). This layer's
+    /// GPUI element animations replay on every mount: the scrim fades on
+    /// the fast-effects token while the surface rises on the bouncy
+    /// spatial token, with the real overshoot. Occluding also means the
+    /// page underneath can never be clicked through (video 2's
+    /// fall-through). The surface stops propagation, so a press inside the
+    /// dialog never reaches the scrim (the context-menu layer's fix).
+    pub(super) fn dialog_layer(
+        &self,
+        enter_id: &'static str,
+        surface: impl IntoElement,
+        close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        // Scrim fade: the fast-effects token, like the kit's overlay fade.
+        let fade_token = folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_EFFECTS;
+        let fade = gpui_kit::Animation::new(std::time::Duration::from_millis(
+            fade_token.duration_ms,
+        ))
+        .with_easing(folamc_ui_kit::xml::motion::easing(fade_token));
+        // Surface rise: bouncy spatial, overshoot unclamped.
+        let rise = gpui_kit::Animation::new(std::time::Duration::from_millis(300)).with_easing(
+            folamc_ui_kit::xml::motion::easing(folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL),
+        );
+        let scrim = div()
+            .absolute()
+            .size_full()
+            .top_0()
+            .left_0()
+            .bg(color(ColorRole::SCRIM).opacity(0.32))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, _, cx| close(this, cx)),
+            );
+        div()
+            .absolute()
+            .size_full()
+            .top_0()
+            .left_0()
+            .with_animation(
+                SharedString::from(format!("{enter_id}-fade").leak()),
+                fade,
+                |el, d| el.opacity(d.clamp(0.0, 1.0)),
+            )
+            .flex()
+            .items_center()
+            .justify_center()
+            .occlude()
+            .child(scrim)
+            .child(
+                div()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_move(|_, _, cx| cx.stop_propagation())
+                    .with_animation(enter_id, rise, |el, d| {
+                        el.opacity(d.clamp(0.0, 1.0)).mt(px(28.0 * (1.0 - d)))
+                    })
+                    .child(surface),
             )
             .into_any_element()
     }
@@ -3050,7 +3180,7 @@ impl JavaClientView {
             div().into_any_element()
         };
         let dup_move = if self.dup_move.is_some() {
-            self.render_dup_move_dialog(cx).into_any_element()
+            self.render_dup_move_dialog(window, cx).into_any_element()
         } else {
             div().into_any_element()
         };

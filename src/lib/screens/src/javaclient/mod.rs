@@ -432,6 +432,9 @@ pub struct JavaClientView {
     /// A move blocked by an existing instance with the same name in the
     /// destination — the "Instance exists" dialog resolves it.
     dup_move: Option<preparing::DupMove>,
+    /// The rename popup's editable name — the user can type any name for
+    /// the moved copy instead of only accepting the suggested suffix.
+    dup_move_input: Option<Entity<InputState>>,
     banner_hold: Option<preparing::BannerHold>,
     banner_drag: Option<preparing::BannerDrag>,
     /// The ghost spring pair: the drag ghost card chases the pointer on
@@ -865,6 +868,7 @@ impl JavaClientView {
             create_group_open: false,
             group_editor_open: false,
             dup_move: None,
+            dup_move_input: None,
             banner_hold: None,
             banner_drag: None,
             ghost_x: M3Motion::spatial(0.0, 0.0),
