@@ -71,10 +71,13 @@ image = { version = "0.25", default-features = false, features = ["png", "gif"] 
 # The launcher's own crates (the workspace members this profile body governs)
 # stay at full speed: this is the hot UI / download / Java-manager code.
 opt-level = 3
-lto = "thin"
-# codegen-units = 1 gives a marginally smaller binary but serializes the
-# final codegen across all crates — the 20-minute wall. 16 keeps the thin
-# LTO pass while parallelizing per-crate codegen.
+# Rebuilds must be quick: incremental caches the codegen units of changed
+# workspace crates, and skipping thin LTO avoids re-running the whole-graph
+# link every time a single screen/Java-manager line changes. The trade-off is
+# a slightly larger binary; startup/runtime hot paths stay opt-level 3.
+incremental = true
+lto = false
+# codegen-units = 16 keeps per-crate codegen parallel.
 codegen-units = 16
 strip = "symbols"
 
@@ -82,7 +85,7 @@ strip = "symbols"
 # ...) are cold at runtime but were all compiling at opt-level 3, which is
 # where the 25-minute release build spent its wall time. The "*" wildcard
 # only touches dependencies, never workspace members, so it is safe to
-# drop them to opt-level 1: they still get the workspace's thin-LTO link,
+# drop them to opt-level 1: rebuilds stay incremental and link quickly,
 # and the runtime-hot islands below are pinned back to 3.
 [profile.release.package."*"]
 opt-level = 1

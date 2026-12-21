@@ -95,6 +95,9 @@ pub struct JavaSourceRoot {
 /// The three providers, in picker order.
 pub const PROVIDERS: [&str; 3] = ["mojang", "azul", "adoptium"];
 
+/// The Java majors the picker always offers (plus the latest feature release).
+pub const CORE_JAVA_MAJORS: [u32; 4] = [8, 17, 21, 25];
+
 // ---------------------------------------------------------------------------
 // Load / save
 // ---------------------------------------------------------------------------
@@ -156,7 +159,22 @@ pub fn save_sources(value: &JavaSources) -> Result<()> {
 /// `javasource.json` older than this is refreshed when the picker opens.
 const SOURCE_MAX_AGE_SECS: u64 = 24 * 60 * 60;
 
-/// True when `javasource.json` is missing or older than 24 h.
+/// True when `javasource.json` covers the Java 8 / 17 / 21 / 25 choices
+/// (plus whatever the latest release is) for every provider.
+fn sources_cover_required_offers(value: &JavaSources) -> bool {
+    PROVIDERS.iter().all(|provider| {
+        let Some(map) = value.java.source.get(*provider) else {
+            return false;
+        };
+        CORE_JAVA_MAJORS.iter().all(|major| {
+            map.values()
+                .any(|entry| java_major(&entry.version) == Some(*major))
+        })
+    })
+}
+
+/// True when `javasource.json` is missing, older than 24 h, or predates the
+/// full provider/version coverage (8, 17, 21, 25 + latest).
 pub fn sources_stale() -> bool {
     let path = match config::java_source_json() {
         Ok(p) => p,
@@ -168,9 +186,16 @@ pub fn sources_stale() -> bool {
     let Ok(modified) = meta.modified() else {
         return true;
     };
-    match modified.elapsed() {
+    let expired = match modified.elapsed() {
         Ok(age) => age.as_secs() > SOURCE_MAX_AGE_SECS,
         Err(_) => true,
+    };
+    if expired {
+        return true;
+    }
+    match read_json::<JavaSources>(&path) {
+        Ok(Some(value)) => !sources_cover_required_offers(&value),
+        _ => true,
     }
 }
 
@@ -247,9 +272,14 @@ pub fn install(
     std::fs::create_dir_all(&tmp)?;
 
     let result = (|| {
-        let archive = download_archive(download_link, &tmp, on_progress)?;
-        extract_archive(&archive, &tmp)?;
-        flatten_single_root(&tmp)?;
+        if provider == "mojang" && !is_archive_link(download_link) {
+            // Mojang publishes a per-platform file manifest, not one zip.
+            download_mojang_manifest_blocking(download_link, &tmp, on_progress)?;
+        } else {
+            let archive = download_archive(download_link, &tmp, on_progress)?;
+            extract_archive(&archive, &tmp)?;
+            flatten_single_root(&tmp)?;
+        }
 
         if find_java_exe(&tmp).is_none() {
             bail!("the archive does not contain a bin/java executable");
@@ -374,6 +404,117 @@ fn download_archive(url: &str, dir: &Path, on_progress: Option<ProgressFn<'_>>) 
         .build()
         .context("building tokio runtime")?;
     rt.block_on(async move { download_archive_async(url, dir, on_progress).await })
+}
+
+/// True when `url` points at a single `.zip` / `.tar(.gz)` archive.
+fn is_archive_link(url: &str) -> bool {
+    let path = url
+        .split('?')
+        .next()
+        .unwrap_or(url)
+        .to_ascii_lowercase();
+    path.ends_with(".zip")
+        || path.ends_with(".tar")
+        || path.ends_with(".tar.gz")
+        || path.ends_with(".tgz")
+}
+
+/// Download every file in a Mojang runtime manifest into `dir`.
+fn download_mojang_manifest_blocking(
+    manifest_url: &str,
+    dir: &Path,
+    on_progress: Option<ProgressFn<'_>>,
+) -> Result<()> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("building tokio runtime")?;
+    rt.block_on(download_mojang_manifest_async(
+        manifest_url,
+        dir,
+        on_progress,
+    ))
+}
+
+async fn download_mojang_manifest_async(
+    manifest_url: &str,
+    dir: &Path,
+    on_progress: Option<ProgressFn<'_>>,
+) -> Result<()> {
+    let client = crate::java::catalog::http_client().map_err(|e| anyhow!(e))?;
+    let doc: Value = client
+        .get(manifest_url)
+        .send()
+        .await
+        .map_err(|e| anyhow!("downloading Mojang runtime manifest: {e}"))?
+        .error_for_status()
+        .map_err(|e| anyhow!("downloading Mojang runtime manifest: {e}"))?
+        .json()
+        .await
+        .map_err(|e| anyhow!("parsing Mojang runtime manifest: {e}"))?;
+    let files = doc
+        .get("files")
+        .and_then(|f| f.as_object())
+        .ok_or_else(|| anyhow!("Mojang runtime manifest has no files map"))?;
+
+    let mut entries: Vec<(String, String, bool)> = Vec::new();
+    let mut total: u64 = 0;
+    for (name, meta) in files {
+        if meta.get("type").and_then(|t| t.as_str()) != Some("file") {
+            continue;
+        }
+        let Some(url) = meta
+            .pointer("/downloads/raw/url")
+            .and_then(|u| u.as_str())
+        else {
+            continue;
+        };
+        let executable = meta
+            .get("executable")
+            .and_then(|b| b.as_bool())
+            .unwrap_or(false);
+        total += meta
+            .pointer("/downloads/raw/size")
+            .and_then(|s| s.as_u64())
+            .unwrap_or(0);
+        entries.push((name.clone(), url.to_string(), executable));
+    }
+    if entries.is_empty() {
+        bail!("Mojang runtime manifest lists no files");
+    }
+    if let Some(cb) = on_progress {
+        cb(0, total);
+    }
+    let mut done: u64 = 0;
+    for (name, url, executable) in entries {
+        let safe = safe_join(dir, &name)?;
+        if let Some(parent) = safe.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let bytes = client
+            .get(&url)
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+            .map_err(|e| anyhow!("downloading Mojang runtime file {name}: {e}"))?
+            .bytes()
+            .await
+            .map_err(|e| anyhow!("reading Mojang runtime file {name}: {e}"))?;
+        std::fs::write(&safe, &bytes)
+            .with_context(|| format!("writing {}", safe.display()))?;
+        #[cfg(unix)]
+        if executable {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&safe, std::fs::Permissions::from_mode(0o755));
+        }
+        #[cfg(not(unix))]
+        let _ = executable;
+        done += bytes.len() as u64;
+        if let Some(cb) = on_progress {
+            cb(done, total.max(done));
+        }
+    }
+    Ok(())
 }
 
 async fn download_archive_async(
@@ -982,19 +1123,45 @@ mod tests {
 // Provider catalogs + UI-facing install helpers
 // ---------------------------------------------------------------------------
 
-/// The Mojang runtime manifest (the launcher-vendor JRE list).
-const MOJANG_RUNTIME_MANIFEST: &str = "https://piston-meta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c78cd4e68897468292/all.json";
-/// Azul's Zulu metadata API (latest GA per filter).
-fn azul_api(os: &str, arch: &str, major: u32) -> String {
+/// PrismLauncher's mirror of the official Minecraft Java runtime metadata
+/// (the old fixed Mojang `java-runtime/all.json` endpoint is retired). Each
+/// major lives at `.../java{N}.json` and points at Mojang's own runtime
+/// manifest/archive URLs.
+const PRISM_JAVA_INDEX: &str = "https://meta.prismlauncher.org/v1/net.minecraft.java/";
+
+/// The `runtimeOS` key used by the Prism Java runtime metadata for this host.
+fn prism_runtime_os() -> &'static str {
+    if cfg!(target_os = "windows") {
+        if cfg!(target_arch = "aarch64") {
+            "windows-arm64"
+        } else {
+            "windows-x64"
+        }
+    } else if cfg!(target_os = "macos") {
+        if cfg!(target_arch = "aarch64") {
+            "mac-os-arm64"
+        } else {
+            "mac-os-x64"
+        }
+    } else if cfg!(target_arch = "aarch64") {
+        "linux-arm64"
+    } else {
+        "linux-x64"
+    }
+}
+
+/// Azul's Zulu metadata API (latest GA per filter). `java_version` is a
+/// major like `17` or the literal `latest`.
+fn azul_api(os: &str, arch: &str, java_version: &str) -> String {
     format!(
-        "https://api.azul.com/metadata/v1/zulu/packages/?java_version={major}&os={os}&arch={arch}&archive_type={ext}&java_package_type=jre&latest=true&availability_type=ca&distro_version=1.0.0",
+        "https://api.azul.com/metadata/v1/zulu/packages/?java_version={java_version}&os={os}&arch={arch}&archive_type={ext}&java_package_type=jre&latest=true&availability_type=ca",
         ext = if os == "windows" { "zip" } else { "tar.gz" }
     )
 }
-/// Adoptium's latest-assets API.
+/// Adoptium's latest-assets API (JRE archives keep the download small).
 fn adoptium_api(os: &str, arch: &str, major: u32) -> String {
     format!(
-        "https://api.adoptium.net/v3/assets/latest/{major}/hotspot?os={os}&architecture={arch}&image_type=jdk&vendor=eclipse"
+        "https://api.adoptium.net/v3/assets/latest/{major}/hotspot?os={os}&architecture={arch}&image_type=jre&vendor=eclipse"
     )
 }
 
@@ -1023,115 +1190,146 @@ fn platform_pair() -> (&'static str, &'static str) {
     }
 }
 
+/// Build a clean `major.minor.security[.patch]` version string for a Prism
+/// runtime entry, falling back to its display name.
+fn prism_version_string(version: Option<&Value>) -> String {
+    let Some(v) = version else {
+        return "unknown".to_string();
+    };
+    let major = v.get("major").and_then(|x| x.as_u64()).unwrap_or(0);
+    let minor = v.get("minor").and_then(|x| x.as_u64()).unwrap_or(0);
+    if let Some(security) = v.get("security").and_then(|x| x.as_u64()) {
+        let base = format!("{major}.{minor}.{security}");
+        if let Some(patch) = v.get("patch").and_then(|x| x.as_u64()) {
+            if patch > 0 {
+                return format!("{base}.{patch}");
+            }
+        }
+        return base;
+    }
+    if let Some(name) = v.get("name").and_then(|x| x.as_str()) {
+        if !name.is_empty() {
+            return name.to_string();
+        }
+    }
+    format!("{major}")
+}
+
+/// One Azul Zulu JRE offer for `java_version` (a major or `latest`).
+async fn azul_offer(client: &reqwest::Client, java_version: &str) -> Result<JavaSourceEntry> {
+    let (os, arch) = platform_pair();
+    let url = azul_api(os, arch, java_version);
+    let value: Value = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| anyhow!("azul metadata: {e}"))?
+        .error_for_status()
+        .map_err(|e| anyhow!("azul metadata: {e}"))?
+        .json()
+        .await
+        .map_err(|e| anyhow!("azul metadata: {e}"))?;
+    let pkgs = value
+        .as_array()
+        .ok_or_else(|| anyhow!("azul metadata is not a list"))?;
+    // The API returns JavaFX-bundled builds before plain JREs; prefer the
+    // plain `...-ca-jre...` archive, still falling back to any entry.
+    let pkg = pkgs
+        .iter()
+        .find(|p| {
+            p.get("download_url")
+                .and_then(|u| u.as_str())
+                .map(|u| !u.contains("-fx-"))
+                .unwrap_or(false)
+        })
+        .or_else(|| pkgs.first())
+        .ok_or_else(|| anyhow!("no Azul Zulu Java {java_version} for {os}/{arch}"))?;
+    let link = pkg
+        .get("download_url")
+        .and_then(|u| u.as_str())
+        .ok_or_else(|| anyhow!("the Azul package has no download_url"))?;
+    let version = pkg
+        .get("java_version")
+        .and_then(|v| v.as_array())
+        .map(|parts| {
+            parts
+                .iter()
+                .filter_map(|p| {
+                    p.as_u64()
+                        .map(|n| n.to_string())
+                        .or_else(|| p.as_str().map(|s| s.to_string()))
+                })
+                .collect::<Vec<_>>()
+                .join(".")
+        })
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| java_version.to_string());
+    Ok(JavaSourceEntry {
+        download_link: link.to_string(),
+        version,
+        size: 0,
+    })
+}
+
 /// The download link one provider offers right now for `major` on this
-/// platform, plus the version string the archive carries.
-async fn provider_offer(provider: &str, major: u32) -> Result<JavaSourceEntry> {
-    let client = crate::java::catalog::http_client().map_err(|e| anyhow!(e))?;
+/// platform, plus the version string the archive/manifest carries.
+async fn provider_offer(
+    client: reqwest::Client,
+    provider: &'static str,
+    major: u32,
+) -> Result<JavaSourceEntry> {
     match provider {
         "mojang" => {
-            // The runtime manifest groups by platform: `os/arch/…` — find
-            // the runtime matching our platform and the wanted major
-            // (gamma=17, delta=21, or the first one with the major).
-            let value: Value = client
-                .get(MOJANG_RUNTIME_MANIFEST)
-                .send()
-                .await
-                .map_err(|e| anyhow!("mojang runtime manifest: {e}"))?
-                .error_for_status()
-                .map_err(|e| anyhow!("mojang runtime manifest: {e}"))?
-                .json()
-                .await
-                .map_err(|e| anyhow!("mojang runtime manifest: {e}"))?;
-            let (os, arch) = platform_pair();
-            let key = format!("{os}-{arch}");
-            let runtimes = value
-                .get(&key)
-                .and_then(|v| v.as_array())
-                .ok_or_else(|| anyhow!("the Mojang runtime manifest has no {key} entry"))?;
-            let wanted = [
-                "java-runtime-delta",
-                "java-runtime-gamma",
-                "java-runtime-alpha",
-                "java-runtime-beta",
-            ];
-            for name in wanted {
-                for rt in runtimes {
-                    let this_name = rt.get("name").and_then(|n| n.as_str()).unwrap_or("");
-                    if this_name != name {
-                        continue;
-                    }
-                    let Some(entry) = rt.get("version").and_then(|v| v.as_object()) else {
-                        continue;
-                    };
-                    let ver_major = entry.get("major").and_then(|m| m.as_u64()).unwrap_or(0) as u32;
-                    if ver_major != major {
-                        continue;
-                    }
-                    let Some(dl) = rt.as_object().and_then(|o| o.iter().next()).map(|(_, v)| v)
-                    else {
-                        continue;
-                    };
-                    let link = dl.get("url").and_then(|u| u.as_str()).unwrap_or("");
-                    if link.is_empty() {
-                        continue;
-                    }
-                    let size_mib =
-                        dl.get("size").and_then(|s| s.as_u64()).unwrap_or(0) / (1024 * 1024);
-                    let version = format!(
-                        "{}.{}.{}",
-                        entry.get("major").and_then(|m| m.as_u64()).unwrap_or(0),
-                        entry.get("minor").and_then(|m| m.as_u64()).unwrap_or(0),
-                        entry.get("patch").and_then(|m| m.as_u64()).unwrap_or(0),
-                    );
-                    return Ok(JavaSourceEntry {
-                        download_link: link.to_string(),
-                        version,
-                        size: size_mib,
-                    });
-                }
-            }
-            bail!("the Mojang runtime manifest has no Java {major} for {key}");
-        }
-        "azul" => {
-            let (os, arch) = platform_pair();
-            let url = azul_api(os, arch, major);
+            let url = format!("{PRISM_JAVA_INDEX}java{major}.json");
             let value: Value = client
                 .get(&url)
                 .send()
                 .await
-                .map_err(|e| anyhow!("azul metadata: {e}"))?
+                .map_err(|e| anyhow!("mojang runtime metadata: {e}"))?
                 .error_for_status()
-                .map_err(|e| anyhow!("azul metadata: {e}"))?
+                .map_err(|e| anyhow!("mojang runtime metadata: {e}"))?
                 .json()
                 .await
-                .map_err(|e| anyhow!("azul metadata: {e}"))?;
-            let pkgs = value
-                .as_array()
-                .ok_or_else(|| anyhow!("azul metadata is not a list"))?;
-            let pkg = pkgs
-                .first()
-                .ok_or_else(|| anyhow!("no Azul Zulu Java {major} for {os}/{arch}"))?;
-            let link = pkg
+                .map_err(|e| anyhow!("mojang runtime metadata: {e}"))?;
+            let runtime_os = prism_runtime_os();
+            let runtimes = value
+                .get("runtimes")
+                .and_then(|r| r.as_array())
+                .ok_or_else(|| anyhow!("mojang runtime metadata has no runtimes list"))?;
+            let matches_major = |rt: &&Value| {
+                rt.get("version")
+                    .and_then(|v| v.get("major"))
+                    .and_then(|m| m.as_u64())
+                    .map(|m| m as u32)
+                    .unwrap_or(major)
+                    == major
+            };
+            let rt = runtimes
+                .iter()
+                .find(|rt| {
+                    rt.get("runtimeOS").and_then(|s| s.as_str()) == Some(runtime_os)
+                        && matches_major(rt)
+                })
+                .or_else(|| {
+                    runtimes
+                        .iter()
+                        .find(|rt| rt.get("runtimeOS").and_then(|s| s.as_str()) == Some(runtime_os))
+                })
+                .ok_or_else(|| {
+                    anyhow!("the Mojang runtime metadata has no Java {major} for {runtime_os}")
+                })?;
+            let link = rt
                 .get("url")
                 .and_then(|u| u.as_str())
-                .ok_or_else(|| anyhow!("the Azul package has no url"))?;
-            let version = pkg
-                .get("java_version")
-                .and_then(|v| v.as_array())
-                .map(|parts| {
-                    parts
-                        .iter()
-                        .map(|p| p.to_string().trim_matches('"').to_string())
-                        .collect::<Vec<_>>()
-                        .join(".")
-                })
-                .unwrap_or_else(|| format!("{major}"));
+                .filter(|u| !u.is_empty())
+                .ok_or_else(|| anyhow!("the Mojang Java {major} runtime has no url"))?;
             Ok(JavaSourceEntry {
                 download_link: link.to_string(),
-                version,
+                version: prism_version_string(rt.get("version")),
                 size: 0,
             })
         }
+        "azul" => azul_offer(&client, &major.to_string()).await,
         "adoptium" => {
             let (os, arch) = platform_pair();
             let url = adoptium_api(os, arch, major);
@@ -1155,10 +1353,16 @@ async fn provider_offer(provider: &str, major: u32) -> Result<JavaSourceEntry> {
                 .pointer("/binary/package/link")
                 .and_then(|l| l.as_str())
                 .ok_or_else(|| anyhow!("the Adoptium asset has no package link"))?;
-            let version = asset
-                .pointer("/version_data/semver")
+            let raw_version = asset
+                .pointer("/version/semver")
                 .and_then(|v| v.as_str())
-                .unwrap_or("unknown")
+                .unwrap_or("unknown");
+            // Adoptium's semver carries a vendor build suffix (`17.0.21+100000002`);
+            // keep the Java version itself for the display/install key.
+            let version = raw_version
+                .split('+')
+                .next()
+                .unwrap_or(raw_version)
                 .to_string();
             let size_bytes = asset
                 .pointer("/binary/package/size")
@@ -1174,9 +1378,76 @@ async fn provider_offer(provider: &str, major: u32) -> Result<JavaSourceEntry> {
     }
 }
 
-/// Refresh `javasource.json`: ask all three providers for their Java 17
-/// and Java 21 offers (the majors Minecraft uses today) on this platform.
-/// Blocking — call from a background executor.
+/// What `provider` offers as its newest feature release (Mojang's runtime
+/// metadata currently tops out at Java 25; Azul/Adoptium reach Java 27).
+async fn provider_offer_latest(
+    client: reqwest::Client,
+    provider: &'static str,
+) -> Result<JavaSourceEntry> {
+    match provider {
+        "azul" => azul_offer(&client, "latest").await,
+        "mojang" => {
+            let value: Value = client
+                .get(PRISM_JAVA_INDEX)
+                .send()
+                .await
+                .map_err(|e| anyhow!("mojang runtime index: {e}"))?
+                .error_for_status()
+                .map_err(|e| anyhow!("mojang runtime index: {e}"))?
+                .json()
+                .await
+                .map_err(|e| anyhow!("mojang runtime index: {e}"))?;
+            let latest_major = value
+                .get("versions")
+                .and_then(|v| v.as_array())
+                .and_then(|versions| {
+                    versions
+                        .iter()
+                        .filter_map(|v| v.as_str())
+                        .filter_map(|v| v.strip_prefix("java"))
+                        .filter_map(|n| n.parse::<u32>().ok())
+                        .max()
+                })
+                .ok_or_else(|| anyhow!("mojang runtime index lists no java versions"))?;
+            provider_offer(client, "mojang", latest_major).await
+        }
+        "adoptium" => {
+            let value: Value = client
+                .get("https://api.adoptium.net/v3/info/available_releases")
+                .send()
+                .await
+                .map_err(|e| anyhow!("adoptium releases: {e}"))?
+                .error_for_status()
+                .map_err(|e| anyhow!("adoptium releases: {e}"))?
+                .json()
+                .await
+                .map_err(|e| anyhow!("adoptium releases: {e}"))?;
+            let latest_major = value
+                .get("available_releases")
+                .and_then(|v| v.as_array())
+                .and_then(|releases| {
+                    releases
+                        .iter()
+                        .filter_map(|r| r.as_u64())
+                        .max()
+                        .map(|m| m as u32)
+                })
+                .or_else(|| {
+                    value
+                        .get("most_recent_feature_release")
+                        .and_then(|r| r.as_u64())
+                        .map(|m| m as u32)
+                })
+                .ok_or_else(|| anyhow!("adoptium releases has no available_releases"))?;
+            provider_offer(client, "adoptium", latest_major).await
+        }
+        other => bail!("unknown Java provider {other}"),
+    }
+}
+
+/// Refresh `javasource.json`: ask all three providers for Java 8, 17, 21,
+/// 25 and their latest release on this platform. Blocking — call from a
+/// background executor.
 pub fn refresh_sources_blocking() -> Result<JavaSources> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -1187,38 +1458,33 @@ pub fn refresh_sources_blocking() -> Result<JavaSources> {
 
 /// The async form of [`refresh_sources_blocking`].
 pub async fn refresh_sources() -> Result<JavaSources> {
-    let majors = [17u32, 21u32];
-    let providers = PROVIDERS;
-    let mut futures = Vec::new();
-    for provider in providers {
-        for major in majors {
-            futures.push(async move { provider_offer(provider, major).await });
+    let client = crate::java::catalog::http_client().map_err(|e| anyhow!(e))?;
+    let mut handles = Vec::new();
+    for provider in PROVIDERS {
+        for major in CORE_JAVA_MAJORS {
+            let client = client.clone();
+            handles.push((
+                provider,
+                tokio::spawn(async move { provider_offer(client, provider, major).await }),
+            ));
         }
+        let client = client.clone();
+        handles.push((
+            provider,
+            tokio::spawn(async move { provider_offer_latest(client, provider).await }),
+        ));
     }
     let mut out = JavaSources::default();
-    for fut in futures {
-        if let Ok(entry) = fut.await {
-            // Route by the link host (the only reliable signal once the
-            // futures are joined).
-            let host = entry
-                .download_link
-                .split('/')
-                .nth(2)
-                .unwrap_or("")
-                .to_string();
-            let provider = if host.contains("mojang") || host.contains("piston") {
-                "mojang"
-            } else if host.contains("azul") {
-                "azul"
-            } else {
-                "adoptium"
-            };
-            let version_key = entry.version.clone();
+    for (provider, handle) in handles {
+        if let Ok(Ok(entry)) = handle.await {
+            // Key by the actual version string (the spec fixes the map shape
+            // provider → version → entry) and keep the first offer per version.
             let slot = out.java.source.entry(provider.to_string()).or_default();
-            if !slot.contains_key(&version_key) {
-                slot.insert(version_key, entry);
-            }
+            slot.entry(entry.version.clone()).or_insert(entry);
         }
+    }
+    if out.java.source.is_empty() {
+        bail!("no Java provider offers could be fetched");
     }
     save_sources(&out)?;
     Ok(out)

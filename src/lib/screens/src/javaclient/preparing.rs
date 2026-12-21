@@ -421,6 +421,27 @@ impl JavaPickerState {
 
 pub(super) use crate::launcher::java::javamanager as jm;
 
+/// Pick the cached version key to preselect: the one matching the instance's
+/// wanted Java major when the provider offers it, otherwise the first offer.
+fn preferred_source_version(
+    sources: &jm::JavaSources,
+    provider: &str,
+    wanted_major: Option<u32>,
+) -> String {
+    let Some(map) = sources.java.source.get(provider) else {
+        return String::new();
+    };
+    if let Some(major) = wanted_major {
+        if let Some((key, _)) = map
+            .iter()
+            .find(|(_, entry)| jm::java_major(&entry.version) == Some(major))
+        {
+            return key.clone();
+        }
+    }
+    map.keys().next().cloned().unwrap_or_default()
+}
+
 impl JavaClientView {
     /// Open the Java picker for `rel_dir`, resolving the wanted major from
     /// the instance's game version and refreshing `javasource.json` when
@@ -446,8 +467,7 @@ impl JavaClientView {
         let default_provider = "mojang".to_string();
         let default_version = sources
             .as_ref()
-            .and_then(|s| s.java.source.get(&default_provider))
-            .and_then(|m| m.keys().next().cloned())
+            .map(|s| preferred_source_version(s, &default_provider, wanted_major))
             .unwrap_or_default();
         self.dialogs.java_picker = JavaPickerState {
             open: true,
@@ -480,12 +500,11 @@ impl JavaClientView {
                             .is_some();
                         this.dialogs.java_picker.sources = Some(sources.clone());
                         if !still_valid {
-                            let fallback_version = sources
-                                .java
-                                .source
-                                .get(&selected_provider)
-                                .and_then(|m| m.keys().next().cloned())
-                                .unwrap_or_default();
+                            let fallback_version = preferred_source_version(
+                                &sources,
+                                &selected_provider,
+                                this.dialogs.java_picker.wanted_major,
+                            );
                             this.dialogs.java_picker.selected_version = fallback_version;
                         }
                     }
@@ -504,24 +523,13 @@ impl JavaClientView {
             return;
         }
         self.dialogs.java_picker.selected_provider = provider.clone();
-        let wanted_major = self
-            .dialogs
-            .java_picker
-            .wanted_major
-            .unwrap_or(17)
-            .to_string();
+        let wanted_major = self.dialogs.java_picker.wanted_major;
         let next_version = self
             .dialogs
             .java_picker
             .sources
             .as_ref()
-            .and_then(|s| s.java.source.get(&provider))
-            .and_then(|m| {
-                m.keys()
-                    .find(|k| k.as_str().contains(wanted_major.as_str()))
-                    .cloned()
-                    .or_else(|| m.keys().next().cloned())
-            })
+            .map(|s| preferred_source_version(s, &provider, wanted_major))
             .unwrap_or_default();
         self.dialogs.java_picker.selected_version = next_version;
         cx.notify();
@@ -1917,7 +1925,7 @@ impl JavaClientView {
         let game_version = picker.game_version.clone();
 
         let subtitle = format!(
-            "Minecraft {} needs Java {wanted_major}. Choose a provider and version, then install.",
+            "Minecraft {} needs Java {wanted_major}. Every provider offers Java 8, 17, 21, 25 and latest — choose a provider and version, then install.",
             if game_version.is_empty() {
                 "—".to_string()
             } else {
@@ -1955,17 +1963,52 @@ impl JavaClientView {
             },
         );
 
-        let mut version_keys: Vec<String> = sources
+        let provider_map = sources
             .as_ref()
-            .and_then(|s| s.java.source.get(&selected_provider))
+            .and_then(|s| s.java.source.get(&selected_provider));
+        let mut version_keys: Vec<String> = provider_map
             .map(|m| m.keys().cloned().collect())
             .unwrap_or_default();
-        version_keys.sort();
-        version_keys.reverse();
+        // Order the choices by Java major (8, 17, 21, 25, latest …).
+        version_keys.sort_by(|a, b| {
+            let key_of = |key: &str| {
+                let entry = provider_map.and_then(|m| m.get(key));
+                let major = entry
+                    .and_then(|e| jm::java_major(&e.version))
+                    .unwrap_or(u32::MAX);
+                let version = entry.map(|e| e.version.clone()).unwrap_or_default();
+                (major, version)
+            };
+            key_of(a).cmp(&key_of(b))
+        });
+        let latest_major = provider_map
+            .map(|m| {
+                m.values()
+                    .filter_map(|e| jm::java_major(&e.version))
+                    .max()
+                    .unwrap_or(0)
+            })
+            .unwrap_or(0);
         let version_labels: Vec<String> = if version_keys.is_empty() {
             vec![format!("Java {wanted_major}")]
         } else {
-            version_keys.iter().map(|v| format!("Java {v}")).collect()
+            version_keys
+                .iter()
+                .map(|key| {
+                    let entry = provider_map.and_then(|m| m.get(key));
+                    let major = entry
+                        .and_then(|e| jm::java_major(&e.version))
+                        .unwrap_or(0);
+                    let shown = entry.map(|e| e.version.as_str()).unwrap_or(key.as_str());
+                    if major > 0 && major == latest_major {
+                        format!("Java {major} - {shown} (Latest)")
+                    } else if major > 0 {
+                        format!("Java {major} - {shown}")
+                    } else {
+                        format!("Java {shown}")
+                    }
+                })
+                .collect()
         };
         let version_label_refs: Vec<&str> = version_labels.iter().map(|s| s.as_str()).collect();
         let version_active = version_keys
@@ -1996,16 +2039,13 @@ impl JavaClientView {
             },
         );
 
-        let selected_entry = sources
-            .as_ref()
-            .and_then(|s| s.java.source.get(&selected_provider))
-            .and_then(|m| {
-                if selected_version.is_empty() {
-                    m.values().next()
-                } else {
-                    m.get(&selected_version).or_else(|| m.values().next())
-                }
-            });
+        let selected_entry = provider_map.and_then(|m| {
+            if selected_version.is_empty() {
+                m.values().next()
+            } else {
+                m.get(&selected_version).or_else(|| m.values().next())
+            }
+        });
         let detail_line = match selected_entry {
             Some(entry) => {
                 let mut v = format!(
