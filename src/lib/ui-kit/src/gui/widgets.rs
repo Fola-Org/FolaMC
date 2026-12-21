@@ -37,8 +37,12 @@ pub fn m3_type<E: Styled>(element: E, role: TypeRole) -> E {
 /// A rounded leading badge with a Material Symbol — the icon chip that
 /// heads every settings block and list row.
 pub fn icon_badge(icon_name: &str, container: ColorRole, on_container: ColorRole) -> Div {
+    // The kit's `rem()` takes design px (typography::BASE_PX = 14), so the
+    // old `rem(2.25)` was a 2.25px box, not the intended 2.25 CSS-rem ≈
+    // 36px badge — the 19px symbol overflowed it and painted hanging
+    // below the title line (picture 5).
     div()
-        .size(rem(2.25))
+        .size(rem(36.0))
         .rounded(px(13.0))
         .bg(color(container))
         .flex()
@@ -145,8 +149,9 @@ pub fn info_row(label: &str, value: String) -> Div {
         )
 }
 
-/// The standard settings block card: icon badge + title + supporting line
-/// heading a body — the one block every settings section is built from.
+/// The standard settings block card: icon badge + title heading one line,
+/// with the supporting line under the title — the one block every settings
+/// section is built from.
 pub fn block_card(
     id: impl Into<ElementId>,
     icon_name: &'static str,
@@ -154,6 +159,11 @@ pub fn block_card(
     supporting: &str,
     body: impl IntoElement,
 ) -> AnyElement {
+    // Picture 5: the badge belongs on the TITLE line — (icon) Title — like
+    // a normal settings header. Centering it against the whole two-line
+    // header block dropped it level with the supporting text, so the name
+    // read as unaccompanied and the icon floated next to the description.
+    let indent = rem(36.0 + SP_3); // badge width + the badge↔title gap
     MaterialCard::new(id, CardVariant::Filled)
         .rounded(radius(R_CARD))
         .w_full()
@@ -180,22 +190,18 @@ pub fn block_card(
                             ColorRole::ON_SECONDARY_CONTAINER,
                         ))
                         .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap(rem(1.0))
-                                .child(
-                                    m3_type(div(), TypeRole::TitleMedium)
-                                        .text_color(color(ColorRole::ON_SURFACE))
-                                        .child(title.to_string()),
-                                )
-                                .child(
-                                    m3_type(div(), TypeRole::BodySmall)
-                                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                                        .child(supporting.to_string()),
-                                ),
+                            m3_type(div().flex_1().min_w_0(), TypeRole::TitleMedium)
+                                .text_color(color(ColorRole::ON_SURFACE))
+                                .child(title.to_string()),
+                        ),
+                )
+                .child(
+                    div()
+                        .pl(indent)
+                        .child(
+                            m3_type(div(), TypeRole::BodySmall)
+                                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                .child(supporting.to_string()),
                         ),
                 )
                 .child(body),
