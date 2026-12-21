@@ -66,8 +66,14 @@ public final class InstancesTab extends FrameLayout {
         setBackgroundColor(theme.background);
 
         LinearLayout content = Ui.column(activity, 0);
-        int hpad = Ui.dp(activity, 20);
-        content.setPadding(hpad, Ui.dp(activity, 16), hpad, Ui.dp(activity, 88));
+        // Match the other tabs: 24dp sides (Home, Skins, Placeholder all use
+        // 24; this screen alone used 20, so its content did not line up with
+        // the rest of the shell) and a normal bottom inset. The 88dp that was
+        // here double-counted the navigation bar: contentFrame is a sibling
+        // of that bar, so content already ends above it, and the extra 64dp
+        // showed up as a dead band under the instance grid.
+        int hpad = Ui.dp(activity, 24);
+        content.setPadding(hpad, Ui.dp(activity, 20), hpad, Ui.dp(activity, 24));
 
         LinearLayout header = Ui.row(activity);
         android.widget.ImageView mark = new android.widget.ImageView(activity);
