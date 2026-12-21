@@ -1483,6 +1483,26 @@ impl JavaClientView {
             .sample(self.now_ms())
             .clamp(0.0, 1.0);
         let slide = self.settings_section_dir * 18.0 * (1.0 - motion_p);
+        // Video 3: the title fades in and rises on the expressive spatial
+        // curve when the section changes (a one-shot per section id).
+        let title_token = folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_SPATIAL;
+        let settings_title_anim = gpui_kit::Animation::new(std::time::Duration::from_millis(
+            title_token.duration_ms,
+        ))
+        .with_easing(folamc_ui_kit::xml::motion::easing(title_token));
+        // The body follows 60ms behind the title on the bouncy spring: the
+        // animation's total run is stretched by the delay and a gate holds
+        // the body at rest until its share starts (the kit's `empty_state`
+        // idiom), so it really waits instead of just running slower.
+        let body_token = folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL;
+        const BODY_DELAY_MS: u64 = 60;
+        let settings_body_anim = gpui_kit::Animation::new(std::time::Duration::from_millis(
+            BODY_DELAY_MS + body_token.duration_ms,
+        ))
+        .with_easing(folamc_ui_kit::xml::motion::easing(body_token));
+        let body_gate = (BODY_DELAY_MS as f32
+            / (BODY_DELAY_MS + body_token.duration_ms) as f32)
+            .clamp(0.0, 0.9);
 
         let pane = match section {
             SECTION_ACCOUNT => self.render_settings_account(cx),
@@ -1520,11 +1540,53 @@ impl JavaClientView {
                     .flex()
                     .flex_col()
                     .gap(rem(14.0))
-                    .child(section_header(
-                        title,
-                        "Changes save to settings.json the moment you make them.",
-                    ))
-                    .child(pane),
+                    .child(
+                        // Video 3: the title fades in and rises ~10px when
+                        // the section changes. The element id carries the
+                        // section number, so the one-shot animation replays
+                        // on every switch (a stable id would only play once).
+                        div()
+                            .id(SharedString::from(format!(
+                                "java-settings-title-{section}"
+                            )))
+                            .with_animation(
+                                "java-settings-title",
+                                settings_title_anim,
+                                move |el, delta| {
+                                    let t = delta.clamp(0.0, 1.0);
+                                    el.opacity(t).mt(px(10.0 * (1.0 - t)))
+                                },
+                            )
+                            .child(section_header(
+                                title,
+                                "Changes save to settings.json the moment you make them.",
+                            )),
+                    )
+                    .child(
+                        // Video 3: the body rises in behind the title on the
+                        // bouncy spring (the kit's `empty_state` idiom: a
+                        // stretched run plus a delay gate). Replays per
+                        // section through the id, like the title.
+                        div()
+                            .id(SharedString::from(format!(
+                                "java-settings-body-{section}"
+                            )))
+                            .with_animation(
+                                "java-settings-body",
+                                settings_body_anim,
+                                move |el, delta| {
+                                    // Held at rest until the delay gate opens.
+                                    let t = if body_gate > 0.0 {
+                                        ((delta - body_gate) / (1.0 - body_gate))
+                                            .clamp(0.0, 1.0)
+                                    } else {
+                                        delta.clamp(0.0, 1.0)
+                                    };
+                                    el.opacity(t).mt(px(12.0 * (1.0 - t)))
+                                },
+                            )
+                            .child(pane),
+                    ),
             )
             .into_any_element()
     }
@@ -1808,48 +1870,61 @@ impl JavaClientView {
             swatches = swatches.child(swatch);
         }
 
-        // Mode chips.
-        let mut mode_row = div().flex().flex_row().gap(rem(8.0));
-        for (label, value, is_selected) in [
-            ("Light", "light", mode == ThemeMode::Light),
-            ("Dark", "dark", mode == ThemeMode::Dark),
-        ] {
-            let icon_name = if value == "light" {
-                "light_mode"
-            } else {
-                "dark_mode"
-            };
-            mode_row = mode_row.child(
-                FilterChip::new(format!("java-set-mode-{value}"), label)
-                    .icon(button_icon(icon_name))
-                    .selected(is_selected)
-                    .on_toggle(cx.listener(move |this, _on: &bool, window, cx| {
+        // Mode and Contrast are single-choice rows, so they wear the
+        // kit's connected segmented group (video 3): one filled pill that
+        // morphs between the options on the fast spatial spring while the
+        // labels cross-fade — instead of separate chips that each only
+        // toggle their own fill. The group's callback runs on the App, so
+        // it reaches the view through a weak handle.
+        let mode_view = cx.entity().downgrade();
+        let mode_value = if mode == ThemeMode::Dark {
+            "dark"
+        } else {
+            "light"
+        };
+        let mode_row = div().flex().flex_row().items_center().child(
+            ConnectedButtonGroup::new("java-set-mode", "Mode")
+                .options([("light", "Light"), ("dark", "Dark")])
+                .icon("light", button_icon("light_mode"))
+                .icon("dark", button_icon("dark_mode"))
+                .selected(mode_value)
+                .segmented()
+                .fit_content()
+                .on_change(move |value, window, cx| {
+                    let _ = mode_view.update(cx, |this, cx| {
                         this.settings.data.appearance.mode = value.to_string();
                         let scheme = theme_scheme_of(&this.settings.data);
                         this.save_settings_status("Mode saved.", cx);
                         step_theme(scheme, window, cx);
-                    })),
-            );
-        }
+                    });
+                }),
+        );
 
-        // Contrast chips.
-        let mut contrast_row = div().flex().flex_row().gap(rem(8.0));
-        for (label, value, is_selected) in [
-            ("Standard", "standard", contrast == Contrast::Standard),
-            ("Medium", "medium", contrast == Contrast::Medium),
-            ("High", "high", contrast == Contrast::High),
-        ] {
-            contrast_row = contrast_row.child(
-                FilterChip::new(format!("java-set-contrast-{value}"), label)
-                    .selected(is_selected)
-                    .on_toggle(cx.listener(move |this, _on: &bool, window, cx| {
+        let contrast_view = cx.entity().downgrade();
+        let contrast_value = match contrast {
+            Contrast::Medium => "medium",
+            Contrast::High => "high",
+            _ => "standard",
+        };
+        let contrast_row = div().flex().flex_row().items_center().child(
+            ConnectedButtonGroup::new("java-set-contrast", "Contrast")
+                .options([
+                    ("standard", "Standard"),
+                    ("medium", "Medium"),
+                    ("high", "High"),
+                ])
+                .selected(contrast_value)
+                .segmented()
+                .fit_content()
+                .on_change(move |value, window, cx| {
+                    let _ = contrast_view.update(cx, |this, cx| {
                         this.settings.data.appearance.contrast = value.to_string();
                         let scheme = theme_scheme_of(&this.settings.data);
                         this.save_settings_status("Contrast saved.", cx);
                         step_theme(scheme, window, cx);
-                    })),
-            );
-        }
+                    });
+                }),
+        );
 
         let body = div()
             .flex()
@@ -1896,26 +1971,33 @@ impl JavaClientView {
     // ── Section: Launch settings ────────────────────────────────────────────
 
     fn render_settings_launch(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        // Landing page chips.
+        // The landing page is a single choice too: the same connected
+        // segmented group, so the selection pill travels between Home and
+        // Discover (video 3) instead of two chips toggling separately.
         let page = self.settings.data.behavior.default_page.clone();
-        let mut page_row = div().flex().flex_row().gap(rem(8.0));
-        for (label, value, is_selected) in [
-            ("Home", "home", page == "home"),
-            ("Discover", "discover", page == "discover"),
-        ] {
-            let icon_name = if value == "home" { "home" } else { "explore" };
-            page_row = page_row.child(
-                FilterChip::new(format!("java-set-page-{value}"), label)
-                    .icon(button_icon(icon_name))
-                    .selected(is_selected)
-                    .on_toggle(cx.listener(move |this, _on: &bool, _window, cx| {
-                        if this.settings.data.behavior.default_page != value {
+        let page_view = cx.entity().downgrade();
+        let page_value: SharedString = if page == "discover" {
+            "discover".into()
+        } else {
+            "home".into()
+        };
+        let page_row = div().flex().flex_row().items_center().child(
+            ConnectedButtonGroup::new("java-set-page", "Open the launcher on")
+                .options([("home", "Home"), ("discover", "Discover")])
+                .icon("home", button_icon("home"))
+                .icon("discover", button_icon("explore"))
+                .selected(page_value)
+                .segmented()
+                .fit_content()
+                .on_change(move |value, _window, cx| {
+                    let _ = page_view.update(cx, |this, cx| {
+                        if this.settings.data.behavior.default_page != value.as_ref() {
                             this.settings.data.behavior.default_page = value.to_string();
                             this.save_settings_status("Landing page saved.", cx);
                         }
-                    })),
-            );
-        }
+                    });
+                }),
+        );
 
         let body = div()
             .flex()
