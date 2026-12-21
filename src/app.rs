@@ -20,6 +20,10 @@ pub fn run() -> Result<()> {
             gpui_kit::init(cx);
             gpui_kit_material::init(cx);
 
+            // Register the bundled Roboto faces (Regular/Medium/SemiBold)
+            // before the first frame asks the text system for "Roboto".
+            crate::lib::assets::register_fonts(cx);
+
             // Initialize the theme from the persisted Appearance settings
             // (Settings ▸ Appearance can retarget it live afterwards).
             let stored = data::load_settings().unwrap_or_default();

@@ -207,6 +207,30 @@ impl LauncherAssets {
     }
 }
 
+/// Register the bundled Roboto faces (Regular/Medium/SemiBold) with GPUI's
+/// text system. The Material typography asks for family "Roboto" at
+/// weights 400/500/600; on hosts without Roboto installed every text
+/// render logged "failed to load font … no font found" and fell back to
+/// an arbitrary system font. Embedding the three faces the theme actually
+/// requests makes the launcher render identically on every machine.
+pub fn register_fonts(cx: &mut App) {
+    const ROBOTO_FACES: &[&str] = &[
+        "fonts/Roboto-Regular.ttf",
+        "fonts/Roboto-Medium.ttf",
+        "fonts/Roboto-SemiBold.ttf",
+    ];
+    let mut faces = Vec::with_capacity(ROBOTO_FACES.len());
+    for path in ROBOTO_FACES {
+        match EmbeddedAssets::get(path) {
+            Some(file) => faces.push(file.data),
+            None => tracing::warn!("bundled font missing: {path}"),
+        }
+    }
+    if let Err(e) = cx.text_system().add_fonts(faces) {
+        tracing::warn!("registering bundled Roboto fonts: {e}");
+    }
+}
+
 impl AssetSource for LauncherAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         // Try our embedded PNGs first for `assets/...` paths.
