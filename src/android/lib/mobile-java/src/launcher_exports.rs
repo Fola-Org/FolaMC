@@ -1,4 +1,4 @@
-//! Android-only: the 38 JNI shims behind `org.fola.folamc.Launcher`.
+//! Android-only: the 70 JNI shims behind `org.fola.folamc.Launcher`.
 //!
 //! `launcher_jni.rs` implements every launcher operation as a pure,
 //! unit-testable helper (`settings_get`, `accounts_state`, …) — but a
@@ -859,5 +859,150 @@ pub extern "C" fn Java_org_fola_folamc_Launcher_engineUninstall(
     let id = unsafe { jstring_to_string(env, id) };
     guarded(env, "engineUninstall", move || {
         launcher_jni::engine_uninstall(&id)
+    })
+}
+
+// ── the mod page, installs, updates, export and the updater ──────────────
+
+/// `Launcher.modFiles(source, projectId)` — the mod page's pickers (a
+/// project's installable files + the game versions/loaders they cover).
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_modFiles(
+    env: JNIEnv,
+    _class: JClass,
+    source: JString,
+    project_id: JString,
+) -> JString {
+    let (s, p) = unsafe {
+        (
+            jstring_to_string(env, source),
+            jstring_to_string(env, project_id),
+        )
+    };
+    guarded(env, "modFiles", move || launcher_jni::mod_files(&s, &p))
+}
+
+/// `Launcher.modInstall(rel, kind, fileJson, originJson)` — download the
+/// picked file into the instance and record its provider origin.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_modInstall(
+    env: JNIEnv,
+    _class: JClass,
+    rel: JString,
+    kind: JString,
+    file_json: JString,
+    origin_json: JString,
+) -> JString {
+    let (r, k, f, o) = unsafe {
+        (
+            jstring_to_string(env, rel),
+            jstring_to_string(env, kind),
+            jstring_to_string(env, file_json),
+            jstring_to_string(env, origin_json),
+        )
+    };
+    guarded(env, "modInstall", move || {
+        launcher_jni::mod_install(&r, &k, &f, &o)
+    })
+}
+
+/// `Launcher.modUpdatesCheck(rel)` — the instance update check.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_modUpdatesCheck(
+    env: JNIEnv,
+    _class: JClass,
+    rel: JString,
+) -> JString {
+    let r = unsafe { jstring_to_string(env, rel) };
+    guarded(env, "modUpdatesCheck", move || {
+        launcher_jni::mod_updates_check(&r)
+    })
+}
+
+/// `Launcher.modUpdateApply(rel, filename)` — apply one pending update.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_modUpdateApply(
+    env: JNIEnv,
+    _class: JClass,
+    rel: JString,
+    filename: JString,
+) -> JString {
+    let (r, f) = unsafe {
+        (
+            jstring_to_string(env, rel),
+            jstring_to_string(env, filename),
+        )
+    };
+    guarded(env, "modUpdateApply", move || {
+        launcher_jni::mod_update_apply(&r, &f)
+    })
+}
+
+/// `Launcher.instanceExport(rel, format, sectionsJson, destPath)` — the
+/// "Export Instance" flow (the desktop's export_modpack_blocking).
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_instanceExport(
+    env: JNIEnv,
+    _class: JClass,
+    rel: JString,
+    format: JString,
+    sections_json: JString,
+    dest: JString,
+) -> JString {
+    let (r, f, s, d) = unsafe {
+        (
+            jstring_to_string(env, rel),
+            jstring_to_string(env, format),
+            jstring_to_string(env, sections_json),
+            jstring_to_string(env, dest),
+        )
+    };
+    guarded(env, "instanceExport", move || {
+        launcher_jni::instance_export(&r, &f, &s, &d)
+    })
+}
+
+/// `Launcher.launcherUpdateCheck()` — the Settings ▸ Update check.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_launcherUpdateCheck(
+    env: JNIEnv,
+    _class: JClass,
+) -> JString {
+    guarded(env, "launcherUpdateCheck", launcher_jni::launcher_update_check)
+}
+
+/// `Launcher.launcherUpdateDownload()` — fetch the newest Android
+/// artifact into the launcher's update folder.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_launcherUpdateDownload(
+    env: JNIEnv,
+    _class: JClass,
+) -> JString {
+    guarded(
+        env,
+        "launcherUpdateDownload",
+        launcher_jni::launcher_update_download,
+    )
+}
+
+/// `Launcher.searchLive(source, kind, query)` — the live provider search
+/// (Discover's fallback when the cache is empty).
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_searchLive(
+    env: JNIEnv,
+    _class: JClass,
+    source: JString,
+    kind: JString,
+    query: JString,
+) -> JString {
+    let (s, k, q) = unsafe {
+        (
+            jstring_to_string(env, source),
+            jstring_to_string(env, kind),
+            jstring_to_string(env, query),
+        )
+    };
+    guarded(env, "searchLive", move || {
+        launcher_jni::search_live(&s, &k, &q)
     })
 }

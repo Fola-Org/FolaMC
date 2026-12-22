@@ -29,6 +29,9 @@ use launcher_core::java::instances::{self, InstanceConfig};
 use launcher_core::java::javamanager;
 use launcher_core::java::layout;
 use launcher_core::java::loaders;
+use launcher_core::java::modinstall;
+use launcher_core::java::modpack;
+use launcher_core::update;
 
 use serde_json::{json, Value};
 
@@ -1565,6 +1568,336 @@ pub fn engine_uninstall(id: &str) -> String {
     })
 }
 
+// ---------------------------------------------------------------------------
+// Mod page, installs, updates, export, the launcher updater and live
+// search — the desktop's modpage.rs / modpack.rs / update.rs flows,
+// each behind the same JSON envelope.
+// ---------------------------------------------------------------------------
+
+/// "modrinth" / "curseforge" (any case) onto the catalog source.
+fn parse_source(label: &str) -> anyhow::Result<catalog::CatalogSource> {
+    match label.trim().to_ascii_lowercase().as_str() {
+        "modrinth" => Ok(catalog::CatalogSource::Modrinth),
+        "curseforge" => Ok(catalog::CatalogSource::CurseForge),
+        other => anyhow::bail!("unknown source {other:?}"),
+    }
+}
+
+/// "mod" / "modpack" / "shader" / "resourcepack" onto the catalog kind.
+fn parse_kind(label: &str) -> anyhow::Result<catalog::CatalogKind> {
+    match label.trim().to_ascii_lowercase().as_str() {
+        "mod" => Ok(catalog::CatalogKind::Mod),
+        "modpack" => Ok(catalog::CatalogKind::Modpack),
+        "shader" => Ok(catalog::CatalogKind::Shader),
+        "resourcepack" => Ok(catalog::CatalogKind::ResourcePack),
+        other => anyhow::bail!("unknown kind {other:?}"),
+    }
+}
+
+/// A JSON array of strings onto `Vec<String>` (missing → empty).
+fn string_array(v: &Value) -> Vec<String> {
+    v.as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(|e| e.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// One `ModFile` in the shape the Android mod page consumes (the same
+/// fields the desktop's pickers read).
+fn mod_file_json(file: &modinstall::ModFile) -> Value {
+    json!({
+        "label": file.label,
+        "filename": file.filename,
+        "url": file.url,
+        "size": file.size,
+        "game_versions": file.game_versions,
+        "loaders": file.loaders,
+        "date_published": file.date_published,
+        "downloads": file.downloads,
+    })
+}
+
+/// The mod page's picked file, sent back over the bridge unchanged.
+fn mod_file_from_json(v: &Value) -> anyhow::Result<modinstall::ModFile> {
+    let label = v["label"].as_str().unwrap_or_default().to_string();
+    let filename = v["filename"].as_str().unwrap_or_default().to_string();
+    let url = v["url"].as_str().unwrap_or_default().to_string();
+    anyhow::ensure!(!filename.is_empty(), "the picked file has no name");
+    anyhow::ensure!(!url.is_empty(), "the picked file has no url");
+    Ok(modinstall::ModFile {
+        label,
+        filename,
+        url,
+        size: v["size"].as_u64().unwrap_or(0),
+        game_versions: string_array(&v["game_versions"]),
+        loaders: string_array(&v["loaders"]),
+        date_published: v["date_published"].as_str().unwrap_or_default().to_string(),
+        downloads: v["downloads"].as_u64().unwrap_or(0),
+    })
+}
+
+/// The instance's config, read straight off its `instance.json` (the
+/// desktop's `open_instance.cfg`).
+fn instance_cfg_of(rel: &str) -> anyhow::Result<InstanceConfig> {
+    let path = config::java_instances_dir()?.join(rel).join("instance.json");
+    let raw = std::fs::read_to_string(&path)?;
+    Ok(serde_json::from_str(&raw)?)
+}
+
+/// `Launcher.modFiles(source, projectId)` — the mod page's pickers: a
+/// project's installable files plus the distinct game versions and
+/// loaders they cover (the desktop's `fetch_mod_files_blocking`).
+pub fn mod_files(source: &str, project_id: &str) -> String {
+    ok_or(|| {
+        let src = parse_source(source)?;
+        let files = modinstall::fetch_mod_files_blocking(src, project_id)
+            .map_err(|e| anyhow::anyhow!(e))?;
+        Ok(json!({
+            "files": files.files.iter().map(mod_file_json).collect::<Vec<_>>(),
+            "game_versions": files.game_versions,
+            "loaders": files.loaders,
+        })
+        .to_string())
+    })
+}
+
+/// `Launcher.modInstall(rel, kind, fileJson, originJson)` — the desktop's
+/// Install step: download the picked file into the instance's category
+/// folder and record its provider origin (what the update check reads).
+pub fn mod_install(rel: &str, kind: &str, file_json: &str, origin_json: &str) -> String {
+    ok_or(|| {
+        anyhow::ensure!(rel_is_valid(rel), "invalid instance path {rel:?}");
+        let kind = parse_kind(kind)?;
+        let file = mod_file_from_json(&serde_json::from_str::<Value>(file_json)?)?;
+        let origin: modinstall::InstalledOrigin = serde_json::from_str(origin_json)?;
+        let dest = modinstall::download_mod_into_instance_blocking(rel, kind, &file)?;
+        let _ = modinstall::record_origin_blocking(rel, &file.filename, &origin);
+        Ok(json!({ "ok": true, "path": dest }).to_string())
+    })
+}
+
+/// `Launcher.modUpdatesCheck(rel)` — the instance update check: every
+/// installed file with a recorded origin is re-fetched from its provider
+/// and the newest file the instance can still run is compared by label.
+/// Blocking (one provider round-trip per tracked mod) — worker thread.
+pub fn mod_updates_check(rel: &str) -> String {
+    ok_or(|| {
+        anyhow::ensure!(rel_is_valid(rel), "invalid instance path {rel:?}");
+        let cfg = instance_cfg_of(rel)?;
+        let mut updates = Vec::new();
+        for (filename, origin) in modinstall::load_origins_blocking(rel) {
+            let source = match origin.source.as_str() {
+                "curseforge" => catalog::CatalogSource::CurseForge,
+                _ => catalog::CatalogSource::Modrinth,
+            };
+            let Ok(files) = modinstall::fetch_mod_files_blocking(source, &origin.project_id)
+            else {
+                continue;
+            };
+            // The newest file the instance can still run.
+            let newest = files
+                .matching(&cfg.game_version, &cfg.loader)
+                .into_iter()
+                .next()
+                .cloned();
+            if let Some(file) = newest {
+                if file.label != origin.label {
+                    updates.push(json!({
+                        "filename": filename,
+                        "current": origin.label,
+                        "file": mod_file_json(&file),
+                        "source": origin.source,
+                        "project_id": origin.project_id,
+                    }));
+                }
+            }
+        }
+        Ok(json!({ "ok": true, "updates": updates }).to_string())
+    })
+}
+
+/// `Launcher.modUpdateApply(rel, filename)` — apply one pending update:
+/// re-download the newest matching file over the old one and refresh
+/// its origin row.
+pub fn mod_update_apply(rel: &str, filename: &str) -> String {
+    ok_or(|| {
+        anyhow::ensure!(rel_is_valid(rel), "invalid instance path {rel:?}");
+        anyhow::ensure!(!filename.is_empty(), "no file selected");
+        let cfg = instance_cfg_of(rel)?;
+        let origin = modinstall::load_origins_blocking(rel)
+            .into_iter()
+            .find(|(name, _)| name == filename)
+            .map(|(_, origin)| origin)
+            .ok_or_else(|| anyhow::anyhow!("{filename} has no recorded origin"))?;
+        let source = match origin.source.as_str() {
+            "curseforge" => catalog::CatalogSource::CurseForge,
+            _ => catalog::CatalogSource::Modrinth,
+        };
+        let files = modinstall::fetch_mod_files_blocking(source, &origin.project_id)
+            .map_err(|e| anyhow::anyhow!(e))?;
+        let newest = files
+            .matching(&cfg.game_version, &cfg.loader)
+            .into_iter()
+            .next()
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("no newer file for this instance"))?;
+        modinstall::download_mod_into_instance_blocking(rel, catalog::CatalogKind::Mod, &newest)?;
+        let recorded = modinstall::InstalledOrigin {
+            source: origin.source,
+            project_id: origin.project_id,
+            label: newest.label.clone(),
+            game_version: cfg.game_version.clone(),
+            loader: cfg.loader.clone(),
+        };
+        modinstall::record_origin_blocking(rel, &filename, &recorded)?;
+        Ok(json!({ "ok": true, "label": newest.label }).to_string())
+    })
+}
+
+/// The export format from its label OR file extension ("MRPACK" /
+/// ".mrpack" / "mrpack" all mean the same thing).
+fn parse_format(label: &str) -> anyhow::Result<modpack::ModpackFormat> {
+    let cleaned = label
+        .trim()
+        .trim_start_matches('.')
+        .to_ascii_uppercase();
+    match cleaned.as_str() {
+        "MRPACK" => Ok(modpack::ModpackFormat::Mrpack),
+        "FMCPACK" => Ok(modpack::ModpackFormat::FmcPack),
+        "ZIP" => Ok(modpack::ModpackFormat::Zip),
+        "FMCZIP" => Ok(modpack::ModpackFormat::FmcZip),
+        other => anyhow::bail!("unknown export format {other:?}"),
+    }
+}
+
+/// An export section from its label ("Mods", "Worlds", …).
+fn parse_section(label: &str) -> Option<modpack::ExportSection> {
+    match label.trim() {
+        "Mods" => Some(modpack::ExportSection::Mods),
+        "Config" => Some(modpack::ExportSection::Config),
+        "Resource packs" => Some(modpack::ExportSection::ResourcePacks),
+        "Shader packs" => Some(modpack::ExportSection::ShaderPacks),
+        "Worlds" => Some(modpack::ExportSection::Saves),
+        "Screenshots" => Some(modpack::ExportSection::Screenshots),
+        _ => None,
+    }
+}
+
+/// `Launcher.instanceExport(rel, format, sectionsJson, destPath)` — the
+/// "Export Instance" flow: pack the picked sections into `destPath` in
+/// the picked format (the desktop's `export_modpack_blocking`). The
+/// Java side owns the file picker (SAF); this only writes the file.
+pub fn instance_export(rel: &str, format: &str, sections_json: &str, dest: &str) -> String {
+    ok_or(|| {
+        anyhow::ensure!(rel_is_valid(rel), "invalid instance path {rel:?}");
+        let format = parse_format(format)?;
+        let sections: Vec<modpack::ExportSection> = serde_json::from_str::<Value>(sections_json)?
+            .as_array()
+            .map(|list| {
+                list.iter()
+                    .filter_map(|v| v.as_str().and_then(parse_section))
+                    .collect()
+            })
+            .unwrap_or_default();
+        anyhow::ensure!(
+            !sections.is_empty(),
+            "pick at least one content section"
+        );
+        anyhow::ensure!(!dest.trim().is_empty(), "no destination picked");
+        let cfg = instance_cfg_of(rel)?;
+        let dir = config::java_instances_dir()?.join(rel);
+        let dest_path = std::path::PathBuf::from(dest.trim());
+        let written = modpack::export_modpack_blocking(&dir, &cfg, &dest_path, format, &sections)?;
+        Ok(json!({ "ok": true, "path": written, "bytes": std::fs::metadata(&written).map(|m| m.len()).unwrap_or(0) }).to_string())
+    })
+}
+
+/// The desktop's "last check" stamp format — local time, minute
+/// precision, exactly what Settings ▸ Update shows.
+fn chrono_now_local() -> String {
+    chrono::Local::now().format("%Y-%m-%d %H:%M").to_string()
+}
+
+/// `Launcher.launcherUpdateCheck()` — the Settings ▸ Update check, the
+/// exact rule the desktop runs: fetch the FolaAssets index, compare the
+/// newest verid against this build's, remember the check in
+/// settings.json. On Android an update means installing the newer APK.
+pub fn launcher_update_check() -> String {
+    ok_or(|| {
+        let index = update::fetch_index_blocking()?;
+        let latest = index.latest();
+        let outdated = index.is_outdated(crate::version::VERID);
+        let date = update::fetch_release_date_blocking().unwrap_or_default();
+        // Remember the check like the desktop's settings view does.
+        if let Ok(mut settings) = data::load_settings() {
+            settings.updater.last_check =
+                Some(chrono_now_local());
+            settings.updater.known_latest = latest.map(|r| r.version.clone());
+            settings.updater.known_latest_verid = latest.map(|r| r.verid);
+            settings.updater.known_release_date = Some(date.clone()).filter(|d| !d.is_empty());
+            let _ = data::save_settings(&settings);
+        }
+        Ok(json!({
+            "ok": true,
+            "current": launcher_version(),
+            "current_verid": crate::version::VERID,
+            "latest": latest.map(|r| r.version.clone()),
+            "latest_verid": latest.map(|r| r.verid),
+            "outdated": outdated,
+            "artifact": latest.and_then(|r| r.update_artifact.clone()),
+            "release_date": date,
+        })
+        .to_string())
+    })
+}
+
+/// `Launcher.launcherUpdateDownload()` — the "Download update" step:
+/// fetch this platform's artifact from FolaAssets into the launcher's
+/// `update/` folder (the shared `download_update_blocking`, exactly the
+/// desktop's destination) and answer `{path, name, bytes}` — the Java
+/// side then streams it into the user-picked SAF destination.
+pub fn launcher_update_download() -> String {
+    ok_or(|| {
+        let index = update::fetch_index_blocking()?;
+        let latest = index
+            .latest()
+            .ok_or_else(|| anyhow::anyhow!("the index publishes no versions yet"))?;
+        let artifact = latest
+            .update_artifact
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("this version publishes no Android artifact"))?;
+        let dest = update::download_update_blocking(&artifact, &|_, _| {})?;
+        Ok(json!({
+            "ok": true,
+            "path": dest,
+            "name": latest.version,
+            "bytes": std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0),
+        })
+        .to_string())
+    })
+}
+
+/// `Launcher.searchLive(source, kind, query)` — the live provider search
+/// (the Discover tab's fallback when the cache is empty or stale), the
+/// desktop's `search_live_blocking` with the same card shape as
+/// `catalogItems`.
+pub fn search_live(source: &str, kind: &str, query: &str) -> String {
+    ok_or(|| {
+        let src = parse_source(source)?;
+        let kind = parse_kind(kind)?;
+        let result = catalog::search_live_blocking(src, kind, query, 40)
+            .map_err(|e| anyhow::anyhow!(e))?;
+        Ok(json!({
+            "items": result.items.iter().map(item_json).collect::<Vec<_>>(),
+            "total": result.total,
+        })
+        .to_string())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1882,6 +2215,184 @@ mod tests {
             let tail = details["console"]["lines"].as_array().unwrap();
             assert_eq!(tail.len(), 160);
             assert_eq!(tail[0], "line 199", "newest first");
+        });
+    }
+
+    // ── the mod page / export / update surface ──────────────────────────
+
+    #[test]
+    fn mod_file_round_trips_through_the_bridge_json() {
+        let file = modinstall::ModFile {
+            label: "Sodium 0.6 (0.6.0)".into(),
+            filename: "sodium-fabric-0.6.0.jar".into(),
+            url: "https://cdn.modrinth.com/data/sodium.jar".into(),
+            size: 1_234_567,
+            game_versions: vec!["1.21.4".into(), "1.21.5".into()],
+            loaders: vec!["Fabric".into()],
+            date_published: "2026-01-02T03:04:05Z".into(),
+            downloads: 42,
+        };
+        let json_text = mod_file_json(&file).to_string();
+        let back =
+            mod_file_from_json(&serde_json::from_str::<Value>(&json_text).unwrap()).unwrap();
+        assert_eq!(back.label, file.label);
+        assert_eq!(back.filename, file.filename);
+        assert_eq!(back.url, file.url);
+        assert_eq!(back.size, file.size);
+        assert_eq!(back.game_versions, file.game_versions);
+        assert_eq!(back.loaders, file.loaders);
+    }
+
+    #[test]
+    fn mod_file_json_rejects_missing_identity() {
+        let bad = json!({ "label": "x", "url": "" }).to_string();
+        let err = mod_file_from_json(&serde_json::from_str::<Value>(&bad).unwrap())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("no name") || err.contains("no url"));
+    }
+
+    #[test]
+    fn source_and_kind_parsers_cover_the_provider_labels() {
+        assert!(matches!(
+            parse_source("Modrinth"),
+            Ok(catalog::CatalogSource::Modrinth)
+        ));
+        assert!(matches!(
+            parse_source("curseforge"),
+            Ok(catalog::CatalogSource::CurseForge)
+        ));
+        assert!(parse_source("github").is_err());
+        assert!(matches!(
+            parse_kind("mod"),
+            Ok(catalog::CatalogKind::Mod)
+        ));
+        assert!(matches!(
+            parse_kind("ResourcePack"),
+            Ok(catalog::CatalogKind::ResourcePack)
+        ));
+        assert!(parse_kind("skin").is_err());
+    }
+
+    #[test]
+    fn export_format_and_section_parsers_match_the_desktop_labels() {
+        assert!(matches!(
+            parse_format(".mrpack"),
+            Ok(modpack::ModpackFormat::Mrpack)
+        ));
+        assert!(matches!(
+            parse_format("FMCZIP"),
+            Ok(modpack::ModpackFormat::FmcZip)
+        ));
+        assert!(parse_format("tar").is_err());
+        // Every ALL label must parse back (the Java side sends labels).
+        for section in modpack::ExportSection::ALL {
+            let parsed = parse_section(section.label())
+                .unwrap_or_else(|| panic!("label {} did not parse", section.label()));
+            assert_eq!(parsed.label(), section.label());
+        }
+    }
+
+    #[test]
+    fn instance_export_writes_the_picked_sections_into_the_archive() {
+        with_test_data_dir(|| {
+            let made: Value =
+                serde_json::from_str(&instance_create(&instance_cfg("Exported"))).unwrap();
+            let rel = std::path::Path::new(made["path"].as_str().unwrap())
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .to_string();
+            let mc = instances_base().unwrap().join(&rel).join("minecraft");
+            std::fs::create_dir_all(mc.join("mods")).unwrap();
+            std::fs::create_dir_all(mc.join("screenshots")).unwrap();
+            std::fs::write(mc.join("mods").join("a.jar"), b"jar bytes").unwrap();
+            std::fs::write(mc.join("screenshots").join("shot.png"), b"png").unwrap();
+            let dest = std::env::temp_dir().join(format!("folamc-export-{rel}.zip"));
+            let out: Value = serde_json::from_str(&instance_export(
+                &rel,
+                "ZIP",
+                r#"["Mods","Screenshots"]"#,
+                dest.to_str().unwrap(),
+            ))
+            .unwrap();
+            assert_eq!(out["ok"], true, "the export json was {out}");
+            assert!(std::fs::metadata(&dest).map(|m| m.len() > 0).unwrap_or(false));
+            let _ = std::fs::remove_file(&dest);
+
+            // No sections picked → the desktop's "pick at least one" error.
+            let none: Value = serde_json::from_str(&instance_export(
+                &rel,
+                "ZIP",
+                "[]",
+                dest.to_str().unwrap(),
+            ))
+            .unwrap();
+            assert!(none["error"].as_str().is_some());
+        });
+    }
+
+    #[test]
+    fn mod_install_downloads_and_records_the_origin() {
+        with_test_data_dir(|| {
+            let made: Value =
+                serde_json::from_str(&instance_create(&instance_cfg("Modded"))).unwrap();
+            let rel = std::path::Path::new(made["path"].as_str().unwrap())
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .to_string();
+            let file = json!({
+                "label": "Test 1.0",
+                "filename": "test-1.0.jar",
+                "url": "https://127.0.0.1.invalid/test-1.0.jar",
+                "size": 13,
+                "game_versions": ["1.21.4"],
+                "loaders": ["Fabric"],
+                "date_published": "",
+                "downloads": 0,
+            });
+            let origin = json!({
+                "source": "modrinth",
+                "project_id": "test-project",
+                "label": "Test 1.0",
+                "game_version": "1.21.4",
+                "loader": "Fabric",
+            });
+            // An unreachable provider URL must come back as the bridge's
+            // error envelope (never a panic, never a partial file).
+            let failed: Value = serde_json::from_str(&mod_install(
+                &rel,
+                "mod",
+                &file.to_string(),
+                &origin.to_string(),
+            ))
+            .unwrap();
+            assert!(failed["error"].as_str().is_some(), "json was {failed}");
+            let base = instances_base().unwrap().join(&rel).join("minecraft");
+            assert!(
+                !base.join("mods").join("test-1.0.jar").is_file(),
+                "a failed download must not leave a file behind"
+            );
+            assert!(
+                modinstall::load_origins_blocking(&rel).is_empty(),
+                "a failed install records no origin"
+            );
+
+            // The origin registry itself — what the update check reads —
+            // round-trips exactly as the desktop writes it.
+            let recorded = modinstall::InstalledOrigin {
+                source: "modrinth".into(),
+                project_id: "test-project".into(),
+                label: "Test 1.0".into(),
+                game_version: "1.21.4".into(),
+                loader: "Fabric".into(),
+            };
+            modinstall::record_origin_blocking(&rel, "test-1.0.jar", &recorded).unwrap();
+            let loaded = modinstall::load_origins_blocking(&rel);
+            assert_eq!(loaded.len(), 1);
+            assert_eq!(loaded[0].0, "test-1.0.jar");
+            assert_eq!(loaded[0].1, recorded);
         });
     }
 }

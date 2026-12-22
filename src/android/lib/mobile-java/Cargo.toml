@@ -28,6 +28,9 @@ launcher-core = { path = "../../../lib/launcher-core" }
 # Bridge types only: the JSON envelope + the blocking device-code runtime.
 anyhow = "1"
 serde_json = "1"
+# The updater's "last check" stamp (Settings ▸ Update), same version the
+# desktop workspace pins.
+chrono = { version = "0.4", features = ["serde"] }
 tokio = { version = "1", features = ["rt", "time"] }
 uuid = { version = "1", features = ["v4"] }
 

@@ -284,4 +284,68 @@ public final class Launcher {
 
     /** Remove one installed runtime (answers the refreshed bundle list). */
     public static native String engineUninstall(String id);
+
+    // ── the mod page, installs, updates and export ────────────────────────
+
+    /**
+     * A project's installable files for the mod page: {files:[{label,
+     * filename, url, size, game_versions, loaders, date_published,
+     * downloads}], game_versions:[...], loaders:[...]} — the desktop's
+     * fetch_mod_files_blocking.
+     */
+    public static native String modFiles(String source, String projectId);
+
+    /**
+     * The Install step: download the picked file into the instance's
+     * category folder and record its provider origin (what the update
+     * check reads). Answers {"ok":true,"path":...} or {"error":...}.
+     */
+    public static native String modInstall(
+            String rel, String kind, String fileJson, String originJson);
+
+    /**
+     * The instance update check: {updates:[{filename, current, file,
+     * source, project_id}]} — every tracked mod with a newer provider
+     * file this instance can still run. Blocking; worker thread.
+     */
+    public static native String modUpdatesCheck(String rel);
+
+    /**
+     * Apply one pending update (re-download over the old file, refresh
+     * the origin row). Answers {"ok":true,"label":...} or {"error":...}.
+     */
+    public static native String modUpdateApply(String rel, String filename);
+
+    /**
+     * The "Export Instance" flow: pack the picked sections into
+     * destPath in the picked format ("MRPACK" / "FMCPACK" / "ZIP" /
+     * "FMCZIP"). The Java side owns the file picker (SAF).
+     */
+    public static native String instanceExport(
+            String rel, String format, String sectionsJson, String destPath);
+
+    // ── the launcher updater ──────────────────────────────────────────────
+
+    /**
+     * The Settings ▸ Update check, the desktop's exact rule: the newest
+     * FolaAssets verid against this build's. Answers {current, latest,
+     * latest_verid, outdated, artifact, release_date} or {"error":...}.
+     */
+    public static native String launcherUpdateCheck();
+
+    /**
+     * Fetch the newest Android artifact into the launcher's update
+     * folder. Answers {"ok":true,"path":...,"name":...,"bytes":...} —
+     * the UI then streams it into the user-picked SAF destination.
+     */
+    public static native String launcherUpdateDownload();
+
+    // ── live search ───────────────────────────────────────────────────────
+
+    /**
+     * The live provider search (Discover's fallback when the cache is
+     * empty): {items:[...], total} in the same card shape as
+     * {@link #catalogItems(String, String)}.
+     */
+    public static native String searchLive(String source, String kind, String query);
 }

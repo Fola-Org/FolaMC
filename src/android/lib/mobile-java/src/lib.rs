@@ -20,7 +20,7 @@
 //! 8. [`launcher_jni`] — the launcher surface (`org.fola.folamc.Launcher`):
 //!    settings, accounts, auth, instances and the catalog, served from the
 //!    shared `launcher-core` crate over JSON;
-//! 9. [`launcher_exports`] — the 29 Android-only `#[no_mangle]` shims that
+//! 9. [`launcher_exports`] — the 70 Android-only `#[no_mangle]` shims that
 //!    bind `org.fola.folamc.Launcher` to the `launcher_jni` helpers —
 //!    without them every launcher call died with `UnsatisfiedLinkError`.
 //!
