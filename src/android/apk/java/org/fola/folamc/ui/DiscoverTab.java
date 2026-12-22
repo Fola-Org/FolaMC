@@ -31,14 +31,18 @@ import java.util.List;
 /**
  * The Discover tab — Modrinth + CurseForge browsing with the desktop's
  * sort/view controls, 180ms-debounced search, source and category chips,
- * recycled card rows, and Install writing a real instance through the
- * shared instance code. Only Modpacks + Mods are live (like the desktop);
- * the other categories say so.
+ * recycled card rows, and Install opening the real flows through the
+ * shared bridge. Modpacks, Mods, Resource Packs and Shaders are live
+ * lists (exactly the desktop's serving set); Data Packs and Servers
+ * are placeholders (the desktop's too).
  */
 public final class DiscoverTab extends LinearLayout {
 
     private static final String[] CATEGORIES = {
             "Modpacks", "Mods", "Resource Packs", "Data Packs", "Shaders", "Servers",
+    };
+    private static final String[] CATEGORY_KINDS = {
+            "modpack", "mod", "resourcepack", "", "shader", "",
     };
     private static final String[] SORT_LABELS = {
             "Relevance", "Downloads", "Follows", "Recently created", "Recently updated",
@@ -349,15 +353,16 @@ public final class DiscoverTab extends LinearLayout {
         }
     }
 
-    /** True when this category has data (Modpacks + Mods, like the desktop). */
+    /** True when this category has data (Modpacks, Mods, Resource Packs
+     * and Shaders — the desktop's live set). */
     private boolean categoryIsLive() {
-        return category == 0 || category == 1;
+        return !CATEGORY_KINDS[category].isEmpty();
     }
 
     /**
-     * Jump to one category tab (the details view's Add-more Browse, §8).
-     * The catalog serves Mod and Modpack today; the placeholder tabs are
-     * stated as such by the desktop too.
+     * Jump to one category tab (the details view's Add-more Browse, §8):
+     * the desktop's discover_tab_for mapping — mods → Mods (1),
+     * resourcepacks → Resource Packs (2), shaders → Shaders (4).
      */
     public void openCategory(int index) {
         selectCategory(index);
@@ -370,7 +375,7 @@ public final class DiscoverTab extends LinearLayout {
     }
 
     public void reload() {
-        final String kind = category == 0 ? "modpack" : "mod";
+        final String kind = CATEGORY_KINDS[category];
         final String source = curseforge ? "curseforge" : "modrinth";
         heading.setText("Discover " + CATEGORIES[category].toLowerCase());
         if (!categoryIsLive()) {
@@ -475,7 +480,8 @@ public final class DiscoverTab extends LinearLayout {
         card.addView(Ui.text(activity, CATEGORIES[category] + " are coming soon",
                 15, theme.onBackground, true));
         card.addView(Ui.text(activity,
-                "Modpacks and Mods are live from Modrinth and CurseForge right now.",
+                "Modpacks, Mods, Resource Packs and Shaders are live from "
+                        + "Modrinth and CurseForge right now.",
                 13, theme.onSurfaceVariant, false));
         noticeSlot.addView(card, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));

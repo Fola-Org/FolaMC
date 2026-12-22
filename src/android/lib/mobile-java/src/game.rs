@@ -616,7 +616,7 @@ fn game_launch_thread(rel: &str, abi: AndroidAbi, surface: usize) -> Result<()> 
     let account = refresh_active_account_blocking().or_else(|refresh_error| {
         active_launch_account(!online).ok_or_else(|| {
             anyhow!(
-                "no account is signed in (the last refresh said: {refresh_error}) —                  sign in or launch offline from Settings"
+                "no account is signed in (the last refresh said: {refresh_error}) — sign in or launch offline from Settings"
             )
         })
     })?;

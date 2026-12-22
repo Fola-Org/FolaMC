@@ -353,10 +353,16 @@ fn source_of(label: &str) -> catalog::CatalogSource {
 }
 
 fn kind_of(label: &str) -> catalog::CatalogKind {
-    if label.eq_ignore_ascii_case("modpack") || label.eq_ignore_ascii_case("modpacks") {
-        catalog::CatalogKind::Modpack
-    } else {
-        catalog::CatalogKind::Mod
+    let cleaned: String = label
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    match cleaned.as_str() {
+        "modpack" | "modpacks" => catalog::CatalogKind::Modpack,
+        "shader" | "shaders" | "shaderpack" | "shaderpacks" => catalog::CatalogKind::Shader,
+        "resourcepack" | "resourcepacks" => catalog::CatalogKind::ResourcePack,
+        _ => catalog::CatalogKind::Mod,
     }
 }
 

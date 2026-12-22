@@ -72,23 +72,20 @@ public final class InstanceDetailsView extends FrameLayout {
         reload();
     }
 
-    /** The §7 tab set: Vanilla vs Modded (every loader but Vanilla). */
+    /** The §7 tab set — the desktop's detail_tabs exactly: Vanilla shows
+     * Mods / Screenshots / Resourcepacks / World / Console (the old
+     * combined Content overview is gone); every other loader adds
+     * Shaderpacks after Resourcepacks. */
     private void buildTabs() {
         tabs.clear();
-        if ("Vanilla".equals(cfg.optString("loader", "Vanilla"))) {
-            tabs.add("content");
-            tabs.add("screenshots");
-            tabs.add("resourcepacks");
-            tabs.add("world");
-            tabs.add("console");
-        } else {
-            tabs.add("mods");
-            tabs.add("screenshots");
-            tabs.add("resourcepacks");
+        tabs.add("mods");
+        tabs.add("screenshots");
+        tabs.add("resourcepacks");
+        if (!"Vanilla".equals(cfg.optString("loader", "Vanilla"))) {
             tabs.add("shaderpacks");
-            tabs.add("world");
-            tabs.add("console");
         }
+        tabs.add("world");
+        tabs.add("console");
     }
 
     private void build() {
@@ -168,9 +165,19 @@ public final class InstanceDetailsView extends FrameLayout {
         LinearLayout.LayoutParams textsLp = new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         textsLp.leftMargin = Ui.dp(activity, 12);
-        texts.addView(Ui.text(activity, cfg.optString("name", rel),
-                18, theme.onBackground, true));
+        // Single-line + ellipsize: the status chip and the Edit action
+        // ride the same row, so a long name must yield, not push them off.
+        android.text.TextUtils.TruncateAt ellipsize =
+                android.text.TextUtils.TruncateAt.END;
+        TextView titleText = Ui.text(activity, cfg.optString("name", rel),
+                18, theme.onBackground, true);
+        titleText.setMaxLines(1);
+        titleText.setEllipsize(ellipsize);
+        texts.addView(titleText, Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         metaLine = Ui.text(activity, meta(), 12, theme.onSurfaceVariant, false);
+        metaLine.setMaxLines(1);
+        metaLine.setEllipsize(ellipsize);
         texts.addView(metaLine, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         header.addView(texts, textsLp);
@@ -282,9 +289,6 @@ public final class InstanceDetailsView extends FrameLayout {
     }
 
     private static String tabLabel(String tab) {
-        if ("content".equals(tab)) {
-            return "Content";
-        }
         if ("mods".equals(tab)) {
             return "Mods";
         }
@@ -345,7 +349,8 @@ public final class InstanceDetailsView extends FrameLayout {
         }
     }
 
-    /** §8: Content and Mods get Browse + Import; the others import only. */
+    /** §8: every category tab gets the Add-more menu but Screenshots and
+     * Console (view/manage-only). */
     private boolean supportsAdd(String tab) {
         return !"screenshots".equals(tab) && !"console".equals(tab);
     }
@@ -356,7 +361,7 @@ public final class InstanceDetailsView extends FrameLayout {
         menu.setBackground(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
         int pad = Ui.dp(activity, 8);
         menu.setPadding(pad, pad, pad, pad);
-        if ("mods".equals(tab) || "content".equals(tab)) {
+        if ("mods".equals(tab) || "resourcepacks".equals(tab) || "shaderpacks".equals(tab)) {
             menu.addView(menuRow(theme, "Browse", "Jump to Discover", new Runnable() {
                 @Override
                 public void run() {
@@ -518,8 +523,7 @@ public final class InstanceDetailsView extends FrameLayout {
             paintConsole(theme);
             return;
         }
-        String key = "content".equals(tab) ? "content" : tab;
-        JSONArray entries = details.optJSONArray(key);
+        JSONArray entries = details.optJSONArray(tab);
         if (entries == null || entries.length() == 0) {
             contentArea.addView(Ui.text(activity,
                     "Nothing here yet \u2014 Add more\u2026 copies content in.",
@@ -560,29 +564,29 @@ public final class InstanceDetailsView extends FrameLayout {
         texts.addView(Ui.text(activity, sub, 11, theme.onSurfaceFaint, false));
         row.addView(texts, textsLp);
 
-        if (!"content".equals(tab) || !"screenshot".equals(entry.optString("category", ""))) {
-            row.addView(Ui.iconButton(activity, R.drawable.ic_close,
-                    theme.onSurfaceVariant, "Delete " + entry.optString("name", ""),
-                    new View.OnClickListener() {
-                        @Override
-                        public void onClick(View v) {
-                            FolaApp.get().call(new FolaApp.LauncherCall<String>() {
-                                @Override
-                                public String run() throws Exception {
-                                    return Launcher.instanceDeleteEntry(rel, tab,
-                                            entry.optString("name", ""));
-                                }
-                            }, new FolaApp.Ui<String>() {
-                                @Override
-                                public void onUi(String raw) {
-                                    shell.showNotice(raw);
-                                    reload();
-                                }
-                            });
-                        }
-                    }), new LinearLayout.LayoutParams(
-                    Ui.dp(activity, 40), Ui.dp(activity, 40)));
-        }
+        // The manage half of view/manage: every category deletes (the
+        // desktop's rule — Console alone manages nothing).
+        row.addView(Ui.iconButton(activity, R.drawable.ic_close,
+                theme.onSurfaceVariant, "Delete " + entry.optString("name", ""),
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        FolaApp.get().call(new FolaApp.LauncherCall<String>() {
+                            @Override
+                            public String run() throws Exception {
+                                return Launcher.instanceDeleteEntry(rel, tab,
+                                        entry.optString("name", ""));
+                            }
+                        }, new FolaApp.Ui<String>() {
+                            @Override
+                            public void onUi(String raw) {
+                                shell.showNotice(raw);
+                                reload();
+                            }
+                        });
+                    }
+                }), new LinearLayout.LayoutParams(
+                Ui.dp(activity, 40), Ui.dp(activity, 40)));
         return row;
     }
 

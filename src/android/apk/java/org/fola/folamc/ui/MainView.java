@@ -810,13 +810,23 @@ public final class MainView extends FrameLayout {
         }
     }
 
-    /** Add-more Browse (§8): jump Discover to the serving category tab. */
+    /** Add-more Browse (§8): jump Discover to the serving category tab —
+     * the desktop's discover_tab_for: mods → Mods (1), resourcepacks →
+     * Resource Packs (2), shaderpacks → Shaders (4), else Modpacks (0). */
     public void browseFor(String tab) {
+        int target = 0;
+        if ("mods".equals(tab)) {
+            target = 1;
+        } else if ("resourcepacks".equals(tab)) {
+            target = 2;
+        } else if ("shaderpacks".equals(tab)) {
+            target = 4;
+        }
         setSelected(2, true);
         if (discoverTab == null) {
             discoverTab = new DiscoverTab(activity, this);
         }
-        discoverTab.openCategory("mods".equals(tab) ? 1 : 0);
+        discoverTab.openCategory(target);
     }
 
     /** The bridge's notice lines, surfaced at the shell's bottom edge. */

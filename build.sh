@@ -615,8 +615,18 @@ find_android_clang() {
     local bin
     bin="$(find "$ndk/toolchains/llvm/prebuilt" -maxdepth 2 -type d -name bin 2>/dev/null | head -1)"
     [ -n "$bin" ] || return 1
+    local triple="$1"
     local wrapper
-    wrapper="$(find "$bin" -maxdepth 1 -name "$1*-clang" 2>/dev/null | sort | head -1)"
+    wrapper="$(find "$bin" -maxdepth 1 -name "$triple*-clang" 2>/dev/null | sort | head -1)"
+    # The NDK names its 32-bit wrappers armv7a-linux-androideabi<api>-clang
+    # while the rust triple is armv7-linux-androideabi — fall back to the
+    # NDK spelling before giving up.
+    if [ -z "$wrapper" ]; then
+        case "$triple" in
+            armv7-*) wrapper="$(find "$bin" -maxdepth 1 \
+                        -name "armv7a-${triple#armv7-}*-clang" 2>/dev/null | sort | head -1)" ;;
+        esac
+    fi
     [ -n "$wrapper" ] || return 1
     printf '%s\n' "$wrapper"
 }
