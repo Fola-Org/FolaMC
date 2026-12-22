@@ -19,6 +19,14 @@ tracing.workspace = true
 flate2 = "1"
 sha1_smol = "1"
 
+# The mobile-Java engine's Android JRE bundles are tar.xz archives
+# (java/engine.rs): lzma-rust decodes the raw LZMA2 streams (pure Rust, so
+# the same crate cross-builds under the Android NDK with no C library), the
+# .xz container walk in engine.rs feeds it block headers; sha2 verifies the
+# pinned artifact digests before anything is unpacked.
+lzma-rust = "0.1"
+sha2 = "0.10"
+
 # The launcher's own network stack. rustls (not native-tls/OpenSSL) so the
 # same crate also builds under the Android NDK with no host OpenSSL.
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }

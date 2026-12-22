@@ -532,7 +532,7 @@ pub fn java_major(version: &str) -> Option<u32> {
 /// callback is given. Blocking — the crate's reqwest stack is async, so
 /// this drives a current-thread tokio runtime (the same pattern as
 /// `downloads::download_client_jar_blocking`).
-fn download_archive(url: &str, dir: &Path, on_progress: Option<ProgressFn<'_>>) -> Result<PathBuf> {
+pub(crate) fn download_archive(url: &str, dir: &Path, on_progress: Option<ProgressFn<'_>>) -> Result<PathBuf> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -977,7 +977,7 @@ fn extract_tar(archive: &Path, dir: &Path) -> Result<()> {
 
 /// Minimal ustar reader: typeflag '0'/'\0' files and '5' dirs, long names
 /// via the `././@LongLink` GNU extension. Every path is zip-slip checked.
-fn extract_tar_stream<R: Read>(reader: &mut R, dir: &Path) -> Result<()> {
+pub(crate) fn extract_tar_stream<R: Read>(reader: &mut R, dir: &Path) -> Result<()> {
     let mut header = [0u8; 512];
     let mut pending_long_name: Option<String> = None;
     loop {

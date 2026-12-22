@@ -2,6 +2,8 @@
 
 pub mod assets;
 pub mod catalog;
+pub mod engine;
+pub mod engine_xz;
 pub mod instances;
 pub mod javamanager;
 pub mod launch;
