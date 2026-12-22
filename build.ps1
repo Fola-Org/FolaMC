@@ -415,6 +415,10 @@ function Find-AndroidClang($triple) {
 }
 
 function Build-Android {
+    if (-not $AndroidAbis -or $AndroidAbis.Count -eq 0) {
+        Note 'android: no ABIs selected — nothing to build'
+        return $false
+    }
     foreach ($abi in $AndroidAbis) {
         if (-not (Ensure-AndroidTarget $abi)) {
             Note "android: build failed for $abi (the rustup target is not installed)"
@@ -481,6 +485,8 @@ if ($Clean) { Clean-Outputs }
 
 Pick-Targets
 Choose-AndroidFlags
+
+Say "==> targets: $($Targets -join ', ') — host: $HostOs, PS $($PSVersionTable.PSVersion), ABIs: $($AndroidAbis -join ' ')"
 
 $Failed = New-Object 'System.Collections.Generic.List[string]'
 
