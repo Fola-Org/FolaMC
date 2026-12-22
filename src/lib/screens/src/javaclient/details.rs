@@ -1015,12 +1015,26 @@ impl JavaClientView {
         }
     }
 
+    /// Record a console Copy click (the button's "Copied" receipt starts).
+    fn note_console_copied(&mut self, cx: &mut Context<Self>) {
+        self.console_copied_ms = Some(self.now_ms());
+        cx.notify();
+    }
+
+    /// Whether the console Copy receipt is still showing.
+    fn console_copy_recent(&self) -> bool {
+        self.console_copied_ms
+            .map(|t| self.now_ms() - t < 1_600.0)
+            .unwrap_or(false)
+    }
+
     fn render_details_console(&mut self, det: &OpenInstance, cx: &mut Context<Self>) -> AnyElement {
         // A live (or just-finished) game session for THIS instance
         // streams here — its merged stdout + stderr, plus the launcher's
         // own launch/exit lines.
         if let Some(live) = self.live_games.get(&det.rel) {
             let running = live.is_running();
+            let live_lines = Arc::clone(&live.lines);
             let snapshot: Vec<String> = live
                 .lines
                 .lock()
@@ -1066,6 +1080,28 @@ impl JavaClientView {
             } else {
                 header = header.child(status_chip(0x4FCB6B, "Exited"));
             }
+            // Copy: the whole visible console (raw lines — the ZWSP fold
+            // points are display-only, they never reach the clipboard).
+            // The button flips to "Copied" for a moment as feedback (the
+            // javaclient window has no toast host, so the button itself
+            // is the receipt).
+            let copied = self.console_copy_recent();
+            header = header.child(
+                material_button(
+                    SharedString::from(format!("java-console-copy-{}", live.pid)),
+                    ButtonVariant::Tonal,
+                )
+                .button_size(ButtonSize::Small)
+                .icon(button_icon(if copied { "check" } else { "content_copy" }))
+                .child(if copied { "Copied" } else { "Copy" })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.note_console_copied(cx);
+                    if let Ok(buf) = live_lines.lock() {
+                        let text = buf.join("\n");
+                        cx.write_to_clipboard(text.into());
+                    }
+                })),
+            );
 
             let mut lines = div().flex().flex_col().gap(rem(1.0));
             for line in snapshot.iter() {
@@ -1120,6 +1156,9 @@ impl JavaClientView {
                     .child(wrap_console_line(line)),
             );
         }
+        // Copy feedback: the button wears "Copied" for a moment (there is
+        // no toast host in this window, so the button is the receipt).
+        let copied = self.console_copy_recent();
         div()
             .w_full()
             .flex()
@@ -1135,6 +1174,9 @@ impl JavaClientView {
                     .child(
                         m3_type(div(), TypeRole::LabelLarge)
                             .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
                             .child(format!(
                                 "{} — last {} lines of {} ({})",
                                 console.file,
@@ -1142,6 +1184,25 @@ impl JavaClientView {
                                 det.cfg.name,
                                 human_bytes(console.bytes)
                             )),
+                    )
+                    // Copy the log tail (raw text; the ZWSP fold points are
+                    // display-only and never reach the clipboard).
+                    .child(
+                        material_button("java-console-log-copy", ButtonVariant::Tonal)
+                            .button_size(ButtonSize::Small)
+                            .icon(button_icon(if copied {
+                                "check"
+                            } else {
+                                "content_copy"
+                            }))
+                            .child(if copied { "Copied" } else { "Copy" })
+                            .on_click({
+                                let text = console.lines.join("\n");
+                                cx.listener(move |this, _, _, cx| {
+                                    this.note_console_copied(cx);
+                                    cx.write_to_clipboard(text.clone().into());
+                                })
+                            }),
                     ),
             )
             .child(

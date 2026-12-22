@@ -522,6 +522,9 @@ pub struct JavaClientView {
     /// The details header's Edit dropdown menu (the split button next
     /// to Play) is open.
     edit_menu_open: bool,
+    /// When the console's Copy button last fired — the button wears
+    /// "Copied" for ~1.6s after (its click receipt; no toast host here).
+    console_copied_ms: Option<f64>,
     skin_state: SkinState,
     // The fullscreen Settings page (three groups; see `settings`).
     settings: SettingsState,
@@ -973,6 +976,7 @@ impl JavaClientView {
             modpack_job: ModpackJob::new(),
             export_dialog: ExportDialog::new(),
             edit_menu_open: false,
+            console_copied_ms: None,
             skin_state: SkinState::new(now),
             settings: SettingsState::new(stored),
             settings_panel_t: M3Motion::spatial(0.0, now),
@@ -1660,6 +1664,16 @@ impl JavaClientView {
         if let Some((_, t)) = &self.recent_group_move {
             if now_ms - *t > 450.0 {
                 self.recent_group_move = None;
+            } else {
+                animating = true;
+            }
+        }
+        // The console Copy receipt: the button wears "Copied" for 1.6s —
+        // keep the frame loop alive while it shows, and clear it once it
+        // expires so the label reverts on the next paint.
+        if let Some(t) = self.console_copied_ms {
+            if now_ms - t > 1_600.0 {
+                self.console_copied_ms = None;
             } else {
                 animating = true;
             }
