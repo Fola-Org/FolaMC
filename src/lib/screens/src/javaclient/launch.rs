@@ -410,6 +410,12 @@ impl JavaClientView {
             .spawn(async move {
                 let dir = crate::launcher::config::java_instances_dir()?.join(&rel_for_spawn);
                 let settings = crate::launcher::data::load_settings().unwrap_or_default();
+                // Launch-time self-heal: instances prepared before the
+                // library pipeline existed launch with a bare client jar
+                // (and the wrong main class era). This fetches the version
+                // package JSON + libraries when they're missing — a
+                // no-op, quick check when everything is already on disk.
+                launch::ensure_launch_dependencies(&cfg_for_spawn);
                 let plan = launch::build_launch_plan(
                     &dir,
                     &cfg_for_spawn,

@@ -36,6 +36,9 @@ pub struct AssetProgress {
     pub jar_bytes: u64,
     /// The client jar's expected size from the manifest (0 = unknown).
     pub jar_total: u64,
+    /// The libraries step finished (the version's own library jars +
+    /// natives — quick when everything is already on disk).
+    pub libs_done: bool,
     /// The index step finished.
     pub index_done: bool,
     /// Objects downloaded so far (including ones already on disk).
@@ -47,11 +50,13 @@ pub struct AssetProgress {
 }
 
 impl AssetProgress {
-    /// 0..1 over the whole three-step flow (objects weighted by count).
+    /// 0..1 over the whole four-step flow (objects weighted by count).
     pub fn fraction(&self) -> f32 {
         let mut done = 0.0;
         let mut total = 0.0;
         done += if self.jar_done { 1.0 } else { 0.0 };
+        total += 1.0;
+        done += if self.libs_done { 1.0 } else { 0.0 };
         total += 1.0;
         done += if self.index_done { 1.0 } else { 0.0 };
         total += 1.0;
@@ -79,6 +84,7 @@ struct ProgressInner {
     jar_done: AtomicBool,
     jar_bytes: AtomicU64,
     jar_total: AtomicU64,
+    libs_done: AtomicBool,
     index_done: AtomicBool,
     objects_done: AtomicU64,
     objects_total: AtomicU64,
@@ -105,6 +111,10 @@ impl ProgressHandle {
         self.inner.jar_bytes.fetch_add(n, Ordering::Relaxed);
     }
 
+    pub fn set_libs_done(&self) {
+        self.inner.libs_done.store(true, Ordering::Relaxed);
+    }
+
     pub fn set_index_done(&self) {
         self.inner.index_done.store(true, Ordering::Relaxed);
     }
@@ -128,6 +138,7 @@ impl ProgressHandle {
             jar_done: self.inner.jar_done.load(Ordering::Relaxed),
             jar_bytes: self.inner.jar_bytes.load(Ordering::Relaxed),
             jar_total: self.inner.jar_total.load(Ordering::Relaxed),
+            libs_done: self.inner.libs_done.load(Ordering::Relaxed),
             index_done: self.inner.index_done.load(Ordering::Relaxed),
             objects_done: self.inner.objects_done.load(Ordering::Relaxed),
             objects_total: self.inner.objects_total.load(Ordering::Relaxed),
@@ -177,32 +188,9 @@ pub fn needs_index(version: &str) -> bool {
 /// The version JSON (package) for `version` from the cached Mojang
 /// manifest — fetched on demand and returned parsed.
 pub async fn version_json(version: &str) -> Result<Value> {
-    let manifest = catalog::cached_manifest_value().ok_or_else(|| {
-        anyhow!("no cached Mojang manifest — open Discover or press Fetch again first")
-    })?;
-    let entry = manifest
-        .get("versions")
-        .and_then(|v| v.as_array())
-        .ok_or_else(|| anyhow!("the cached manifest is malformed"))?
-        .iter()
-        .find(|v| v.get("id").and_then(|i| i.as_str()) == Some(version))
-        .ok_or_else(|| anyhow!("version {version} is not in the manifest"))?;
-    let package_url = entry
-        .get("url")
-        .and_then(|u| u.as_str())
-        .ok_or_else(|| anyhow!("the manifest entry has no package URL"))?;
-
-    let client = catalog::http_client().map_err(|e| anyhow!(e))?;
-    client
-        .get(package_url)
-        .send()
+    crate::downloads::ensure_version_json(version)
         .await
-        .map_err(|e| anyhow!("fetching the {version} package: {e}"))?
-        .error_for_status()
-        .map_err(|e| anyhow!("fetching the {version} package: {e}"))?
-        .json::<Value>()
-        .await
-        .map_err(|e| anyhow!("parsing the {version} package: {e}"))
+        .map_err(|e| anyhow!(e))
 }
 
 /// Fetch the `assetIndex` of `version`, verify sha1 + size, write
@@ -420,12 +408,16 @@ pub struct VanillaPrepReport {
     pub index_id: String,
     pub index_path: PathBuf,
     pub objects_downloaded: usize,
+    /// The version's own library jars + natives that are on disk
+    /// (already-complete files count too — the step is a no-op walk
+    /// when everything is present).
+    pub libraries: usize,
 }
 
-/// "Make sure this game version's vanilla parts are present": jar → index
-/// → objects, updating `progress` as steps complete. `with_objects` is
-/// false for the modded flows (their objects step runs on first launch).
-/// Blocking — call from a background executor.
+/// "Make sure this game version's vanilla parts are present": jar →
+/// libraries → index → objects, updating `progress` as steps complete.
+/// `with_objects` is false for the modded flows (their objects step runs
+/// on first launch). Blocking — call from a background executor.
 pub fn prepare_vanilla_blocking(
     version: &str,
     with_objects: bool,
@@ -439,6 +431,22 @@ pub fn prepare_vanilla_blocking(
             .map_err(|e| anyhow!("client jar: {e}"))?;
     }
     progress.set_jar_done();
+
+    // Step 1½ — the version's own libraries (launchwrapper, LWJGL,
+    // JInput… into the shared maven tree; per-OS natives into the
+    // natives cache). A no-op walk when everything is already on disk —
+    // every file is sha1/size-checked, never re-downloaded.
+    let libraries = match crate::downloads::download_libraries_blocking(version) {
+        Ok(report) => report.artifacts + report.natives,
+        Err(e) => {
+            // The libraries are launch-critical, but an offline prepare
+            // that already has everything cached still succeeds below —
+            // the launch self-heal (launch.rs) retries this too.
+            tracing::warn!("libraries for {version}: {e}");
+            0
+        }
+    };
+    progress.set_libs_done();
 
     // Step 2 — asset index (sha1-verified; skipped when present+matching).
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -460,6 +468,7 @@ pub fn prepare_vanilla_blocking(
         index_id: id,
         index_path: index_file,
         objects_downloaded,
+        libraries,
     })
 }
 
@@ -480,20 +489,21 @@ mod tests {
     }
 
     #[test]
-    fn progress_fraction_walks_the_three_steps() {
+    fn progress_fraction_walks_the_four_steps() {
         let handle = ProgressHandle::new();
         assert!((handle.fraction() - 0.0).abs() < 1e-6);
 
         handle.set_objects_total(4);
-        // jar + index done, 2 of 4 objects → (2 + 2) / (2 + 4).
+        // jar + libraries + index done, 2 of 4 objects → (3 + 2) / (3 + 4).
         handle.set_jar_done();
+        handle.set_libs_done();
         handle.set_index_done();
         handle.note_object(10);
         handle.note_object(20);
-        assert!((handle.fraction() - 4.0 / 6.0).abs() < 1e-6);
+        assert!((handle.fraction() - 5.0 / 7.0).abs() < 1e-6);
 
         let snap = handle.snapshot();
-        assert!(snap.jar_done && snap.index_done);
+        assert!(snap.jar_done && snap.libs_done && snap.index_done);
         assert_eq!(snap.objects_done, 2);
         assert_eq!(snap.objects_total, 4);
         assert_eq!(snap.bytes, 30);
@@ -503,6 +513,7 @@ mod tests {
     fn fraction_stays_in_range() {
         let handle = ProgressHandle::new();
         handle.set_jar_done();
+        handle.set_libs_done();
         handle.set_index_done();
         handle.set_objects_total(2);
         handle.note_object(1);

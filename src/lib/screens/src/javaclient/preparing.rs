@@ -140,6 +140,11 @@ impl PreparingState {
                     detail: String::new(),
                 },
                 PreparingStep {
+                    label: "Download the Minecraft libraries".to_string(),
+                    status: StepStatus::Pending,
+                    detail: String::new(),
+                },
+                PreparingStep {
                     label: "Download the Minecraft index".to_string(),
                     status: StepStatus::Pending,
                     detail: String::new(),
@@ -159,6 +164,11 @@ impl PreparingState {
                 vec![
                     PreparingStep {
                         label: format!("Check the Minecraft {game_version} jar"),
+                        status: StepStatus::Pending,
+                        detail: String::new(),
+                    },
+                    PreparingStep {
+                        label: format!("Check the Minecraft {game_version} libraries"),
                         status: StepStatus::Pending,
                         detail: String::new(),
                     },
@@ -208,7 +218,17 @@ impl PreparingState {
                     jar_caption(snap.jar_bytes, snap.jar_total)
                 };
                 if snap.jar_done {
-                    self.steps[1].status = if snap.index_done {
+                    // The libraries step walks every jar with a sha1 check —
+                    // no byte stream to show, just the running bar.
+                    self.steps[1].status = if snap.libs_done {
+                        StepStatus::Done
+                    } else {
+                        StepStatus::Running(0.0)
+                    };
+                    self.steps[1].detail = String::new();
+                }
+                if snap.jar_done && snap.libs_done {
+                    self.steps[2].status = if snap.index_done {
                         StepStatus::Done
                     } else {
                         StepStatus::Running(0.5)
@@ -224,7 +244,7 @@ impl PreparingState {
                     };
                     // Files for the asset step: "451 / 5129 files · 8%", the
                     // count the user marked in picture 4.
-                    self.steps[2].detail = if snap.objects_total == 0 || snap.index_done && frac >= 1.0 {
+                    self.steps[3].detail = if snap.objects_total == 0 || snap.index_done && frac >= 1.0 {
                         String::new()
                     } else {
                         format!(
@@ -234,7 +254,7 @@ impl PreparingState {
                             pct(frac)
                         )
                     };
-                    self.steps[2].status = if snap.index_done && frac >= 1.0 {
+                    self.steps[3].status = if snap.index_done && frac >= 1.0 {
                         StepStatus::Done
                     } else if snap.index_done {
                         StepStatus::Running(frac)
@@ -245,7 +265,7 @@ impl PreparingState {
             }
             PrepareFlow::Modded(_) => {
                 // The vanilla "check" steps stream with real byte fractions
-                // while the jar/index download (the loader drives step 2).
+                // while the jar/index download (the loader drives step 3).
                 if let Some(handle) = &self.vanilla_progress {
                     let snap = handle.snapshot();
                     if snap.jar_done {
@@ -257,8 +277,11 @@ impl PreparingState {
                         self.steps[0].status = StepStatus::Running(jar_frac);
                         self.steps[0].detail = jar_caption(snap.jar_bytes, snap.jar_total);
                     }
-                    if snap.index_done {
+                    if snap.jar_done && snap.libs_done {
                         self.mark_done(1);
+                    }
+                    if snap.index_done {
+                        self.mark_done(2);
                     }
                 }
                 let Some(progress) = &self.loader_progress else {
@@ -271,13 +294,14 @@ impl PreparingState {
                 let frac = (done as f32 / total as f32).clamp(0.0, 1.0);
                 self.steps[0].status = StepStatus::Done;
                 self.steps[1].status = StepStatus::Done;
-                self.steps[2].detail = if frac >= 1.0 {
+                self.steps[2].status = StepStatus::Done;
+                self.steps[3].detail = if frac >= 1.0 {
                     String::new()
                 } else {
                     // The loader step fetches jars: "3 / 12 files · 25%".
                     format!("{} / {} files · {}%", done, total, pct(frac))
                 };
-                self.steps[2].status = if frac >= 1.0 {
+                self.steps[3].status = if frac >= 1.0 {
                     StepStatus::Done
                 } else {
                     StepStatus::Running(frac)
@@ -415,6 +439,15 @@ impl JavaClientView {
                 } else {
                     vanilla.set_jar_done();
                 }
+                // The version's own libraries (launchwrapper + LWJGL era,
+                // guava/brigadier era) — a sha1-verified walk when
+                // everything is already on disk.
+                if let Err(e) = crate::launcher::downloads::download_libraries_blocking(
+                    &game_version,
+                ) {
+                    tracing::warn!("libraries for {game_version}: {e}");
+                }
+                vanilla.set_libs_done();
                 if assets::needs_index(&game_version) {
                     let rt = tokio_rt()?;
                     rt.block_on(assets::download_index(&game_version))?;
@@ -423,7 +456,8 @@ impl JavaClientView {
                     vanilla.set_index_done();
                 }
                 // Pass the SAME handle the dialog polls — a fresh one here
-                // would leave step 2 at zero until the install finished.
+                // would leave the loader step at zero until the install
+                // finished.
                 loaders::install_loader_blocking(loader, &loader_version, &game_version, &progress)
             });
             let result = result.await;

@@ -519,6 +519,83 @@ pub fn main_class_for(loader: LoaderKind) -> &'static str {
     }
 }
 
+/// Is this a pre-1.6 game id ("1.5.2", "1.0", old snapshots like "13w02a",
+/// "b1.8.1", "a1.2.6", "rd-132211")? Those versions boot through
+/// `net.minecraft.launchwrapper.Launch` with positional-arg command lines
+/// — `net.minecraft.client.main.Main` didn't exist yet.
+pub fn version_is_pre_1_6(version: &str) -> bool {
+    let v = version.trim();
+    // Classic release ids: "1.<minor>[.<patch>]".
+    let mut parts = v.split('.');
+    if let (Some("1"), Some(minor)) = (parts.next(), parts.next()) {
+        let minor: String = minor
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        if let Ok(minor) = minor.parse::<u32>() {
+            return minor < 6;
+        }
+    }
+    // Old snapshot ids are YYwWW[a-c]. 1.6 shipped in July 2013 (13w26),
+    // so every earlier year — and 13w20 down — is pre-1.6.
+    if v.len() >= 5 {
+        let b = v.as_bytes();
+        if b[0].is_ascii_digit() && b[1].is_ascii_digit() && b[2] == b'w' {
+            let year = (b[0] - b'0') as u32 * 10 + (b[1] - b'0') as u32;
+            let week: String = v[3..]
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
+            if let Ok(week) = week.parse::<u32>() {
+                return year < 13 || (year == 13 && week <= 20);
+            }
+        }
+    }
+    // Beta / alpha / classic / pre-classic ids.
+    v.starts_with("b1") || v.starts_with("a1") || v.starts_with("c0") || v.starts_with("rd-")
+}
+
+/// 1.13 was the LWJGL 3 switch: from there on the natives dir is also
+/// advertised as `org.lwjgl.librarypath` (LWJGL 3 looks there first).
+fn version_at_least_1_13(version: &str) -> bool {
+    let mut parts = version.trim().split('.');
+    let (Some("1"), Some(minor)) = (parts.next(), parts.next()) else {
+        return true; // unknown ids: assume modern
+    };
+    let minor: String = minor
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    minor.parse::<u32>().map(|m| m >= 13).unwrap_or(true)
+}
+
+/// The main class a launch runs: the loader's own main for Fabric /
+/// Quilt; otherwise the version's package JSON `mainClass` (Mojang names
+/// `net.minecraft.launchwrapper.Launch` for every pre-1.6 version,
+/// `net.minecraft.client.main.Main` after), with the era heuristic as
+/// the fallback when the package JSON was never cached.
+pub fn resolve_main_class(loader: LoaderKind, version: &str) -> String {
+    match loader {
+        LoaderKind::Fabric | LoaderKind::Quilt => main_class_for(loader).to_string(),
+        LoaderKind::Vanilla | LoaderKind::Forge | LoaderKind::NeoForge => {
+            if let Some(json) = crate::downloads::cached_version_json(version) {
+                if let Some(main) = json
+                    .get("mainClass")
+                    .and_then(|m| m.as_str())
+                    .filter(|m| !m.is_empty())
+                {
+                    return main.to_string();
+                }
+            }
+            if version_is_pre_1_6(version) {
+                "net.minecraft.launchwrapper.Launch".to_string()
+            } else {
+                main_class_for(loader).to_string()
+            }
+        }
+    }
+}
+
 /// Build the launch plan from the instance, the user's `<instancename>.json`
 /// profile and the account the flow resolved. The instance folder is the
 /// jar's home: `--gameDir` (and the process cwd) is `<instance>/minecraft`.
@@ -540,23 +617,60 @@ pub fn build_launch_plan(
     );
 
     // Classpath: the client jar first, then every jar under the LWJGL
-    // root (the shared libraries tree — loader jars, their companions
-    // and LWJGL itself all live there, Maven-style).
+    // root (the shared libraries tree — the version's own libraries,
+    // loader jars, their companions and LWJGL itself all live there,
+    // Maven-style). The client jar is often also inside the tree, so the
+    // whole list is de-duplicated by canonical path — a jar twice on
+    // `-cp` is noise in the console line and hides real problems.
     let mut classpath = vec![client_jar.clone()];
     let lwjgl_root = PathBuf::from(&profile.lwjgl);
     if lwjgl_root.is_dir() {
         classpath.extend(jars_under(&lwjgl_root));
     }
+    let mut seen = std::collections::HashSet::new();
+    classpath.retain(|p| {
+        let key = p
+            .canonicalize()
+            .unwrap_or_else(|_| p.to_path_buf())
+            .to_string_lossy()
+            .to_string();
+        seen.insert(key)
+    });
+
+    // The version's package JSON, cached at prepare time: the real
+    // mainClass (launchwrapper pre-1.6), the real assetIndex id ("legacy"
+    // / "pre-1.6" instead of the version id) and the natives set.
+    let version_json = crate::downloads::cached_version_json(&cfg.game_version);
 
     // JVM args: heap (unless the user opted for Java's default), the
-    // encoding Minecraft needs, then any custom args verbatim.
-    let mut jvm_args = vec!["-Dfile.encoding=UTF-8".to_string()];
+    // encoding Minecraft needs, the log4shell hardening (old versions
+    // ship vulnerable log4j2 builds), then any custom args verbatim.
+    let mut jvm_args = vec![
+        "-Dfile.encoding=UTF-8".to_string(),
+        "-Dlog4j2.formatMsgNoLookups=true".to_string(),
+    ];
     if !settings.memory_auto {
         if settings.min_memory_mb > 0 {
             jvm_args.push(format!("-Xms{}M", settings.min_memory_mb));
         }
         if settings.max_memory_mb > 0 {
             jvm_args.push(format!("-Xmx{}M", settings.max_memory_mb));
+        }
+    }
+    // The natives: extracted from the cached per-OS natives jars into
+    // the instance's own folder (see ensure_launch_dependencies). Present
+    // for every version that has natives in its package JSON.
+    let natives_dir = extract_natives(&instance_dir, &cfg.game_version);
+    if let Some(dir) = &natives_dir {
+        jvm_args.push(format!(
+            "-Djava.library.path={}",
+            dir.to_string_lossy()
+        ));
+        if version_at_least_1_13(&cfg.game_version) {
+            jvm_args.push(format!(
+                "-Dorg.lwjgl.librarypath={}",
+                dir.to_string_lossy()
+            ));
         }
     }
     jvm_args.extend(settings.custom_args.split_whitespace().map(str::to_string));
@@ -568,7 +682,6 @@ pub fn build_launch_plan(
         .with_context(|| format!("creating the log dir {}", cwd.join("logs").display()))?;
 
     let assets_dir = config::assets_dir()?;
-    let index_id = cfg.game_version.clone();
 
     // The modloader this launch uses: the profile's MODLOADER field wins
     // (the user may have switched it in the editor); older profiles fall
@@ -576,43 +689,155 @@ pub fn build_launch_plan(
     // their Knot mains, which then bring in the loader jars from the
     // classpath (all under the LWJGL root, Maven-style).
     let loader = LoaderKind::from_label(&profile.loader_label(cfg));
-    let mut args = vec![
-        "--username".to_string(),
-        account.username.clone(),
-        "--version".to_string(),
-        cfg.game_version.clone(),
-        "--gameDir".to_string(),
-        ".".to_string(),
-        "--assetsDir".to_string(),
-        assets_dir.to_string_lossy().to_string(),
-        "--assetIndex".to_string(),
-        index_id,
-        "--accessToken".to_string(),
-        if account.offline {
-            "0".to_string()
+
+    // Pre-1.6 versions boot through launchwrapper, whose jopt-simple
+    // command line parser rejects unknown options: the game args are the
+    // pair of positional `${auth_player_name} ${auth_session}` followed
+    // by `--gameDir` / `--assetsDir` — exactly the version's own
+    // `minecraftArguments` template. Everything else (the modern
+    // `--username …` block, width/height) must stay off the command line.
+    let args = if version_is_pre_1_6(&cfg.game_version) {
+        let session = if account.offline {
+            "token:0".to_string()
         } else {
-            account.access_token.clone()
-        },
-        "--uuid".to_string(),
-        account.uuid.clone(),
-        "--userType".to_string(),
-        account.user_type.to_string(),
-    ];
-    if settings.window_width > 0 && settings.window_height > 0 {
-        args.push("--width".into());
-        args.push(settings.window_width.to_string());
-        args.push("--height".into());
-        args.push(settings.window_height.to_string());
-    }
+            format!("token:{}", account.access_token)
+        };
+        vec![
+            account.username.clone(),
+            session,
+            "--gameDir".to_string(),
+            cwd.to_string_lossy().to_string(),
+            "--assetsDir".to_string(),
+            assets_dir.to_string_lossy().to_string(),
+        ]
+    } else {
+        // The assetIndex id the game expects is the package JSON's
+        // (pre-1.6 indexes are named "legacy"/"pre-1.6", not "1.0").
+        let index_id = version_json
+            .as_ref()
+            .and_then(|json| {
+                json.pointer("/assetIndex/id")
+                    .and_then(|i| i.as_str())
+                    .map(str::to_string)
+            })
+            .filter(|id| !id.is_empty())
+            .unwrap_or_else(|| cfg.game_version.clone());
+        let mut args = vec![
+            "--username".to_string(),
+            account.username.clone(),
+            "--version".to_string(),
+            cfg.game_version.clone(),
+            "--gameDir".to_string(),
+            ".".to_string(),
+            "--assetsDir".to_string(),
+            assets_dir.to_string_lossy().to_string(),
+            "--assetIndex".to_string(),
+            index_id,
+            "--accessToken".to_string(),
+            if account.offline {
+                "0".to_string()
+            } else {
+                account.access_token.clone()
+            },
+            "--uuid".to_string(),
+            account.uuid.clone(),
+            "--userType".to_string(),
+            account.user_type.to_string(),
+        ];
+        if settings.window_width > 0 && settings.window_height > 0 {
+            args.push("--width".into());
+            args.push(settings.window_width.to_string());
+            args.push("--height".into());
+            args.push(settings.window_height.to_string());
+        }
+        args
+    };
 
     Ok(LaunchPlan {
         java_exe: resolve_java_exe(cfg, settings)?,
         jvm_args,
         classpath,
-        main_class: main_class_for(loader).to_string(),
+        main_class: resolve_main_class(loader, &cfg.game_version),
         args,
         cwd,
     })
+}
+
+/// Extract the version's natives into `<instance>/natives/<version>` and
+/// return the folder — `None` when this machine has no cached natives
+/// jars for the version (no natives in its package JSON, or the jar
+/// downloads never ran). The folder is rebuilt fresh on every launch so
+/// a version switch can never mix .so files.
+fn extract_natives(instance_dir: &Path, version: &str) -> Option<PathBuf> {
+    let jars = crate::downloads::cached_natives_jars(version);
+    if jars.is_empty() {
+        return None;
+    }
+    let dir = instance_dir.join("natives").join(version);
+    // Fresh on every launch: stale libraries from a previous version
+    // would shadow the right ones.
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).ok()?;
+    for jar in &jars {
+        // The libraries' `extract` field names what to drop — always
+        // META-INF junk in practice.
+        if let Err(e) = crate::java::javamanager::extract_zip_excluding(
+            jar,
+            &dir,
+            &["META-INF/", "META-INF"],
+        ) {
+            tracing::warn!("natives {} extraction failed: {e}", jar.display());
+        }
+    }
+    // Only hand the folder over when something actually landed.
+    let populated = std::fs::read_dir(&dir)
+        .map(|entries| entries.flatten().count() > 0)
+        .unwrap_or(false);
+    populated.then_some(dir)
+}
+
+/// Launch-time self-heal for instances prepared before the library
+/// pipeline existed (their classpath was a lone, duplicated client jar):
+/// cache the version's package JSON when missing and download the
+/// version's libraries. Best-effort — offline, the launch continues with
+/// whatever is on disk and the game's own error says what is missing.
+/// Blocking; call from a background executor.
+pub fn ensure_launch_dependencies(cfg: &InstanceConfig) {
+    let version = cfg.game_version.trim();
+    if version.is_empty() {
+        return;
+    }
+    if crate::downloads::cached_version_json(version).is_some() {
+        // The metadata is cached — the library jars were (or are being)
+        // resolved against it; a quick completeness check happens inside.
+    } else {
+        tracing::info!(
+            "No cached package JSON for {version} — fetching it for the launch"
+        );
+    }
+    match crate::downloads::download_libraries_blocking(version) {
+        Ok(report) => {
+            if report.artifacts > 0 || report.natives > 0 {
+                tracing::info!(
+                    "Launch libraries for {version}: {} jars + {} natives on disk",
+                    report.artifacts,
+                    report.natives
+                );
+            }
+            if !report.failures.is_empty() {
+                tracing::warn!(
+                    "Some libraries for {version} could not be fetched: {}",
+                    report.failures.join("; ")
+                );
+            }
+        }
+        Err(e) => {
+            // Offline launches (and instances whose version left the
+            // manifest) still go through — the plan falls back to the
+            // era heuristics.
+            tracing::warn!("Launch library check for {version} failed: {e}");
+        }
+    }
 }
 
 /// The full command line a plan runs (the console shows it on launch).
@@ -689,6 +914,49 @@ pub fn launch_wrapper(settings: &JavaSettings) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pre_1_6_versions_are_detected_by_era() {
+        // Classic releases before the modern launcher era.
+        for v in ["1.0", "1.5.2", "1.4.7", "1.2.5", "1.1"] {
+            assert!(version_is_pre_1_6(v), "{v} should be pre-1.6");
+        }
+        // Old snapshot / beta / alpha / classic ids.
+        for v in ["b1.8.1", "b1.7.3", "a1.2.6", "c0.30", "rd-132211", "13w02a"] {
+            assert!(version_is_pre_1_6(v), "{v} should be pre-1.6");
+        }
+        // The modern era boots through net.minecraft.client.main.Main.
+        for v in ["1.6.4", "1.12.2", "1.13", "1.21.4", "24w14a", "1.20.1"] {
+            assert!(!version_is_pre_1_6(v), "{v} should NOT be pre-1.6");
+        }
+    }
+
+    #[test]
+    fn pre_1_6_launches_boot_through_launchwrapper() {
+        // Without a cached package JSON the era heuristic names the real
+        // entry point; modern versions keep the classic main.
+        assert_eq!(
+            resolve_main_class(LoaderKind::Vanilla, "1.0"),
+            "net.minecraft.launchwrapper.Launch"
+        );
+        assert_eq!(
+            resolve_main_class(LoaderKind::Vanilla, "1.21.4"),
+            "net.minecraft.client.main.Main"
+        );
+        // Loader mains always win.
+        assert_eq!(
+            resolve_main_class(LoaderKind::Fabric, "1.0"),
+            "net.fabricmc.loader.impl.launch.knot.KnotClient"
+        );
+    }
+
+    #[test]
+    fn lwjgl3_versions_advertise_the_librarypath() {
+        assert!(version_at_least_1_13("1.13"));
+        assert!(version_at_least_1_13("1.21.4"));
+        assert!(!version_at_least_1_13("1.12.2"));
+        assert!(!version_at_least_1_13("1.0"));
+    }
 
     fn profile_json() -> String {
         r#"{
@@ -790,5 +1058,127 @@ mod tests {
             "NeoForge"
         );
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    // ─── End-to-end (network): the real Mojang pipeline for 1.0 ─────────
+    //
+    // cargo test -p launcher-core --lib -- --ignored launch_1_0 --nocapture
+    #[test]
+    #[ignore]
+    fn launch_1_0_end_to_end_against_mojang() {
+        let home = std::env::temp_dir().join(format!("folamc-e2e-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        std::env::set_var("FOLAMC_HOME", &home);
+        crate::config::ensure_layout().unwrap();
+
+        // A fake-but-present java executable so the plan resolves.
+        let fake_java = home.join("fake-java");
+        std::fs::write(&fake_java, b"#!/bin/sh\nexit 0\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let _ = std::fs::set_permissions(
+                &fake_java,
+                std::fs::Permissions::from_mode(0o755),
+            );
+        }
+
+        // The manifest cache the launcher ships after a Discover fetch.
+        let client = crate::java::catalog::http_client().unwrap();
+        let manifest: serde_json::Value = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                client
+                    .get("https://launchermeta.mojang.com/mc/game/version_manifest_v2.json")
+                    .send()
+                    .await
+                    .unwrap()
+                    .json::<serde_json::Value>()
+                    .await
+                    .unwrap()
+            });
+        std::fs::write(
+            crate::config::html_dir()
+                .unwrap()
+                .join(crate::java::catalog::MINECRAFT_FILE),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+
+        // The vanilla prepare (objects off — this test is about the launch
+        // path, not 50MB of sounds).
+        let report = crate::java::assets::prepare_vanilla_blocking(
+            "1.0",
+            false,
+            &crate::java::assets::ProgressHandle::new(),
+        )
+        .expect("prepare");
+        assert!(report.jar_path.is_file(), "client jar on disk");
+        assert!(
+            report.libraries >= 7,
+            "the 1.0 library set landed: {report:?}"
+        );
+
+        // The plan the launcher would run.
+        let instance = home.join("instances").join("vanilla-1-0");
+        std::fs::create_dir_all(&instance).unwrap();
+        let mut cfg = InstanceConfig::new_java("Vanilla 1.0", "Vanilla", "1.0", "", 0);
+        cfg.java_path = Some(fake_java.to_string_lossy().to_string());
+        let profile = default_profile(&instance, &cfg);
+        let settings = crate::data::JavaSettings::default();
+        let account = LaunchAccount {
+            username: "Tester".into(),
+            uuid: "d5f9b7d0c45d4c0fbdd7d5311c1a2f9e".into(),
+            access_token: "0".into(),
+            user_type: "msa",
+            offline: true,
+        };
+        let plan =
+            build_launch_plan(&instance, &cfg, &profile, &account, &settings).expect("plan");
+
+        assert_eq!(plan.main_class, "net.minecraft.launchwrapper.Launch");
+        let classpath: Vec<String> = plan
+            .classpath
+            .iter()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect();
+        assert!(classpath.iter().any(|p| p.contains("launchwrapper-1.5.jar")));
+        assert!(classpath.iter().any(|p| p.contains("lwjgl-2.9.0.jar")));
+        assert!(!classpath.iter().any(|p| p.contains("natives")));
+        // No duplicate entries (the user's bug: minecraft-1.0.jar twice).
+        let mut sorted = classpath.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), classpath.len(), "classpath has no duplicates");
+        // The legacy arg block: username, token:<session>, --gameDir,
+        // --assetsDir — and no modern args (launchwrapper's jopt-simple
+        // parser drops unknown options).
+        assert_eq!(plan.args[0], "Tester");
+        assert_eq!(plan.args[1], "token:0");
+        assert!(plan.args.contains(&"--gameDir".to_string()));
+        assert!(plan.args.contains(&"--assetsDir".to_string()));
+        assert!(!plan.args.iter().any(|a| a.starts_with("--username")));
+        assert!(!plan.args.iter().any(|a| a.starts_with("--version")));
+        // The natives folder landed and is on java.library.path.
+        let natives = instance.join("natives").join("1.0");
+        assert!(natives.is_dir(), "{}", natives.display());
+        assert!(plan
+            .jvm_args
+            .iter()
+            .any(|a| a.starts_with("-Djava.library.path=")));
+        let so_files: Vec<_> = std::fs::read_dir(&natives)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().and_then(|e| e.to_str()) == Some("so"))
+            .map(|e| e.file_name())
+            .collect();
+        assert!(!so_files.is_empty(), "lwjgl/jinput .so files extracted");
+        println!("extracted natives: {so_files:?}");
+
+        std::env::remove_var("FOLAMC_HOME");
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

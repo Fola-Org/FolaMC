@@ -1117,7 +1117,17 @@ pub(crate) fn crc32(data: &[u8]) -> u32 {
 /// file entries are inflated (method 8), stored (method 0) or bzip2/lzma
 /// (rejected — provider archives never use them). Every entry is
 /// crc32-verified and zip-slip checked.
-fn extract_zip(archive: &Path, dir: &Path) -> Result<()> {
+pub(crate) fn extract_zip(archive: &Path, dir: &Path) -> Result<()> {
+    extract_zip_excluding(archive, dir, &[])
+}
+
+/// [`extract_zip`] that also drops every entry whose name starts with one
+/// of `exclude` — the natives jars' `extract.exclude: ["META-INF/"]`.
+pub(crate) fn extract_zip_excluding(
+    archive: &Path,
+    dir: &Path,
+    exclude: &[&str],
+) -> Result<()> {
     let data = std::fs::read(archive).with_context(|| format!("reading {}", archive.display()))?;
     let entries = parse_zip_entries(&data)?;
     if entries.is_empty() {
@@ -1125,6 +1135,9 @@ fn extract_zip(archive: &Path, dir: &Path) -> Result<()> {
     }
     for entry in entries {
         if entry.name.is_empty() {
+            continue;
+        }
+        if exclude.iter().any(|prefix| entry.name.starts_with(prefix)) {
             continue;
         }
         let safe = safe_join(dir, &entry.name)?;

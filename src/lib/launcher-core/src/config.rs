@@ -12,6 +12,8 @@
 //!     └── assets/
 //!         ├── indexes/            Shared Minecraft asset indexes (reused)
 //!         ├── objects/            Shared Minecraft asset objects (reused)
+//!         ├── versions/           Cached Mojang version package JSONs
+//!         ├── natives/            Cached per-OS natives jars (LWJGL, JInput)
 //!         └── download/           MultiMC-style Maven jars
 //!             └── com/mojang/...  e.g. com/mojang/minecraft/1.21.4/minecraft-1.21.4.jar
 //! ```
@@ -54,6 +56,31 @@ pub fn assets_objects_dir() -> Result<PathBuf> {
 /// `.../folamc/launcher/assets/download`
 pub fn assets_download_dir() -> Result<PathBuf> {
     Ok(assets_dir()?.join("download"))
+}
+
+/// `.../folamc/launcher/assets/versions` — one cached Mojang version
+/// package JSON per game version (`<version>.json`). Written the first
+/// time a version is prepared (or launched by an instance prepared
+/// before this cache existed); read at launch time to resolve the real
+/// `mainClass`, the `assetIndex` id and the library list — no network
+/// on the launch path.
+pub fn assets_versions_dir() -> Result<PathBuf> {
+    Ok(assets_dir()?.join("versions"))
+}
+
+/// `.../folamc/launcher/assets/versions/<version>.json`
+pub fn version_json_path(version: &str) -> Result<PathBuf> {
+    // Only file names are accepted; `..` can never be influenced here.
+    let version = version.replace(['/', '\\'], "_");
+    Ok(assets_versions_dir()?.join(format!("{version}.json")))
+}
+
+/// `.../folamc/launcher/assets/natives` — the cached natives jars
+/// (LWJGL / JInput per-OS classifier jars), kept out of `assets/download`
+/// so the classpath scan (which walks the download tree) never picks
+/// them up. They are extracted into each instance's own natives folder.
+pub fn natives_cache_dir() -> Result<PathBuf> {
+    Ok(assets_dir()?.join("natives"))
 }
 
 /// `.../folamc/launcher/html` — fetched catalog/version JSON caches.
@@ -99,6 +126,8 @@ pub fn ensure_layout() -> Result<()> {
         assets_indexes_dir()?,
         assets_objects_dir()?,
         assets_download_dir()?,
+        assets_versions_dir()?,
+        natives_cache_dir()?,
         html_dir()?,
         java_manager_dir()?,
         java_manager_java_dir()?,
