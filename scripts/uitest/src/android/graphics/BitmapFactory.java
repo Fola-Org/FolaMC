@@ -9,6 +9,13 @@ public final class BitmapFactory {
     private BitmapFactory() {
     }
 
+    /** Harness shim: resources are not bundled — returns null (callers
+     * fall back to their placeholder art), matching the platform's
+     * contract for a missing bitmap. */
+    public static Bitmap decodeResource(android.content.res.Resources res, int id) {
+        return null;
+    }
+
     public static Bitmap decodeStream(InputStream input) {
         if (input == null) {
             return null;

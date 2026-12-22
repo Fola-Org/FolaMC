@@ -252,6 +252,11 @@ public class View {
         return clickable;
     }
 
+    /** Harness shim: the render tree is always attached. */
+    public boolean isAttachedToWindow() {
+        return true;
+    }
+
     public void setFocusable(boolean focusable) {
     }
 

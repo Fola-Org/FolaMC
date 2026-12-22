@@ -6,6 +6,8 @@
 
 # Python helper artifacts (local tooling only — never shipped)
 *.py
+# …except the UI harness's R generator, which render.sh runs.
+!scripts/uitest/gen_r.py
 
 # OS clutter
 .DS_Store
