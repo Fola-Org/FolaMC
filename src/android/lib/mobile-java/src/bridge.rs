@@ -186,8 +186,20 @@ pub(crate) mod platform {
         _jlong: i64,
     }
 
-    // The running VM (for `host_stop`).
-    static RUNNING_VM: OnceLock<(JavaVM, *mut c_void)> = OnceLock::new();
+    // The running VM (for `host_stop`). Raw JNI handles are neither
+    // `Send` nor `Sync`, so they ride in a wrapper whose safety contract
+    // is exactly this static's usage: written once by `launch` on the
+    // game thread, read afterwards by `stop` — which attaches its own
+    // thread through the VM's own JNI table before dereferencing
+    // anything. The pointers never migrate anywhere else.
+    struct RunningVm {
+        vm: JavaVM,
+        env: *mut c_void,
+    }
+    unsafe impl Send for RunningVm {}
+    unsafe impl Sync for RunningVm {}
+
+    static RUNNING_VM: OnceLock<RunningVm> = OnceLock::new();
 
     /// One function off the JNI table.
     ///
@@ -213,7 +225,7 @@ pub(crate) mod platform {
         apply_env(spec)?;
         let vm_and_env = create_vm(spec)?;
         let (vm, env) = vm_and_env;
-        let _ = RUNNING_VM.set((vm, env));
+        let _ = RUNNING_VM.set(RunningVm { vm, env });
         let _ = surface; // handed to the graphics bridge (its phase)
 
         crate::game::report_game_running();
@@ -490,9 +502,10 @@ pub(crate) mod platform {
     /// Stop: `System.exit(0)` through the running VM. See the module
     /// doc — this exits the app process with the game.
     pub fn stop() -> Result<()> {
-        let Some(&(vm, _)) = RUNNING_VM.get() else {
+        let Some(running) = RUNNING_VM.get() else {
             bail!("no JVM is running");
         };
+        let vm = running.vm;
         unsafe {
             // Attach this thread (the caller is not the game thread).
             // JavaVM -> JNIInvokeInterface { reserved x3, fns... }
@@ -505,7 +518,7 @@ pub(crate) mod platform {
                 >(fptr as *mut c_void)
             };
             let mut env: JNIEnv = std::ptr::null_mut();
-            let mut args = std::ptr::null_mut();
+            let args = std::ptr::null_mut();
             let rc = attach(vm, &mut env, args);
             if rc != 0 || env.is_null() {
                 bail!("cannot attach to the running JVM (rc {rc})");
