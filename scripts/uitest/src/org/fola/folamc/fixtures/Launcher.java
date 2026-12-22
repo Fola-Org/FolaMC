@@ -327,6 +327,64 @@ public final class Launcher {
         return "{\"ok\":true,\"removed\":true}";
     }
 
+
+    // ── game launch + the engine runtimes (the Play flow) ────────────
+
+    public static String gameLaunch(String rel) {
+        return "{\"ok\":true,\"started\":true}";
+    }
+
+    public static String gameStatus() {
+        return "{\"running\":true,\"phase\":\"running\",\"rel\":\"vanilla-1-21-4\","
+                + "\"name\":\"Vanilla 1.21.4\",\"jre\":\"jre-21\","
+                + "\"log\":\"/data/…/logs/engine.log\","
+                + "\"renderer_fallback\":false,\"message\":\"\"}";
+    }
+
+    public static String gameLogTail(int lines) {
+        return "{\"lines\":["
+                + "\"[21:30:01] [main/INFO]: Environment: Environment[sessionHost=…\","
+                + "\"[21:30:02] [main/INFO]: Setting user: Steve\","
+                + "\"[21:30:04] [Render thread/INFO]: Backend library: LWJGL version 3.3.3\","
+                + "\"[21:30:05] [Render thread/INFO]: Reloading ResourceManager\","
+                + "\"[21:30:08] [Render thread/INFO]: OpenAL initialized on device\""
+                + "]}";
+    }
+
+    public static String gameStop() {
+        return "{\"ok\":true}";
+    }
+
+    public static String gameSetSurface(long handle) {
+        return "{\"ok\":true,\"surface\":" + handle + "}";
+    }
+
+    public static String engineBundles() {
+        return "{\"bundles\":["
+                + "{\"id\":\"jre-8\",\"version\":\"1.8.0_482\",\"installed\":false,"
+                + "\"size_mib\":0,\"needed_for\":\"Minecraft \\u2264 1.16.5\",\"download_mib\":13},"
+                + "{\"id\":\"jre-17\",\"version\":\"17.0.21.1\",\"installed\":false,"
+                + "\"size_mib\":0,\"needed_for\":\"Minecraft 1.17 - 1.20.4\",\"download_mib\":21},"
+                + "{\"id\":\"jre-21\",\"version\":\"21.0.13.1\",\"installed\":true,"
+                + "\"size_mib\":74,\"needed_for\":\"Minecraft 1.20.5 and newer\",\"download_mib\":23},"
+                + "{\"id\":\"jre-25\",\"version\":\"25.0.6\",\"installed\":false,"
+                + "\"size_mib\":0,\"needed_for\":\"The newest Minecraft snapshots\",\"download_mib\":36}"
+                + "]}";
+    }
+
+    public static String engineInstallStart(String id) {
+        return "{\"ok\":true}";
+    }
+
+    public static String engineInstallStatus() {
+        return "{\"running\":false,\"id\":\"jre-17\",\"done\":21500000,"
+                + "\"total\":21500000,\"fraction\":1.0,\"error\":null}";
+    }
+
+    public static String engineUninstall(String id) {
+        return "{\"ok\":true,\"removed\":true,\"bundles\":[]}";
+    }
+
     private static String entry(String name, boolean isDir, long bytes, String category) {
         return "{\"name\":\"" + name + "\",\"is_dir\":" + isDir + ",\"bytes\":" + bytes
                 + ",\"category\":\"" + category + "\"}";

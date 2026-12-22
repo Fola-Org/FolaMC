@@ -14,15 +14,37 @@ public class Intent {
     public Intent(String action) {
     }
 
+    public Intent(android.content.Context packageContext, Class<?> cls) {
+        this.target = cls;
+    }
+
+    private Class<?> target;
+    private String stringExtra;
+    private String stringKey;
+
+    public Intent putExtra(String name, String value) {
+        this.stringKey = name;
+        this.stringExtra = value;
+        return this;
+    }
+
+    public Intent putExtra(String name, boolean value) {
+        return this;
+    }
+
+    public String getStringExtra(String name) {
+        return stringKey != null && stringKey.equals(name) ? stringExtra : null;
+    }
+
+    public Class<?> getTarget() {
+        return target;
+    }
+
     public Intent addCategory(String category) {
         return this;
     }
 
     public Intent setType(String type) {
-        return this;
-    }
-
-    public Intent putExtra(String name, boolean value) {
         return this;
     }
 

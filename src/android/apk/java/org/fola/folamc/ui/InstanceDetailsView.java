@@ -188,7 +188,7 @@ public final class InstanceDetailsView extends FrameLayout {
                 + (group.isEmpty() ? " \u00B7 No group" : " \u00B7 " + group);
     }
 
-    /** Prepare while unprepared; Play reports the engine pipeline (§6). */
+    /** Prepare while unprepared; Play runs the mobile engine's flow. */
     private void paintPrimary(FolaTheme.Spec theme) {
         if (primaryRow == null) {
             return;
@@ -203,11 +203,53 @@ public final class InstanceDetailsView extends FrameLayout {
             @Override
             public void onClick(View v) {
                 if (prepared) {
-                    shell.showNotice("The launch pipeline lands with the "
-                            + "engine \u2014 this build reports it instead of pretending.");
+                    launch();
                 } else {
                     shell.prepareInstance(rel, cfg);
                 }
+            }
+        });
+    }
+
+    /**
+     * The Play flow: start the game (the engine installs any missing
+     * Android runtime first, then runs the JVM in-process) and open the
+     * game host activity with the session console.
+     */
+    private void launch() {
+        final String rel = this.rel;
+        shell.showNotice("Launching " + cfg.optString("name", rel) + "…");
+        org.fola.folamc.ui.FolaApp.get().worker(new Runnable() {
+            @Override
+            public void run() {
+                String answer;
+                try {
+                    answer = Launcher.gameLaunch(rel);
+                } catch (Throwable t) {
+                    answer = "{\"error\": \"The engine bridge is not available.\"}";
+                }
+                final String result = answer;
+                org.fola.folamc.ui.FolaApp.get().ui(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            org.json.JSONObject launch =
+                                    new org.json.JSONObject(result);
+                            if (launch.has("error")) {
+                                shell.showNotice(launch.optString(
+                                        "error", "The launch failed."));
+                                return;
+                            }
+                        } catch (Exception ignored) {
+                            // A non-JSON answer still opens the console.
+                        }
+                        android.content.Intent open =
+                                new android.content.Intent(activity,
+                                        org.fola.folamc.GameActivity.class);
+                        open.putExtra(org.fola.folamc.GameActivity.EXTRA_REL, rel);
+                        activity.startActivity(open);
+                    }
+                });
             }
         });
     }

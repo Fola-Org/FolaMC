@@ -1121,6 +1121,164 @@ public final class SettingsLayer extends FrameLayout {
         });
         manager.addView(actions, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // ── The engine's Android JVM runtimes: the bionic OpenJDK builds
+        //    the mobile engine launches with (folamc/engine/jres/). The
+        //    JavaManager's Mojang/Azul/Adoptium trees are desktop Linux
+        //    builds and cannot run on Android.
+        LinearLayout engineBlock = block("Android JVM runtimes", null);
+        sectionBody.addView(engineBlock);
+        final LinearLayout bundles = Ui.column(activity, 0);
+        engineBlock.addView(bundles, Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        loadEngineBundles(bundles);
+    }
+
+    /** The engine runtime list: install / progress / uninstall per row. */
+    private void loadEngineBundles(final LinearLayout list) {
+        FolaApp.get().call(new FolaApp.LauncherCall<JSONArray>() {
+            @Override
+            public JSONArray run() throws Exception {
+                return new JSONObject(Launcher.engineBundles()).optJSONArray("bundles");
+            }
+        }, new FolaApp.Ui<JSONArray>() {
+            @Override
+            public void onUi(JSONArray bundles) {
+                final FolaTheme.Spec theme = FolaApp.get().theme();
+                list.removeAllViews();
+                if (bundles == null || bundles.length() == 0) {
+                    list.addView(Ui.text(activity,
+                            "The Android runtimes list is unavailable.",
+                            13, theme.onSurfaceVariant, false), Ui.linear(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT));
+                    return;
+                }
+                for (int i = 0; i < bundles.length(); i++) {
+                    final JSONObject bundle = bundles.optJSONObject(i);
+                    if (bundle == null) {
+                        continue;
+                    }
+                    LinearLayout row = Ui.row(activity);
+                    row.setPadding(0, Ui.dp(activity, 10), 0, Ui.dp(activity, 10));
+                    LinearLayout texts = Ui.column(activity, 0);
+                    texts.addView(Ui.text(activity,
+                            bundle.optString("id", "") + "  ·  "
+                                    + bundle.optString("version", ""),
+                            14, theme.onBackground, true));
+                    texts.addView(Ui.text(activity, bundle.optString("needed_for", "")
+                            + (bundle.optBoolean("installed", false)
+                                    ? "  ·  installed, "
+                                            + bundle.optLong("size_mib", 0) + " MiB"
+                                    : "  ·  " + bundle.optLong("download_mib", 0)
+                                            + " MiB download"),
+                            11, theme.onSurfaceFaint, false));
+                    row.addView(texts, new LinearLayout.LayoutParams(0,
+                            LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+                    final boolean installed = bundle.optBoolean("installed", false);
+                    TextView action = org.fola.folamc.ui.ModeSelectView.pillButton(
+                            activity, installed ? "Uninstall" : "Install",
+                            installed ? theme.surfaceHigh : theme.primary,
+                            installed ? theme.onSurfaceVariant : theme.onPrimary, 18);
+                    action.setPadding(Ui.dp(activity, 22), 0, Ui.dp(activity, 22), 0);
+                    action.setOnClickListener(new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            if (installed) {
+                                FolaApp.get().call(new FolaApp.LauncherCall<String>() {
+                                    @Override
+                                    public String run() {
+                                        return Launcher.engineUninstall(
+                                                bundle.optString("id", ""));
+                                    }
+                                }, new FolaApp.Ui<String>() {
+                                    @Override
+                                    public void onUi(String raw) {
+                                        loadEngineBundles(list);
+                                    }
+                                });
+                            } else {
+                                installEngineBundle(bundle.optString("id", ""), list);
+                            }
+                        }
+                    });
+                    row.addView(action, new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 40)));
+                    list.addView(row, Ui.linear(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT));
+                }
+            }
+        });
+    }
+
+    /** Install one runtime, painting its progress into its row. */
+    private void installEngineBundle(final String id, final LinearLayout list) {
+        FolaApp.get().call(new FolaApp.LauncherCall<String>() {
+            @Override
+            public String run() {
+                return Launcher.engineInstallStart(id);
+            }
+        }, new FolaApp.Ui<String>() {
+            @Override
+            public void onUi(String raw) {
+                try {
+                    JSONObject started = new JSONObject(raw);
+                    if (started.has("error")) {
+                        return; // the refreshed list will not show it
+                    }
+                } catch (Exception ignored) {
+                    // polling below still tells the story
+                }
+                pollEngineInstall(id, list);
+            }
+        });
+    }
+
+    /** Poll the install progress until it finishes, then reload. */
+    private void pollEngineInstall(final String id, final LinearLayout list) {
+        final android.os.Handler timer = new android.os.Handler();
+        final Runnable[] tick = new Runnable[1];
+        tick[0] = new Runnable() {
+            @Override
+            public void run() {
+                FolaApp.get().call(new FolaApp.LauncherCall<String>() {
+                    @Override
+                    public String run() {
+                        return Launcher.engineInstallStatus();
+                    }
+                }, new FolaApp.Ui<String>() {
+                    @Override
+                    public void onUi(String raw) {
+                        boolean stillRunning = false;
+                        try {
+                            JSONObject state = new JSONObject(raw);
+                            stillRunning = state.optBoolean("running", false);
+                            if (id.equals(state.optString("id", ""))) {
+                                long done = state.optLong("done", 0);
+                                long total = state.optLong("total", 0);
+                                long percent = total > 0
+                                        ? Math.min(99, done * 100 / total) : 0;
+                                statusLine.setText("Installing " + id + "… " + percent + "%");
+                            }
+                            if (!stillRunning && state.has("error")
+                                    && !state.isNull("error")) {
+                                statusLine.setText(state.optString("error", "The install failed."));
+                            }
+                        } catch (Exception ignored) {
+                            // polling errors just stop the loop
+                        }
+                        if (stillRunning) {
+                            timer.postDelayed(tick[0], 500);
+                        } else {
+                            loadEngineBundles(list);
+                        }
+                    }
+                });
+            }
+        };
+        tick[0].run();
     }
 
     /** The JavaManager list: provider, version, size, uninstall per row. */

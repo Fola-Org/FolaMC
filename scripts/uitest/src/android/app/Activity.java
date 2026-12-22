@@ -17,6 +17,17 @@ public abstract class Activity extends Context {
         this.resources = resources;
     }
 
+    private Intent intent = new Intent();
+
+    /** Harness shim: the activity's launch intent (tests can set it). */
+    public void setIntent(Intent intent) {
+        this.intent = intent;
+    }
+
+    public Intent getIntent() {
+        return intent;
+    }
+
     @Override
     public Resources getResources() {
         return resources;
@@ -46,6 +57,14 @@ public abstract class Activity extends Context {
     }
 
     public void startActivityForResult(Intent intent, int requestCode) {
+    }
+
+    public void startActivity(Intent intent) {
+        // (the harness never opens another activity; the call is the
+        // assertion that the flow reached the hand-off)
+    }
+
+    protected void onDestroy() {
     }
 
     @Override

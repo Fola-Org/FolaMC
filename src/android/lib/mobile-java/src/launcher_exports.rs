@@ -1,4 +1,4 @@
-//! Android-only: the 29 JNI shims behind `org.fola.folamc.Launcher`.
+//! Android-only: the 38 JNI shims behind `org.fola.folamc.Launcher`.
 //!
 //! `launcher_jni.rs` implements every launcher operation as a pure,
 //! unit-testable helper (`settings_get`, `accounts_state`, …) — but a
@@ -762,4 +762,102 @@ pub extern "C" fn Java_org_fola_folamc_Launcher_cacheClear(
 ) -> JString {
     let k = unsafe { jstring_to_string(env, kind) };
     guarded(env, "cacheClear", move || launcher_jni::cache_clear(&k))
+}
+
+// ── game launch + the engine runtimes ──────────────────────────────────
+
+/// `Launcher.gameLaunch(rel)` — the Play flow (worker thread; the UI
+/// then polls `gameStatus`/`gameLogTail`).
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_gameLaunch(
+    env: JNIEnv,
+    _class: JClass,
+    rel: JString,
+) -> JString {
+    let rel = unsafe { jstring_to_string(env, rel) };
+    guarded(env, "gameLaunch", move || launcher_jni::game_launch(&rel))
+}
+
+/// `Launcher.gameStatus()`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_gameStatus(
+    env: JNIEnv,
+    _class: JClass,
+) -> JString {
+    guarded(env, "gameStatus", launcher_jni::game_status)
+}
+
+/// `Launcher.gameLogTail(lines)`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_gameLogTail(
+    env: JNIEnv,
+    _class: JClass,
+    lines: i32,
+) -> JString {
+    guarded(env, "gameLogTail", move || launcher_jni::game_log_tail(lines))
+}
+
+/// `Launcher.gameStop()`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_gameStop(
+    env: JNIEnv,
+    _class: JClass,
+) -> JString {
+    guarded(env, "gameStop", launcher_jni::game_stop)
+}
+
+/// `Launcher.gameSetSurface(handle)` — the game activity's window.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_gameSetSurface(
+    env: JNIEnv,
+    _class: JClass,
+    handle: usize,
+) -> JString {
+    guarded(env, "gameSetSurface", move || {
+        launcher_jni::game_set_surface(handle)
+    })
+}
+
+/// `Launcher.engineBundles()` — the Android runtime list for Settings.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_engineBundles(
+    env: JNIEnv,
+    _class: JClass,
+) -> JString {
+    guarded(env, "engineBundles", launcher_jni::engine_bundles)
+}
+
+/// `Launcher.engineInstallStart(id)`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_engineInstallStart(
+    env: JNIEnv,
+    _class: JClass,
+    id: JString,
+) -> JString {
+    let id = unsafe { jstring_to_string(env, id) };
+    guarded(env, "engineInstallStart", move || {
+        launcher_jni::engine_install_start(&id)
+    })
+}
+
+/// `Launcher.engineInstallStatus()`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_engineInstallStatus(
+    env: JNIEnv,
+    _class: JClass,
+) -> JString {
+    guarded(env, "engineInstallStatus", launcher_jni::engine_install_status)
+}
+
+/// `Launcher.engineUninstall(id)`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_engineUninstall(
+    env: JNIEnv,
+    _class: JClass,
+    id: JString,
+) -> JString {
+    let id = unsafe { jstring_to_string(env, id) };
+    guarded(env, "engineUninstall", move || {
+        launcher_jni::engine_uninstall(&id)
+    })
 }

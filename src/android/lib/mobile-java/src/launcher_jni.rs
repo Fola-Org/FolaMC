@@ -1483,6 +1483,88 @@ pub fn instance_delete_entry(rel: &str, category: &str, name: &str) -> String {
     })
 }
 
+
+// ---------------------------------------------------------------------------
+// Game launch + the engine's runtime bundles (the Play flow)
+// ---------------------------------------------------------------------------
+
+/// The device ABI the engine provisions for — the .so's own target
+/// triple (the tests default to the dominant arm64).
+pub fn device_abi() -> launcher_core::java::engine::AndroidAbi {
+    #[cfg(target_arch = "aarch64")]
+    {
+        launcher_core::java::engine::AndroidAbi::Aarch64
+    }
+    #[cfg(target_arch = "arm")]
+    {
+        launcher_core::java::engine::AndroidAbi::Armv7
+    }
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "arm")))]
+    {
+        launcher_core::java::engine::AndroidAbi::Aarch64
+    }
+}
+
+/// `Launcher.gameLaunch(rel)` — the Play flow (see `game.rs`): resolve
+/// the instance, the account and the engine content, then run the JVM.
+pub fn game_launch(rel: &str) -> String {
+    crate::game::game_launch(rel, device_abi(), 0)
+}
+
+/// `Launcher.gameStatus()` — the polled session snapshot.
+pub fn game_status() -> String {
+    crate::game::game_status()
+}
+
+/// `Launcher.gameLogTail(lines)` — the session console's tail.
+pub fn game_log_tail(lines: i32) -> String {
+    let lines = if lines <= 0 { 160 } else { lines as usize };
+    crate::game::game_log_tail(lines)
+}
+
+/// `Launcher.gameStop()` — ask the running game to halt.
+pub fn game_stop() -> String {
+    crate::game::game_stop()
+}
+
+/// `Launcher.gameSetSurface(handle)` — hand the game activity's
+/// ANativeWindow to the engine (the graphics bridge consumes it; it is
+/// parked here until that phase lands).
+pub fn game_set_surface(handle: usize) -> String {
+    crate::game::game_set_surface(handle)
+}
+
+/// `Launcher.engineBundles()` — Settings ▸ Java's Android runtime list.
+pub fn engine_bundles() -> String {
+    crate::game::engine_bundles(device_abi())
+}
+
+/// `Launcher.engineInstallStart(id)` — install one runtime.
+pub fn engine_install_start(id: &str) -> String {
+    crate::game::engine_install_start(id, device_abi())
+}
+
+/// `Launcher.engineInstallStatus()` — the install progress poll.
+pub fn engine_install_status() -> String {
+    crate::game::engine_install_status()
+}
+
+/// `Launcher.engineUninstall(id)` — remove one runtime.
+pub fn engine_uninstall(id: &str) -> String {
+    ok_or(|| {
+        let removed = launcher_core::java::engine::uninstall_jre(id)?;
+        Ok(json!({
+            "ok": true,
+            "removed": removed,
+            "bundles": serde_json::from_str::<Value>(&engine_bundles())
+                .ok()
+                .map(|v| v["bundles"].clone())
+                .unwrap_or_else(|| json!([])),
+        })
+        .to_string())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

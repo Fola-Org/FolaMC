@@ -669,6 +669,24 @@ pub fn game_stop() -> String {
     }
 }
 
+/// The game activity's ANativeWindow handle — parked for the graphics
+/// bridge phase (the JVM itself needs no surface; the renderer will).
+static SURFACE: Mutex<usize> = Mutex::new(0);
+
+/// `Launcher.gameSetSurface(handle)` — remember (0 forgets) the window
+/// the renderer will draw into. Answers the current handle so the
+/// activity can confirm the hand-off.
+pub fn game_set_surface(handle: usize) -> String {
+    let mut guard = SURFACE.lock().unwrap_or_else(|p| p.into_inner());
+    *guard = handle;
+    json!({ "ok": true, "surface": handle }).to_string()
+}
+
+/// The parked surface handle (the graphics bridge reads this).
+pub fn current_surface() -> usize {
+    *SURFACE.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 /// Mark the session over (the bridge reports the exit here).
 pub fn report_game_exit(reason: &str) {
     set_phase(|s| s.phase = GamePhase::Exited(reason.to_string()));

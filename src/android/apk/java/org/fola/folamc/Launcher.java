@@ -240,4 +240,48 @@ public final class Launcher {
 
     /** Empty a cache: "icons" or "catalog" (Settings ▸ Resources). */
     public static native String cacheClear(String kind);
+
+    // ── game launch + the engine runtimes ─────────────────────────────
+
+    /**
+     * The Play flow: resolves the instance, the account and the engine
+     * content (installing any missing runtime), then runs the JVM.
+     * Start it on a worker thread; poll {@link #gameStatus()} and
+     * {@link #gameLogTail(int)}.
+     */
+    public static native String gameLaunch(String rel);
+
+    /**
+     * {running, phase: idle|launching|running|exited|failed, rel, name,
+     * jre, log, renderer_fallback, message} — the game session's polled
+     * snapshot.
+     */
+    public static native String gameStatus();
+
+    /** The session console: {lines:[…]} — the captured stdout tail. */
+    public static native String gameLogTail(int lines);
+
+    /** Ask the running game to halt (see Engine docs for the model). */
+    public static native String gameStop();
+
+    /**
+     * Hand the game activity's window to the engine (0 forgets) — the
+     * graphics bridge draws into it.
+     */
+    public static native String gameSetSurface(long handle);
+
+    /**
+     * {bundles:[{id, version, installed, size_mib, needed_for,
+     * download_mib}]} — the Android JVM runtimes for Settings ▸ Java.
+     */
+    public static native String engineBundles();
+
+    /** Install one runtime on a worker thread; poll {@link #engineInstallStatus()}. */
+    public static native String engineInstallStart(String id);
+
+    /** {running, id, done, total, fraction, error}. */
+    public static native String engineInstallStatus();
+
+    /** Remove one installed runtime (answers the refreshed bundle list). */
+    public static native String engineUninstall(String id);
 }
