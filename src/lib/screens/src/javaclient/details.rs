@@ -902,34 +902,40 @@ impl JavaClientView {
             .child(play_action);
 
         // ── Tab shelf + the Add more... action (§8) ─────────────────────
-        // Picture 1's tab-row GAP: the shelf stopped right after the last
-        // chip (Console ended at ~54% of the row) and the rest of the row
-        // was dead space. Every chip now rides its own equal flex_1 cell,
-        // so the shelf spans the full row width — an M3 navigation-bar
-        // spread of destinations instead of a left-clustered strip.
+        // Picture 1 / video 4 / picture 2: the loose pills are gone — the
+        // sections are ONE connected segmented strip (--|--|--|--|--) in
+        // the kit's own style (the same group Settings uses for its
+        // Mode / Contrast switches), filling the row edge to edge with
+        // persistent icons and radio semantics. The Add more... action
+        // moved DOWN out of the strip (picture 1's red arrow + circled
+        // spot): it rides its own row under the shelf, right-aligned,
+        // where the arrow pointed — so the strip stays a pure section
+        // nav and never reflows when the active tab changes.
         let view = cx.entity().downgrade();
-        let mut tab_row = div().flex().flex_row().items_center().gap(rem(8.0)).w_full();
-        for (i, tab) in tabs.iter().enumerate() {
-            let selected = det.tab == i;
-            let view_tab = view.clone();
-            tab_row = tab_row.child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .justify_center()
-                    .child(
-                        FilterChip::new(format!("java-details-tab-{}", tab.label()), tab.label())
-                            .icon(button_icon(tab.icon()))
-                            .selected(selected)
-                            .on_toggle(move |_next, _window, cx| {
-                                let _ = view_tab.update(cx, |this, cx| {
-                                    this.set_details_tab(i, cx);
-                                });
-                            }),
-                    ),
-            );
-        }
+        let tab_group = {
+            let mut group = ConnectedButtonGroup::new("java-details-tabs", "Instance sections")
+                .options(tabs.iter().map(|tab| (tab.label(), tab.label())))
+                .selected(active.label())
+                .segmented()
+                .on_change({
+                    let tabs_for_change = tabs.clone();
+                    let view = view.clone();
+                    move |value: &SharedString, _window, cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            if let Some(i) = tabs_for_change
+                                .iter()
+                                .position(|tab| tab.label() == value.as_ref())
+                            {
+                                this.set_details_tab(i, cx);
+                            }
+                        });
+                    }
+                });
+            for tab in &tabs {
+                group = group.icon(tab.label(), button_icon(tab.icon()));
+            }
+            group
+        };
 
         // The Add-more control: a category-aware menu for Mods /
         // Resourcepacks / Shaderpacks, a direct import button for World,
@@ -1021,29 +1027,39 @@ impl JavaClientView {
                 .child("Adding content...")
         });
 
+        // The shelf fills the whole row; Add more... rides below it,
+        // right-aligned (picture 1's circled spot under the old pill).
         let tabs_row = div()
             .w_full()
             .flex()
-            .flex_row()
-            .items_center()
-            .gap(rem(12.0))
+            .flex_col()
+            .gap(rem(8.0))
             .child(
-                // No overflow_x_scroll here anymore: a scroll container
-                // measures its children with unbounded width, which is
-                // exactly what defeated the flex_1 stretch above. The
-                // shelf now always spans the row (the chips keep their
-                // own min width on very narrow windows).
+                // No overflow_x_scroll here: a scroll container measures
+                // its children with unbounded width, which would defeat the
+                // segmented strip's row-filling spread.
                 div()
                     .id("java-details-tabs-scroll")
                     .flex()
                     .flex_row()
                     .items_center()
                     .min_w_0()
-                    .flex_1()
-                    .child(tab_row),
+                    .w_full()
+                    .child(tab_group),
             )
-            .when_some(add_control, |el, add| el.child(add))
-            .when_some(busy_line, |el, line| el.child(line));
+            .when(busy_line.is_some() || add_control.is_some(), | el | {
+                el.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_end()
+                        .gap(rem(12.0))
+                        .children(busy_line)
+                        .when_some(add_control, |el, add| el.child(add)),
+                )
+            });
 
         // ── The active tab's content, with an expressive swap ───────
         // Slide + fade on every tab switch: the pane travels 8pt from the
