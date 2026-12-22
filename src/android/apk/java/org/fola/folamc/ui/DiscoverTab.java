@@ -393,7 +393,19 @@ public final class DiscoverTab extends LinearLayout {
                     raw = Launcher.catalogSearch(query);
                 }
                 JSONObject parsed = new JSONObject(raw);
-                return parsed.optJSONArray("items");
+                JSONArray cached = parsed.optJSONArray("items");
+                // The desktop's fallback: when the cache holds nothing the
+                // live provider search answers instead, so a fresh install
+                // still shows real cards.
+                if ((cached == null || cached.length() == 0) && !query.isEmpty()) {
+                    raw = Launcher.searchLive(source, kind, query);
+                    JSONObject live = new JSONObject(raw);
+                    JSONArray liveItems = live.optJSONArray("items");
+                    if (liveItems != null && liveItems.length() > 0) {
+                        return liveItems;
+                    }
+                }
+                return cached;
             }
         }, new FolaApp.Ui<JSONArray>() {
             @Override
@@ -686,7 +698,16 @@ public final class DiscoverTab extends LinearLayout {
             install.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    installItem(item);
+                    // The desktop's split: everything except modpacks opens
+                    // the mod page (the provider's real files + the
+                    // install-into-instance flow); modpacks keep the
+                    // create-instance flow.
+                    String kind = item.optString("kind", "Modpack");
+                    if (!"Modpack".equalsIgnoreCase(kind)) {
+                        shell.openModPage(item);
+                    } else {
+                        installItem(item);
+                    }
                 }
             });
             right.addView(Ui.text(activity,

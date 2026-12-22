@@ -84,6 +84,8 @@ public final class MainView extends FrameLayout {
 
     private SettingsLayer settingsLayer;
     private boolean settingsOpen;
+    private ModPageView modPageLayer;
+    private boolean modPageOpen;
     private TextView shellNotice;
     private PopupWindow moreSheet;
 
@@ -901,6 +903,10 @@ public final class MainView extends FrameLayout {
 
     /** @return true when the shell handled the back press. */
     public boolean onBack() {
+        if (modPageOpen && modPageLayer != null) {
+            closeModPage();
+            return true;
+        }
         if (settingsOpen && settingsLayer != null && settingsLayer.onBack()) {
             return true;
         }
@@ -909,6 +915,43 @@ public final class MainView extends FrameLayout {
             return true;
         }
         return false;
+    }
+
+    // ----------------------------------------------------------------
+    // The Discover mod page (the desktop's modpage.rs)
+
+    /**
+     * A Discover Install click (everything except modpacks) opens the
+     * mod page: the project's files, the version/loader/file pickers and
+     * the install-into-matching-instance flow.
+     */
+    public void openModPage(JSONObject item) {
+        if (item == null) {
+            return;
+        }
+        closeModPage();
+        modPageLayer = new ModPageView(activity, this, item);
+        addView(modPageLayer, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        modPageLayer.bringToFront();
+        modPageOpen = true;
+    }
+
+    /** Back from the mod page to Discover. */
+    public void closeModPage() {
+        modPageOpen = false;
+        final ModPageView layer = modPageLayer;
+        if (layer != null) {
+            modPageLayer = null;
+            Motion.fadeOut(layer, new Runnable() {
+                @Override
+                public void run() {
+                    if (!modPageOpen && layer.getParent() == MainView.this) {
+                        removeView(layer);
+                    }
+                }
+            });
+        }
     }
 
     public void closeSettings() {
