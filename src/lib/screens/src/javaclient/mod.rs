@@ -525,6 +525,9 @@ pub struct JavaClientView {
     /// When the console's Copy button last fired — the button wears
     /// "Copied" for ~1.6s after (its click receipt; no toast host here).
     console_copied_ms: Option<f64>,
+    /// The Console tab's fullscreen layer is open (the fullscreen button
+    /// on the console header toggles it; it covers the whole client).
+    console_fullscreen: bool,
     skin_state: SkinState,
     // The fullscreen Settings page (three groups; see `settings`).
     settings: SettingsState,
@@ -977,6 +980,7 @@ impl JavaClientView {
             export_dialog: ExportDialog::new(),
             edit_menu_open: false,
             console_copied_ms: None,
+            console_fullscreen: false,
             skin_state: SkinState::new(now),
             settings: SettingsState::new(stored),
             settings_panel_t: M3Motion::spatial(0.0, now),
@@ -3368,6 +3372,14 @@ impl Render for JavaClientView {
         } else {
             div().into_any_element()
         };
+        // The Console tab's fullscreen layer (the console header's
+        // fullscreen button): covers the whole client, still under the
+        // dialogs (the launching popup keeps painting above it).
+        let console_fullscreen = if self.console_fullscreen && self.open_instance.is_some() {
+            self.render_console_fullscreen(cx).into_any_element()
+        } else {
+            div().into_any_element()
+        };
         // The §3.1 destination-selection dialog: opens on top of the
         // create flow (which unmounts beneath it) and asks where the
         // new instance should live before completing creation.
@@ -3499,6 +3511,7 @@ impl Render for JavaClientView {
                 ),
             )
             .child(settings_page)
+            .child(console_fullscreen)
             .child(java_remove_dialog)
             .child(add_account_dialog)
             .child(destination_dialog)

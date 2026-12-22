@@ -278,6 +278,42 @@ fn wrap_console_line(line: &str) -> SharedString {
     out.into()
 }
 
+/// The live session's console rows — the launcher's own `[FolaMC]` lines
+/// wear the primary color. Shared by the Console tab and the fullscreen
+/// console layer.
+fn console_lines_live(snapshot: &[String]) -> Div {
+    let mut lines = div().flex().flex_col().gap(rem(1.0));
+    for line in snapshot {
+        let is_fola = line.starts_with("[FolaMC]");
+        lines = lines.child(
+            m3_type(div(), TypeRole::BodySmall)
+                .text_color(color(if is_fola {
+                    ColorRole::PRIMARY
+                } else {
+                    ColorRole::ON_SURFACE_VARIANT
+                }))
+                .min_w_0()
+                .child(wrap_console_line(line)),
+        );
+    }
+    lines
+}
+
+/// The logs/latest.log tail's console rows. Shared by the Console tab
+/// and the fullscreen console layer.
+fn console_lines_tail(rows: &[String]) -> Div {
+    let mut lines = div().flex().flex_col().gap(rem(2.0));
+    for line in rows {
+        lines = lines.child(
+            m3_type(div(), TypeRole::BodySmall)
+                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                .min_w_0()
+                .child(wrap_console_line(line)),
+        );
+    }
+    lines
+}
+
 /// Fill `det.entries` / `det.console` for the active tab (called on open,
 /// tab switch, import and delete — never during every render frame).
 fn rescan_details(det: &mut OpenInstance) {
@@ -384,6 +420,9 @@ impl JavaClientView {
     /// Close the details view and return to the Instances list.
     pub(super) fn close_instance_details(&mut self, cx: &mut Context<Self>) {
         self.open_instance = None;
+        // The fullscreen console belongs to the open instance's console —
+        // leaving the details view closes the layer too.
+        self.console_fullscreen = false;
         let now = self.now_ms();
         self.note_content_changed(now);
         cx.notify();
@@ -1028,13 +1067,188 @@ impl JavaClientView {
             .unwrap_or(false)
     }
 
+    /// The console header's Copy button (shared by the live session, the
+    /// log tail and the fullscreen layer): copies `text` — the RAW lines,
+    /// never the ZWSP-folded display form — and wears "Copied" for 1.6s.
+    fn console_copy_button(
+        &self,
+        id: SharedString,
+        text: String,
+        cx: &mut Context<Self>,
+    ) -> MaterialButton {
+        let copied = self.console_copy_recent();
+        material_button(id, ButtonVariant::Tonal)
+            .button_size(ButtonSize::Small)
+            .icon(button_icon(if copied {
+                "check"
+            } else {
+                "content_copy"
+            }))
+            .child(if copied { "Copied" } else { "Copy" })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.note_console_copied(cx);
+                cx.write_to_clipboard(text.clone().into());
+            }))
+    }
+
+    /// The console header's fullscreen toggle (shared by every console
+    /// surface): a tonal icon button that flips the fullscreen layer.
+    fn console_fullscreen_button(
+        &self,
+        id: SharedString,
+        cx: &mut Context<Self>,
+    ) -> IconButton {
+        let fullscreen = self.console_fullscreen;
+        IconButton::new(
+            id,
+            button_icon(if fullscreen {
+                "close_fullscreen"
+            } else {
+                "open_fullscreen"
+            }),
+            if fullscreen {
+                "Exit fullscreen"
+            } else {
+                "Fullscreen console"
+            },
+        )
+        .variant(IconButtonVariant::Tonal)
+        .button_size(ButtonSize::Small)
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.console_fullscreen = !this.console_fullscreen;
+            cx.notify();
+        }))
+    }
+
+    /// The Console tab's fullscreen layer: the console blown up over the
+    /// whole client (the header's fullscreen button toggles it). One
+    /// header — title, Copy, the exit toggle — and the log card filling
+    /// the rest of the window, same data paths as the inline Console tab.
+    pub(super) fn render_console_fullscreen(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(det) = self.open_instance.clone() else {
+            return div().into_any_element();
+        };
+
+        // The same source order as the Console tab: a live (or
+        // just-finished) game session first, then the instance's own
+        // logs/latest.log tail.
+        let (title, copy_text, lines) = if let Some(live) = self.live_games.get(&det.rel) {
+            let running = live.is_running();
+            let snapshot: Vec<String> = live
+                .lines
+                .lock()
+                .map(|buf| buf[buf.len().saturating_sub(CONSOLE_VISIBLE)..].to_vec())
+                .unwrap_or_default();
+            (
+                format!(
+                    "{} — last {} lines{} (pid {})",
+                    live.name,
+                    snapshot.len(),
+                    if running {
+                        " · live"
+                    } else {
+                        " · session ended"
+                    },
+                    live.pid
+                ),
+                snapshot.join("\n"),
+                console_lines_live(&snapshot).into_any_element(),
+            )
+        } else if let Some(console) = &det.console {
+            (
+                format!(
+                    "{} — last {} lines of {} ({})",
+                    console.file,
+                    console.lines.len(),
+                    det.cfg.name,
+                    human_bytes(console.bytes)
+                ),
+                console.lines.join("\n"),
+                console_lines_tail(&console.lines).into_any_element(),
+            )
+        } else {
+            // No console at all: the empty message, still full-window.
+            (
+                "No console output yet".to_string(),
+                String::new(),
+                empty_state(
+                    "terminal",
+                    "No console output yet",
+                    "This instance has no log — its own output will appear here after it runs.",
+                )
+                .into_any_element(),
+            )
+        };
+
+        let header = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(rem(12.0))
+            .child(role_icon("terminal", 20.0, ColorRole::ON_SURFACE_VARIANT))
+            .child(
+                m3_type(div(), TypeRole::TitleMedium)
+                    .text_color(color(ColorRole::ON_SURFACE))
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(title),
+            )
+            .child(self.console_copy_button(
+                "java-console-full-copy".into(),
+                copy_text,
+                cx,
+            ))
+            .child(self.console_fullscreen_button(
+                "java-console-full-exit".into(),
+                cx,
+            ));
+
+        // The card: no max height here — it fills the window.
+        let card = div()
+            .id("java-console-fullscreen-scroll")
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .rounded(px(16.0))
+            .bg(color(ColorRole::SURFACE_CONTAINER))
+            .p(rem(16.0))
+            .overflow_y_scroll()
+            .child(lines);
+
+        // The layer enters on a quick fade + rise (the fast-effects
+        // token); all layout styles sit before with_animation.
+        let enter = gpui_kit::Animation::new(std::time::Duration::from_millis(260)).with_easing(
+            folamc_ui_kit::xml::motion::easing(
+                folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_EFFECTS,
+            ),
+        );
+        div()
+            .absolute()
+            .size_full()
+            .top_0()
+            .left_0()
+            .flex()
+            .flex_col()
+            .gap(rem(14.0))
+            .bg(color(ColorRole::SURFACE))
+            .px(rem(28.0))
+            .py(rem(20.0))
+            .with_animation("java-console-fullscreen-enter", enter, |el, d| {
+                el.opacity(d.clamp(0.0, 1.0))
+                    .mt(px(10.0 * (1.0 - d.clamp(0.0, 1.0))))
+            })
+            .child(header)
+            .child(card)
+            .into_any_element()
+    }
+
     fn render_details_console(&mut self, det: &OpenInstance, cx: &mut Context<Self>) -> AnyElement {
         // A live (or just-finished) game session for THIS instance
         // streams here — its merged stdout + stderr, plus the launcher's
         // own launch/exit lines.
         if let Some(live) = self.live_games.get(&det.rel) {
             let running = live.is_running();
-            let live_lines = Arc::clone(&live.lines);
             let snapshot: Vec<String> = live
                 .lines
                 .lock()
@@ -1080,43 +1294,20 @@ impl JavaClientView {
             } else {
                 header = header.child(status_chip(0x4FCB6B, "Exited"));
             }
-            // Copy: the whole visible console (raw lines — the ZWSP fold
-            // points are display-only, they never reach the clipboard).
-            // The button flips to "Copied" for a moment as feedback (the
-            // javaclient window has no toast host, so the button itself
-            // is the receipt).
-            let copied = self.console_copy_recent();
-            header = header.child(
-                material_button(
+            // Copy + fullscreen: the console's two header actions (raw
+            // text to the clipboard; the fullscreen layer toggle).
+            header = header
+                .child(self.console_copy_button(
                     SharedString::from(format!("java-console-copy-{}", live.pid)),
-                    ButtonVariant::Tonal,
-                )
-                .button_size(ButtonSize::Small)
-                .icon(button_icon(if copied { "check" } else { "content_copy" }))
-                .child(if copied { "Copied" } else { "Copy" })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.note_console_copied(cx);
-                    if let Ok(buf) = live_lines.lock() {
-                        let text = buf.join("\n");
-                        cx.write_to_clipboard(text.into());
-                    }
-                })),
-            );
+                    snapshot.join("\n"),
+                    cx,
+                ))
+                .child(self.console_fullscreen_button(
+                    SharedString::from(format!("java-console-full-{}", live.pid)),
+                    cx,
+                ));
 
-            let mut lines = div().flex().flex_col().gap(rem(1.0));
-            for line in snapshot.iter() {
-                let is_fola = line.starts_with("[FolaMC]");
-                lines = lines.child(
-                    m3_type(div(), TypeRole::BodySmall)
-                        .text_color(color(if is_fola {
-                            ColorRole::PRIMARY
-                        } else {
-                            ColorRole::ON_SURFACE_VARIANT
-                        }))
-                        .min_w_0()
-                        .child(wrap_console_line(line)),
-                );
-            }
+            let lines = console_lines_live(&snapshot);
 
             return div()
                 .w_full()
@@ -1147,18 +1338,7 @@ impl JavaClientView {
             )
             .into_any_element();
         };
-        let mut lines = div().flex().flex_col().gap(rem(2.0));
-        for line in console.lines.iter() {
-            lines = lines.child(
-                m3_type(div(), TypeRole::BodySmall)
-                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                    .min_w_0()
-                    .child(wrap_console_line(line)),
-            );
-        }
-        // Copy feedback: the button wears "Copied" for a moment (there is
-        // no toast host in this window, so the button is the receipt).
-        let copied = self.console_copy_recent();
+        let lines = console_lines_tail(&console.lines);
         div()
             .w_full()
             .flex()
@@ -1185,25 +1365,16 @@ impl JavaClientView {
                                 human_bytes(console.bytes)
                             )),
                     )
-                    // Copy the log tail (raw text; the ZWSP fold points are
-                    // display-only and never reach the clipboard).
-                    .child(
-                        material_button("java-console-log-copy", ButtonVariant::Tonal)
-                            .button_size(ButtonSize::Small)
-                            .icon(button_icon(if copied {
-                                "check"
-                            } else {
-                                "content_copy"
-                            }))
-                            .child(if copied { "Copied" } else { "Copy" })
-                            .on_click({
-                                let text = console.lines.join("\n");
-                                cx.listener(move |this, _, _, cx| {
-                                    this.note_console_copied(cx);
-                                    cx.write_to_clipboard(text.clone().into());
-                                })
-                            }),
-                    ),
+                    // Copy + fullscreen: the log tail's two header actions.
+                    .child(self.console_copy_button(
+                        "java-console-log-copy".into(),
+                        console.lines.join("\n"),
+                        cx,
+                    ))
+                    .child(self.console_fullscreen_button(
+                        "java-console-log-full".into(),
+                        cx,
+                    )),
             )
             .child(
                 div()
