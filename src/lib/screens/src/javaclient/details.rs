@@ -223,6 +223,61 @@ fn read_console_tail(mc: &Path, max_lines: usize) -> Option<ConsoleSnapshot> {
     })
 }
 
+/// The longest run of characters left un-broken inside a console line. Log
+/// lines are full of file paths and `-cp` classpaths — single tokens far
+/// wider than the card — and a word-boundary wrapper alone would push the
+/// card past the window's right edge (picture 1: the `java -cp` line
+/// clipped mid-path). Every token longer than this gets a zero-width
+/// space every `CONSOLE_TOKEN_CHUNK` characters, which the Unicode line
+/// breaker treats as a wrap opportunity: the card keeps its width and the
+/// path folds onto the next line instead.
+const CONSOLE_TOKEN_CHUNK: usize = 96;
+
+/// One console line, wrapped for display: a `SharedString` whose long
+/// unbroken tokens carry zero-width break opportunities so word wrap can
+/// always fold the line inside the card. The raw text stays untouched —
+/// copy writes the original line, not this display form.
+fn wrap_console_line(line: &str) -> SharedString {
+    let mut out = String::with_capacity(line.len() + 8);
+    let mut last_flush = 0usize; // byte offset; out is filled up to here
+    let mut token_start: Option<usize> = None; // byte offset of the token's first char
+
+    // Re-emit the pending slice [last_flush..end) with the long token
+    // inside it broken every CONSOLE_TOKEN_CHUNK chars.
+    fn flush_token(out: &mut String, line: &str, last_flush: &mut usize, token: (usize, usize)) {
+        let (start, end) = token;
+        out.push_str(&line[*last_flush..start]);
+        let mut emitted = 0usize;
+        for c in line[start..end].chars() {
+            out.push(c);
+            emitted += 1;
+            if emitted % CONSOLE_TOKEN_CHUNK == 0 {
+                out.push('\u{200B}');
+            }
+        }
+        *last_flush = end;
+    }
+
+    for (byte_ix, ch) in line.char_indices() {
+        if ch.is_whitespace() {
+            if let Some(start) = token_start.take() {
+                if byte_ix - start > CONSOLE_TOKEN_CHUNK {
+                    flush_token(&mut out, line, &mut last_flush, (start, byte_ix));
+                }
+            }
+        } else if token_start.is_none() {
+            token_start = Some(byte_ix);
+        }
+    }
+    if let Some(start) = token_start {
+        if line.len() - start > CONSOLE_TOKEN_CHUNK {
+            flush_token(&mut out, line, &mut last_flush, (start, line.len()));
+        }
+    }
+    out.push_str(&line[last_flush..]);
+    out.into()
+}
+
 /// Fill `det.entries` / `det.console` for the active tab (called on open,
 /// tab switch, import and delete — never during every render frame).
 fn rescan_details(det: &mut OpenInstance) {
@@ -1022,7 +1077,8 @@ impl JavaClientView {
                         } else {
                             ColorRole::ON_SURFACE_VARIANT
                         }))
-                        .child(line.clone()),
+                        .min_w_0()
+                        .child(wrap_console_line(line)),
                 );
             }
 
@@ -1060,7 +1116,8 @@ impl JavaClientView {
             lines = lines.child(
                 m3_type(div(), TypeRole::BodySmall)
                     .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                    .child(line.clone()),
+                    .min_w_0()
+                    .child(wrap_console_line(line)),
             );
         }
         div()
@@ -1236,5 +1293,40 @@ impl JavaClientView {
             );
         }
         rows.into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // See skin3d.rs: importing the kit's test macro wholesale would shadow
+    // the built-in #[test], so the helper under test is imported directly.
+    use super::{wrap_console_line, CONSOLE_TOKEN_CHUNK};
+
+    #[test]
+    fn short_lines_pass_through_unchanged() {
+        let line = "[FolaMC] The game exited (code 1).";
+        assert_eq!(wrap_console_line(line).as_ref(), line);
+    }
+
+    #[test]
+    fn long_tokens_gain_break_opportunities() {
+        let path = "a".repeat(CONSOLE_TOKEN_CHUNK * 2 + 10);
+        let line = format!("Java: {path} -Dfile.encoding=UTF-8");
+        let wrapped = wrap_console_line(&line).to_string();
+        // The zero-width spaces are the wrap opportunities the line breaker
+        // needs; the visible characters are all still there.
+        assert!(wrapped.contains('\u{200B}'));
+        let stripped: String = wrapped.chars().filter(|c| *c != '\u{200B}').collect();
+        assert_eq!(stripped, line);
+    }
+
+    #[test]
+    fn normal_words_are_never_touched() {
+        // A line made of many short words (well under the chunk) keeps its
+        // exact text — no zero-width spaces anywhere.
+        let line = "one two three four five six seven eight nine ten".repeat(4);
+        let wrapped = wrap_console_line(&line).to_string();
+        assert!(!wrapped.contains('\u{200B}'));
+        assert_eq!(wrapped, line);
     }
 }
