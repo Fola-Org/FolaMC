@@ -86,7 +86,8 @@ Screens, mirroring `src/ui/root.rs` and the Java client:
 | Discover | Modrinth/CurseForge chips, category tabs, 180 ms-debounced search, the five sort options, view sizes, recycled cards with real Install → instances |
 | Skins | the `skin3d.rs` renderer ported to Canvas — same box model/UVs/winding/shading/painter's order — drag-rotate, pinch-zoom, 4 s idle turntable; nine presets + PNG picker |
 | Gallery / Servers | the desktop placeholder copy |
-| Settings | all three nav groups and eleven sections, bound to settings.json with instant save: accounts (Microsoft device-code / Ely.By / premium-gated offline), live Material themes, launch settings, advanced switches, Resources (real storage scan + cache clear), **Java installation = the JavaManager surface** (the managed installs under `folamc/JavaManager/`, Install Java… with the Mojang / Azul / Adoptium picker, Refresh sources, uninstall), Java options (memory switches + sliders, PermGen, window, args), Mobile options + the eight Zalith renderers, Troubleshooting (re-fetch, re-scan, repair, system info) |
+| Settings | all three nav groups and eleven sections, bound to settings.json with instant save: accounts (Microsoft device-code / Ely.By / premium-gated offline), live Material themes, launch settings, advanced switches, Resources (real storage scan + cache clear), **Java installation = the JavaManager surface** (the managed installs under `folamc/JavaManager/`, Install Java… with the Mojang / Azul / Adoptium picker, Refresh sources, uninstall) + **the Android JVM runtimes** (the bionic OpenJDK levels under `folamc/engine/jres/` the mobile engine launches with — jre-8/17/21/25, install with progress, uninstall), Java options (memory switches + sliders, PermGen, window, args), Mobile options + the eight Zalith renderers, Troubleshooting (re-fetch, re-scan, repair, system info) |
+| GameActivity | the game host: the surface slot the renderer draws into, the session console (the captured stdout tail), the status pill (runtime · renderer fallback) and Stop — opened by the details page's Play after `gameLaunch` resolves the instance, the account and the engine content |
 
 **Size by device** — `DeviceProfile` re-derives on every configuration
 change: phones get a bottom navigation bar + FAB; tablets (`sw ≥ 600dp`)
@@ -110,7 +111,48 @@ per-instance `java_path`), the instance details scans (content,
 screenshots, worlds, console tail) with the never-overwrite import and
 per-entry delete, the catalog surface (state, versions, loaders,
 fetch-all, search, items, the shared icon cache), client jars, storage
-scan, cache clear, folder repair, and the java-runtime note.
+scan, cache clear, folder repair, the java-runtime note, and the game
+flow: `gameLaunch(rel)` / `gameStatus()` / `gameLogTail(n)` /
+`gameStop()` / `gameSetSurface(handle)` plus the engine's runtime
+bundles (`engineBundles`, `engineInstallStart`/`Status`, `engineUninstall`).
+
+## Running Minecraft: the engine pipeline (P2/P5, 2026-12-22)
+
+The Play flow resolves the instance's `<instancename>.json` profile
+and the account exactly like the desktop, then lands on the engine:
+
+1. **Content** (`launcher-core/java/engine.rs`): the bionic OpenJDK
+   bundle the game version needs (jre-8 ≤ 1.16, jre-17 through 1.20.4,
+   jre-21 for 1.20.5+, jre-25 for snapshots), the patched LWJGL 3.3.3
+   component and the gl4es renderer shims — each pinned to its
+   published source by SHA-256 (ZalithLauncher2's in-repo runtimes and
+   LWJGL jars, the nerion bionic LWJGL natives, the gl4es/ANGLE pair),
+   downloaded, digest-verified, xz-unpacked (the pure-Rust container
+   decoder in `engine_xz.rs`) into `folamc/engine/` and registered in
+   `bundles.json`. `ensure_launch_content_blocking` installs whatever
+   is missing — Play on a fresh install fetches ~45 MiB for the JRE +
+   LWJGL, then never again.
+2. **The spec** (`mobile-java/game.rs`): the classpath is the 12
+   patched LWJGL jars (their GLFW/OpenGL surface is the host bridge —
+   it must shadow the game's stock LWJGL), the client jar and every
+   jar under the profile's LWJGL root; the args are the desktop's
+   shape with absolute paths; the JVM options carry `os.name=Linux`,
+   `os.arch`, `java.home`, the renderer's `libname`, the heap from
+   Settings ▸ Mobile and the renderer env (`POJAV_RENDERER`,
+   `LIBGL_ES`, the user's KEY=VALUE lines).
+3. **The host** (`mobile-java/bridge.rs`): stdout/stderr redirect into
+   the instance's `logs/engine.log` (what the GameActivity console
+   streams), `dlopen` the runtime's `libjvm.so`, `JNI_CreateJavaVM`,
+   `FindClass(main).main(String[])` — in-process, the Pojav model.
+
+**What runs today** — the JVM boots, Fabric/Knot initialises mods, the
+game runs its headless startup; the game stops at window creation with
+a clear console error because the **graphics bridge** (the
+`libpojavexec`-style GLFW-natives + EGL surface the patched LWJGL
+expects from its host) is the engine's next phase. The honest exit
+limitation of the in-process model is documented in `bridge.rs`:
+`System.exit` (in-game quit, Stop) ends the app process with the game;
+Android restarts the launcher through the task stack.
 The engine probe (`Engine.nativeVersion/nativeProbe`) lives on as the
 Home engine card. The launcher version the topbar shows — and the APK's
 versionName — both come from `src/version.rs` (`DEFAULT_VERSION`, the
