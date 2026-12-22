@@ -179,8 +179,15 @@ function Pick-Targets {
 function Choose-AndroidFlags {
     if (-not ($script:Targets -contains 'android')) { return }
 
+    # A real terminal check. On CI runners stdin is redirected, so
+    # IsInputRedirected is $true and the prompts are skipped — even though
+    # [Environment]::UserInteractive lies $true there (it only means the
+    # process owns a window station, not that a human is attached).
+    $interactive = $false
+    try { $interactive = -not [Console]::IsInputRedirected } catch { $interactive = $false }
+
     if (-not $env:FOLAMC_ANDROID_ABIS -and
-        ($ChooseFlags -or [Environment]::UserInteractive)) {
+        ($ChooseFlags -or $interactive)) {
         Say ''
         Say 'Android ABIs (space-separated rust triples, default: aarch64-linux-android)'
         $abiAnswer = Read-Host '>'
@@ -191,7 +198,7 @@ function Choose-AndroidFlags {
     }
 
     if ("$env:FOLAMC_ANDROID_LIB_ONLY" -ne '1' -and
-        ($ChooseFlags -or [Environment]::UserInteractive)) {
+        ($ChooseFlags -or $interactive)) {
         Say ''
         $libAnswer = Read-Host 'Build only the Rust libraries for Android (no APK)? [y/N]'
         if ($libAnswer -match '^[yY]') {
@@ -473,7 +480,7 @@ function Build-Android {
 if ($Clean) { Clean-Outputs }
 
 Pick-Targets
-Choose-Android-Flags
+Choose-AndroidFlags
 
 $Failed = New-Object 'System.Collections.Generic.List[string]'
 
