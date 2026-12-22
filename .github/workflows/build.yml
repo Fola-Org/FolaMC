@@ -71,7 +71,14 @@ jobs:
       # build.bat is just this same invocation; -Targets "0" = Windows.
       - name: Build (build.ps1, target 0 — native x64)
         shell: pwsh
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File ./build.ps1 -Targets "0"
+        # The script in-process, straight from the pwsh the step already
+        # runs — no nested powershell.exe -File argument layer (whose
+        # -Targets binding behaved inconsistently between PS 5.1 and 7
+        # on the runners), and the env var as the belt-and-suspenders
+        # non-interactive channel (the script accepts either).
+        run: ./build.ps1 -Targets "0"
+        env:
+          FOLAMC_TARGETS: '0'
 
       - name: Upload folamc.exe
         uses: actions/upload-artifact@v4
