@@ -31,6 +31,7 @@
 
 pub mod bridge;
 pub mod catalog;
+pub mod game;
 pub mod input;
 pub mod jni;
 pub mod launcher_jni;

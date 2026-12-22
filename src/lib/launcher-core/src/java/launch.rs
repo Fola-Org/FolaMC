@@ -468,8 +468,9 @@ fn jars_under(dir: &Path) -> Vec<PathBuf> {
 
 /// The main class per loader: Fabric / Quilt boot through their Knot
 /// client mains; Vanilla (and, best-effort, Forge / NeoForge before the
-/// engine's processor pipeline lands) runs the vanilla main.
-fn main_class_for(loader: LoaderKind) -> &'static str {
+/// engine's processor pipeline lands) runs the vanilla main. Shared
+/// with the Android engine's launch pipeline (game.rs).
+pub fn main_class_for(loader: LoaderKind) -> &'static str {
     match loader {
         LoaderKind::Fabric => "net.fabricmc.loader.impl.launch.knot.KnotClient",
         LoaderKind::Quilt => "org.quiltmc.loader.impl.launch.knot.QuiltClient",

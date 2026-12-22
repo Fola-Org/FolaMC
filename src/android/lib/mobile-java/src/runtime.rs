@@ -77,6 +77,9 @@ pub struct JvmSpec {
     /// Game arguments (version json `minecraftArguments` or the modern
     /// argument-template expansion, done by the caller).
     pub game_args: Vec<String>,
+    /// Process-environment overrides (`POJAV_RENDERER`, `LIBGL_ES`, …)
+    /// the bridge `setenv`s before creating the VM.
+    pub env: Vec<(String, String)>,
 }
 
 impl JvmSpec {

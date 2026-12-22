@@ -113,6 +113,14 @@ impl AndroidAbi {
             Self::Armv7 => "arm",
         }
     }
+
+    /// The `os.arch` the game's natives selection expects.
+    pub fn arch_property(self) -> &'static str {
+        match self {
+            Self::Aarch64 => "aarch64",
+            Self::Armv7 => "arm",
+        }
+    }
 }
 
 /// One Android OpenJDK level: a `universal` tarball (the platform
