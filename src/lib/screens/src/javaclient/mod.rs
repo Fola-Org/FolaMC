@@ -3252,7 +3252,10 @@ impl Render for JavaClientView {
         // lines each frame).
         let games_live = self.tick_live_games(now_ms);
         let job_live = self.tick_modpack_job(now_ms);
-        if animating || games_live || job_live {
+        // The launching popup's indicators (the spinning circular ring +
+        // the travelling linear bar) animate while it is open.
+        let launch_live = self.launch.open;
+        if animating || games_live || job_live || launch_live {
             window.request_animation_frame();
             cx.notify();
         }

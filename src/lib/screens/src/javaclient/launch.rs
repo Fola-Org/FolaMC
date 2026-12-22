@@ -561,6 +561,7 @@ impl JavaClientView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let view = cx.entity().downgrade();
+        let now_ms = self.now_ms();
         let step = self.launch.step;
         let error = self.launch.error.clone();
         let offline_prompt = self.launch.offline_prompt;
@@ -573,26 +574,31 @@ impl JavaClientView {
             .unwrap_or(&profile.client_jar_file)
             .to_string();
 
-        // The step rows: done steps wear a check, the running one a
-        // spinner, the rest an empty ring.
+        // The step rows: done steps wear a check, the running one the M3E
+        // circular indicator (spinning — the launch has no byte fractions),
+        // the rest an empty ring. Every row enters on the bouncy spring,
+        // staggered 90ms apart, and the active row carries the M3E wavy
+        // linear bar — video 4: the launching popup animates exactly like
+        // the prepare menu does.
         let steps = [
             LaunchStep::Profile,
             LaunchStep::Connection,
             LaunchStep::Account,
             LaunchStep::Starting,
         ];
+        let bouncy_token = folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL;
         let mut body = div().flex().flex_col().gap(rem(12.0));
-        for current in steps {
+        for (step_idx, current) in steps.iter().enumerate() {
             let done = current.ordinal() < step.ordinal();
             let active = current.ordinal() == step.ordinal();
             let (leading, line_color) = if done {
                 (
-                    role_icon("check_circle", 20.0, ColorRole::PRIMARY),
+                    role_icon("check_circle", 20.0, ColorRole::PRIMARY).into_any_element(),
                     ColorRole::ON_SURFACE,
                 )
             } else if active {
                 (
-                    role_icon("progress_activity", 20.0, ColorRole::PRIMARY),
+                    super::preparing::m3_circular_download(22.0, now_ms, 0.0).into_any_element(),
                     ColorRole::ON_SURFACE,
                 )
             } else {
@@ -601,40 +607,81 @@ impl JavaClientView {
                         "radio_button_unchecked",
                         20.0,
                         ColorRole::ON_SURFACE_VARIANT,
-                    ),
+                    )
+                    .into_any_element(),
                     ColorRole::ON_SURFACE_VARIANT,
                 )
             };
-            body = body.child(
+
+            let mut step_col = div().flex().flex_col().gap(rem(2.0)).child(
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap(rem(10.0))
-                    .child(leading)
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
+                            .size(px(22.0))
                             .flex()
-                            .flex_col()
-                            .gap(rem(1.0))
-                            .child(
-                                m3_type(div(), TypeRole::TitleSmall)
-                                    .text_color(color(line_color))
-                                    .child(current.label()),
-                            ),
+                            .items_center()
+                            .justify_center()
+                            .child(leading),
+                    )
+                    .child(
+                        m3_type(div(), TypeRole::TitleSmall)
+                            .text_color(color(line_color))
+                            .child(current.label()),
                     ),
             );
             if active {
-                body = body.child(
-                    div().pl(rem(30.0)).child(
-                        m3_type(div(), TypeRole::BodySmall)
-                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                            .child(current.detail()),
-                    ),
-                );
+                // The M3E wavy linear indicator under the active row —
+                // indeterminate travelling wave (video 4: "it doesn't
+                // have bars").
+                step_col = step_col
+                    .child(
+                        div()
+                            .pl(rem(32.0))
+                            .pr(rem(4.0))
+                            .child(super::preparing::m3_linear_indicator(
+                                0.0, now_ms,
+                            )),
+                    )
+                    .child(
+                        div().pl(rem(30.0)).child(
+                            m3_type(div(), TypeRole::BodySmall)
+                                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                .child(current.detail()),
+                        ),
+                    );
             }
+
+            // Bouncy staggered entrance, 90ms apart (the prepare menu's
+            // cadence): appear + slide-up with overshoot, never a static
+            // pop.
+            let delay_ms = 90 * step_idx as u64;
+            let row_anim = gpui_kit::Animation::new(std::time::Duration::from_millis(
+                delay_ms + bouncy_token.duration_ms,
+            ))
+            .with_easing(folamc_ui_kit::xml::motion::easing(bouncy_token));
+            let gate = if delay_ms == 0 {
+                0.0
+            } else {
+                (delay_ms as f32 / (delay_ms + bouncy_token.duration_ms) as f32).clamp(0.0, 0.9)
+            };
+            body = body.child(
+                div()
+                    .id(SharedString::from(format!("java-launch-step-row-{step_idx}")))
+                    .with_animation("java-launch-step-enter", row_anim, move |el, delta| {
+                        // Unclamped t: rows spring past their rest offset.
+                        let t = if gate > 0.0 {
+                            (delta - gate) / (1.0 - gate)
+                        } else {
+                            delta
+                        };
+                        el.mt(px(8.0 * (1.0 - t))).opacity(t.clamp(0.0, 1.0))
+                    })
+                    .child(step_col),
+            );
         }
 
         // The jar line under the steps: which client file launches.
