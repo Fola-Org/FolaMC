@@ -1,0 +1,220 @@
+name: Build (click to run)
+
+# Manual ONLY — no push and no pull_request triggers. Start it from the
+# Actions tab: "Build (click to run)" -> "Run workflow", tick the targets,
+# click the green button. Every job is independent; untick what you do
+# not want.
+on:
+  workflow_dispatch:
+    inputs:
+      windows:
+        description: 'Windows — folamc.exe (x64, MSVC)'
+        type: boolean
+        default: true
+      linux:
+        description: 'Linux — folamc + FolaMC-<arch>.AppImage (x64)'
+        type: boolean
+        default: true
+      macos:
+        description: 'macOS — folamc (Apple Silicon)'
+        type: boolean
+        default: true
+      android:
+        description: 'Android — the signed FolaMC .apk'
+        type: boolean
+        default: true
+      android_abis:
+        description: 'Android ABIs (space-separated rust triples, e.g. aarch64-linux-android armv7-linux-androideabi)'
+        type: string
+        default: 'aarch64-linux-android'
+
+run-name: >-
+  build — win:${{ inputs.windows }} linux:${{ inputs.linux }}
+  mac:${{ inputs.macos }} android:${{ inputs.android }}
+
+permissions:
+  contents: read
+
+# A second manual click queues behind the running one instead of
+# canceling it mid-build.
+concurrency:
+  group: build-manual-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  windows:
+    name: Windows (x64, MSVC)
+    if: ${{ inputs.windows }}
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ensure the Rust toolchain (rust-toolchain.toml)
+        shell: pwsh
+        run: |
+          if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+            Invoke-RestMethod https://win.rustup.rs -OutFile rustup-init.exe
+            .\rustup-init.exe -y --profile minimal --default-toolchain stable | Out-Null
+            "$env:USERPROFILE\.cargo\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+            $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
+          }
+          rustup show
+          cargo --version
+
+      - uses: Swatinem/rust-cache@v2
+
+      # build.bat is just this same invocation; -Targets "0" = Windows.
+      - name: Build (build.ps1, target 0 — native x64)
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File ./build.ps1 -Targets "0"
+
+      - name: Upload folamc.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: folamc-windows-x64
+          path: Build/windows/bin/folamc.exe
+          if-no-files-found: error
+
+  linux:
+    name: Linux (x64)
+    if: ${{ inputs.linux }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      # The native link set Cargo.lock actually pulls in: the x11 crate
+      # links libX11 (pkg-config), xcb/x11rb link the XCB family, the
+      # xkbcommon crate links libxkbcommon[-x11], cosmic-text's
+      # freetype/fontconfig, plus EGL/Vulkan headers for the dlopen'd
+      # loader paths. wayland-sys/ash/khronos-egl load at runtime, the
+      # dev packages are cheap insurance.
+      - name: Native build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config curl file \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libxcb-xkb-dev libxcb-randr0-dev \
+            libxcb-xinerama0-dev libxcb-shm0-dev libxcb-cursor-dev \
+            libx11-dev libxext-dev libxrender-dev libxcursor-dev \
+            libxrandr-dev libxi-dev libxinerama-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev \
+            libfontconfig1-dev libfreetype-dev \
+            libegl-dev libvulkan-dev
+
+      - name: Ensure the Rust toolchain (rust-toolchain.toml)
+        run: |
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup show
+          cargo --version
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Target 1 = Linux: cargo --release + the AppImage pack.
+      - name: Build (build.sh, target 1 — folamc + AppImage)
+        run: bash build.sh
+        env:
+          FOLAMC_TARGETS: '1'
+
+      - name: Upload folamc + AppImage
+        uses: actions/upload-artifact@v4
+        with:
+          name: folamc-linux-x64
+          path: |
+            Build/linux/bin/folamc
+            Build/linux/bin/FolaMC-*.AppImage
+          if-no-files-found: error
+
+  macos:
+    name: macOS (Apple Silicon)
+    if: ${{ inputs.macos }}
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ensure the Rust toolchain (rust-toolchain.toml)
+        run: |
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup show
+          cargo --version
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Target 2 = macOS: native build on the arm64 runner.
+      - name: Build (build.sh, target 2)
+        run: bash build.sh
+        env:
+          FOLAMC_TARGETS: '2'
+
+      - name: Upload folamc
+        uses: actions/upload-artifact@v4
+        with:
+          name: folamc-macos-arm64
+          path: Build/macos/bin/folamc
+          if-no-files-found: error
+
+  android:
+    name: Android (APK)
+    if: ${{ inputs.android }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      # build.sh resolves the toolchain itself: the runner's preinstalled
+      # NDK (ANDROID_NDK_HOME) and JDK are reused read-only, and it
+      # bootstraps its own SDK into Build/.cache when the runner's SDK
+      # is not writable. The cache ALSO carries the generated sideload
+      # keystore, so every run signs the .apk with the SAME key — new
+      # builds update in place over the old one instead of dying with
+      # a signature mismatch.
+      - name: Cache the Android build kit (SDK bootstrap, R8, keystore)
+        uses: actions/cache@v4
+        with:
+          path: Build/.cache
+          key: folamc-android-buildkit-v1
+
+      - name: Ensure the Rust toolchain (rust-toolchain.toml)
+        run: |
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup show
+          cargo --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src/android/lib/mobile-java
+
+      # Target 3 = Android: the .a/.rlib artifacts, the cdylib .so and
+      # the aapt2/javac/d8/zipalign/apksigner-packed installer.
+      - name: Build (build.sh, target 3 — the signed .apk)
+        run: bash build.sh
+        env:
+          FOLAMC_TARGETS: '3'
+          FOLAMC_ANDROID_ABIS: ${{ inputs.android_abis }}
+
+      - name: Upload the .apk
+        uses: actions/upload-artifact@v4
+        with:
+          name: folamc-android-apk
+          path: Build/android/*.apk
+          if-no-files-found: error
