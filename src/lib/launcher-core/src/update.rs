@@ -378,6 +378,10 @@ pub async fn download_update(
 /// - anything else → the containing folder is opened so the user can run
 ///   the installer themselves.
 pub fn run_update_installer(path: &Path) -> Result<String> {
+    #[cfg_attr(
+        not(any(target_os = "windows", target_os = "macos", target_os = "linux")),
+        allow(unused_variables)
+    )]
     let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     #[cfg(target_os = "windows")]
     {

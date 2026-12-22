@@ -653,6 +653,37 @@ use_ndk_clang_for_rust() {
     if [ -x "$bin/llvm-ar" ]; then
         export "AR_${triple_up}=$bin/llvm-ar"
     fi
+
+    # armv7's name gap: the rust triple is armv7-linux-androideabi, the
+    # NDK wrapper is armv7a-linux-androideabi<api>-clang, and cc-rs (ring's
+    # C build) asks for arm-linux-androideabi-clang — a THIRD spelling no
+    # file in the NDK answers to. A tiny shim dir of symlinks bridges the
+    # names cc-rs looks up onto the real wrapper; nothing else changes.
+    case "$abi" in
+        armv7-*)
+            local shim="$ROOT/Build/.cache/ndk-shims/armv7"
+            rm -rf "$shim"
+            mkdir -p "$shim"
+            local tool
+            for tool in clang clang++; do
+                # A tiny exec script, NOT a symlink: the NDK wrapper
+                # resolves its neighbour clang and sysroot from ITS OWN
+                # $0, so a symlink would drag the resolution into the shim
+                # dir and clang would fall back to the host /usr/include.
+                printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$clang" \
+                    > "$shim/arm-linux-androideabi-$tool"
+                chmod +x "$shim/arm-linux-androideabi-$tool"
+            done
+            for tool in ar ranlib strip; do
+                [ -x "$bin/llvm-$tool" ] && ln -sf "$bin/llvm-$tool" \
+                    "$shim/arm-linux-androideabi-$tool"
+            done
+            case ":$PATH:" in
+                *":$shim:"*) ;;
+                *) export PATH="$shim:$PATH" ;;
+            esac
+            ;;
+    esac
     return 0
 }
 
