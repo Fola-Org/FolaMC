@@ -96,6 +96,15 @@ pub(super) fn nav_transition(id: &'static str, child: impl IntoElement, dir: f32
         folamc_ui_kit::xml::motion::easing(folamc_ui_kit::xml::motion::EXPRESSIVE_DEFAULT_SPATIAL),
     );
     div()
+        // Fill the center pane: the pane is a flex row whose child used to
+        // shrink-wrap to its content's max-content width (the header's
+        // ~830px), so the instance page and the Instances tab both stopped
+        // at ~62% of the window with a dead gap to the right of the header
+        // buttons (picture 2) and the group banners (picture 3). Growing to
+        // fill makes every w_full child inside — header, tab shelf, group
+        // banners, console card — span the full window width.
+        .flex_1()
+        .min_w_0()
         .with_animation(id, anim, move |el, d| {
             // Unclamped d: the slide overshoots ~2px past its rest point
             // and settles — a little life instead of a linear stop.
