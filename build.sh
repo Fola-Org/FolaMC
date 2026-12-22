@@ -51,7 +51,7 @@ cd "$ROOT"
 BIN_NAME=folamc
 CRATE_BIN=dayz-horizon-m3
 OS_NAMES=(windows linux macos android)
-ANDROID_ABIS="${FOLAMC_ANDROID_ABIS:-aarch64-linux-android}"
+ANDROID_ABIS="${FOLAMC_ANDROID_ABIS:-aarch64-linux-android armv7-linux-androideabi x86_64-linux-android}"
 # R8 jar (bundles D8). 8.1.56 is the version Android's own docs recommend
 # for the anonymous-inner-class NPE; override with FOLAMC_R8_VERSION.
 R8_VERSION="${FOLAMC_R8_VERSION:-8.1.56}"

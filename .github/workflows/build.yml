@@ -24,9 +24,9 @@ on:
         type: boolean
         default: true
       android_abis:
-        description: 'Android ABIs (space-separated rust triples, e.g. aarch64-linux-android armv7-linux-androideabi)'
+        description: 'Android ABIs (space-separated rust triples, e.g. aarch64-linux-android armv7-linux-androideabi x86_64-linux-android)'
         type: string
-        default: 'aarch64-linux-android'
+        default: 'aarch64-linux-android armv7-linux-androideabi x86_64-linux-android'
 
 run-name: >-
   build — win:${{ inputs.windows }} linux:${{ inputs.linux }}
@@ -218,6 +218,10 @@ jobs:
         env:
           FOLAMC_TARGETS: '3'
           FOLAMC_ANDROID_ABIS: ${{ inputs.android_abis }}
+          # One full cross-compile per ABI runs 2-4 GB of intermediates;
+          # dropping them after each .so is copied keeps the 14 GB runner
+          # disk comfortable with all three ABIs in one job.
+          FOLAMC_ANDROID_CLEAN_TARGET: '1'
 
       - name: Upload the .apk
         uses: actions/upload-artifact@v4

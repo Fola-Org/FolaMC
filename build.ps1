@@ -84,7 +84,7 @@ if ($LibOnly)    { $env:FOLAMC_ANDROID_LIB_ONLY = '1' }
 $AndroidAbis = if ($env:FOLAMC_ANDROID_ABIS) {
     $env:FOLAMC_ANDROID_ABIS -split '[,\s]+' | Where-Object { $_ }
 } else {
-    @('aarch64-linux-android')
+    @('aarch64-linux-android', 'armv7-linux-androideabi', 'x86_64-linux-android')
 }
 
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue) -and
