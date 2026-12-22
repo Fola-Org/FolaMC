@@ -1082,21 +1082,40 @@ impl JavaClientView {
             .child(tabs_row)
             .child(
                 // The entrance motion (margin + opacity) stays on the outer
-                // wrapper so it never scrolls inside the pane; the
+                // wrapper so it never scrolls inside the pane. The
                 // smooth-scroll pane (gliding wheel) replaces the old raw
-                // overflow scroll container.
-                div()
-                    .w_full()
-                    .flex_1()
-                    .min_h_0()
-                    .opacity((eased.clamp(0.0, 1.0)) as f32)
-                    .mt(px((8.0 * (1.0 - eased) + 6.0 * (1.0 - eased)) as f32))
-                    .child(
-                        smooth_scroll_list("java-details-scroll")
-                            .w_full()
-                            .h_full()
-                            .child(content),
-                    ),
+                // overflow scroll container — EXCEPT for the Console tab:
+                // a console is a scrollable surface itself, so it mounts
+                // directly and fills the remaining height (picture 3's
+                // dead band below a 560px-capped card is gone — the log
+                // card now grows to the bottom of the pane and scrolls
+                // inside itself).
+                {
+                    let pane = div()
+                        .w_full()
+                        .flex_1()
+                        .min_h_0()
+                        .opacity((eased.clamp(0.0, 1.0)) as f32)
+                        .mt(px((8.0 * (1.0 - eased) + 6.0 * (1.0 - eased)) as f32));
+                    if active == DetailTab::Console {
+                        pane.child(
+                            div()
+                                .id("java-details-console-pane")
+                                .w_full()
+                                .h_full()
+                                .flex()
+                                .flex_col()
+                                .child(content),
+                        )
+                    } else {
+                        pane.child(
+                            smooth_scroll_list("java-details-scroll")
+                                .w_full()
+                                .h_full()
+                                .child(content),
+                        )
+                    }
+                },
             )
             .into_any_element()
     }
@@ -1154,6 +1173,9 @@ impl JavaClientView {
 
     /// The console header's fullscreen toggle (shared by every console
     /// surface): a tonal icon button that flips the fullscreen layer.
+    /// The glyphs are `open_in_full` / `close_fullscreen` — the catalog
+    /// has no `open_fullscreen` symbol, and a missing name silently
+    /// falls back to a wrong glyph (the "buggy expand icon" in picture 3).
     fn console_fullscreen_button(
         &self,
         id: SharedString,
@@ -1165,7 +1187,7 @@ impl JavaClientView {
             button_icon(if fullscreen {
                 "close_fullscreen"
             } else {
-                "open_fullscreen"
+                "open_in_full"
             }),
             if fullscreen {
                 "Exit fullscreen"
@@ -1181,10 +1203,14 @@ impl JavaClientView {
         }))
     }
 
-    /// The Console tab's fullscreen layer: the console blown up over the
-    /// whole client (the header's fullscreen button toggles it). One
-    /// header — title, Copy, the exit toggle — and the log card filling
-    /// the rest of the window, same data paths as the inline Console tab.
+    /// The Console tab's fullscreen page — the console opened as ITS OWN
+    /// UI (picture 3: "every ui should open in it's self ui not on top of
+    /// other"): while it is open the launcher's topbar / rail / page are
+    /// unmounted (the same own-UI treatment Settings got), so nothing
+    /// behind it can be clicked or scrolled, and the page fills the whole
+    /// window — one header (title, Copy, the exit toggle) and the log
+    /// card below, same data paths as the inline Console tab. The
+    /// launching popup still paints above it (it mounts later).
     pub(super) fn render_console_fullscreen(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let Some(det) = self.open_instance.clone() else {
             return div().into_any_element();
@@ -1284,11 +1310,14 @@ impl JavaClientView {
                 folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_EFFECTS,
             ),
         );
+        // The page paints as the window's only content (the chrome under
+        // it was unmounted, leaving empty placeholders) — absolute inset so
+        // it owns every pixel, the same mounting Settings uses. The
+        // difference from before: there IS no launcher UI behind it
+        // anymore, so nothing behind can be clicked or scrolled.
         div()
             .absolute()
-            .size_full()
-            .top_0()
-            .left_0()
+            .inset_0()
             .flex()
             .flex_col()
             .gap(rem(14.0))
@@ -1372,6 +1401,8 @@ impl JavaClientView {
 
             return div()
                 .w_full()
+                .flex_1()
+                .min_h_0()
                 .flex()
                 .flex_col()
                 .gap(rem(8.0))
@@ -1380,11 +1411,12 @@ impl JavaClientView {
                     div()
                         .id("java-details-console-scroll")
                         .w_full()
+                        .flex_1()
+                        .min_h_0()
                         .rounded(px(16.0))
                         .bg(color(ColorRole::SURFACE_CONTAINER))
                         .p(rem(14.0))
                         .overflow_y_scroll()
-                        .max_h(px(560.0))
                         .child(lines),
                 )
                 .into_any_element();
@@ -1402,6 +1434,8 @@ impl JavaClientView {
         let lines = console_lines_tail(&console.lines);
         div()
             .w_full()
+            .flex_1()
+            .min_h_0()
             .flex()
             .flex_col()
             .gap(rem(8.0))
@@ -1441,11 +1475,12 @@ impl JavaClientView {
                 div()
                     .id("java-details-console-scroll")
                     .w_full()
+                    .flex_1()
+                    .min_h_0()
                     .rounded(px(16.0))
                     .bg(color(ColorRole::SURFACE_CONTAINER))
                     .p(rem(14.0))
                     .overflow_y_scroll()
-                    .max_h(px(560.0))
                     .child(lines),
             )
             .into_any_element()

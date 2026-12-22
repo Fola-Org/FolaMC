@@ -3268,15 +3268,17 @@ impl Render for JavaClientView {
             window.focus(&self.focus_handle, cx);
         }
 
-        // Video 2: Settings opens its OWN UI — the launcher page underneath
-        // is destroyed (not just covered), so nothing behind the page can
-        // be clicked or scrolled. This is the "Create instance was still
-        // clickable inside Settings" bug: the split button and every
-        // dropdown menu used to stay mounted under the page, and pointer
-        // events fell through to them. The fullscreen game-version picker
-        // is the same class of overlay, so it destroys the page too. When
-        // both close, the launcher UI mounts right back.
-        let chrome_destroyed = self.settings.open || self.dialogs.version_picker_open;
+        // Video 2 / picture 3: Settings, the fullscreen version picker and
+        // the fullscreen Console open as their OWN UI — the launcher page
+        // underneath is destroyed (not just covered), so nothing behind
+        // the page can be clicked or scrolled. This is the "Create
+        // instance was still clickable inside Settings" bug: the split
+        // button and every dropdown menu used to stay mounted under the
+        // page, and pointer events fell through to them. When they close,
+        // the launcher UI mounts right back.
+        let chrome_destroyed = self.settings.open
+            || self.dialogs.version_picker_open
+            || (self.console_fullscreen && self.open_instance.is_some());
         let (topbar, rail, center): (AnyElement, AnyElement, AnyElement) = if chrome_destroyed {
             (
                 div().into_any_element(),
@@ -3375,9 +3377,10 @@ impl Render for JavaClientView {
         } else {
             div().into_any_element()
         };
-        // The Console tab's fullscreen layer (the console header's
-        // fullscreen button): covers the whole client, still under the
-        // dialogs (the launching popup keeps painting above it).
+        // The Console tab's fullscreen page (the console header's
+        // fullscreen button): mounted in flow as the client's own UI —
+        // the chrome above was unmounted — still under the dialogs (the
+        // launching popup keeps painting above it).
         let console_fullscreen = if self.console_fullscreen && self.open_instance.is_some() {
             self.render_console_fullscreen(cx).into_any_element()
         } else {

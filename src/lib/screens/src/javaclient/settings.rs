@@ -78,7 +78,7 @@ pub(super) const SETTINGS_NAV_GROUPS: [(&str, &[SettingsNavItem]); 4] = [
     (
         "Rust settings",
         &[
-            (SECTION_MOBILE, "Mobile options", "smartphone"),
+            (SECTION_MOBILE, "Mobile options", "mobile"),
             (SECTION_GRAPHIC_ENGINE, "Graphic engine", "auto_awesome"),
         ],
     ),
@@ -4980,7 +4980,7 @@ impl JavaClientView {
                     .flex_row()
                     .items_center()
                     .gap(rem(10.0))
-                    .child(role_icon("smartphone", 18.0, ColorRole::ON_SURFACE_VARIANT))
+                    .child(role_icon("mobile", 18.0, ColorRole::ON_SURFACE_VARIANT))
                     .child(
                         m3_type(div(), TypeRole::LabelLarge)
                             .text_color(color(ColorRole::ON_SURFACE_VARIANT))
@@ -5034,7 +5034,7 @@ impl JavaClientView {
 
         block_card(
             "java-set-mobile-block",
-            "smartphone",
+            "mobile",
             "Mobile options",
             "The fourth option group: knobs that only make sense on the mobile Rust engine.",
             body,
