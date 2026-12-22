@@ -348,4 +348,21 @@ public final class Launcher {
      * {@link #catalogItems(String, String)}.
      */
     public static native String searchLive(String source, String kind, String query);
+
+    // ── the visual profile editor ─────────────────────────────────────────
+
+    /**
+     * The `<instancename>.json` launch profile: {profile:{ICON, NAME,
+     * CLIENT_JAR_FILE, INDEX, LWJGL, LOG, MODLOADER, MODLOADER_VERSION},
+     * loader, loader_version} — writing the launcher-computed defaults
+     * first when the file does not exist yet.
+     */
+    public static native String profileGet(String rel);
+
+    /**
+     * The editor's Save: write the trimmed profile and mirror NAME +
+     * ICON + MODLOADER into instance.json (the tile, the header and the
+     * prepare flows follow). Answers {"ok":true} or {"error":...}.
+     */
+    public static native String profileSave(String rel, String profileJson);
 }

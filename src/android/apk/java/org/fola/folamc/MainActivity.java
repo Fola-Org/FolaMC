@@ -213,9 +213,34 @@ public final class MainActivity extends Activity {
 
     private static final int REQUEST_PICK_FILES = 41;
     private static final int REQUEST_PICK_TREE = 42;
+    private static final int REQUEST_SAVE_EXPORT = 43;
 
     private String importRel;
     private String importCategory;
+    private String exportStagedPath;
+
+    /**
+     * Open the system save picker for a staged export archive (the
+     * "Export instance" flow): the packed file already sits in the app
+     * cache; the picked destination receives a streamed copy.
+     */
+    public void pickExportDestination(String stagedPath, String fileName, String mime) {
+        exportStagedPath = stagedPath;
+        try {
+            android.content.Intent intent = new android.content.Intent(
+                    android.content.Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+            intent.setType(mime == null || mime.isEmpty() ? "application/zip" : mime);
+            intent.putExtra(android.content.Intent.EXTRA_TITLE,
+                    fileName == null ? "folamc-export.zip" : fileName);
+            startActivityForResult(intent, REQUEST_SAVE_EXPORT);
+        } catch (Throwable noPicker) {
+            if (main != null) {
+                main.showNotice("No document picker on this device \u2014 the export is in "
+                        + stagedPath + ".");
+            }
+        }
+    }
 
     /** Open the picker for one instance's Add-more import. */
     public void pickInstanceImport(String rel, String category, boolean folder) {
@@ -244,6 +269,10 @@ public final class MainActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode,
                                     android.content.Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_SAVE_EXPORT) {
+            handleExportResult(resultCode, data);
+            return;
+        }
         final String rel = importRel;
         final String category = importCategory;
         importRel = null;
@@ -309,6 +338,63 @@ public final class MainActivity extends Activity {
                 } catch (Throwable t) {
                     if (main != null) {
                         main.showNotice("The import failed: " + t.getMessage());
+                    }
+                }
+            }
+        });
+    }
+
+    /**
+     * The export save picker answered: stream the staged archive into
+     * the picked destination (worker thread), then clean the stage.
+     */
+    private void handleExportResult(int resultCode, android.content.Intent data) {
+        final String staged = exportStagedPath;
+        exportStagedPath = null;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null
+                || staged == null) {
+            if (main != null && staged != null) {
+                main.showNotice("The export was cancelled \u2014 the file is at " + staged + ".");
+            }
+            return;
+        }
+        final android.net.Uri dest = data.getData();
+        FolaApp.get().worker(new Runnable() {
+            @Override
+            public void run() {
+                java.io.InputStream in = null;
+                java.io.OutputStream out = null;
+                try {
+                    in = new java.io.FileInputStream(staged);
+                    out = getContentResolver().openOutputStream(dest, "w");
+                    if (out == null) {
+                        throw new IllegalStateException("the destination is not writable");
+                    }
+                    byte[] buffer = new byte[16384];
+                    int read;
+                    while ((read = in.read(buffer)) > 0) {
+                        out.write(buffer, 0, read);
+                    }
+                    new java.io.File(staged).delete();
+                    if (main != null) {
+                        main.showNotice("The export is saved.");
+                    }
+                } catch (Throwable t) {
+                    if (main != null) {
+                        main.showNotice("Could not save the export: " + t.getMessage());
+                    }
+                } finally {
+                    if (in != null) {
+                        try {
+                            in.close();
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    if (out != null) {
+                        try {
+                            out.close();
+                        } catch (Exception ignored) {
+                        }
                     }
                 }
             }

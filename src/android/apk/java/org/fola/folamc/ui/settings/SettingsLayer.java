@@ -49,9 +49,11 @@ public final class SettingsLayer extends FrameLayout {
     public static final int SECTION_JAVA_OPTIONS = 8;
     public static final int SECTION_MOBILE = 9;
     public static final int SECTION_GRAPHIC_ENGINE = 10;
+    public static final int SECTION_UPDATE = 11;
 
     private static final Object[][] NAV = {
-            // {section, label, icon}
+            // {section, label, icon} — in section-id order; Update pinned
+            // last exactly like the desktop's settings.
             {SECTION_ACCOUNT, "Account", R.drawable.ic_account_circle},
             {SECTION_APPEARANCE, "Appearance", R.drawable.ic_palette},
             {SECTION_LAUNCH, "Launch settings", R.drawable.ic_rocket_launch},
@@ -63,6 +65,7 @@ public final class SettingsLayer extends FrameLayout {
             {SECTION_JAVA_OPTIONS, "Java options", R.drawable.ic_memory},
             {SECTION_MOBILE, "Mobile options", R.drawable.ic_smartphone},
             {SECTION_GRAPHIC_ENGINE, "Graphic engine", R.drawable.ic_auto_awesome},
+            {SECTION_UPDATE, "Update", R.drawable.ic_cloud_sync},
     };
 
     private final Activity activity;
@@ -315,6 +318,9 @@ public final class SettingsLayer extends FrameLayout {
                 break;
             case SECTION_TROUBLESHOOTING:
                 buildTroubleshooting();
+                break;
+            case SECTION_UPDATE:
+                buildUpdate();
                 break;
             case SECTION_JAVA_INSTALLATION:
                 buildJavaInstallation();
@@ -1025,6 +1031,143 @@ public final class SettingsLayer extends FrameLayout {
                         : "Probing..."));
                 info.addView(row("Data folder", runtime != null
                         ? runtime.optString("data_dir", "") : ""));
+            }
+        });
+    }
+
+    /**
+     * Settings ▸ Update — the desktop's FolaAssets check: the current
+     * version, the "Check for updates" action, and (when the index
+     * publishes a newer verid) the download offer. The check remembers
+     * itself in settings.json exactly like the desktop.
+     */
+    private void buildUpdate() {
+        final LinearLayout current = block("This installation", null);
+        current.addView(row("Launcher version", "v" + FolaApp.get().version()));
+        sectionBody.addView(current);
+
+        final LinearLayout updateBlock = block("FolaAssets updates", null);
+        sectionBody.addView(updateBlock);
+
+        final TextView status = Ui.text(activity,
+                "The last check: reading settings…", 13,
+                FolaApp.get().theme().onSurfaceVariant, false);
+        status.setLineSpacing(Ui.dp(activity, 2), 1f);
+        LinearLayout.LayoutParams statusLp = Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        statusLp.bottomMargin = Ui.dp(activity, 6);
+        updateBlock.addView(status, statusLp);
+
+        // The remembered state from settings.json (before the first
+        // check of this open).
+        JSONObject settings = FolaApp.get().settings();
+        JSONObject updater = settings == null ? null
+                : settings.optJSONObject("updater");
+        if (updater != null) {
+            String last = updater.optString("last_check", "");
+            String known = updater.optString("known_latest", "");
+            String date = updater.optString("known_release_date", "");
+            status.setText("The last check: " + (last.isEmpty() ? "Never" : last)
+                    + (known.isEmpty() ? "" : " \u00B7 latest seen: " + known)
+                    + (date.isEmpty() ? "" : " \u00B7 released " + date));
+        } else {
+            status.setText("The last check: Never");
+        }
+
+        updateBlock.addView(actionButton("Check for updates", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                status.setText("Checking\u2026");
+                FolaApp.get().call(new FolaApp.LauncherCall<JSONObject>() {
+                    @Override
+                    public JSONObject run() throws Exception {
+                        return new JSONObject(Launcher.launcherUpdateCheck());
+                    }
+                }, new FolaApp.Ui<JSONObject>() {
+                    @Override
+                    public void onUi(JSONObject result) {
+                        if (result == null || result.has("error")) {
+                            status.setText(result == null
+                                    ? "The check failed."
+                                    : result.optString("error"));
+                            return;
+                        }
+                        String latest = result.optString("latest", "");
+                        String date = result.optString("release_date", "");
+                        boolean outdated = result.optBoolean("outdated", false);
+                        if (latest.isEmpty()) {
+                            status.setText("The assets index publishes no versions yet.");
+                            return;
+                        }
+                        String line = "Latest: " + latest
+                                + (date.isEmpty() ? "" : " \u00B7 released " + date);
+                        if (outdated) {
+                            line += " \u2014 an update is available.";
+                            offerDownload(updateBlock, latest);
+                        } else {
+                            line += " \u2014 you are on the latest version.";
+                        }
+                        status.setText(line);
+                    }
+                });
+            }
+        }));
+    }
+
+    /** The "Download update" row, offered once a check reports the build
+     * outdated (the artifact lands in the launcher's update folder; on
+     * Android the user installs the newer APK on top). */
+    private void offerDownload(final LinearLayout updateBlock, final String version) {
+        // One offer per open — drop a previous row first.
+        View[] existing = new View[updateBlock.getChildCount()];
+        for (int i = 0; i < existing.length; i++) {
+            existing[i] = updateBlock.getChildAt(i);
+        }
+        for (View child : existing) {
+            if (child instanceof TextView
+                    && "Download update".equals(((TextView) child).getText().toString())) {
+                updateBlock.removeView(child);
+            }
+        }
+        final FolaTheme.Spec theme = FolaApp.get().theme();
+        TextView download = ModeSelectView.pillButton(activity, "Download update",
+                theme.primary, theme.onPrimary, 20);
+        LinearLayout.LayoutParams downloadLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 46));
+        downloadLp.topMargin = Ui.dp(activity, 4);
+        updateBlock.addView(download, downloadLp);
+        download.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                download.setText("Downloading " + version + "\u2026");
+                FolaApp.get().call(new FolaApp.LauncherCall<JSONObject>() {
+                    @Override
+                    public JSONObject run() throws Exception {
+                        return new JSONObject(Launcher.launcherUpdateDownload());
+                    }
+                }, new FolaApp.Ui<JSONObject>() {
+                    @Override
+                    public void onUi(JSONObject result) {
+                        if (result != null && result.optBoolean("ok")) {
+                            String path = result.optString("path", "");
+                            if (activity instanceof org.fola.folamc.MainActivity
+                                    && !path.isEmpty()) {
+                                ((org.fola.folamc.MainActivity) activity)
+                                        .pickExportDestination(path,
+                                                "FolaMC-" + version + ".apk",
+                                                "application/vnd.android.package-archive");
+                            } else {
+                                download.setText("Download update");
+                            }
+                        } else {
+                            download.setText("Download update");
+                            if (shell != null && result != null) {
+                                shell.showNotice(result.optString("error",
+                                        "The download failed."));
+                            }
+                        }
+                    }
+                });
             }
         });
     }

@@ -755,6 +755,15 @@ build_android() {
         cp "$so" "Build/android/$abi/libdayzmc_mobile_java.so"
         say "    -> Build/android/$abi/libdayzmc_mobile_java.so"
         so_abis+=("$abi")
+        # The .a/.rlib/cdylib intermediates for one ABI run 2-4 GB on disk
+        # (the whole launcher-core dependency tree, cross-compiled). Once
+        # the .so is copied out they are never read again — drop them when
+        # asked (FOLAMC_ANDROID_CLEAN_TARGET=1), which keeps many-ABI
+        # builds inside a runner's or a laptop's disk.
+        if [ "${FOLAMC_ANDROID_CLEAN_TARGET:-0}" = "1" ]; then
+            say "    (cleaning target/$abi — set FOLAMC_ANDROID_CLEAN_TARGET=0 to keep it)"
+            rm -rf "src/android/lib/mobile-java/target/$abi"
+        fi
     done
 
     build_android_apk "${so_abis[@]}" || return 1

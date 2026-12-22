@@ -1006,3 +1006,37 @@ pub extern "C" fn Java_org_fola_folamc_Launcher_searchLive(
         launcher_jni::search_live(&s, &k, &q)
     })
 }
+
+// ── the visual profile editor ────────────────────────────────────────────
+
+/// `Launcher.profileGet(rel)` — the `<instancename>.json` launch profile
+/// (writing the launcher-computed defaults first when missing).
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_profileGet(
+    env: JNIEnv,
+    _class: JClass,
+    rel: JString,
+) -> JString {
+    let r = unsafe { jstring_to_string(env, rel) };
+    guarded(env, "profileGet", move || launcher_jni::profile_get(&r))
+}
+
+/// `Launcher.profileSave(rel, profileJson)` — write the profile and
+/// mirror NAME + ICON + MODLOADER into instance.json.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_profileSave(
+    env: JNIEnv,
+    _class: JClass,
+    rel: JString,
+    profile_json: JString,
+) -> JString {
+    let (r, p) = unsafe {
+        (
+            jstring_to_string(env, rel),
+            jstring_to_string(env, profile_json),
+        )
+    };
+    guarded(env, "profileSave", move || {
+        launcher_jni::profile_save(&r, &p)
+    })
+}

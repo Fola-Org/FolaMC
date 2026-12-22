@@ -12,8 +12,11 @@ import android.widget.TextView;
 
 import org.fola.folamc.Launcher;
 import org.fola.folamc.R;
+import org.fola.folamc.ui.dialogs.ExportDialog;
 import org.fola.folamc.ui.dialogs.JavaPickerDialog;
+import org.fola.folamc.ui.dialogs.ModUpdatesDialog;
 import org.fola.folamc.ui.dialogs.PreparingDialog;
+import org.fola.folamc.ui.dialogs.ProfileEditorDialog;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -177,6 +180,23 @@ public final class InstanceDetailsView extends FrameLayout {
                 prepared ? theme.primaryContainer : theme.errorContainer);
         header.addView(statusChip, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // The customise action (desktop: the Edit split button) — the
+        // dropdown carries Customise + Export.
+        TextView edit = Ui.pill(activity, "Edit",
+                theme.onSecondaryContainer, theme.secondaryContainer);
+        edit.setPadding(Ui.dp(activity, 14), Ui.dp(activity, 8),
+                Ui.dp(activity, 14), Ui.dp(activity, 8));
+        LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        editLp.leftMargin = Ui.dp(activity, 8);
+        header.addView(edit, editLp);
+        edit.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showEditMenu(v);
+            }
+        });
         paintPrimary(theme);
     }
 
@@ -354,14 +374,87 @@ public final class InstanceDetailsView extends FrameLayout {
                         shell.pickImport(rel, tab, "world".equals(tab));
                     }
                 }));
+        // Mods also carry the update check against their providers (the
+        // fola-mods.json origin registry) — the desktop's third entry.
+        if ("mods".equals(tab)) {
+            menu.addView(menuRow(theme, "Check for mod updates",
+                    "The providers are asked for newer files", new Runnable() {
+                        @Override
+                        public void run() {
+                            new ModUpdatesDialog(activity, rel,
+                                    new ModUpdatesDialog.Done() {
+                                        @Override
+                                        public void onDone() {
+                                            reload();
+                                        }
+                                    }).show();
+                        }
+                    }));
+        }
         int[] pos = new int[2];
         anchor.getLocationInWindow(pos);
         android.widget.PopupWindow popup = new android.widget.PopupWindow(menu,
-                Ui.dp(activity, 260), ViewGroup.LayoutParams.WRAP_CONTENT, true);
+                Ui.dp(activity, 280), ViewGroup.LayoutParams.WRAP_CONTENT, true);
         popup.setBackgroundDrawable(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
         popup.setOutsideTouchable(true);
         popup.showAtLocation(this, Gravity.NO_GRAVITY,
-                Math.max(pos[0] - Ui.dp(activity, 180), Ui.dp(activity, 8)),
+                Math.max(pos[0] - Ui.dp(activity, 200), Ui.dp(activity, 8)),
+                pos[1] + anchor.getHeight() + Ui.dp(activity, 4));
+        Motion.springIn(menu);
+    }
+
+    /** The Edit dropdown: Customise instance + Export instance… (the
+     * desktop's edit_menu, entry for entry). */
+    private void showEditMenu(View anchor) {
+        final FolaTheme.Spec theme = FolaApp.get().theme();
+        LinearLayout menu = Ui.column(activity, 0);
+        menu.setBackground(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
+        int pad = Ui.dp(activity, 8);
+        menu.setPadding(pad, pad, pad, pad);
+        menu.addView(menuRow(theme, "Customise instance",
+                "Icon, name, jar, index, LWJGL, log, modloader",
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        new ProfileEditorDialog(activity, rel,
+                                new ProfileEditorDialog.Saved() {
+                                    @Override
+                                    public void onSaved() {
+                                        shell.showNotice(
+                                                "Instance updated \u2014 the launch profile is saved.");
+                                        shell.refreshInstances();
+                                        onInstanceChanged();
+                                    }
+                                }).show();
+                    }
+                }));
+        menu.addView(menuRow(theme, "Export instance\u2026",
+                "Pack the content to share or re-import", new Runnable() {
+                    @Override
+                    public void run() {
+                        new ExportDialog(activity, rel, cfg.optString("name", rel),
+                                new ExportDialog.Ready() {
+                                    @Override
+                                    public void onReady(String stagedPath,
+                                                        String fileName, String mime) {
+                                        shell.showNotice("Packed " + fileName + " \u2014 pick where to save it.");
+                                        if (activity instanceof org.fola.folamc.MainActivity) {
+                                            ((org.fola.folamc.MainActivity) activity)
+                                                    .pickExportDestination(stagedPath,
+                                                            fileName, mime);
+                                        }
+                                    }
+                                }).show();
+                    }
+                }));
+        int[] pos = new int[2];
+        anchor.getLocationInWindow(pos);
+        android.widget.PopupWindow popup = new android.widget.PopupWindow(menu,
+                Ui.dp(activity, 300), ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        popup.setBackgroundDrawable(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
+        popup.setOutsideTouchable(true);
+        popup.showAtLocation(this, Gravity.NO_GRAVITY,
+                Math.max(pos[0] - Ui.dp(activity, 220), Ui.dp(activity, 8)),
                 pos[1] + anchor.getHeight() + Ui.dp(activity, 4));
         Motion.springIn(menu);
     }

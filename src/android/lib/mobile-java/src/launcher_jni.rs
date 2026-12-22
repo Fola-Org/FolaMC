@@ -1898,6 +1898,75 @@ pub fn search_live(source: &str, kind: &str, query: &str) -> String {
     })
 }
 
+// ---------------------------------------------------------------------------
+// The `<instancename>.json` launch profile (the visual profile editor)
+// ---------------------------------------------------------------------------
+
+/// `Launcher.profileGet(rel)` — the instance's launch profile, creating
+/// the launcher-computed defaults first when the file does not exist
+/// (the desktop editor's `load_or_init_profile`).
+pub fn profile_get(rel: &str) -> String {
+    ok_or(|| {
+        anyhow::ensure!(rel_is_valid(rel), "invalid instance path {rel:?}");
+        let dir = config::java_instances_dir()?.join(rel);
+        let cfg = instance_cfg_of(rel)?;
+        let profile = launcher_core::java::launch::load_or_init_profile(&dir, &cfg)?;
+        Ok(json!({
+            "ok": true,
+            "profile": serde_json::to_value(&profile)?,
+            "loader": profile.loader_label(&cfg),
+            "loader_version": profile.loader_version(&cfg),
+        })
+        .to_string())
+    })
+}
+
+/// `Launcher.profileSave(rel, profileJson)` — the editor's Save: write
+/// the trimmed profile, then mirror NAME + ICON + MODLOADER into
+/// `instance.json` so the tile, the header and the prepare flows follow
+/// (the desktop's `submit_profile_editor` background half, exactly).
+pub fn profile_save(rel: &str, profile_json: &str) -> String {
+    ok_or(|| {
+        anyhow::ensure!(rel_is_valid(rel), "invalid instance path {rel:?}");
+        let parsed: launcher_core::java::launch::LaunchProfile =
+            serde_json::from_str(profile_json)?;
+        let profile = parsed.trimmed();
+        anyhow::ensure!(
+            !profile.name.is_empty(),
+            "The instance needs a name."
+        );
+        anyhow::ensure!(
+            !profile.client_jar_file.is_empty(),
+            "CLIENT_JAR_FILE is required — the game needs its client jar."
+        );
+        let dir = config::java_instances_dir()?.join(rel);
+        launcher_core::java::launch::save_profile(&dir, &profile)?;
+        instances::update_instance_by_rel(rel, |cfg| {
+            cfg.name = profile.name.clone();
+            if let Some(loader) = profile.modloader.as_deref() {
+                cfg.loader = loader.to_string();
+            } else {
+                cfg.loader = "Vanilla".to_string();
+            }
+            cfg.loader_version = profile
+                .modloader_version
+                .clone()
+                .unwrap_or_else(|| "Stable".to_string());
+            match launcher_core::java::launch::resolve_icon(&profile.icon) {
+                launcher_core::java::launch::IconRef::Preset { symbol, bg } => {
+                    cfg.icon_symbol = Some(symbol.to_string());
+                    cfg.icon_bg = Some(format!("#{bg:06X}"));
+                    cfg.icon_image = None;
+                }
+                launcher_core::java::launch::IconRef::File(path) => {
+                    cfg.icon_image = Some(path.to_string_lossy().to_string());
+                }
+            }
+        })?;
+        Ok(json!({ "ok": true }).to_string())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2393,6 +2462,51 @@ mod tests {
             assert_eq!(loaded.len(), 1);
             assert_eq!(loaded[0].0, "test-1.0.jar");
             assert_eq!(loaded[0].1, recorded);
+        });
+    }
+
+    #[test]
+    fn profile_get_initializes_and_save_mirrors_into_instance_json() {
+        with_test_data_dir(|| {
+            let made: Value =
+                serde_json::from_str(&instance_create(&instance_cfg("Prof"))).unwrap();
+            let rel = std::path::Path::new(made["path"].as_str().unwrap())
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .to_string();
+
+            // Get writes the launcher-computed defaults first.
+            let first: Value = serde_json::from_str(&profile_get(&rel)).unwrap();
+            assert_eq!(first["ok"], true, "json was {first}");
+            let profile = first["profile"].clone();
+            assert_eq!(profile["NAME"], "Prof");
+            assert!(!profile["CLIENT_JAR_FILE"].as_str().unwrap().is_empty());
+
+            // Save mirrors NAME + MODLOADER into instance.json.
+            let mut edited = profile.clone();
+            edited["NAME"] = json!("Renamed");
+            edited["MODLOADER"] = json!("Fabric");
+            edited["MODLOADER_VERSION"] = json!("0.16.9");
+            let saved: Value =
+                serde_json::from_str(&profile_save(&rel, &edited.to_string())).unwrap();
+            assert_eq!(saved["ok"], true, "json was {saved}");
+            let cfg = instance_cfg_of(&rel).unwrap();
+            assert_eq!(cfg.name, "Renamed");
+            assert_eq!(cfg.loader, "Fabric");
+            assert_eq!(cfg.loader_version, "0.16.9");
+
+            // The desktop's two validation errors come back as envelopes.
+            let mut no_name = edited.clone();
+            no_name["NAME"] = json!("  ");
+            let refused: Value =
+                serde_json::from_str(&profile_save(&rel, &no_name.to_string())).unwrap();
+            assert!(refused["error"].as_str().unwrap().contains("name"));
+            let mut no_jar = edited.clone();
+            no_jar["CLIENT_JAR_FILE"] = json!("");
+            let refused_jar: Value =
+                serde_json::from_str(&profile_save(&rel, &no_jar.to_string())).unwrap();
+            assert!(refused_jar["error"].as_str().unwrap().contains("CLIENT_JAR_FILE"));
         });
     }
 }
