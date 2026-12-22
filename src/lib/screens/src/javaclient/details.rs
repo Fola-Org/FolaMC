@@ -727,16 +727,50 @@ impl JavaClientView {
             .and_then(|hex| u32::from_str_radix(hex.trim_start_matches('#'), 16).ok())
             .unwrap_or(0x6750A4);
         let symbol_name = cfg.icon_symbol.as_deref().unwrap_or("deployed_code");
-        // The customise action: an Edit split button in the same design
-        // as the home menu's Create instance — the main click opens the
-        // visual `<instancename>.json` editor (icon, name, jar, index,
-        // LWJGL, log, modloader); the dropdown carries the Export
-        // action (the Export Instance popup).
-        let rel_for_edit = det.rel.clone();
-        let edit_menu = {
+        // Picture 2: ONE split button replaces the old Edit + Play pair.
+        // The main segment IS the primary action — Play once the instance
+        // is prepared, Prepare before that — and the dropdown carries
+        // Build (re-run the prepare flow), Customise instance (the visual
+        // `<instancename>.json` editor) and Export instance….
+        let rel_for_main = det.rel.clone();
+        let action_menu = {
             let view = cx.entity().downgrade();
             let rel_for_menu = det.rel.clone();
-            MaterialMenu::new("java-details-edit-menu")
+            let version_for_build = cfg.game_version.clone();
+            let loader_for_build = cfg.loader.clone();
+            let loader_version_for_build = cfg.loader_version.clone();
+            MaterialMenu::new("java-details-action-menu")
+                .item({
+                    let view = view.clone();
+                    let rel = rel_for_menu.clone();
+                    let version = version_for_build.clone();
+                    let loader_label = loader_for_build.clone();
+                    let loader_version = loader_version_for_build.clone();
+                    menu_item(
+                        "Build",
+                        "construction",
+                        false,
+                        &view,
+                        move |this, _window, cx| {
+                            // Build = (re-)run the prepare flow: download or
+                            // verify the game files, then the Java picker.
+                            let loader = crate::launcher::java::loaders::LoaderKind::from_label(
+                                &loader_label,
+                            );
+                            if loader == crate::launcher::java::loaders::LoaderKind::Vanilla {
+                                this.start_vanilla_prepare(rel.clone(), version.clone(), cx);
+                            } else {
+                                this.start_modded_prepare(
+                                    rel.clone(),
+                                    loader,
+                                    loader_version.clone(),
+                                    version.clone(),
+                                    cx,
+                                );
+                            }
+                        },
+                    )
+                })
                 .item({
                     let view = view.clone();
                     let rel = rel_for_menu.clone();
@@ -753,23 +787,53 @@ impl JavaClientView {
                     })
                 })
         };
-        let edit_action = SplitButton::new(
-            "java-details-edit",
-            "Edit",
-            "Customise or export this instance",
+        let (main_label, main_icon) = if cfg.prepared {
+            ("Play", "play_arrow")
+        } else {
+            ("Prepare", "download")
+        };
+        // Captured by value for the main click — the cfg itself stays
+        // borrowed for the header rows below.
+        let main_prepared = cfg.prepared;
+        let main_loader = crate::launcher::java::loaders::LoaderKind::from_label(&cfg.loader);
+        let main_loader_version = cfg.loader_version.clone();
+        let main_version = cfg.game_version.clone();
+        let play_action = SplitButton::new(
+            "java-details-play",
+            main_label,
+            "Build, customise or export this instance",
         )
-        .icon(button_icon("edit"))
-        .menu(edit_menu)
+        .icon(button_icon(main_icon))
+        .menu(action_menu)
         .variant(ButtonVariant::Filled)
         .button_size(ButtonSize::Medium)
-        .open(self.edit_menu_open)
+        .open(self.play_menu_open)
         .on_toggle(cx.listener(|this, open: &bool, _, cx| {
-            this.edit_menu_open = *open;
+            this.play_menu_open = *open;
             cx.notify();
         }))
-        .on_click(cx.listener(move |this, _, window, cx| {
-            let rel = rel_for_edit.clone();
-            this.open_profile_editor(&rel, window, cx);
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if main_prepared {
+                this.start_launch(&rel_for_main, cx);
+            } else {
+                // Same prepare flow as the Build menu item — the main
+                // segment is the shortcut for it.
+                if main_loader == crate::launcher::java::loaders::LoaderKind::Vanilla {
+                    this.start_vanilla_prepare(
+                        rel_for_main.clone(),
+                        main_version.clone(),
+                        cx,
+                    );
+                } else {
+                    this.start_modded_prepare(
+                        rel_for_main.clone(),
+                        main_loader,
+                        main_loader_version.clone(),
+                        main_version.clone(),
+                        cx,
+                    );
+                }
+            }
         }));
         let group_label = match det.rel.split_once('/') {
             Some((group, _)) => format!("in {group}"),
@@ -786,39 +850,6 @@ impl JavaClientView {
         .on_click(cx.listener(|this, _, _, cx| {
             this.close_instance_details(cx);
         }));
-
-        let primary_action = if cfg.prepared {
-            let rel_for_play = det.rel.clone();
-            material_button("java-details-play", ButtonVariant::Filled)
-                .icon(button_icon("play_arrow"))
-                .child("Play")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.start_launch(&rel_for_play, cx);
-                }))
-        } else {
-            let rel = det.rel.clone();
-            let version = cfg.game_version.clone();
-            let loader_label = cfg.loader.clone();
-            let loader_version = cfg.loader_version.clone();
-            material_button("java-details-prepare", ButtonVariant::Filled)
-                .icon(button_icon("download"))
-                .child("Prepare")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let loader =
-                        crate::launcher::java::loaders::LoaderKind::from_label(&loader_label);
-                    if loader == crate::launcher::java::loaders::LoaderKind::Vanilla {
-                        this.start_vanilla_prepare(rel.clone(), version.clone(), cx);
-                    } else {
-                        this.start_modded_prepare(
-                            rel.clone(),
-                            loader,
-                            loader_version.clone(),
-                            version.clone(),
-                            cx,
-                        );
-                    }
-                }))
-        };
 
         let header = div()
             .w_full()
@@ -868,8 +899,7 @@ impl JavaClientView {
                             )),
                     ),
             )
-            .child(edit_action)
-            .child(primary_action);
+            .child(play_action);
 
         // ── Tab shelf + the Add more... action (§8) ─────────────────────
         // Picture 1's tab-row GAP: the shelf stopped right after the last

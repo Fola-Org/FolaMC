@@ -519,9 +519,9 @@ pub struct JavaClientView {
     // The modpack import job + the Export Instance popup.
     modpack_job: ModpackJob,
     export_dialog: ExportDialog,
-    /// The details header's Edit dropdown menu (the split button next
-    /// to Play) is open.
-    edit_menu_open: bool,
+    /// The details header's Play split-button dropdown menu is open
+    /// (Build / Customise / Export).
+    play_menu_open: bool,
     /// When the console's Copy button last fired — the button wears
     /// "Copied" for ~1.6s after (its click receipt; no toast host here).
     console_copied_ms: Option<f64>,
@@ -978,7 +978,7 @@ impl JavaClientView {
             update_check: UpdateCheck::new(),
             modpack_job: ModpackJob::new(),
             export_dialog: ExportDialog::new(),
-            edit_menu_open: false,
+            play_menu_open: false,
             console_copied_ms: None,
             console_fullscreen: false,
             skin_state: SkinState::new(now),
