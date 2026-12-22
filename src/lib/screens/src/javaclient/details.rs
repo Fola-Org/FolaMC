@@ -872,20 +872,32 @@ impl JavaClientView {
             .child(primary_action);
 
         // ── Tab shelf + the Add more... action (§8) ─────────────────────
+        // Picture 1's tab-row GAP: the shelf stopped right after the last
+        // chip (Console ended at ~54% of the row) and the rest of the row
+        // was dead space. Every chip now rides its own equal flex_1 cell,
+        // so the shelf spans the full row width — an M3 navigation-bar
+        // spread of destinations instead of a left-clustered strip.
         let view = cx.entity().downgrade();
-        let mut tab_row = div().flex().flex_row().items_center().gap(rem(8.0));
+        let mut tab_row = div().flex().flex_row().items_center().gap(rem(8.0)).w_full();
         for (i, tab) in tabs.iter().enumerate() {
             let selected = det.tab == i;
             let view_tab = view.clone();
             tab_row = tab_row.child(
-                FilterChip::new(format!("java-details-tab-{}", tab.label()), tab.label())
-                    .icon(button_icon(tab.icon()))
-                    .selected(selected)
-                    .on_toggle(move |_next, _window, cx| {
-                        let _ = view_tab.update(cx, |this, cx| {
-                            this.set_details_tab(i, cx);
-                        });
-                    }),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        FilterChip::new(format!("java-details-tab-{}", tab.label()), tab.label())
+                            .icon(button_icon(tab.icon()))
+                            .selected(selected)
+                            .on_toggle(move |_next, _window, cx| {
+                                let _ = view_tab.update(cx, |this, cx| {
+                                    this.set_details_tab(i, cx);
+                                });
+                            }),
+                    ),
             );
         }
 
@@ -986,13 +998,16 @@ impl JavaClientView {
             .items_center()
             .gap(rem(12.0))
             .child(
+                // No overflow_x_scroll here anymore: a scroll container
+                // measures its children with unbounded width, which is
+                // exactly what defeated the flex_1 stretch above. The
+                // shelf now always spans the row (the chips keep their
+                // own min width on very narrow windows).
                 div()
                     .id("java-details-tabs-scroll")
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(rem(8.0))
-                    .overflow_x_scroll()
                     .min_w_0()
                     .flex_1()
                     .child(tab_row),
