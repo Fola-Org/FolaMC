@@ -207,6 +207,11 @@ pub fn block_card(
     MaterialCard::new(id, CardVariant::Filled)
         .rounded(radius(R_CARD))
         .w_full()
+        // GPUI flex children shrink by default. Inside a height-bounded scroll
+        // column that squeezed cards below their content height, collapsing
+        // the supporting line so body controls overlapped it. A card is sized
+        // by its own content, never by the leftover viewport height.
+        .flex_shrink_0()
         // `MaterialCard`'s surface is an inner child: a padding on the card
         // itself only insets the surface, leaving the content flush against
         // its edge. Pad an inner wrapper so the heading and body sit inside
@@ -217,6 +222,7 @@ pub fn block_card(
                 .p(sp(SP_5))
                 .flex()
                 .flex_col()
+                .flex_shrink_0()
                 .child(
                     div()
                         .flex()
@@ -237,7 +243,10 @@ pub fn block_card(
                 )
                 .child(
                     div()
+                        .w_full()
+                        .flex_shrink_0()
                         .pl(indent)
+                        .pb(sp(SP_1))
                         .child(
                             m3_type(div(), TypeRole::BodySmall)
                                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))

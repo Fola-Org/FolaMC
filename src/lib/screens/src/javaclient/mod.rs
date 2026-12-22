@@ -70,12 +70,11 @@ enum JavaRuntimeState {
 // library (`src/lib/gui`) — re-exported here so every `use super::*` consumer
 // (settings, dialogs, skins…) keeps working unchanged.
 pub(super) use folamc_ui_kit::gui::tokens::{
-    radius, sp, H_LIST_1LINE, H_LIST_2LINE, LIST_ROW_GAP, R_CARD, R_LIST, R_ROW, SP_2, SP_3, SP_4,
-    SP_5,
+    radius, sp, H_LIST_1LINE, LIST_ROW_GAP, R_CARD, R_LIST, SP_2, SP_3, SP_4, SP_5,
 };
 pub(super) use folamc_ui_kit::gui::widgets::{
     action_button, avatar_initial, block_card, empty_state, icon_badge, info_row, m3_list,
-    m3_list_row, m3_row_body, menu_item, menu_select, menu_trigger, section_header, status_chip,
+    menu_item, menu_select, menu_trigger, section_header, status_chip,
 };
 pub(super) use folamc_ui_kit::gui::{button_icon, hex_rgba, role_icon, symbol};
 pub(super) use folamc_ui_kit::gui::scroll::{
@@ -980,10 +979,15 @@ impl JavaClientView {
 
         // QoL: probe for a JDK/JRE on the background executor; Home shows a
         // dismissible warning card while none is found (README: JDK 17/21).
+        // Managed runtimes installed from Settings ▸ Java count as found.
         cx.spawn(async move |this, cx| {
             let found = cx
                 .background_executor()
-                .spawn(async move { crate::launcher::deps::find_java_runtime() })
+                .spawn(async move {
+                    crate::launcher::java::javamanager::detect_any_java()
+                        .map(|(path, _major, _banner)| path)
+                        .or_else(crate::launcher::deps::find_java_runtime)
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.java_runtime = match found {
@@ -993,7 +997,7 @@ impl JavaClientView {
                         JavaRuntimeState::Found
                     }
                     None => {
-                        tracing::warn!("No Java runtime found (JAVA_HOME/PATH)");
+                        tracing::warn!("No Java runtime found (managed runtimes, JAVA_HOME/PATH)");
                         JavaRuntimeState::Missing
                     }
                 };
@@ -2225,6 +2229,7 @@ impl JavaClientView {
             self.java_runtime,
             JavaRuntimeState::Missing
         ) && !self.jdk_warning_dismissed
+            && !self.settings.data.java.skip_java_setup_prompt
         {
             let token = folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_SPATIAL;
             let animation =

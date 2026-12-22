@@ -398,7 +398,9 @@ pub struct LaunchPlan {
 
 /// Resolve the java executable for an instance: the instance's own
 /// override, the pinned managed install, the settings' custom path, the
-/// first managed install, then JAVA_HOME / PATH.
+/// per-major pinned executable, the matching managed install, the first
+/// managed install, then a detected system Java (JAVA_HOME / PATH / common
+/// install folders).
 pub fn resolve_java_exe(cfg: &InstanceConfig, settings: &JavaSettings) -> Result<PathBuf> {
     if let Some(path) = cfg.java_path.as_deref().filter(|p| !p.is_empty()) {
         let p = PathBuf::from(path);
@@ -420,19 +422,56 @@ pub fn resolve_java_exe(cfg: &InstanceConfig, settings: &JavaSettings) -> Result
             return Ok(p);
         }
     }
+
+    let required = crate::java::catalog::java_major_for_version(&cfg.game_version);
+
+    // Per-major pinned executable ("Pinned Java Installations" in Settings).
+    if let Some(major) = required {
+        if let Some(path) = settings.pinned_java_paths.get(&major.to_string()) {
+            let p = PathBuf::from(path.trim());
+            if p.is_file() && javamanager::probe_java_info(&p).is_some() {
+                return Ok(p);
+            }
+        }
+    }
+
     if settings.auto_pick_runtime {
+        // Prefer an installed managed runtime that matches the game's Java
+        // major; fall back to any managed runtime, then a detected system Java.
         if let Ok(downloaded) = javamanager::load_downloaded() {
-            let root = javamanager::manager_root()?;
-            for provider in javamanager::PROVIDERS {
-                let Some(map) = downloaded.java.installed.get(provider) else {
-                    continue;
-                };
-                if let Some((_, entry)) = map.iter().next() {
-                    if let Some(exe) = javamanager::find_java_exe(&root.join(&entry.location)) {
-                        return Ok(exe);
+            if let Ok(root) = javamanager::manager_root() {
+                let mut any_managed: Option<PathBuf> = None;
+                for provider in javamanager::PROVIDERS {
+                    let Some(map) = downloaded.java.installed.get(provider) else {
+                        continue;
+                    };
+                    for (key, entry) in map {
+                        let Some(exe) = javamanager::find_java_exe(&root.join(&entry.location))
+                        else {
+                            continue;
+                        };
+                        let major = javamanager::java_major(&entry.version)
+                            .or_else(|| javamanager::java_major(key));
+                        if required.is_some() && major == required {
+                            return Ok(exe);
+                        }
+                        if any_managed.is_none() {
+                            any_managed = Some(exe);
+                        }
                     }
                 }
+                if let Some(exe) = any_managed {
+                    return Ok(exe);
+                }
             }
+        }
+        if let Some(major) = required {
+            if let Some((path, _, _)) = javamanager::detect_java_for_major(major) {
+                return Ok(path);
+            }
+        }
+        if let Some((path, _, _)) = javamanager::detect_any_java() {
+            return Ok(path);
         }
     }
     deps::find_java_runtime().ok_or_else(|| {

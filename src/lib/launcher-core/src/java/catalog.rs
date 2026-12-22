@@ -1306,14 +1306,15 @@ mod tests {
 pub fn java_major_for_version(version: &str) -> Option<u32> {
     // Heuristic from the version id first (works without network).
     let parts: Vec<&str> = version.split('.').collect();
-    if let (Some(major), Some(minor), Some(patch)) = (parts.first(), parts.get(1), parts.get(2)) {
-        if let (Ok(major), Ok(minor), Ok(patch)) = (
-            major.parse::<u32>(),
-            minor.parse::<u32>(),
-            patch.parse::<u32>(),
-        ) {
+    if let (Some(major), Some(minor)) = (parts.first(), parts.get(1)) {
+        if let (Ok(major), Ok(minor)) = (major.parse::<u32>(), minor.parse::<u32>()) {
             if major == 1 {
-                if minor >= 20 && patch >= 5 {
+                let patch = parts
+                    .get(2)
+                    .and_then(|p| p.parse::<u32>().ok())
+                    .unwrap_or(0);
+                // 1.20.5+ (and every 1.21+ release) requires Java 21.
+                if minor > 20 || (minor == 20 && patch >= 5) {
                     return Some(21);
                 }
                 if minor >= 18 {
@@ -1343,7 +1344,9 @@ mod java_major_tests {
         assert_eq!(java_major_for_version("1.20.4"), Some(17));
         assert_eq!(java_major_for_version("1.20.5"), Some(21));
         assert_eq!(java_major_for_version("1.20.6"), Some(21));
-        assert_eq!(java_major_for_version("1.21"), Some(17)); // minor<20 fallback n/a — 1.21 parses minor=21
+        assert_eq!(java_major_for_version("1.21"), Some(21));
+        assert_eq!(java_major_for_version("1.21.4"), Some(21));
+        assert_eq!(java_major_for_version("1.21.0"), Some(21));
         assert_eq!(java_major_for_version("1.18.2"), Some(17));
         assert_eq!(java_major_for_version("1.16.5"), Some(8));
         assert_eq!(java_major_for_version("1.17.1"), Some(16));

@@ -510,6 +510,207 @@ pub fn find_installed_with_major(major: u32) -> Option<(String, String, PathBuf)
     None
 }
 
+// ---------------------------------------------------------------------------
+// Detection / probing
+// ---------------------------------------------------------------------------
+
+/// Build a `java -version` command for `path` without flashing a console
+/// window on Windows.
+fn java_version_command(path: &Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new(path);
+    cmd.arg("-version");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+/// Parse the major version out of a `java -version` banner
+/// (`openjdk version "17.0.21" …` → 17, `"1.8.0_402"` → 8).
+pub fn java_major_from_banner(text: &str) -> Option<u32> {
+    let start = text.find('"')?;
+    let rest = &text[start + 1..];
+    let end = rest.find('"')?;
+    java_major(&rest[..end])
+}
+
+/// Run `java -version` for `path`, returning `(major, banner)` where the
+/// banner is the first non-empty version line. `None` when the file does
+/// not exist, fails to start, or answers without a parseable version.
+pub fn probe_java_info(path: &Path) -> Option<(u32, String)> {
+    if !path.is_file() {
+        return None;
+    }
+    let output = java_version_command(path).output().ok()?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let combined = format!("{stderr}\n{stdout}");
+    let major = java_major_from_banner(&combined)?;
+    let banner = combined
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("")
+        .to_string();
+    if banner.is_empty() {
+        return None;
+    }
+    Some((major, banner))
+}
+
+/// Managed runtimes under `JavaManager`, in provider/install order.
+fn managed_java_candidates(out: &mut Vec<PathBuf>) {
+    let Ok(downloaded) = load_downloaded() else {
+        return;
+    };
+    let Ok(root) = manager_root() else {
+        return;
+    };
+    let mut push = |map: &std::collections::BTreeMap<String, JavaEntry>| {
+        for entry in map.values() {
+            if let Some(exe) = find_java_exe(&root.join(&entry.location)) {
+                if !out.contains(&exe) {
+                    out.push(exe);
+                }
+            }
+        }
+    };
+    for provider in PROVIDERS {
+        if let Some(map) = downloaded.java.installed.get(provider) {
+            push(map);
+        }
+    }
+    for (provider, map) in &downloaded.java.installed {
+        if PROVIDERS.contains(&provider.as_str()) {
+            continue;
+        }
+        push(map);
+    }
+}
+
+/// System Java candidates: `JAVA_HOME`, `PATH`, then common JDK/JRE install
+/// folders (vendor folders under Program Files on Windows, `/usr/lib/jvm`
+/// on Linux, `/Library/Java/JavaVirtualMachines` on macOS).
+fn system_java_candidates(out: &mut Vec<PathBuf>) {
+    let exe = if cfg!(windows) { "java.exe" } else { "java" };
+    let mut push = |path: PathBuf| {
+        if path.is_file() && !out.contains(&path) {
+            out.push(path);
+        }
+    };
+
+    if let Ok(home) = std::env::var("JAVA_HOME") {
+        let home = home.trim();
+        if !home.is_empty() {
+            push(Path::new(home).join("bin").join(exe));
+        }
+    }
+    if let Ok(path) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path) {
+            if !dir.as_os_str().is_empty() {
+                push(dir.join(exe));
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        let roots = [
+            std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".to_string()),
+            std::env::var("ProgramFiles(x86)")
+                .unwrap_or_else(|_| r"C:\Program Files (x86)".to_string()),
+        ];
+        let vendors = [
+            "Java",
+            "Eclipse Adoptium",
+            "Eclipse Foundation",
+            "AdoptOpenJDK",
+            "Zulu",
+            "Microsoft",
+            "BellSoft",
+            "Amazon Corretto",
+            "Semeru",
+            "OpenJDK",
+            "Temurin",
+        ];
+        for root in roots {
+            for vendor in vendors {
+                let base = Path::new(&root).join(vendor);
+                let Ok(entries) = std::fs::read_dir(&base) else {
+                    continue;
+                };
+                for entry in entries.flatten() {
+                    let dir = entry.path();
+                    push(dir.join("bin").join("java.exe"));
+                    push(dir.join("Contents").join("Home").join("bin").join("java.exe"));
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        for base in ["/usr/lib/jvm", "/usr/lib64/jvm", "/opt/java", "/opt/jdk"] {
+            if let Ok(entries) = std::fs::read_dir(base) {
+                for entry in entries.flatten() {
+                    push(entry.path().join("bin").join("java"));
+                }
+            }
+        }
+        push(PathBuf::from("/usr/bin/java"));
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(entries) = std::fs::read_dir("/Library/Java/JavaVirtualMachines") {
+            for entry in entries.flatten() {
+                push(entry
+                    .path()
+                    .join("Contents")
+                    .join("Home")
+                    .join("bin")
+                    .join("java"));
+            }
+        }
+        push(PathBuf::from("/usr/bin/java"));
+    }
+}
+
+/// Every candidate executable, managed runtimes first.
+fn all_java_candidates() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    managed_java_candidates(&mut out);
+    system_java_candidates(&mut out);
+    out
+}
+
+/// First runnable Java found (managed runtimes first, then `JAVA_HOME`,
+/// `PATH` and common JDK install folders). Returns `(exe, major, banner)`.
+pub fn detect_any_java() -> Option<(PathBuf, u32, String)> {
+    for candidate in all_java_candidates() {
+        if let Some((major, banner)) = probe_java_info(&candidate) {
+            return Some((candidate, major, banner));
+        }
+    }
+    None
+}
+
+/// A runnable Java matching `major` (managed runtimes first). Returns
+/// `(exe, major, banner)`.
+pub fn detect_java_for_major(major: u32) -> Option<(PathBuf, u32, String)> {
+    for candidate in all_java_candidates() {
+        if let Some((found, banner)) = probe_java_info(&candidate) {
+            if found == major {
+                return Some((candidate, found, banner));
+            }
+        }
+    }
+    None
+}
+
 /// Parse the major version out of a `java -version` string
 /// (`17.0.9` → 17, `21.0.1` → 21, `1.8.0_402` → 8).
 pub fn java_major(version: &str) -> Option<u32> {
@@ -1154,6 +1355,23 @@ mod tests {
         assert_eq!(java_major("1.8.0_402"), Some(8));
         assert_eq!(java_major("25"), Some(25));
         assert_eq!(java_major("garbage"), None);
+    }
+
+    #[test]
+    fn banner_major_parses_common_java_banners() {
+        assert_eq!(
+            java_major_from_banner("openjdk version \"17.0.21\" 2025-10-21"),
+            Some(17)
+        );
+        assert_eq!(
+            java_major_from_banner("java version \"1.8.0_402\"\nJava(TM) SE Runtime"),
+            Some(8)
+        );
+        assert_eq!(
+            java_major_from_banner("openjdk version \"21\" 2023-09-19 LTS"),
+            Some(21)
+        );
+        assert_eq!(java_major_from_banner("no quoted version"), None);
     }
 
     #[test]

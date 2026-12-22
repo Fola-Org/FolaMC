@@ -862,6 +862,16 @@ pub struct JavaSettings {
     /// Skip the Java compatibility check when launching.
     #[serde(default)]
     pub skip_compatibility_checks: bool,
+    /// Skip the "set up Java" prompt shown on startup.
+    #[serde(default)]
+    pub skip_java_setup_prompt: bool,
+    /// Automatically download Mojang's Java runtime when one is needed.
+    #[serde(default = "default_true")]
+    pub auto_download_mojang_java: bool,
+    /// Per-major pinned Java executables, keyed by Java major (`"8"`,
+    /// `"17"`, …) → path to the `java`/`java.exe` binary.
+    #[serde(default)]
+    pub pinned_java_paths: BTreeMap<String, String>,
     /// Provider id of the pinned managed Java installation ("" = none).
     #[serde(default)]
     pub pinned_java_provider: String,
@@ -889,6 +899,9 @@ impl Default for JavaSettings {
             mangohud: false,
             plugins: String::new(),
             skip_compatibility_checks: false,
+            skip_java_setup_prompt: false,
+            auto_download_mojang_java: true,
+            pinned_java_paths: BTreeMap::new(),
             pinned_java_provider: String::new(),
             pinned_java_version: String::new(),
             gamemode: false,

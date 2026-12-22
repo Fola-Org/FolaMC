@@ -340,6 +340,12 @@ pub(super) struct SettingsState {
     /// Search input for Pinned Java Installation.
     pub java_pin_query: String,
     pub java_pin_input: Option<Entity<InputState>>,
+    /// Per-major pinned Java executable path inputs (keyed by Java major).
+    pub java_pinned_inputs: std::collections::BTreeMap<u32, Entity<InputState>>,
+    /// "Test Settings" probe in flight.
+    pub java_testing: bool,
+    /// Last "Test Settings" results: (label, detail, ok).
+    pub java_test_results: Option<Vec<(String, String, bool)>>,
 
     // ── Rust settings group ─────────────────────────────────────────────
     /// Rust engine JVM args + renderer env inputs.
@@ -431,6 +437,9 @@ impl SettingsState {
             java_duplicating: false,
             java_pin_query: String::new(),
             java_pin_input: None,
+            java_pinned_inputs: std::collections::BTreeMap::new(),
+            java_testing: false,
+            java_test_results: None,
             rust_args_input: None,
             palette_name_input: None,
             wallpaper_path: None,
@@ -464,6 +473,9 @@ impl SettingsState {
         self.java_duplicating = false;
         self.java_pin_input = None;
         self.java_pin_query.clear();
+        self.java_pinned_inputs.clear();
+        self.java_testing = false;
+        self.java_test_results = None;
         self.rust_args_input = None;
         self.palette_name_input = None;
         self.rust_env_input = None;
@@ -488,6 +500,54 @@ fn switch_row(
         .supporting_text(supporting)
         .checked(checked)
         .on_change(cx.listener(on_change))
+}
+
+/// A labeled Material checkbox row for the Java Installation options: the
+/// box on the left, label + supporting text stacked beside it.
+fn java_checkbox_row(
+    cx: &Context<JavaClientView>,
+    id: &'static str,
+    label: &'static str,
+    supporting: &'static str,
+    checked: bool,
+    apply: impl Fn(&mut JavaClientView, bool) + 'static,
+) -> Div {
+    let view = cx.entity().downgrade();
+    let checkbox = MaterialCheckbox::new(id, label)
+        .checked(checked)
+        .on_change(move |state: &CheckboxState, _window, cx| {
+            let on = *state == CheckboxState::Checked;
+            let _ = view.update(cx, |this, cx| {
+                apply(this, on);
+                this.save_settings_status("Java preference saved.", cx);
+            });
+        });
+    div()
+        .w_full()
+        .flex()
+        .flex_row()
+        .items_start()
+        .gap(rem(10.0))
+        .child(checkbox)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .pt(px(9.0))
+                .child(
+                    m3_type(div(), TypeRole::BodyMedium)
+                        .text_color(color(ColorRole::ON_SURFACE))
+                        .child(label.to_string()),
+                )
+                .child(
+                    m3_type(div(), TypeRole::BodySmall)
+                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                        .child(supporting.to_string()),
+                ),
+        )
 }
 
 // ─── The page ───────────────────────────────────────────────────────────────
@@ -886,23 +946,25 @@ impl JavaClientView {
             return;
         }
         self.settings.java_probing = true;
-        let custom = self.settings.data.java.java_path.clone();
+        let custom = self.settings.data.java.java_path.trim().to_string();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    // A configured custom path wins when it exists;
-                    // otherwise fall back to JAVA_HOME / PATH detection.
-                    let path = if !custom.is_empty() && Path::new(&custom).is_file() {
-                        Some(custom)
-                    } else {
-                        crate::launcher::deps::find_java_runtime()
-                            .map(|p| p.to_string_lossy().to_string())
-                    };
-                    let banner = path
-                        .as_deref()
-                        .and_then(|p| crate::launcher::deps::probe_java_version(Path::new(p)));
-                    (path, banner)
+                    // A configured custom path wins when it exists and answers
+                    // `java -version`; otherwise detect a managed runtime or a
+                    // system JDK (JAVA_HOME / PATH / common install folders).
+                    if !custom.is_empty() {
+                        if let Some((_major, banner)) = jm::probe_java_info(Path::new(&custom)) {
+                            return (Some(custom), Some(banner));
+                        }
+                    }
+                    match jm::detect_any_java() {
+                        Some((path, _major, banner)) => {
+                            (Some(path.to_string_lossy().into_owned()), Some(banner))
+                        }
+                        None => (None, None),
+                    }
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -913,6 +975,257 @@ impl JavaClientView {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Store a picked/detected executable in the right persisted slot and
+    /// drop its text input so the next render re-seeds from the new value.
+    fn set_java_executable(&mut self, major: Option<u32>, path: String, cx: &mut Context<Self>) {
+        if let Some(major) = major {
+            self.settings
+                .data
+                .java
+                .pinned_java_paths
+                .insert(major.to_string(), path);
+            self.settings.java_pinned_inputs.remove(&major);
+        } else {
+            self.settings.data.java.java_path = path;
+            self.settings.java_path_input = None;
+        }
+        self.save_settings_now(cx);
+    }
+
+    /// Native file picker for the main Java executable or a pinned Java
+    /// version, followed by a `java -version` check.
+    pub(super) fn browse_java_path(&mut self, major: Option<u32>, cx: &mut Context<Self>) {
+        let prompt = match major {
+            Some(major) => format!("Choose the Java {major} executable"),
+            None => "Choose the Java executable".to_string(),
+        };
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(prompt.into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await {
+                let Some(path) = paths.into_iter().next() else {
+                    return;
+                };
+                let path_str = path.to_string_lossy().into_owned();
+                let _ = this.update(cx, |this, cx| {
+                    this.set_java_executable(major, path_str.clone(), cx);
+                    if major.is_none() {
+                        this.settings.java_probing = true;
+                        this.settings.java_probe = Some((Some(path_str.clone()), None));
+                    }
+                    this.settings.status =
+                        Some(("Checking the selected Java executable…".to_string(), false));
+                    cx.notify();
+                });
+                let probe_path = path.clone();
+                let info = cx
+                    .background_executor()
+                    .spawn(async move { jm::probe_java_info(&probe_path) })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    if major.is_none() {
+                        this.settings.java_probing = false;
+                    }
+                    match info {
+                        Some((found, banner)) => {
+                            if major.is_none() {
+                                this.settings.java_probe =
+                                    Some((Some(path_str.clone()), Some(banner.clone())));
+                            }
+                            if let Some(want) = major {
+                                if found != want {
+                                    this.settings.status = Some((
+                                        format!(
+                                            "Selected file is Java {found}, expected Java {want}."
+                                        ),
+                                        true,
+                                    ));
+                                    cx.notify();
+                                    return;
+                                }
+                            }
+                            this.settings.status =
+                                Some((format!("Java {found} selected — {banner}"), false));
+                        }
+                        None => {
+                            if major.is_none() {
+                                this.settings.java_probe = Some((Some(path_str.clone()), None));
+                            }
+                            this.settings.status = Some((
+                                format!("Not a runnable Java executable: {path_str}"),
+                                true,
+                            ));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Auto-detect a runnable Java (or one matching `major`) and store it.
+    pub(super) fn detect_java_path(&mut self, major: Option<u32>, cx: &mut Context<Self>) {
+        let label = match major {
+            Some(major) => format!("Java {major}"),
+            None => "Java".to_string(),
+        };
+        self.settings.status = Some((format!("Detecting {label}…"), false));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_executor()
+                .spawn(async move {
+                    match major {
+                        Some(major) => jm::detect_java_for_major(major),
+                        None => jm::detect_any_java(),
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match found {
+                    Some((path, found_major, banner)) => {
+                        let path_str = path.to_string_lossy().into_owned();
+                        this.set_java_executable(major, path_str.clone(), cx);
+                        if major.is_none() {
+                            this.settings.java_probe =
+                                Some((Some(path_str.clone()), Some(banner.clone())));
+                        }
+                        this.settings.status = Some((
+                            format!("Detected Java {found_major} at {path_str} — {banner}"),
+                            false,
+                        ));
+                    }
+                    None => {
+                        this.settings.status = Some((
+                            match major {
+                                Some(major) => format!(
+                                    "No Java {major} runtime found — use Browse to pick java.exe."
+                                ),
+                                None => "No Java runtime found — use Browse to pick java.exe."
+                                    .to_string(),
+                            },
+                            true,
+                        ));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Run `java -version` on the selected executable and every pinned Java
+    /// path, reporting the results inside the Java Installation card.
+    pub(super) fn test_java_settings(&mut self, cx: &mut Context<Self>) {
+        if self.settings.java_testing {
+            return;
+        }
+        self.settings.java_testing = true;
+        self.settings.java_test_results = None;
+        self.settings.status = Some(("Testing Java settings…".to_string(), false));
+        cx.notify();
+
+        let main_path = self.settings.data.java.java_path.trim().to_string();
+        let pinned: Vec<(u32, String)> = JAVA_MAJOR_CHOICES
+            .iter()
+            .filter_map(|major| {
+                let path = self
+                    .settings
+                    .data
+                    .java
+                    .pinned_java_paths
+                    .get(&major.to_string())
+                    .map(|p| p.trim().to_string())
+                    .unwrap_or_default();
+                if path.is_empty() {
+                    None
+                } else {
+                    Some((*major, path))
+                }
+            })
+            .collect();
+
+        cx.spawn(async move |this, cx| {
+            let results = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut lines: Vec<(String, String, bool)> = Vec::new();
+                    if !main_path.is_empty() {
+                        match jm::probe_java_info(Path::new(&main_path)) {
+                            Some((major, banner)) => lines.push((
+                                "Java executable".to_string(),
+                                format!("Java {major} — {banner}"),
+                                true,
+                            )),
+                            None => lines.push((
+                                "Java executable".to_string(),
+                                format!("Not runnable: {main_path}"),
+                                false,
+                            )),
+                        }
+                    } else {
+                        match jm::detect_any_java() {
+                            Some((path, major, banner)) => lines.push((
+                                "Java executable".to_string(),
+                                format!("Java {major} — {banner} ({})", path.display()),
+                                true,
+                            )),
+                            None => lines.push((
+                                "Java executable".to_string(),
+                                "No Java runtime detected — use Detect or Browse.".to_string(),
+                                false,
+                            )),
+                        }
+                    }
+                    for (wanted, path) in pinned {
+                        match jm::probe_java_info(Path::new(&path)) {
+                            Some((major, banner)) if major == wanted => lines.push((
+                                format!("Java {wanted}"),
+                                format!("Java {major} — {banner}"),
+                                true,
+                            )),
+                            Some((major, banner)) => lines.push((
+                                format!("Java {wanted}"),
+                                format!("Points to Java {major}, expected {wanted} — {banner}"),
+                                false,
+                            )),
+                            None => lines.push((
+                                format!("Java {wanted}"),
+                                format!("Not runnable: {path}"),
+                                false,
+                            )),
+                        }
+                    }
+                    lines
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.settings.java_testing = false;
+                let failures = results.iter().filter(|(_, _, ok)| !ok).count();
+                this.settings.java_test_results = Some(results);
+                this.settings.status = Some(if failures == 0 {
+                    (
+                        "Java settings tested — every runtime answered java -version.".to_string(),
+                        false,
+                    )
+                } else {
+                    (
+                        format!("Java settings tested — {failures} problem(s) found."),
+                        true,
+                    )
+                });
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     // ── JavaManager actions (Settings ▸ Java installation) ───────────────
@@ -1100,18 +1413,32 @@ impl JavaClientView {
         let link = entry.download_link.clone();
         let provider_for_install = provider.clone();
         let key_for_install = key.clone();
+        let provider_for_status = provider.clone();
         cx.spawn(async move |this, cx| {
             let result = exec.spawn(async move {
-                jm::install_with_progress(&provider_for_install, &key_for_install, &link, {
-                    let progress = Arc::clone(&progress);
-                    let total = Arc::clone(&total);
-                    move |done, tot| {
-                        progress.store(done, std::sync::atomic::Ordering::Relaxed);
-                        total.store(tot, std::sync::atomic::Ordering::Relaxed);
-                    }
-                })
+                let installed = jm::install_with_progress(
+                    &provider_for_install,
+                    &key_for_install,
+                    &link,
+                    {
+                        let progress = Arc::clone(&progress);
+                        let total = Arc::clone(&total);
+                        move |done, tot| {
+                            progress.store(done, std::sync::atomic::Ordering::Relaxed);
+                            total.store(tot, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    },
+                );
+                // Make sure the freshly installed runtime actually starts and
+                // answers `java -version` before reporting success.
+                let verified = match &installed {
+                    Ok(_) => jm::installed_java_exe(&provider_for_install, &key_for_install)
+                        .and_then(|exe| jm::probe_java_info(&exe)),
+                    Err(_) => None,
+                };
+                (installed, verified)
             });
-            let result = result.await;
+            let (result, verified) = result.await;
             let _ = this.update(cx, |this, cx| {
                 this.settings.java_installing_provider = None;
                 this.settings.java_installing_key = None;
@@ -1119,14 +1446,27 @@ impl JavaClientView {
                 match result {
                     Ok(entry) => {
                         this.reload_settings_java_installed();
-                        this.settings.status = Some((
-                            format!(
-                                "Java {} installed from {}.",
-                                entry.version,
-                                provider_label(&provider)
+                        if verified.is_some() {
+                            this.java_runtime = JavaRuntimeState::Found;
+                        }
+                        this.settings.status = Some(match verified {
+                            Some((major, banner)) => (
+                                format!(
+                                    "Java {} installed from {} — verified: Java {major} ({banner})",
+                                    entry.version,
+                                    provider_label(&provider_for_status)
+                                ),
+                                false,
                             ),
-                            false,
-                        ));
+                            None => (
+                                format!(
+                                    "Java {} installed from {}, but it did not answer java -version. Try reinstalling.",
+                                    entry.version,
+                                    provider_label(&provider_for_status)
+                                ),
+                                true,
+                            ),
+                        });
                         this.refresh_instances();
                     }
                     Err(e) => {
@@ -1540,6 +1880,51 @@ impl JavaClientView {
         slot.clone().unwrap()
     }
 
+    /// Create-or-return the pinned Java executable path input for `major`,
+    /// seeded from `java.pinned_java_paths` and persisted on every change.
+    fn ensure_pinned_java_input(
+        &mut self,
+        major: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        if !self.settings.java_pinned_inputs.contains_key(&major) {
+            let key = major.to_string();
+            let seed = self
+                .settings
+                .data
+                .java
+                .pinned_java_paths
+                .get(&key)
+                .cloned()
+                .unwrap_or_default();
+            let input = cx.new(|cx| InputState::new(window, cx));
+            input.update(cx, |state, cx| {
+                state.set_value(seed, window, cx);
+            });
+            cx.observe(&input, move |this, input, cx| {
+                let value = input.read(cx).value().to_string();
+                if value.trim().is_empty() {
+                    this.settings.data.java.pinned_java_paths.remove(&key);
+                } else {
+                    this.settings
+                        .data
+                        .java
+                        .pinned_java_paths
+                        .insert(key.clone(), value);
+                }
+                this.save_settings_now(cx);
+            })
+            .detach();
+            self.settings.java_pinned_inputs.insert(major, input);
+        }
+        self.settings
+            .java_pinned_inputs
+            .get(&major)
+            .cloned()
+            .unwrap()
+    }
+
     /// Create-or-return a stepped slider that persists on release. Values
     /// travel as u32 (MB or percent, per the caller's unit).
     fn ensure_stepped_slider(
@@ -1790,6 +2175,11 @@ impl JavaClientView {
             .child(
                 div()
                     .w_full()
+                    // Keep the whole section at its natural height so the
+                    // scroll viewport scrolls instead of compressing cards:
+                    // GPUI flex children shrink by default, which collapsed
+                    // supporting text over body controls.
+                    .flex_shrink_0()
                     .relative()
                     .left(px(slide))
                     .opacity((0.35 + 0.65 * motion_p).clamp(0.0, 1.0))
@@ -1824,6 +2214,8 @@ impl JavaClientView {
                         // stretched run plus a delay gate). Replays per
                         // section through the id, like the title.
                         div()
+                            .w_full()
+                            .flex_shrink_0()
                             .id(SharedString::from(format!(
                                 "java-settings-body-{section}"
                             )))
@@ -2841,44 +3233,6 @@ impl JavaClientView {
             return self.render_java_downloader(window, cx);
         }
 
-        // Detected runtime + version banner.
-        let (java_path, version_line) = match &self.settings.java_probe {
-            Some((path, banner)) => (
-                path.clone().unwrap_or_else(|| "Not found".into()),
-                banner
-                    .clone()
-                    .unwrap_or_else(|| "Found, but `java -version` did not answer.".into()),
-            ),
-            None => {
-                if self.settings.java_probing {
-                    ("Probing…".into(), "Probing…".into())
-                } else {
-                    ("Not probed yet".into(), "Press Check again".into())
-                }
-            }
-        };
-        let runtime_body = div()
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .child(info_row("Detected runtime", java_path))
-            .child(info_row("Version", version_line))
-            .child(
-                div()
-                    .pt(rem(6.0))
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap(rem(8.0))
-                    .child(action_button(
-                        cx,
-                        "java-set-probe",
-                        "refresh",
-                        "Check again",
-                        |this, _ev, _window, cx| this.start_java_probe(cx),
-                    )),
-            );
-
         // ── Java Manager: installed runtimes + Downloader entry ─────────────
         let mut installed_rows: Vec<(String, String, jm::JavaEntry)> = Vec::new();
         for provider in jm::PROVIDERS {
@@ -3146,51 +3500,304 @@ impl JavaClientView {
             manager_body,
         );
 
-        // Java Executables is intentionally left empty.
-        let executables_block = block_card(
-            "java-set-executables-block",
-            "terminal",
-            "Java Executables",
-            "",
-            div(),
+        // ── Java Installation: PrismLauncher-style Java Executable ──────────
+        let seed_java = self.settings.data.java.java_path.clone();
+        let java_exe_input = Self::ensure_settings_input(
+            &mut self.settings.java_path_input,
+            window,
+            cx,
+            "Path to the java executable",
+            seed_java,
+            |this, value, cx| {
+                this.settings.data.java.java_path = value;
+                this.save_settings_now(cx);
+            },
         );
 
-        // Skip + Auto switches.
-        let skip_auto_body = div()
+        let probe_line = match &self.settings.java_probe {
+            Some((Some(path), Some(banner))) => format!("Detected: {path} — {banner}"),
+            Some((Some(path), None)) => format!("{path} did not answer `java -version`."),
+            Some((None, _)) => {
+                "No Java runtime detected — press Detect or Browse.".to_string()
+            }
+            None if self.settings.java_probing => "Probing installed Java…".to_string(),
+            None => "Press Detect or Test Settings to check your Java runtime.".to_string(),
+        };
+        let probe_state = match &self.settings.java_probe {
+            Some((Some(_), Some(_))) => (true, false),
+            Some((Some(_), None)) => (false, true),
+            _ => (false, false),
+        };
+
+        let java_exec_row = div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .items_end()
+            .gap(rem(8.0))
+            .child(
+                div().flex_1().min_w_0().child(
+                    TextField::new("java-set-java-executable", &java_exe_input)
+                        .label("Java Executable")
+                        .w_full()
+                        .variant(TextFieldVariant::Outlined)
+                        .shape(TextFieldShape::Rounded),
+                ),
+            )
+            .child(
+                material_button("java-set-java-detect", ButtonVariant::Outlined)
+                    .button_size(ButtonSize::Small)
+                    .icon(button_icon("search"))
+                    .child("Detect")
+                    .on_click(cx.listener(|this, _, _, cx| this.detect_java_path(None, cx))),
+            )
+            .child(
+                material_button("java-set-java-browse", ButtonVariant::Outlined)
+                    .button_size(ButtonSize::Small)
+                    .icon(button_icon("folder_open"))
+                    .child("Browse")
+                    .on_click(cx.listener(|this, _, _, cx| this.browse_java_path(None, cx))),
+            );
+
+        let probe_row = div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .items_start()
+            .gap(rem(6.0))
+            .child(role_icon(
+                if probe_state.0 {
+                    "check_circle"
+                } else if probe_state.1 {
+                    "error"
+                } else {
+                    "info"
+                },
+                16.0,
+                if probe_state.0 {
+                    ColorRole::PRIMARY
+                } else if probe_state.1 {
+                    ColorRole::ERROR
+                } else {
+                    ColorRole::ON_SURFACE_VARIANT
+                },
+            ))
+            .child(
+                m3_type(div(), TypeRole::BodySmall)
+                    .text_color(color(if probe_state.1 {
+                        ColorRole::ERROR
+                    } else {
+                        ColorRole::ON_SURFACE_VARIANT
+                    }))
+                    .flex_1()
+                    .min_w_0()
+                    .child(probe_line),
+            );
+
+        let checkbox_options = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(rem(6.0))
+            .child(java_checkbox_row(
+                cx,
+                "java-set-skip-compat",
+                "Skip Java compatibility checks",
+                "Do not check that the selected Java version matches the game's requirements.",
+                self.settings.data.java.skip_compatibility_checks,
+                |this, on| this.settings.data.java.skip_compatibility_checks = on,
+            ))
+            .child(java_checkbox_row(
+                cx,
+                "java-set-skip-setup-prompt",
+                "Skip Java setup prompt on startup",
+                "Do not ask to set up Java when the launcher starts without a usable runtime.",
+                self.settings.data.java.skip_java_setup_prompt,
+                |this, on| this.settings.data.java.skip_java_setup_prompt = on,
+            ))
+            .child(java_checkbox_row(
+                cx,
+                "java-set-auto-pick",
+                "Auto-detect Java version",
+                "Use a matching installed runtime automatically when no pinned Java applies.",
+                self.settings.data.java.auto_pick_runtime,
+                |this, on| this.settings.data.java.auto_pick_runtime = on,
+            ))
+            .child(java_checkbox_row(
+                cx,
+                "java-set-auto-mojang",
+                "Auto-download Mojang Java",
+                "Download Mojang's Java runtime automatically when the selected version is missing.",
+                self.settings.data.java.auto_download_mojang_java,
+                |this, on| this.settings.data.java.auto_download_mojang_java = on,
+            ));
+
+        let mut pinned_rows = div().w_full().flex().flex_col().gap(rem(8.0));
+        for major in JAVA_MAJOR_CHOICES {
+            let pinned_input = self.ensure_pinned_java_input(major, window, cx);
+            let row = div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .items_end()
+                .gap(rem(8.0))
+                .child(
+                    div().w(px(64.0)).pb(px(10.0)).child(
+                        m3_type(div(), TypeRole::LabelLarge)
+                            .text_color(color(ColorRole::ON_SURFACE))
+                            .child(format!("Java {major}")),
+                    ),
+                )
+                .child(
+                    div().flex_1().min_w_0().child(
+                        TextField::new(format!("java-set-pinned-{major}"), &pinned_input)
+                            .label(format!("Java {major} executable path"))
+                            .w_full()
+                            .variant(TextFieldVariant::Outlined)
+                            .shape(TextFieldShape::Rounded),
+                    ),
+                )
+                .child(
+                    material_button(
+                        format!("java-set-pinned-browse-{major}"),
+                        ButtonVariant::Outlined,
+                    )
+                    .button_size(ButtonSize::Small)
+                    .icon(button_icon("folder_open"))
+                    .child("Browse")
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.browse_java_path(Some(major), cx)),
+                    ),
+                )
+                .child(
+                    material_button(
+                        format!("java-set-pinned-detect-{major}"),
+                        ButtonVariant::Outlined,
+                    )
+                    .button_size(ButtonSize::Small)
+                    .icon(button_icon("search"))
+                    .child("Detect")
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.detect_java_path(Some(major), cx)),
+                    ),
+                );
+            pinned_rows = pinned_rows.child(row);
+        }
+
+        let pinned_section = div()
+            .w_full()
+            .pt(rem(4.0))
             .flex()
             .flex_col()
             .gap(rem(8.0))
-            .child(switch_row(
-                cx,
-                "java-set-skip-compat",
-                "Skip compatibility checks",
-                "Skip the launcher's Java compatibility check on launch.",
-                self.settings.data.java.skip_compatibility_checks,
-                |this, on, _window, cx| {
-                    this.settings.data.java.skip_compatibility_checks = *on;
-                    this.save_settings_status("Skip preference saved.", cx);
-                },
-            ))
-            .child(switch_row(
-                cx,
-                "java-set-auto-pick",
-                "Auto-detect Java",
-                "Automatically use a detected runtime when no pinned Java applies.",
-                self.settings.data.java.auto_pick_runtime,
-                |this, on, _window, cx| {
-                    this.settings.data.java.auto_pick_runtime = *on;
-                    this.save_settings_status("Auto preference saved.", cx);
-                },
-            ));
-        let skip_auto_block = block_card(
-            "java-set-skip-auto-block",
-            "rule",
-            "Skip & Auto",
-            "Launch and runtime detection preferences.",
-            skip_auto_body,
+            .child(
+                m3_type(div(), TypeRole::LabelLarge)
+                    .text_color(color(ColorRole::ON_SURFACE))
+                    .child("Pinned Java Installations"),
+            )
+            .child(
+                m3_type(div(), TypeRole::BodySmall)
+                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                    .child("Optional executable per Java major. Leave empty to auto-detect that version."),
+            )
+            .child(pinned_rows);
+
+        let mut test_button = material_button("java-set-test-settings", ButtonVariant::Filled)
+            .button_size(ButtonSize::Small)
+            .icon(button_icon("play_arrow"))
+            .child(if self.settings.java_testing {
+                "Testing…"
+            } else {
+                "Test Settings"
+            })
+            .disabled(self.settings.java_testing);
+        if !self.settings.java_testing {
+            test_button =
+                test_button.on_click(cx.listener(|this, _, _, cx| this.test_java_settings(cx)));
+        }
+        let test_row = div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(rem(10.0))
+            .child(test_button)
+            .child(
+                m3_type(div(), TypeRole::BodySmall)
+                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                    .flex_1()
+                    .min_w_0()
+                    .child("Runs java -version on the executable above and every pinned version."),
+            );
+
+        let mut installation_body = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(rem(10.0))
+            .child(java_exec_row)
+            .child(probe_row)
+            .child(checkbox_options)
+            .child(pinned_section)
+            .child(test_row);
+
+        if let Some(lines) = &self.settings.java_test_results {
+            let mut results = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .p(rem(10.0))
+                .rounded(radius(R_LIST))
+                .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST));
+            for (label, detail, ok) in lines {
+                results = results.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .items_start()
+                        .gap(rem(8.0))
+                        .child(role_icon(
+                            if *ok { "check_circle" } else { "error" },
+                            16.0,
+                            if *ok {
+                                ColorRole::PRIMARY
+                            } else {
+                                ColorRole::ERROR
+                            },
+                        ))
+                        .child(
+                            m3_type(div(), TypeRole::LabelMedium)
+                                .text_color(color(ColorRole::ON_SURFACE))
+                                .flex_shrink_0()
+                                .child(format!("{label}:")),
+                        )
+                        .child(
+                            m3_type(div(), TypeRole::BodySmall)
+                                .text_color(color(if *ok {
+                                    ColorRole::ON_SURFACE_VARIANT
+                                } else {
+                                    ColorRole::ERROR
+                                }))
+                                .flex_1()
+                                .min_w_0()
+                                .child(detail.clone()),
+                        ),
+                );
+            }
+            installation_body = installation_body.child(results);
+        }
+
+        let installation_block = block_card(
+            "java-set-installation-block",
+            "terminal",
+            "Java Installation",
+            "Java executable, compatibility and update preferences.",
+            installation_body,
         );
 
-        // ── Pinned Java Installation ─────────────────────────────────────────
+        // ── Pin a Managed Java ──────────────────────────────────────────────
         let pin_seed = self.settings.java_pin_query.clone();
         let pin_input = Self::ensure_settings_input(
             &mut self.settings.java_pin_input,
@@ -3382,57 +3989,21 @@ impl JavaClientView {
         let pinned_block = block_card(
             "java-set-pinned-block",
             "push_pin",
-            "Pinned Java Installation",
-            "Search for a Java version; select an installed match or press Download to open Java Downloader.",
+            "Pin a Managed Java",
+            "Search an installed managed runtime to pin it for a game version, or press Download to open Java Downloader.",
             pin_body,
-        );
-
-        // Custom java path.
-        let seed = self.settings.data.java.java_path.clone();
-        let java_path_input = Self::ensure_settings_input(
-            &mut self.settings.java_path_input,
-            window,
-            cx,
-            "Path to the java executable (empty = auto-detect)",
-            seed,
-            |this, value, cx| {
-                this.settings.data.java.java_path = value;
-                this.save_settings_now(cx);
-            },
-        );
-        let path_body = div().flex().flex_col().gap(rem(10.0)).child(
-            TextField::new("java-set-java-path", &java_path_input)
-                .label("Path to the java executable (empty = auto-detect)")
-                .w_full()
-                .variant(TextFieldVariant::Outlined)
-                .shape(TextFieldShape::Rounded),
-        );
-        let path_block = block_card(
-            "java-set-java-path-block",
-            "terminal",
-            "Custom java path",
-            "Optional path to a specific JDK/JRE.",
-            path_body,
-        );
-        let runtime_block = block_card(
-            "java-set-java-runtime-block",
-            "coffee",
-            "Detected runtime",
-            "JAVA_HOME and PATH are probed; a configured custom path wins when it exists.",
-            runtime_body,
         );
 
         let options_panel = self.render_settings_java_options(window, cx);
         div()
+            .w_full()
+            .flex_shrink_0()
             .flex()
             .flex_col()
             .gap(rem(12.0))
             .child(manager_block)
-            .child(executables_block)
-            .child(skip_auto_block)
+            .child(installation_block)
             .child(pinned_block)
-            .child(path_block)
-            .child(runtime_block)
             .child(options_panel)
             .into_any_element()
     }
