@@ -105,6 +105,12 @@ impl UpdateChannel {
         }
     }
 
+    /// Whether this is the Beta channel (the "Get Beta Release" switch
+    /// is on).
+    pub fn is_beta(self) -> bool {
+        matches!(self, Self::Beta)
+    }
+
     /// The block key lookup: `None` when `name` names neither channel
     /// (a track key or anything else).
     pub fn from_block_name(name: &str) -> Option<Self> {
@@ -475,25 +481,6 @@ pub fn artifact_for(config: &ArtifactsConfig, release: &UpdateRelease) -> Option
         .artifacts
         .iter()
         .find(|(key, _)| legacy_keys.iter().any(|k| key.eq_ignore_ascii_case(k)))
-        .map(|(_, value)| value.trim_start_matches('/').to_string())
-}
-
-/// The release's artifact path resolved the LEGACY way (the inline
-/// `{OS}_UPDATE` / `{OS}` leaves of the old `Binary/index.json` shape) —
-/// kept only so the not-yet-migrated callers keep working; the new
-/// system resolves through [`artifact_for`] instead.
-pub fn platform_update_key() -> &'static str {
-    legacy_platform_keys()[0]
-}
-
-/// Resolve `release`'s legacy inline artifact (the
-/// [`platform_update_key`] leaf), for the not-yet-migrated callers.
-pub fn legacy_update_artifact(release: &UpdateRelease) -> Option<String> {
-    let key = platform_update_key();
-    release
-        .artifacts
-        .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case(key))
         .map(|(_, value)| value.trim_start_matches('/').to_string())
 }
 
@@ -966,7 +953,7 @@ mod tests {
         assert_eq!(release.version, "0.1.0");
         // The inline leaves stay as the legacy artifact fallback.
         assert_eq!(release.artifacts.len(), 7);
-        assert!(legacy_update_artifact(release).is_some());
+        assert!(artifact_for(&ArtifactsConfig::default(), release).is_some());
         // The old shape has no beta block — the beta channel is empty.
         assert!(parse_index(LEGACY, UpdateChannel::Beta)
             .releases
@@ -1113,11 +1100,19 @@ mod tests {
             .latest()
             .unwrap()
             .clone();
-        let resolved = artifact_for(&config, &legacy_release);
-        // The `{OS}_UPDATE` twin wins over the bare `{OS}`.
-        let expected = legacy_update_artifact(&legacy_release).unwrap();
-        assert_eq!(resolved.as_deref(), Some(expected.as_str()));
-        assert!(resolved.unwrap().starts_with("Binary/"));
+        // With no Config.json template for this platform, the legacy
+        // inline `{OS}_UPDATE` twin wins over the bare `{OS}`.
+        let expected = if cfg!(target_os = "windows") {
+            "Binary/WINDOWS/1/Update/folamc.zip"
+        } else if cfg!(target_os = "macos") {
+            "Binary/MACOS/1/Update/folamc.dmg"
+        } else {
+            "Binary/LINUX/1/Update/folamc.zip"
+        };
+        assert_eq!(
+            artifact_for(&config, &legacy_release).as_deref(),
+            Some(expected)
+        );
     }
 
     #[test]

@@ -369,7 +369,7 @@ pub(super) struct SettingsState {
 }
 
 /// Live state of the Settings ▸ Update menu: the FolaAssets check and the
-/// artifact download/install.
+/// update hand-off.
 #[derive(Default)]
 pub(super) struct UpdateUi {
     /// A check is running right now.
@@ -384,8 +384,6 @@ pub(super) struct UpdateUi {
     /// Release date accompanying `latest` (the assets repo's last index
     /// change, from the GitHub API).
     pub release_date: Option<String>,
-    /// The `{OS}_UPDATE` artifact of the latest version (repo-relative).
-    pub artifact: Option<String>,
     /// Check error (network down, unparsable index…).
     pub error: Option<String>,
     /// Install/quit feedback line (only shown when the updater could not
@@ -5239,35 +5237,45 @@ impl JavaClientView {
 
     // ── Section: Update — the FolaAssets updater (pictures 7-8) ────────────
     //
-    // The menu lives at the BOTTOM of the settings nav. It reads
-    // Binary/index.json from the FolaAssets repo, shows the launcher's
-    // version, the latest published version with its release date and the
-    // last time a check ran, and offers the platform's `_UPDATE` artifact
-    // for download + install.
+    // The menu lives at the BOTTOM of the settings nav. It reads the new
+    // FolaAssets system — index.json (the chosen channel's versions) +
+    // Config.json (the platform artifacts) from the repo root — shows the
+    // launcher's version, the latest published version with its release
+    // date and the last time a check ran, and hands the install to the
+    // bundled updater.
 
-    /// Check FolaAssets' `Binary/index.json` for a newer release. Runs in
-    /// the background and stores the result in the menu state + the
-    /// persisted updater memory (last check / known latest).
+    /// Which channel this build checks: the "Get Beta Release" switch
+    /// reads/writes `updater.beta_channel` — Beta preview builds instead
+    /// of the stable Release line.
+    fn update_channel(&self) -> crate::launcher::update::UpdateChannel {
+        if self.settings.data.updater.beta_channel {
+            crate::launcher::update::UpdateChannel::Beta
+        } else {
+            crate::launcher::update::UpdateChannel::Release
+        }
+    }
+
+    /// Check FolaAssets' `index.json` for a newer release of the current
+    /// channel. Runs in the background and stores the result in the menu
+    /// state + the persisted updater memory (last check / known latest).
     pub(super) fn check_for_updates(&mut self, cx: &mut Context<Self>) {
         if self.settings.update.checking {
             return;
         }
         self.settings.update.checking = true;
         self.settings.update.error = None;
+        // The toggle's own re-check says which channel it read.
+        self.settings.update.status = None;
+        let channel = self.update_channel();
         cx.notify();
         cx.spawn(async move |this, cx| {
             // reqwest futures need a live Tokio reactor at poll time; GPUI's
             // executors are smol-based, so the blocking twins (each with
             // their own runtime) run on the background executor.
-            //
-            // The channel (the "Get Beta Release" switch lands next) —
-            // Release for now.
             let index = cx
                 .background_executor()
                 .spawn(async move {
-                    crate::launcher::update::fetch_index_blocking(
-                        crate::launcher::update::UpdateChannel::Release,
-                    )
+                    crate::launcher::update::fetch_index_blocking(channel)
                 })
                 .await;
             let date = cx
@@ -5281,11 +5289,8 @@ impl JavaClientView {
                         let latest = index.latest();
                         let version = latest.map(|r| r.version.clone());
                         let verid = latest.map(|r| r.verid);
-                        let artifact = latest
-                            .and_then(crate::launcher::update::legacy_update_artifact);
                         this.settings.update.latest = version.clone();
                         this.settings.update.latest_verid = verid;
-                        this.settings.update.artifact = artifact;
                         this.settings.update.release_date = date.clone();
                         this.settings.update.error = None;
                         // Remember the check for the next open (pictures
@@ -5299,14 +5304,26 @@ impl JavaClientView {
                         let _ = crate::launcher::data::save_settings(&this.settings.data);
                         if let Some(v) = &version {
                             if index.is_outdated(crate::version::VERID) {
-                                this.set_notice(format!("Update available: FolaMC {v}"), false, cx);
+                                this.set_notice(
+                                    format!(
+                                        "Update available: FolaMC {v}{}",
+                                        if channel.is_beta() { " (Beta)" } else { "" }
+                                    ),
+                                    false,
+                                    cx,
+                                );
                             } else {
                                 this.settings.update.status =
                                     Some(("You are on the latest version.".into(), false));
                             }
                         } else {
-                            this.settings.update.status =
-                                Some(("The assets index publishes no versions yet.".into(), false));
+                            this.settings.update.status = Some((
+                                format!(
+                                    "The {} channel publishes no versions yet.",
+                                    channel.key()
+                                ),
+                                false,
+                            ));
                         }
                     }
                     Err(e) => {
@@ -5379,9 +5396,9 @@ impl JavaClientView {
                 .unwrap_or_default(),
             update_version_id: update_verid,
             update_version,
-            // The channel the check read — Release until the "Get Beta
-            // Release" switch lands in the next part.
-            channel: crate::launcher::update::UpdateChannel::Release,
+            // The channel the toggle picked — the updater reads the
+            // target release from this block of index.json.
+            channel: self.update_channel(),
         };
         if let Err(e) = crate::launcher::update::write_update_info(&exe_dir, &info) {
             self.settings.update.status =
@@ -5424,6 +5441,7 @@ impl JavaClientView {
 
     fn render_settings_update(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let current = crate::version::version();
+        let channel = self.update_channel();
         let last_check = self
             .settings
             .data
@@ -5458,6 +5476,14 @@ impl JavaClientView {
             info_row("Version", format!("FolaMC {current}")),
         );
         facts = facts.child(info_row(
+            "Target channel",
+            if channel.is_beta() {
+                "Beta — preview builds ahead of Release".into()
+            } else {
+                "Release — the stable line".into()
+            },
+        ));
+        facts = facts.child(info_row(
             "Latest version",
             match &latest {
                 Some(v) => format!("FolaMC {v}"),
@@ -5470,15 +5496,17 @@ impl JavaClientView {
         ));
         facts = facts.child(info_row("Last check", last_check));
 
-        // The action row: Check always; Install (hand off to the bundled
-        // updater — its own dialog downloads with the wavy bar) once a
-        // NEWER version is known.
+        // The action row: Check always (against the CURRENT channel);
+        // Install (hand off to the bundled updater — its own dialog
+        // downloads with the wavy bar) once a NEWER version is known.
         let mut actions = div().flex().flex_row().flex_wrap().gap(rem(8.0));
         actions = actions.child(
             material_button("java-set-update-check", ButtonVariant::Filled)
                 .icon(button_icon("cloud_sync"))
                 .child(if self.settings.update.checking {
                     "Checking…"
+                } else if channel.is_beta() {
+                    "Check for updates (Beta)"
                 } else {
                     "Check for updates"
                 })
@@ -5512,6 +5540,31 @@ impl JavaClientView {
             },
         ));
 
+        // The "Get Beta Release" switch: on = every check (manual, the
+        // startup auto-check, and the Install hand-off) runs through the
+        // index's beta channel instead of release. Flipping it re-runs
+        // the check through the new channel immediately, so the menu
+        // right away shows what that channel publishes.
+        body = body.child(switch_row(
+            cx,
+            "java-set-update-beta",
+            "Get Beta Release",
+            "Check for updates via the Beta channel instead of Release — preview builds land there first.",
+            self.settings.data.updater.beta_channel,
+            |this, on, _window, cx| {
+                this.settings.data.updater.beta_channel = *on;
+                this.save_settings_status(
+                    if *on {
+                        "Beta channel on — checking for beta updates…"
+                    } else {
+                        "Back on the Release channel — checking…"
+                    },
+                    cx,
+                );
+                this.check_for_updates(cx);
+            },
+        ));
+
         // Check error or install feedback.
         if let Some(err) = self.settings.update.error.clone() {
             body = body.child(
@@ -5536,7 +5589,7 @@ impl JavaClientView {
             "java-set-update-block",
             "system_update",
             "Update",
-            "The launcher checks Binary/index.json from Fola-Org/FolaAssets; the bundled updater downloads the _UPDATE build for this platform and swaps it in.",
+            "The launcher checks the FolaAssets index (index.json) — Release, or Beta with the switch above — and the bundled updater downloads this platform's artifact from Config.json and swaps it in.",
             body,
         )
         .into_any_element()

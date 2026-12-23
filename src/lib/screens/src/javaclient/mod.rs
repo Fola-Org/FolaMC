@@ -1074,7 +1074,13 @@ impl JavaClientView {
         // Pictures 7-8: the launcher's own auto-update check — one silent
         // FolaAssets index poll on startup (the updater's own switch, not
         // the catalog one). The Settings ▸ Update menu shows the result.
+        // The "Get Beta Release" switch picks the channel.
         if view.settings.data.updater.auto_check {
+            let channel = if view.settings.data.updater.beta_channel {
+                crate::launcher::update::UpdateChannel::Beta
+            } else {
+                crate::launcher::update::UpdateChannel::Release
+            };
             cx.spawn(async move |this, cx| {
                 // reqwest futures need a live Tokio reactor at poll time;
                 // GPUI's executors are smol-based. The blocking twin builds
@@ -1082,12 +1088,7 @@ impl JavaClientView {
                 let index = cx
                     .background_executor()
                     .spawn(async move {
-                        // The channel (Release until the "Get Beta Release"
-                        // switch lands) — the auto-check reads the same
-                        // channel the Settings ▸ Update menu will.
-                        crate::launcher::update::fetch_index_blocking(
-                            crate::launcher::update::UpdateChannel::Release,
-                        )
+                        crate::launcher::update::fetch_index_blocking(channel)
                     })
                     .await;
                 let _ = this.update(cx, |this, cx| {
@@ -1095,11 +1096,8 @@ impl JavaClientView {
                         let latest = index.latest();
                         let version = latest.map(|r| r.version.clone());
                         let verid = latest.map(|r| r.verid);
-                        let artifact = latest
-                            .and_then(crate::launcher::update::legacy_update_artifact);
                         this.settings.update.latest = version.clone();
                         this.settings.update.latest_verid = verid;
-                        this.settings.update.artifact = artifact;
                         this.settings.data.updater.known_latest = version.clone();
                         this.settings.data.updater.known_latest_verid = verid;
                         // The outdated check compares verids — the index's
@@ -1108,7 +1106,10 @@ impl JavaClientView {
                         if index.is_outdated(crate::version::VERID) {
                             if let Some(v) = &version {
                                 this.set_notice(
-                                    format!("Update available: FolaMC {v} — see Settings ▸ Update"),
+                                    format!(
+                                        "Update available: FolaMC {v}{} — see Settings ▸ Update",
+                                        if channel.is_beta() { " (Beta)" } else { "" }
+                                    ),
                                     false,
                                     cx,
                                 );

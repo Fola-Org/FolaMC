@@ -772,6 +772,11 @@ pub struct UpdaterSettings {
     /// catalog fetch and stays separate).
     #[serde(default = "default_true")]
     pub auto_check: bool,
+    /// The "Get Beta Release" switch: check (and install) updates from
+    /// the index's `beta` channel instead of `release`. Flipping it
+    /// re-runs the check through the new channel immediately.
+    #[serde(default)]
+    pub beta_channel: bool,
 }
 
 impl Default for UpdaterSettings {
@@ -783,6 +788,7 @@ impl Default for UpdaterSettings {
             known_release_date: None,
             installed_date: None,
             auto_check: true,
+            beta_channel: false,
         }
     }
 }

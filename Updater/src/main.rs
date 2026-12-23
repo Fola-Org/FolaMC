@@ -65,11 +65,12 @@ fn main() -> anyhow::Result<()> {
 
     let info = launcher_core::update::read_update_info(&install_dir)?;
     tracing::info!(
-        "FolaMC updater: {} ({}) -> {} ({}) from {}",
+        "FolaMC updater: {} ({}) -> {} ({}) on the {} channel from {}",
         info.curr_version,
         info.curr_version_id,
         info.update_version,
         info.update_version_id,
+        info.channel.key(),
         install_dir.display()
     );
 
@@ -205,6 +206,7 @@ impl Render for UpdaterView {
         let state = self.progress.lock().unwrap().clone();
         let from = self.info.curr_version.clone();
         let to = self.info.update_version.clone();
+        let channel = self.info.channel;
         let now_ms = self.now_ms();
 
         // The fraction: indeterminate while resolving (the bar runs as a
@@ -253,7 +255,11 @@ impl Render for UpdaterView {
                     .child(
                         m3_type(div(), TypeRole::TitleMedium)
                             .text_color(color(ColorRole::ON_SURFACE))
-                            .child("Updating"),
+                            .child(if channel.is_beta() {
+                                "Updating — Beta"
+                            } else {
+                                "Updating"
+                            }),
                     )
                     .child(
                         m3_type(div(), TypeRole::BodyMedium)
