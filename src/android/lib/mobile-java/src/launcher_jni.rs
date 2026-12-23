@@ -1003,15 +1003,43 @@ fn run_prepare(
                 .map(|report| Some(report.jar_path))
         } else {
             (|| -> anyhow::Result<Option<std::path::PathBuf>> {
+                // The desktop's start_modded_prepare order, verbatim:
+                // client jar (streaming fractions into the same handle
+                // the dialog polls) → the version's own libraries →
+                // the asset index → the loader.
                 if assets::needs_client_jar(&game_version) {
-                    downloads::download_client_jar_blocking(&game_version)
-                        .map_err(|e| anyhow::anyhow!(e))?;
+                    downloads::download_client_jar_blocking_with(
+                        &game_version,
+                        Some(&vanilla_handle),
+                    )
+                    .map_err(|e| anyhow::anyhow!(e))?;
+                } else {
+                    vanilla_handle.set_jar_done();
                 }
+                // The version's own libraries (launchwrapper + LWJGL
+                // era, guava/brigadier era) — launch-critical but
+                // best-effort like the desktop: offline, the launch
+                // continues with whatever is on disk and the game's own
+                // error says what is missing. Without this step a
+                // modded instance boots without guava/authlib/brigadier
+                // and dies in NoClassDefFoundError — 1:1 with the
+                // desktop's pipeline means the shared assets/download
+                // tree is populated here too (the launch classpath
+                // picks every jar under it up, Maven-style).
+                if let Err(e) = downloads::download_libraries_blocking(&game_version) {
+                    // no tracing logger on this side; the failure is
+                    // non-fatal exactly like the desktop's warn.
+                    let _ = e;
+                }
+                vanilla_handle.set_libs_done();
                 if assets::needs_index(&game_version) {
                     let rt = tokio::runtime::Builder::new_current_thread()
                         .enable_all()
                         .build()?;
                     rt.block_on(assets::download_index(&game_version))?;
+                    vanilla_handle.set_index_done();
+                } else {
+                    vanilla_handle.set_index_done();
                 }
                 loaders::install_loader_blocking(
                     loader,
