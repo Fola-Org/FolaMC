@@ -78,7 +78,7 @@ public final class FolaApp {
     /** Keep in sync with DEFAULT_VERSION in src/version.rs (the source
      * the JNI versionInfo() answer and the APK versionName come from). */
     private String version = "23.12.26/1";
-    private FolaTheme.Spec theme = FolaTheme.dark();
+    private FolaTheme.Spec theme = FolaTheme.sageDark();
     private JSONObject settings = new JSONObject();
     private JSONObject accounts = new JSONObject();
 
@@ -159,7 +159,10 @@ public final class FolaApp {
 
     /** Resolve + cache the live theme from the settings document. */
     public void applyThemeFromSettings() {
-        String themeId = optString(settings, "appearance", "theme", "baseline");
+        // The fallback is Sage ivory — the green scheme the desktop ships
+        // in (the nightly video), not the purple Baseline: a settings.json
+        // without a theme must not read as a different launcher.
+        String themeId = optString(settings, "appearance", "theme", "sage_ivory");
         String mode = optString(settings, "appearance", "mode", "dark");
         String contrast = optString(settings, "appearance", "contrast", "standard");
         theme = FolaTheme.specOf(themeId, mode, contrast);

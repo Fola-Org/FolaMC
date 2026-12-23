@@ -117,23 +117,26 @@ pub(crate) const THEME_CHOICES: [(ThemeId, &str); 20] = [
 pub(crate) fn parse_theme_id(name: &str) -> ThemeId {
     match name.to_ascii_lowercase().as_str() {
         "autumn" => ThemeId::Autumn,
-        "brownbeige" | "brown beige" => ThemeId::Brownbeige,
+        // The snake_case arms carry the ids the core's default and the
+        // Android port write ("sage_ivory" since the nightly's Sage-ivory
+        // default) — same palettes as the space-separated labels.
+        "brownbeige" | "brown beige" | "brown_beige" => ThemeId::Brownbeige,
         "content" => ThemeId::Content,
         "desert" => ThemeId::Desert,
         "expressive" => ThemeId::Expressive,
         "fidelity" => ThemeId::Fidelity,
         "forest" => ThemeId::Forest,
-        "fruitsalad" | "fruit salad" => ThemeId::FruitSalad,
-        "highcontrast" | "high contrast" => ThemeId::Highcontrast,
+        "fruitsalad" | "fruit salad" | "fruit_salad" => ThemeId::FruitSalad,
+        "highcontrast" | "high contrast" | "high_contrast" => ThemeId::Highcontrast,
         "monochrome" => ThemeId::Monochrome,
         "neutral" => ThemeId::Neutral,
         "ocean" => ThemeId::Ocean,
         "rainbow" => ThemeId::Rainbow,
-        "sageivory" | "sage ivory" => ThemeId::Sageivory,
+        "sageivory" | "sage ivory" | "sage_ivory" => ThemeId::Sageivory,
         "spring" => ThemeId::Spring,
         "summer" => ThemeId::Summer,
         "sunset" => ThemeId::Sunset,
-        "tealcaramel" | "teal caramel" => ThemeId::Tealcaramel,
+        "tealcaramel" | "teal caramel" | "teal_caramel" => ThemeId::Tealcaramel,
         "vibrant" => ThemeId::Vibrant,
         _ => ThemeId::Baseline,
     }

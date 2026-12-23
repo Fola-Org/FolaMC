@@ -117,6 +117,20 @@ public class TextView extends View {
         // by nothing (the button still reads by its label).
     }
 
+    public void setCompoundDrawablesRelativeWithIntrinsicBounds(
+            android.graphics.drawable.Drawable left,
+            android.graphics.drawable.Drawable top,
+            android.graphics.drawable.Drawable right,
+            android.graphics.drawable.Drawable bottom) {
+    }
+
+    public void setCompoundDrawablesRelativeWithIntrinsicBounds(
+            int left, int top, int right, int bottom) {
+    }
+
+    public void setCompoundDrawablePadding(int pad) {
+    }
+
     public void setMaxLines(int maxLines) {
         this.maxLines = maxLines;
     }

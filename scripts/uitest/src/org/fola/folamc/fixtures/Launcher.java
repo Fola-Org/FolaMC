@@ -18,7 +18,9 @@ public final class Launcher {
     }
 
     public static String settingsGet() {
-        return "{\"appearance\":{\"theme\":\"baseline\",\"mode\":\"dark\",\"contrast\":\"standard\"},"
+        // The fixture mirrors what the core writes on first start: the
+        // Sage-ivory default (the nightly video's green), not Baseline.
+        return "{\"appearance\":{\"theme\":\"sage_ivory\",\"mode\":\"dark\",\"contrast\":\"standard\"},"
                 + "\"behavior\":{\"default_page\":\"home\",\"keep_open_on_launch\":false},"
                 + "\"advanced\":{\"discord_rich_presence\":true,\"discord_client_id\":\"\","
                 + "\"show_snapshots_default\":false,\"verbose_logging\":false,\"work_offline\":false},"

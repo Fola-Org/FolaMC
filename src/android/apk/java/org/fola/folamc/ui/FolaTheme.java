@@ -102,6 +102,63 @@ public final class FolaTheme {
                 0xFFB3261E, 0xFFF9DEDC, 0xFF410E0B);
     }
 
+    // ------------------------------------------------------------------
+    // Sage ivory / Forest — the green palettes, sampled from the desktop.
+    //
+    // The kit generates a theme by feeding its seed through the whole
+    // Material scheme, so EVERY surface carries the olive cast — the
+    // desktop in these palettes paints dark green-black backgrounds
+    // (#12140F), olive chrome (#1A1D16), olive cards (#1E211A) and a
+    // sage-lime primary (#B8D789) with dark ink. The old approximation
+    // hue-rotated only the accents and kept the neutral-purple surfaces,
+    // which is why the port "looked nothing like" the desktop.
+    //
+    // Hex values are the desktop recording's dominant region colors
+    // (video 2026-12-23, scenes 1/7), rounded to clean tokens.
+    // ------------------------------------------------------------------
+
+    /** Sage ivory, dark — the video-matched green scheme. */
+    public static Spec sageDark() {
+        return new Spec(
+                0xFF12140F, 0xFF1A1D16, 0xFF1E211A, 0xFF23271E, 0xFF2E3325,
+                0xFFE3E6DA, 0xFF9AA898, 0xFF6E7A66, 0xFF3A4030,
+                0xFFB8D789, 0xFF1A2114, 0xFF3D4527, 0xFFC9DD9A,
+                0xFF3E4A2A, 0xFFDCE8C8,
+                0xFF2A3220, 0xFFD4E8B0,
+                0xFFF2B8B5, 0xFF6E2A1C, 0xFFF9DEDC);
+    }
+
+    /** Sage ivory, light — the same hue family on light surfaces. */
+    public static Spec sageLight() {
+        return new Spec(
+                0xFFF5F7EC, 0xFFF5F7EC, 0xFFEFF2E3, 0xFFE9ECDB, 0xFFE3E7D3,
+                0xFF1A1D14, 0xFF55604C, 0xFF7C8570, 0xFFC4C9B2,
+                0xFF4E6B1F, 0xFFFFFFFF, 0xFFDCE8C0, 0xFF1F2A10,
+                0xFFE0E6CE, 0xFF2A3220,
+                0xFFD5DCC0, 0xFF232A16,
+                0xFFB3261E, 0xFFF9DEDC, 0xFF410E0B);
+    }
+
+    /** Rotate every chromatic token of a spec by {@code degrees}. */
+    private static Spec rotateSpec(Spec base, float degrees) {
+        return new Spec(
+                rotateHue(base.background, degrees),
+                rotateHue(base.surface, degrees),
+                rotateHue(base.surfaceLow, degrees),
+                rotateHue(base.surfaceHigh, degrees),
+                rotateHue(base.surfaceHighest, degrees),
+                base.onBackground, base.onSurfaceVariant, base.onSurfaceFaint,
+                rotateHue(base.outlineVariant, degrees),
+                rotateHue(base.primary, degrees), base.onPrimary,
+                rotateHue(base.primaryContainer, degrees),
+                rotateHue(base.onPrimaryContainer, degrees),
+                rotateHue(base.secondaryContainer, degrees),
+                rotateHue(base.onSecondaryContainer, degrees),
+                rotateHue(base.tertiaryContainer, degrees),
+                rotateHue(base.onTertiaryContainer, degrees),
+                base.error, base.errorContainer, base.onErrorContainer);
+    }
+
     /** The desktop's THEME_CHOICES, in order. */
     public static final String[] THEME_NAMES = {
             "Autumn", "Baseline", "Brown beige", "Content", "Desert",
@@ -141,14 +198,26 @@ public final class FolaTheme {
 
     /** Resolve a theme id ("baseline", "ocean", ...) to a live spec. */
     public static Spec specOf(String themeId, String mode, String contrast) {
-        Spec base = "light".equals(mode) ? light() : dark();
-        if (themeId == null || themeId.trim().isEmpty()
-                || themeId.equals("baseline")) {
+        boolean lightMode = "light".equals(mode);
+        // The desktop writes the label lowercased ("sage ivory"), the
+        // core's default and this port write the snake_case id
+        // ("sage_ivory") — normalize both spellings before matching.
+        String id = themeId == null ? ""
+                : themeId.trim().toLowerCase().replace(' ', '_');
+        if ("sage_ivory".equals(id)) {
+            return lightMode ? sageLight() : sageDark();
+        }
+        if ("forest".equals(id)) {
+            // Forest: the sage family walked ~35° deeper into green.
+            return rotateSpec(lightMode ? sageLight() : sageDark(), 35f);
+        }
+        Spec base = lightMode ? light() : dark();
+        if (id.isEmpty() || id.equals("baseline")) {
             return base;
         }
         int index = -1;
         for (int i = 0; i < THEME_NAMES.length; i++) {
-            if (settingsLabelToThemeId(THEME_NAMES[i]).equals(themeId)) {
+            if (settingsLabelToThemeId(THEME_NAMES[i]).equals(id)) {
                 index = i;
                 break;
             }

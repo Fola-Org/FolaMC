@@ -61,7 +61,8 @@ public final class MainView extends FrameLayout {
             new Destination("instances", "Instances", R.drawable.ic_folder),
             new Destination("discover", "Discover", R.drawable.ic_explore),
             new Destination("skins", "Skins", R.drawable.ic_apparel),
-            new Destination("more", "More", R.drawable.ic_menu),
+            new Destination("gallery", "Gallery", R.drawable.ic_photo_library),
+            new Destination("servers", "Servers", R.drawable.ic_dns),
     };
 
     private final Activity activity;
@@ -89,7 +90,6 @@ public final class MainView extends FrameLayout {
     private View consoleFullscreenLayer;
     private boolean consoleFullscreenOpen;
     private TextView shellNotice;
-    private PopupWindow moreSheet;
 
     public MainView(Activity activity, DeviceProfile profile) {
         super(activity);
@@ -201,6 +201,42 @@ public final class MainView extends FrameLayout {
         });
         Motion.press(accountChip);
 
+        // The engine switch rides the topbar like the desktop's
+        // "Move to Rust" pill (the swap arrows + the label) — a wide rail
+        // layout carries the text, a 360dp phone keeps the icon-only
+        // button so the bar never overflows.
+        if (profile.useNavigationRail()) {
+            TextView moveBtn = Ui.pill(activity, "Move to Rust",
+                    theme.onSecondaryContainer, theme.secondaryContainer);
+            moveBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                    R.drawable.ic_swap_horiz, 0, 0, 0);
+            moveBtn.setCompoundDrawablePadding(Ui.dp(activity, 6));
+            LinearLayout.LayoutParams moveLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 40));
+            moveLp.leftMargin = Ui.dp(activity, 8);
+            bar.addView(moveBtn, moveLp);
+            moveBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (host() != null) {
+                        host().showModeSelect();
+                    }
+                }
+            });
+            Motion.press(moveBtn);
+        } else {
+            bar.addView(Ui.iconButton(activity, R.drawable.ic_swap_horiz,
+                    theme.onSurfaceVariant, "Move to Rust", new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            if (host() != null) {
+                                host().showModeSelect();
+                            }
+                        }
+                    }), new LinearLayout.LayoutParams(
+                    Ui.dp(activity, 44), Ui.dp(activity, 44)));
+        }
+
         bar.addView(Ui.iconButton(activity, R.drawable.ic_settings, theme.onSurfaceVariant,
                 "Settings", new View.OnClickListener() {
                     @Override
@@ -210,27 +246,38 @@ public final class MainView extends FrameLayout {
                 }), new LinearLayout.LayoutParams(
                 Ui.dp(activity, 44), Ui.dp(activity, 44)));
 
+        // Logout — the desktop's last topbar action: sign out and fall
+        // back to the login screen (the account menu's Logout handler).
+        bar.addView(Ui.iconButton(activity, R.drawable.ic_logout, theme.onSurfaceVariant,
+                "Logout", new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        onAccountMenu(3);
+                    }
+                }), new LinearLayout.LayoutParams(
+                Ui.dp(activity, 44), Ui.dp(activity, 44)));
 
         return bar;
     }
 
     /** username + status dot + status label — the desktop account chip. */
     private LinearLayout buildAccountChip(FolaTheme.Spec theme) {
+        boolean wide = profile.useNavigationRail();
         LinearLayout chip = Ui.row(activity);
         chip.setBackground(Ui.ripple(activity, theme.surfaceHighest, Ui.dp(activity, 20)));
         int hp = Ui.dp(activity, 12);
         int vp = Ui.dp(activity, 4);
         chip.setPadding(hp, vp, hp, vp);
 
-        // The chip used to print "Not signed in" twice (bold name + grey
-        // status), which cost ~80dp of a bar that already overflowed a
-        // 360dp phone. Keep one line and let the name take the space; the
-        // status view stays in the tree (hidden) because the account refresh
-        // still writes to it.
+        // The wide (rail) layouts wear the desktop's full composite pill —
+        // name, the dot + status sub-label and the avatar glyph. A 360dp
+        // phone drops the status text and the avatar (the old chip used to
+        // print "Not signed in" twice and overflow the bar); the status
+        // view stays in the tree because the account refresh writes to it.
         TextView name = Ui.text(activity, "Not signed in", 13, theme.onBackground, true);
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        name.setMaxWidth(Ui.dp(activity, 96));
+        name.setMaxWidth(Ui.dp(activity, wide ? 96 : 72));
         LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         nameLp.weight = 0f;
@@ -241,13 +288,31 @@ public final class MainView extends FrameLayout {
         LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(
                 Ui.dp(activity, 8), Ui.dp(activity, 8));
         dotLp.leftMargin = Ui.dp(activity, 8);
-        dotLp.rightMargin = Ui.dp(activity, 4);
         dotLp.gravity = Gravity.CENTER_VERTICAL;
         chip.addView(dot, dotLp);
 
         TextView status = Ui.text(activity, "", 12, theme.onSurfaceVariant, false);
-        status.setVisibility(View.GONE);
-        chip.addView(status, new LinearLayout.LayoutParams(0, 0));
+        if (wide) {
+            LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            statusLp.leftMargin = Ui.dp(activity, 2);
+            chip.addView(status, statusLp);
+        } else {
+            status.setVisibility(View.GONE);
+            chip.addView(status, new LinearLayout.LayoutParams(0, 0));
+        }
+
+        if (wide) {
+            ImageView avatar = new ImageView(activity);
+            avatar.setImageResource(R.drawable.ic_account_circle);
+            avatar.setColorFilter(theme.onSurfaceVariant);
+            LinearLayout.LayoutParams avatarLp = new LinearLayout.LayoutParams(
+                    Ui.dp(activity, 22), Ui.dp(activity, 22));
+            avatarLp.leftMargin = Ui.dp(activity, 6);
+            avatarLp.gravity = Gravity.CENTER_VERTICAL;
+            chip.addView(avatar, avatarLp);
+        }
 
         chip.setTag(R.id.tag_account_name, name);
         chip.setTag(R.id.tag_account_dot, dot);
@@ -321,93 +386,6 @@ public final class MainView extends FrameLayout {
     }
 
     /** The account dropdown — profile, add, refresh, logout (desktop order). */
-    /**
-     * The More sheet — the destinations that are not finished yet (Gallery,
-     * Servers) plus Settings, so the bottom bar stays at four items and each
-     * label gets the width it needs.
-     */
-    private void showMoreSheet() {
-        FolaTheme.Spec theme = FolaApp.get().theme();
-
-        String[] labels = {"Gallery", "Servers", "Settings", "Engine"};
-        String[] subs = {
-                "Screenshots and clips from your instances",
-                "Saved multiplayer servers",
-                "Appearance and account options",
-                "Back to the engine selection screen",
-        };
-        final int[] icons = {R.drawable.ic_photo_library, R.drawable.ic_dns,
-                R.drawable.ic_settings, R.drawable.ic_swap_horiz};
-
-        LinearLayout menu = Ui.column(activity, 0);
-        menu.setBackground(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
-        int pad = Ui.dp(activity, 8);
-        menu.setPadding(pad, pad, pad, pad);
-
-        for (int i = 0; i < labels.length; i++) {
-            final int index = i;
-            LinearLayout row = Ui.row(activity);
-            row.setPadding(pad, pad, pad, pad);
-            row.setBackground(Ui.ripple(activity, theme.surfaceHigh, Ui.R_ROW));
-
-            android.widget.ImageView icon = new android.widget.ImageView(activity);
-            icon.setImageResource(icons[i]);
-            icon.setColorFilter(theme.onSurfaceVariant);
-            LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(
-                    Ui.dp(activity, 22), Ui.dp(activity, 22));
-            iconLp.rightMargin = Ui.dp(activity, 12);
-            row.addView(icon, iconLp);
-
-            LinearLayout texts = Ui.column(activity, 0);
-            texts.addView(Ui.text(activity, labels[i], 14, theme.onBackground, true));
-            texts.addView(Ui.text(activity, subs[i], 12, theme.onSurfaceVariant, false));
-            row.addView(texts, new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-            row.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    if (moreSheet != null) {
-                        moreSheet.dismiss();
-                        moreSheet = null;
-                    }
-                    if (index == 2) {
-                        openSettings(SettingsLayer.SECTION_PICKER);
-                        return;
-                    }
-                    if (index == 3) {
-                        // The topbar's old "back to engine selection" button
-                        // did not fit on a 360dp phone; the path lives here now.
-                        if (host() != null) {
-                            host().showModeSelect();
-                        }
-                        return;
-                    }
-                    // The desktop publishes Gallery/Servers the moment
-                    // their (placeholder) pages land.
-                    FolaApp.discordScreen(index == 0 ? "gallery" : "servers", "");
-                    View placeholder = PlaceholderTab.create(activity, labels[index],
-                            subs[index], icons[index]);
-                    contentFrame.removeAllViews();
-                    contentFrame.addView(placeholder, new FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT));
-                }
-            });
-            menu.addView(row, Ui.linear(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        }
-
-        PopupWindow popup = new PopupWindow(menu,
-                Ui.dp(activity, 300), ViewGroup.LayoutParams.WRAP_CONTENT, true);
-        popup.setBackgroundDrawable(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
-        popup.setOutsideTouchable(true);
-        // Anchored above the bottom bar, aligned to the trailing edge.
-        popup.showAtLocation(this, Gravity.BOTTOM | Gravity.END,
-                Ui.dp(activity, 12), Ui.dp(activity, 96));
-        moreSheet = popup;
-    }
-
     private void showAccountMenu(View anchor) {
         final JSONObject accounts = FolaApp.get().accounts();
         final String kind = accounts.optString("kind", "No active session");
@@ -573,36 +551,14 @@ public final class MainView extends FrameLayout {
         int vpad = Ui.dp(activity, 12);
         rail.setPadding(0, vpad, 0, vpad);
 
-        TextView brand = Ui.text(activity, "FolaMC", 13, theme.onBackground, true);
-        brand.setGravity(Gravity.CENTER_HORIZONTAL);
-        LinearLayout.LayoutParams brandLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        brandLp.bottomMargin = Ui.dp(activity, 8);
-        rail.addView(brand, brandLp);
-
-        TextView version = Ui.text(activity, "v" + launcherVersion(),
-                10, theme.onSurfaceFaint, false);
-        version.setGravity(Gravity.CENTER_HORIZONTAL);
-        LinearLayout.LayoutParams versionLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        versionLp.bottomMargin = Ui.dp(activity, 16);
-        rail.addView(version, versionLp);
-
-        for (int i = 0; i < DESTINATIONS.length; i++) {
-            final int index = i;
-            LinearLayout item = buildNavItem(theme, DESTINATIONS[i], index);
-            rail.addView(item, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        }
-
-        View railSpring = new View(activity);
-        rail.addView(railSpring, new LinearLayout.LayoutParams(0, 0, 1f));
-
+        // The "+" tile opens the rail — the desktop's primary action is a
+        // large rounded-square olive tile above the destinations, never a
+        // circular FAB parked at the bottom (the video's rail anatomy).
         final TextView fab = fabButton(theme);
         LinearLayout.LayoutParams fabLp = new LinearLayout.LayoutParams(
-                Ui.dp(activity, 56), Ui.dp(activity, 56));
+                Ui.dp(activity, 52), Ui.dp(activity, 52));
         fabLp.gravity = Gravity.CENTER_HORIZONTAL;
-        fabLp.bottomMargin = Ui.dp(activity, 8);
+        fabLp.bottomMargin = Ui.dp(activity, 14);
         rail.addView(fab, fabLp);
         fab.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -610,6 +566,13 @@ public final class MainView extends FrameLayout {
                 openCreateDialog();
             }
         });
+
+        for (int i = 0; i < DESTINATIONS.length; i++) {
+            final int index = i;
+            LinearLayout item = buildNavItem(theme, DESTINATIONS[i], index);
+            rail.addView(item, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
 
         return rail;
     }
@@ -627,16 +590,16 @@ public final class MainView extends FrameLayout {
         return bar;
     }
 
-    /** The create-instance FAB — a styled pill, never the platform Button. */
+    /** The create-instance tile — a rounded-square olive tile, not a FAB. */
     private TextView fabButton(FolaTheme.Spec theme) {
         TextView fab = new TextView(activity);
         fab.setText("+");
         fab.setTextSize(24);
         fab.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        fab.setTextColor(theme.onPrimaryContainer);
+        fab.setTextColor(theme.onPrimary);
         fab.setGravity(Gravity.CENTER);
-        fab.setBackground(Ui.circleRipple(activity, theme.primaryContainer));
-        fab.setElevation(Ui.dp(activity, 4));
+        fab.setBackground(Ui.rounded(activity, theme.primaryContainer,
+                Ui.dp(activity, 16)));
         Motion.press(fab);
         return fab;
     }
@@ -690,9 +653,9 @@ public final class MainView extends FrameLayout {
         int previous = selected;
         FolaTheme.Spec theme = FolaApp.get().theme();
 
-        // Resolve the destination before touching the content: "More" is a
-        // sheet, not a tab, and clearing contentFrame first would leave the
-        // shell blank behind it.
+        // Resolve the destination before touching the content: a missing
+        // tab (there are none left — every destination resolves) keeps the
+        // current tab on screen rather than blanking the shell.
         View tab = tabFor(index);
         if (tab == null) {
             // A sheet destination keeps the current tab on screen.
@@ -758,10 +721,18 @@ public final class MainView extends FrameLayout {
                 skinsTab.reload();
                 return skinsTab;
             case 4:
-                // "More" is a sheet, not a tab — it holds the destinations that
-                // are not finished yet (Gallery, Servers) plus Settings.
-                showMoreSheet();
-                return null;
+                // Gallery and Servers are the desktop's two unfinished
+                // pages — placeholders that say so, top-level like the
+                // desktop rail now that they are destinations of their own.
+                FolaApp.discordScreen("gallery", "");
+                return PlaceholderTab.create(activity, "Gallery",
+                        "Screenshots and clips from your instances",
+                        R.drawable.ic_photo_library);
+            case 5:
+                FolaApp.discordScreen("servers", "");
+                return PlaceholderTab.create(activity, "Servers",
+                        "Saved multiplayer servers",
+                        R.drawable.ic_dns);
             default:
                 return null;
         }

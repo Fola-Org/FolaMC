@@ -2,6 +2,7 @@ package org.fola.folamc.ui;
 
 import android.app.Activity;
 import android.graphics.Typeface;
+import android.text.SpannableStringBuilder;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -203,8 +204,10 @@ public final class InstanceDetailsView extends FrameLayout {
         statusChip = Ui.pill(activity, prepared ? "Ready" : "Not prepared",
                 prepared ? theme.onPrimaryContainer : theme.onErrorContainer,
                 prepared ? theme.primaryContainer : theme.errorContainer);
-        header.addView(statusChip, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        chipLp.leftMargin = Ui.dp(activity, 8);
+        header.addView(statusChip, chipLp);
     }
 
     /** loader · game version · in group · created X (the desktop's meta). */
@@ -396,46 +399,57 @@ public final class InstanceDetailsView extends FrameLayout {
     }
 
     /**
-     * The connected segmented strip (desktop d3ec430/0a2e7d1): the loose
-     * pills are gone — one strip of equal segments filling the row edge
-     * to edge, thin 2dp seams, persistent icons, radio semantics (the
-     * active segment fills light, the rest stay dark). Each segment is a
-     * vertical icon-over-label cell, the M3 navigation-bar anatomy, so
-     * six tabs fit a 360dp phone without scrolling.
+     * The connected segmented strip (desktop d3ec430/0a2e7d1): one strip
+     * of equal segments filling the row edge to edge, thin 2dp seams,
+     * persistent icons, radio semantics. The fills are the desktop's: the
+     * active segment wears the sage-lime primary with dark ink, the rest
+     * stay dark-olive primaryContainer. Wide layouts (and any 5-tab
+     * strip) use the desktop's inline icon-left-of-label anatomy; only a
+     * six-tab strip on a narrow phone folds to icon-over-label so
+     * "Resourcepacks" survives without scrolling.
      */
     private void paintTabs(FolaTheme.Spec theme) {
         tabStrip.removeAllViews();
+        boolean inline = inlineTabs();
         for (int i = 0; i < tabs.size(); i++) {
             final int index = i;
             boolean active = index == selectedTab;
             boolean first = i == 0;
             boolean last = i == tabs.size() - 1;
 
-            LinearLayout segment = Ui.column(activity, 0);
+            LinearLayout segment = inline
+                    ? Ui.row(activity, 0) : Ui.column(activity, 0);
             segment.setGravity(Gravity.CENTER);
-            int vpad = Ui.dp(activity, 7);
-            segment.setPadding(0, vpad, 0, vpad);
+            int vpad = Ui.dp(activity, inline ? 12 : 7);
+            segment.setPadding(inline ? Ui.dp(activity, 4) : 0, vpad,
+                    inline ? Ui.dp(activity, 4) : 0, vpad);
             segment.setBackground(Ui.roundedCorners(activity,
-                    active ? theme.secondaryContainer : theme.surface,
+                    active ? theme.primary : theme.primaryContainer,
                     first ? 14 : 0, last ? 14 : 0,
                     last ? 14 : 0, first ? 14 : 0));
 
             ImageView icon = new ImageView(activity);
             icon.setImageResource(tabIcon(tabs.get(i)));
             icon.setColorFilter(active
-                    ? theme.onSecondaryContainer : theme.onSurfaceVariant);
+                    ? theme.onPrimary : theme.onPrimaryContainer);
             segment.addView(icon, new LinearLayout.LayoutParams(
-                    Ui.dp(activity, 18), Ui.dp(activity, 18)));
+                    Ui.dp(activity, 16), Ui.dp(activity, 16)));
 
-            TextView label = Ui.text(activity, tabLabel(tabs.get(i)), 10,
-                    active ? theme.onSecondaryContainer : theme.onSurfaceVariant,
+            TextView label = Ui.text(activity, tabLabel(tabs.get(i)), inline ? 11 : 10,
+                    active ? theme.onPrimary : theme.onPrimaryContainer,
                     active);
             label.setGravity(Gravity.CENTER);
-            label.setMaxLines(2);
+            label.setSingleLine(true);
             label.setEllipsize(TextUtils.TruncateAt.END);
-            LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            labelLp.topMargin = Ui.dp(activity, 3);
+            LinearLayout.LayoutParams labelLp = inline
+                    ? new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT)
+                    : new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            labelLp.leftMargin = Ui.dp(activity, inline ? 6 : 0);
+            labelLp.topMargin = Ui.dp(activity, inline ? 0 : 3);
             segment.addView(label, labelLp);
 
             segment.setOnClickListener(new View.OnClickListener() {
@@ -456,6 +470,16 @@ public final class InstanceDetailsView extends FrameLayout {
             }
             tabStrip.addView(segment, segmentLp);
         }
+    }
+
+    /**
+     * Inline (icon left of label) whenever the row can carry it: the
+     * video's desktop anatomy. A wide tablet always inlines; a phone
+     * inlines the vanilla strip (5 tabs) and folds the modded 6-tab one.
+     */
+    private boolean inlineTabs() {
+        int widthDp = activity.getResources().getConfiguration().screenWidthDp;
+        return widthDp >= 600 || tabs.size() <= 5;
     }
 
     /**
@@ -1023,11 +1047,7 @@ public final class InstanceDetailsView extends FrameLayout {
         card.setPadding(pad, pad, pad, pad);
         TextView log = Ui.text(activity, "", 11, theme.onSurfaceVariant, false);
         log.setTypeface(Typeface.MONOSPACE);
-        StringBuilder builder = new StringBuilder();
-        for (String line : consoleLines()) {
-            builder.append(wrapConsoleLine(line)).append('\n');
-        }
-        log.setText(builder.toString());
+        setConsoleLines(log, theme);
         card.addView(log, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout.LayoutParams cardLp = Ui.linear(
@@ -1077,6 +1097,31 @@ public final class InstanceDetailsView extends FrameLayout {
             builder.append(lines.get(i));
         }
         return builder.toString();
+    }
+
+    /**
+     * Paint the folded lines into the log view with the desktop's console
+     * coloring (console_lines_live): a line that starts with the launcher
+     * marker wears the primary color, everything else stays
+     * onSurfaceVariant. The ZWSP fold points ride along untouched.
+     */
+    private void setConsoleLines(TextView log, FolaTheme.Spec theme) {
+        SpannableStringBuilder builder = new SpannableStringBuilder();
+        java.util.ArrayList<String> lines = consoleLines();
+        for (int i = 0; i < lines.size(); i++) {
+            if (i > 0) {
+                builder.append('\n');
+            }
+            String line = wrapConsoleLine(lines.get(i));
+            int start = builder.length();
+            builder.append(line);
+            int color = line.startsWith("[FolaMC]")
+                    ? theme.primary : theme.onSurfaceVariant;
+            builder.setSpan(new android.text.style.ForegroundColorSpan(color),
+                    start, builder.length(),
+                    SpannableStringBuilder.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        log.setText(builder);
     }
 
     /**
@@ -1156,11 +1201,7 @@ public final class InstanceDetailsView extends FrameLayout {
         card.setPadding(pad, pad, pad, pad);
         TextView log = Ui.text(activity, "", 11, theme.onSurfaceVariant, false);
         log.setTypeface(Typeface.MONOSPACE);
-        StringBuilder builder = new StringBuilder();
-        for (String line : consoleLines()) {
-            builder.append(wrapConsoleLine(line)).append('\n');
-        }
-        log.setText(builder.toString());
+        setConsoleLines(log, theme);
         card.addView(log, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         cardScroll.addView(card, new ViewGroup.LayoutParams(

@@ -717,7 +717,12 @@ fn default_background_source() -> String {
 impl Default for AppearanceSettings {
     fn default() -> Self {
         Self {
-            theme: "baseline".into(),
+            // Sage ivory — the green scheme the nightly runs in (the
+            // launcher's face since the Dec-23 video): every fresh
+            // install starts there instead of the purple Baseline, and
+            // an explicit "baseline" in an existing settings.json still
+            // wins over this default.
+            theme: "sage_ivory".into(),
             mode: "dark".into(),
             contrast: "standard".into(),
             background_palettes: false,
