@@ -11,12 +11,19 @@
 #
 # Outputs live OUTSIDE src/, in the repository root's Build/ folder:
 #
-#   Build/windows/bin/folamc.exe      (+ Build/windows/folamc.zip — the
+#   Build/windows/bin/folamc.exe + updater.exe
+#                                      (+ Build/windows/folamc.zip — the
 #                                      release archive: exe + updater.exe +
 #                                      the .dlls it needs, NOT one
-#                                      compacted .exe)
-#   Build/linux/bin/folamc            (+ FolaMC-<arch>.AppImage)
-#   Build/macos/bin/folamc
+#                                      compacted .exe; Build/windows/
+#                                      folamc-installer.exe — the setup
+#                                      wizard — beside the archive)
+#   Build/linux/bin/folamc + updater  (+ Build/linux/folamc.zip — the
+#                                      installer/update payload FolaAssets'
+#                                      Binary/LINUX entry points at;
+#                                      FolaMC-<arch>.AppImage; the
+#                                      folamc-installer wizard beside them)
+#   Build/macos/bin/folamc            (+ the updater helper beside it)
 #   Build/android/FolaMC-<version>-<abi>.apk   <- installable (org.fola.folamc)
 #   Build/android/<abi>/libdayzmc_mobile_java.{a,so,rlib}
 #
@@ -221,7 +228,13 @@ launcher_bin_path() {
 
 build_launcher() {
     local os="$1" triple=""
-    local cargo_args=(--release)
+    # The desktop release is a family, not one file: the launcher
+    # (dayz-horizon-m3), the updater helper (folamc-updater) and the
+    # installer wizard (folamc-installer). A plain `cargo build` in the
+    # workspace root only builds the ROOT crate — which is why the
+    # release .zip used to carry a lone folamc.exe — so --workspace is
+    # what makes all three land in target/release together.
+    local cargo_args=(--release --workspace)
 
     case "$os" in
         windows)
@@ -243,7 +256,7 @@ build_launcher() {
             ;;
     esac
 
-    say "==> launcher: cargo build --release${triple:+ ($triple)}"
+    say "==> launcher: cargo build --release --workspace${triple:+ ($triple)}"
     if ! cargo build "${cargo_args[@]}"; then
         note "launcher build failed for $os"
         return 1
@@ -258,6 +271,28 @@ build_launcher() {
     cp "$bin" "$outdir/$BIN_NAME$ext"
     say "    -> $outdir/$BIN_NAME$ext"
 
+    # The updater helper ships beside the launcher: the launcher writes
+    # its update.info hand-off file next to it and starts it right before
+    # quitting. The installer wizard lands one folder up, beside the
+    # release archives — it is the app users run first, not part of the
+    # payload it later downloads. cargo built both with --workspace
+    # above; copy whatever exists without failing a partial build.
+    local bin_dir sidekick
+    bin_dir="$(dirname "$bin")"
+    for sidekick in updater folamc-installer; do
+        if [ -f "$bin_dir/$sidekick$ext" ]; then
+            if [ "$sidekick" = updater ]; then
+                cp "$bin_dir/$sidekick$ext" "$outdir/$sidekick$ext"
+                say "    -> $outdir/$sidekick$ext"
+            else
+                cp "$bin_dir/$sidekick$ext" "Build/$os/$sidekick$ext"
+                say "    -> Build/$os/$sidekick$ext (the installer wizard)"
+            fi
+        else
+            note "$os: $sidekick$ext was not built — the release family is incomplete"
+        fi
+    done
+
     # The Windows release ships as a .zip that carries folamc.exe + the
     # .dlls it needs (NOT one compacted .exe): FolaAssets' index points
     # WINDOWS=Binary/WINDOWS/1/folamc.zip and
@@ -265,14 +300,6 @@ build_launcher() {
     # archive (the release step copies it to both paths).
     if [ "$os" = windows ]; then
         collect_windows_dlls "$triple" "$outdir"
-        # The updater helper ships beside the launcher when it was built
-        # (cargo builds every workspace [[bin]]).
-        local updater_bin
-        updater_bin="$(dirname "$bin")/updater$ext"
-        if [ -f "$updater_bin" ]; then
-            cp "$updater_bin" "$outdir/updater$ext"
-            say "    -> $outdir/updater$ext"
-        fi
         package_windows_zip "$outdir"
     fi
 }
@@ -359,6 +386,48 @@ with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
 PYEOF
     fi
     say "    -> $zippath (exe + dlls, for FolaAssets Binary/WINDOWS)"
+}
+
+# Zip the Linux payload (folamc + the updater helper) into
+# Build/linux/folamc.zip — the artifact FolaAssets publishes as
+# Binary/LINUX/1/folamc.zip. The installer wizard extracts exactly this
+# archive into the install folder on Linux, and the updater replaces the
+# install with its contents ("deletes the bin, replaces it with the new
+# one plus the new updater"). The AppImage deliberately stays out of it:
+# the AppImage is the portable, self-contained distribution — this zip is
+# the install-folder payload.
+package_linux_zip() {
+    local outdir="Build/linux/bin"
+    local zippath="Build/linux/folamc.zip"
+    [ -f "$outdir/$BIN_NAME" ] || { note "linux: $outdir/$BIN_NAME is missing — the .zip step was skipped"; return 1; }
+
+    local files=("$BIN_NAME")
+    [ -f "$outdir/updater" ] && files+=("updater")
+    rm -f "$zippath"
+
+    if command -v zip >/dev/null 2>&1; then
+        (cd "$outdir" && zip -q -X "$ROOT/$zippath" "${files[@]}") \
+            || { note "linux: zip failed"; return 1; }
+    elif command -v python3 >/dev/null 2>&1; then
+        # No `zip`: python's zipfile writes the same archive — with the
+        # executable bit preserved, so folamc stays runnable after the
+        # installer unpacks it.
+        python3 - "$outdir" "$ROOT/$zippath" "${files[@]}" <<'PYEOF'
+import sys, zipfile, os
+src, dest, names = sys.argv[1], sys.argv[2], sys.argv[3:]
+with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
+    for name in names:
+        info = zipfile.ZipInfo(name)
+        # 0o755 regular file, so the payload stays executable.
+        info.external_attr = 0o100755 << 16
+        with open(os.path.join(src, name), "rb") as f:
+            z.writestr(info, f.read())
+PYEOF
+    else
+        note "linux: no zip tool — the .zip step was skipped"
+        return 1
+    fi
+    say "    -> $zippath (folamc + updater, for FolaAssets Binary/LINUX)"
 }
 
 # ---------------------------------------------------------------------------
@@ -1146,9 +1215,12 @@ for target in "${TARGETS[@]}"; do
             ;;
         *)
             if build_launcher "$target"; then
-                if [ "$target" = linux ]; then
-                    build_appimage || SKIPPED+=("linux appimage")
-                fi
+                case "$target" in
+                    linux)
+                        package_linux_zip || SKIPPED+=("linux zip")
+                        build_appimage || SKIPPED+=("linux appimage")
+                        ;;
+                esac
             else
                 SKIPPED+=("$target")
             fi
@@ -1172,6 +1244,11 @@ for target in "${TARGETS[@]}"; do
                 say "  linux:   Build/linux/bin/$BIN_NAME"
             else
                 say "  linux:   SKIPPED/FAILED"
+            fi
+            if [ -f "Build/linux/folamc.zip" ]; then
+                say "  zip:     Build/linux/folamc.zip (folamc + updater)"
+            else
+                say "  zip:     SKIPPED/FAILED"
             fi
             if ls Build/linux/bin/FolaMC-*.AppImage >/dev/null 2>&1; then
                 say "  appimage: $(ls Build/linux/bin/FolaMC-*.AppImage)"
