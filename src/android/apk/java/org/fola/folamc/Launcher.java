@@ -407,4 +407,24 @@ public final class Launcher {
      * prepare flows follow). Answers {"ok":true} or {"error":...}.
      */
     public static native String profileSave(String rel, String profileJson);
+
+    // ── Discord Rich Presence (the desktop's live screen sync) ───────────
+
+    /**
+     * Publish the visible screen as the Discord activity — the Android
+     * twin of the desktop's sync_discord_presence, called on every tab /
+     * section change. `screen` is one of "login", "mode_select", "home",
+     * "instances", "discover", "skins", "gallery", "servers", "settings";
+     * `detail` carries the Discover "tab|source" pair or the Settings
+     * section label. Fire-and-forget: the worker drops it while the
+     * Advanced-features switch is off.
+     */
+    public static native String discordSetScreen(String screen, String detail);
+
+    /**
+     * Clear the activity and stop the presence worker when the launcher
+     * UI is going away (MainActivity finishing — the desktop's exit
+     * path does the same).
+     */
+    public static native String discordShutdown();
 }

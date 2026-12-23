@@ -381,6 +381,9 @@ public final class MainView extends FrameLayout {
                         }
                         return;
                     }
+                    // The desktop publishes Gallery/Servers the moment
+                    // their (placeholder) pages land.
+                    FolaApp.discordScreen(index == 0 ? "gallery" : "servers", "");
                     View placeholder = PlaceholderTab.create(activity, labels[index],
                             subs[index], icons[index]);
                     contentFrame.removeAllViews();
@@ -697,6 +700,26 @@ public final class MainView extends FrameLayout {
 
         selected = index;
         paintNav(theme);
+
+        // Discord Rich Presence parity: the desktop's sync_discord_presence
+        // fires on every nav change. Discover's tab|source detail is
+        // published by DiscoverTab.reload() itself (it owns that state).
+        switch (index) {
+            case 0:
+                FolaApp.discordScreen("home", "");
+                break;
+            case 1:
+                FolaApp.discordScreen("instances", "");
+                break;
+            case 2:
+                FolaApp.discordScreen("discover", "");
+                break;
+            case 3:
+                FolaApp.discordScreen("skins", "");
+                break;
+            default:
+                break;
+        }
 
         contentFrame.removeAllViews();
         contentFrame.addView(tab, new FrameLayout.LayoutParams(

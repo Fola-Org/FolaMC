@@ -1112,3 +1112,37 @@ pub extern "C" fn Java_org_fola_folamc_Launcher_profileSave(
         launcher_jni::profile_save(&r, &p)
     })
 }
+
+// ── Discord Rich Presence screen sync (the desktop's live presence) ──────
+
+/// `Launcher.discordSetScreen(screen, detail)` — publish the visible
+/// screen as the Discord activity (the desktop calls
+/// `sync_discord_presence` on every tab/section change; this is the
+/// Android twin the Java view tree calls from the same moments).
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_discordSetScreen(
+    env: JNIEnv,
+    _class: JClass,
+    screen: JString,
+    detail: JString,
+) -> JString {
+    let (s, d) = unsafe {
+        (
+            jstring_to_string(env, screen),
+            jstring_to_string(env, detail),
+        )
+    };
+    guarded(env, "discordSetScreen", move || {
+        launcher_jni::discord_set_screen(&s, &d)
+    })
+}
+
+/// `Launcher.discordShutdown()` — clear the activity and stop the
+/// presence worker when the launcher UI is going away.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_discordShutdown(
+    env: JNIEnv,
+    _class: JClass,
+) -> JString {
+    guarded(env, "discordShutdown", launcher_jni::discord_shutdown)
+}

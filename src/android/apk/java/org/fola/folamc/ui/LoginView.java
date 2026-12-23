@@ -63,6 +63,10 @@ public final class LoginView extends ScrollView {
         this.listener = listener;
         this.theme = FolaApp.get().theme();
 
+        // Discord Rich Presence parity: the desktop's RootView publishes
+        // Activity::login() the moment the login screen mounts.
+        FolaApp.discordScreen("login", "");
+
         setFillViewport(true);
         setBackgroundColor(theme.background);
         setLayoutParams(new ViewGroup.LayoutParams(

@@ -39,6 +39,10 @@ public final class ModeSelectView extends ScrollView {
 
     public ModeSelectView(Activity activity, DeviceProfile profile, Listener listener) {
         super(activity);
+
+        // Discord Rich Presence parity: the desktop's RootView publishes
+        // Activity::mode_select() when the engine picker mounts.
+        FolaApp.discordScreen("mode_select", "");
         this.activity = activity;
         this.profile = profile;
         this.listener = listener;

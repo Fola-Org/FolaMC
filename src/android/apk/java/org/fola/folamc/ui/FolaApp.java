@@ -94,6 +94,21 @@ public final class FolaApp {
 
     // ── threads ───────────────────────────────────────────────────────────
 
+    /**
+     * Publish the visible screen to Discord Rich Presence — the Android
+     * twin of the desktop's sync_discord_presence, fired on every tab /
+     * section change. Safe on the UI thread (the native side is a
+     * non-blocking mpsc send), and guarded so an older library without
+     * the shim can never crash the UI — presence is optional sugar.
+     */
+    public static void discordScreen(String screen, String detail) {
+        try {
+            Launcher.discordSetScreen(screen, detail);
+        } catch (Throwable ignored) {
+            // older .so without the shim — the presence just stays stale
+        }
+    }
+
     /** Run on a worker thread (every Launcher.* JNI call is blocking). */
     public void worker(Runnable runnable) {
         workers.execute(runnable);

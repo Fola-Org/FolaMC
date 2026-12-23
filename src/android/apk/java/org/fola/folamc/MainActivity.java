@@ -814,4 +814,19 @@ public final class MainActivity extends Activity {
             cursor.close();
         }
     }
+
+    @Override
+    protected void onDestroy() {
+        // Discord Rich Presence parity: the desktop's exit path clears the
+        // activity and stops the worker (root.rs shutdown). Only a real
+        // finish (back press) — a config-change recreate keeps it alive.
+        if (isFinishing()) {
+            try {
+                Launcher.discordShutdown();
+            } catch (Throwable ignored) {
+                // older .so without the shim — nothing to stop
+            }
+        }
+        super.onDestroy();
+    }
 }

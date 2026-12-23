@@ -22,6 +22,7 @@ use launcher_core::auth;
 use launcher_core::config;
 use launcher_core::data;
 use launcher_core::deps;
+use launcher_core::discord;
 use launcher_core::downloads;
 use launcher_core::java::assets;
 use launcher_core::java::catalog;
@@ -60,6 +61,17 @@ pub fn init(base_dir: &str) -> String {
         std::fs::create_dir_all(&dir)?;
         data::set_base_dir(dir);
         config::ensure_layout()?;
+        // Discord Rich Presence boot parity (the desktop's app.rs):
+        // apply the persisted switch + application ID, then publish the
+        // first screen. On a device with no Discord desktop client the
+        // worker just finds no IPC socket and retries quietly — the
+        // settings flow behaves identically on both platforms.
+        let stored = data::load_settings().unwrap_or_default();
+        discord::configure(
+            stored.advanced.discord_rich_presence,
+            &stored.advanced.discord_client_id,
+        );
+        discord::set_activity(discord::Activity::login());
         Ok(json!({
             "ok": true,
             "launcher": launcher_version(),
@@ -96,11 +108,18 @@ pub fn settings_get() -> String {
     }
 }
 
-/// `Launcher.settingsApply(json)` — persist a full settings document.
+/// `Launcher.settingsApply(json)` — persist a full settings document,
+/// then apply the live side effects the desktop's settings view does.
 pub fn settings_apply(raw: &str) -> String {
     ok_or(|| {
         let settings: launcher_core::data::LauncherSettings = serde_json::from_str(raw)?;
         data::save_settings(&settings)?;
+        // Discord Rich Presence live parity (the desktop's Advanced
+        // features switches): the enable flip turns the worker on/off
+        // right away and a custom application ID reconnects with the
+        // new handshake. Pure no-ops without a Discord IPC endpoint.
+        discord::set_enabled(settings.advanced.discord_rich_presence);
+        discord::set_client_id(&settings.advanced.discord_client_id);
         Ok(json!({ "ok": true }).to_string())
     })
 }
@@ -2288,6 +2307,55 @@ pub fn modpack_install_status() -> String {
         None => json!({ "running": false, "stage": "", "fraction": 0.0 }).to_string(),
         Some(snap) => modpack_install_status_locked(snap).to_string(),
     }
+}
+
+// ---------------------------------------------------------------------------
+// Discord Rich Presence screen sync (the desktop's sync_discord_presence)
+// ---------------------------------------------------------------------------
+
+/// `Launcher.discordSetScreen(screen, detail)` — publish the current
+/// screen to Discord Rich Presence, the bridge twin of the desktop's
+/// `sync_discord_presence` (every tab change calls it). `screen` is one
+/// of the fixed ids below; `detail` carries the variable half (the
+/// Discover tab + source, or the Settings section label).
+///
+/// Cheap and fire-and-forget on both ends: the worker coalesces updates,
+/// and when the Advanced-features switch is off (or no Discord desktop
+/// client is reachable — the normal case on a phone) the command is
+/// dropped without touching the caller.
+pub fn discord_set_screen(screen: &str, detail: &str) -> String {
+    let activity = match screen {
+        "login" => discord::Activity::login(),
+        "mode_select" => discord::Activity::mode_select(),
+        "home" => discord::Activity::home(),
+        "instances" => discord::Activity::instances(),
+        "discover" => {
+            let (tab, source) = detail.split_once('|').unwrap_or((detail, ""));
+            discord::Activity::discover(tab, source)
+        }
+        "skins" => discord::Activity::skins(),
+        "gallery" => discord::Activity::gallery(),
+        "servers" => discord::Activity::servers(),
+        "settings" => discord::Activity::settings(if detail.is_empty() {
+            "Settings"
+        } else {
+            detail
+        }),
+        other => {
+            return err(format!("unknown screen {other:?}"));
+        }
+    };
+    discord::set_activity(activity);
+    json!({ "ok": true, "screen": screen }).to_string()
+}
+
+/// `Launcher.discordShutdown()` — clear the activity and stop the worker
+/// when the launcher UI is going away (the desktop's RootView exit path
+/// calls `discord::shutdown()`; Android's equivalent moment is
+/// MainActivity finishing).
+pub fn discord_shutdown() -> String {
+    discord::shutdown();
+    json!({ "ok": true }).to_string()
 }
 
 #[cfg(test)]

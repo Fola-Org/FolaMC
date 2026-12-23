@@ -398,6 +398,10 @@ public final class DiscoverTab extends LinearLayout {
     public void reload() {
         final String kind = CATEGORY_KINDS[category];
         final String source = curseforge ? "curseforge" : "modrinth";
+        // Discord Rich Presence parity: the desktop's presence_activity
+        // maps the Discover tab to Activity::discover(tab, source).
+        FolaApp.discordScreen("discover",
+                CATEGORIES[category] + "|" + (curseforge ? "CurseForge" : "Modrinth"));
         heading.setText("Discover " + CATEGORIES[category].toLowerCase());
         if (!categoryIsLive()) {
             items.clear();

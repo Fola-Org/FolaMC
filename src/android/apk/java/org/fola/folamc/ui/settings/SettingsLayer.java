@@ -267,6 +267,9 @@ public final class SettingsLayer extends FrameLayout {
                 Motion.stagger(navList, 36);
             }
             barTitle.setText("Settings");
+            // Discord Rich Presence parity: the desktop's presence maps
+            // an open Settings page to Activity::settings(label).
+            FolaApp.discordScreen("settings", "Settings");
             return;
         }
 
@@ -281,6 +284,9 @@ public final class SettingsLayer extends FrameLayout {
             mountSection(target);
         }
         barTitle.setText((String) NAV[target][1]);
+        // Discord Rich Presence parity: the section's nav label, exactly
+        // the desktop's Activity::settings(section label).
+        FolaApp.discordScreen("settings", (String) NAV[target][1]);
     }
 
     /** Build the section content (with the entrance animation). */
