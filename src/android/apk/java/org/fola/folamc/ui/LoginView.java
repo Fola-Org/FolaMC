@@ -106,6 +106,67 @@ public final class LoginView extends ScrollView {
     private void buildWelcomePage() {
         welcomePage = Ui.column(activity, 0);
 
+        // The desktop's welcome page is the declarative loginscreen.xml —
+        // layout, copy and entrances from the file, the two interactive
+        // pills (and the MS logo) supplied as slots. The hand-built page
+        // stays as the fallback (the desktop's unwrap_or_default rule).
+        XmlScreen screen = XmlScreen.parse(activity, R.raw.loginscreen);
+        if (screen != null) {
+            android.widget.ImageView logo = new android.widget.ImageView(activity);
+            logo.setImageResource(R.drawable.ic_microsoft);
+            logo.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            logo.setContentDescription("Microsoft");
+            int logoSize = Ui.dp(activity, 32);
+            LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(
+                    logoSize, logoSize);
+            logo.setLayoutParams(logoLp);
+
+            TextView signIn = ModeSelectView.pillButton(activity, "Sign in with Microsoft",
+                    FolaTheme.MS_PURPLE_CTA, Color.WHITE, Ui.R_ROW);
+            signIn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showMsPage();
+                }
+            });
+
+            TextView notNow = ModeSelectView.pillButton(activity, "Not now",
+                    Color.TRANSPARENT, theme.primary, 0);
+            notNow.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    listener.onNotNow();
+                }
+            });
+
+            screen.slot("ms-logo", logo);
+            screen.slot("microsoft-button", signIn);
+            screen.slot("skip-button", notNow);
+            View rendered = screen.render(activity);
+            welcomePage.addView(rendered, Ui.linear(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+        } else {
+            buildWelcomePageFallback();
+        }
+
+        // Continue-as appears when a session already exists (data from the
+        // shared account store; the same gating the desktop applies).
+        continueAs = ModeSelectView.pillButton(activity, "Continue",
+                theme.surfaceHighest, theme.onBackground, Ui.R_ROW);
+        continueAs.setVisibility(View.GONE);
+        continueAs.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                listener.onSignInFinished();
+            }
+        });
+        welcomePage.addView(continueAs, Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 52)));
+    }
+
+    /** The hand-built welcome page (the XML fallback). */
+    private void buildWelcomePageFallback() {
         // The Microsoft mark, from res/drawable/ic_microsoft.xml — the
         // real four-square logo (correct proportions and gap) rather than
         // four loose squares laid out by hand.
@@ -142,20 +203,6 @@ public final class LoginView extends ScrollView {
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 52));
         Ui.margins(signInLp, activity, 0, 0, 0, 8);
         welcomePage.addView(signIn, signInLp);
-
-        // Continue-as appears when a session already exists (data from the
-        // shared account store; the same gating the desktop applies).
-        continueAs = ModeSelectView.pillButton(activity, "Continue",
-                theme.surfaceHighest, theme.onBackground, Ui.R_ROW);
-        continueAs.setVisibility(View.GONE);
-        continueAs.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                listener.onSignInFinished();
-            }
-        });
-        welcomePage.addView(continueAs, Ui.linear(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 52)));
 
         TextView notNow = ModeSelectView.pillButton(activity, "Not now",
                 Color.TRANSPARENT, theme.primary, 0);

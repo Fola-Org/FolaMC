@@ -64,6 +64,10 @@ public class LinearLayout extends ViewGroup {
         this.gravity = gravity;
     }
 
+    public int getGravity() {
+        return gravity;
+    }
+
     public void setShowDividers(int dividers) {
         this.showDividers = dividers;
     }

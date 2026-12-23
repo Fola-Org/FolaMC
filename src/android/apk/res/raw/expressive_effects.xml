@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Screen name="expressive_effects">
+  <Motion>
+    <Token name="expressive_fast_spatial" duration="350" bezier="0.42,1.67,0.21,0.90" spring="350,0.80"/>
+    <Token name="expressive_default_spatial" duration="500" bezier="0.38,1.21,0.22,1.00" spring="500,0.80"/>
+    <Token name="expressive_slow_spatial" duration="650" bezier="0.39,1.29,0.35,0.98" spring="650,0.80"/>
+    <Token name="expressive_fast_effects" duration="150" bezier="0.31,0.94,0.34,1.00" spring="150,1.00"/>
+  </Motion>
+  <Animate id="effects.press" token="expressive_fast_effects" opacity="0.72:1"/>
+  <Animate id="effects.fade" token="expressive_fast_effects" opacity="0:1"/>
+  <Animate id="effects.fade_out" token="expressive_fast_effects" opacity="1:0"/>
+  <Animate id="effects.rise" token="expressive_fast_effects" opacity="0:1" offset_y="8:0"/>
+  <Transition id="effects.highlight" token="expressive_fast_effects" opacity="0:1"/>
+  <Transition id="effects.dim" token="expressive_fast_effects" opacity="1:0.45"/>
+  <div id="effects-stage" flex="column" gap="8">
+    <div slot="content"/>
+  </div>
+</Screen>

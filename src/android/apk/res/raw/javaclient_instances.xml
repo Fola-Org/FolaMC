@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Screen name="instances" background="SURFACE">
+  <Motion>
+    <Token name="expressive_fast_spatial" duration="350" bezier="0.42,1.67,0.21,0.90" spring="350,0.80"/>
+    <Token name="expressive_default_spatial" duration="500" bezier="0.38,1.21,0.22,1.00" spring="500,0.80"/>
+    <Token name="expressive_slow_spatial" duration="650" bezier="0.39,1.29,0.35,0.98" spring="650,0.80"/>
+    <Token name="expressive_fast_effects" duration="150" bezier="0.31,0.94,0.34,1.00" spring="150,1.00"/>
+  </Motion>
+  <Animate id="instances.header" token="expressive_default_spatial" opacity="0:1" offset_y="14:0"/>
+  <Animate id="instances.groups" token="expressive_default_spatial" delay="80" opacity="0:1" offset_y="16:0"/>
+  <Animate id="instances.empty" token="expressive_slow_spatial" delay="140" opacity="0:1" offset_y="12:0"/>
+  <Transition id="instances.group.highlight" token="expressive_fast_effects" opacity="0:1" radius="0:20"/>
+  <div flex="column" gap="16" padding="24">
+    <div flex="row" gap="12" items="end" justify="between" animate="instances.header">
+      <div flex="column" gap="2">
+        <div text="Instances" role="HeadlineSmall" on="ON_SURFACE"/>
+        <div text="Every instance on this machine, grouped the way you arranged it." role="BodyMedium" on="ON_SURFACE_VARIANT"/>
+      </div>
+      <div slot="instances-actions"/>
+    </div>
+    <div id="instances-groups" flex="column" gap="18" animate="instances.groups">
+      <div slot="groups"/>
+    </div>
+    <div id="instances-empty" flex="column" items="center" gap="10" padding="40" radius="28" tonal="SURFACE_CONTAINER_HIGH" animate="instances.empty">
+      <div icon="inventory_2" icon_size="48" on="OUTLINE"/>
+      <div text="No instances yet" role="TitleMedium" on="ON_SURFACE"/>
+      <div text="Create one, or install a modpack from Discover." role="BodyMedium" on="ON_SURFACE_VARIANT"/>
+    </div>
+  </div>
+</Screen>

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Screen name="discover" background="SURFACE">
+  <Motion>
+    <Token name="expressive_fast_spatial" duration="350" bezier="0.42,1.67,0.21,0.90" spring="350,0.80"/>
+    <Token name="expressive_default_spatial" duration="500" bezier="0.38,1.21,0.22,1.00" spring="500,0.80"/>
+    <Token name="expressive_slow_spatial" duration="650" bezier="0.39,1.29,0.35,0.98" spring="650,0.80"/>
+    <Token name="expressive_fast_effects" duration="150" bezier="0.31,0.94,0.34,1.00" spring="150,1.00"/>
+  </Motion>
+  <Animate id="discover.header" token="expressive_default_spatial" opacity="0:1" offset_y="14:0"/>
+  <Animate id="discover.chips" token="expressive_fast_spatial" delay="80" opacity="0:1" offset_y="10:0"/>
+  <Animate id="discover.list" token="expressive_default_spatial" delay="140" opacity="0:1" offset_y="16:0"/>
+  <Transition id="discover.tab.slide" token="expressive_fast_spatial" offset_x="30:0" opacity="0:1"/>
+  <div flex="column" gap="16" padding="24">
+    <div flex="row" gap="12" items="center" justify="between" animate="discover.header">
+      <div flex="column" gap="2">
+        <div text="Discover" role="HeadlineSmall" on="ON_SURFACE"/>
+        <div text="Modpacks, mods, resource packs and shaders from Modrinth and CurseForge." role="BodyMedium" on="ON_SURFACE_VARIANT"/>
+      </div>
+      <div slot="search"/>
+    </div>
+    <div flex="row" gap="8" items="center" animate="discover.chips">
+      <div slot="source-chips"/>
+      <div spacer="true"/>
+      <div slot="sort-menu"/>
+      <div slot="view-menu"/>
+    </div>
+    <div flex="row" gap="8" items="center" animate="discover.chips">
+      <div slot="category-tabs"/>
+    </div>
+    <div id="discover-list" grow="1" min_height="0" flex="column" animate="discover.list" transition="discover.tab.slide">
+      <div slot="results"/>
+    </div>
+  </div>
+</Screen>

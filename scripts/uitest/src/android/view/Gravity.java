@@ -16,6 +16,7 @@ public final class Gravity {
     public static final int VERTICAL_GRAVITY_MASK = 112;
     public static final int FILL_HORIZONTAL = 7;
     public static final int FILL_VERTICAL = 112;
+    public static final int FILL = FILL_HORIZONTAL | FILL_VERTICAL;
 
     private Gravity() {
     }

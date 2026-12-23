@@ -52,6 +52,9 @@ public class Resources {
             throw new IOException("no raw resource " + id);
         }
         File file = new File(resDir, "raw/" + name + ".png");
+        if (!file.isFile()) {
+            file = new File(resDir, "raw/" + name + ".xml");
+        }
         return new FileInputStream(file);
     }
 

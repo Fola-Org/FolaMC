@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Screen name="expressive_spatial">
+  <Motion>
+    <Token name="expressive_fast_spatial" duration="350" bezier="0.42,1.67,0.21,0.90" spring="350,0.80"/>
+    <Token name="expressive_default_spatial" duration="500" bezier="0.38,1.21,0.22,1.00" spring="500,0.80"/>
+    <Token name="expressive_slow_spatial" duration="650" bezier="0.39,1.29,0.35,0.98" spring="650,0.80"/>
+    <Token name="expressive_fast_effects" duration="150" bezier="0.31,0.94,0.34,1.00" spring="150,1.00"/>
+  </Motion>
+  <Animate id="spatial.fade_up" token="expressive_default_spatial" opacity="0:1" offset_y="16:0"/>
+  <Animate id="spatial.fade_up_fast" token="expressive_fast_spatial" opacity="0:1" offset_y="12:0"/>
+  <Animate id="spatial.fade_up_slow" token="expressive_slow_spatial" opacity="0:1" offset_y="20:0"/>
+  <Animate id="spatial.fade_in" token="expressive_default_spatial" opacity="0:1"/>
+  <Animate id="spatial.slide_in" token="expressive_fast_spatial" opacity="0:1" offset_x="24:0"/>
+  <Animate id="spatial.slide_out" token="expressive_fast_spatial" opacity="1:0" offset_x="0:-24"/>
+  <Transition id="spatial.push" token="expressive_fast_spatial" offset_x="0:30" opacity="1:0"/>
+  <Transition id="spatial.pop" token="expressive_fast_spatial" offset_x="-30:0" opacity="0:1"/>
+  <div id="spatial-stage" flex="column" gap="8">
+    <div slot="content"/>
+  </div>
+</Screen>

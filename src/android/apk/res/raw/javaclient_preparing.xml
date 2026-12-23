@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Screen name="preparing" align="center" background="SCRIM">
+  <Motion>
+    <Token name="expressive_fast_spatial" duration="350" bezier="0.42,1.67,0.21,0.90" spring="350,0.80"/>
+    <Token name="expressive_default_spatial" duration="500" bezier="0.38,1.21,0.22,1.00" spring="500,0.80"/>
+    <Token name="expressive_slow_spatial" duration="650" bezier="0.39,1.29,0.35,0.98" spring="650,0.80"/>
+    <Token name="expressive_fast_effects" duration="150" bezier="0.31,0.94,0.34,1.00" spring="150,1.00"/>
+  </Motion>
+  <Animate id="preparing.card" token="expressive_fast_spatial" opacity="0:1" offset_y="18:0"/>
+  <Animate id="preparing.steps" token="expressive_default_spatial" delay="120" opacity="0:1" offset_y="12:0"/>
+  <Transition id="preparing.progress" token="expressive_fast_effects" width="0:360"/>
+  <div flex="column" items="center" justify="center" size="full">
+    <div width="520" flex="column" gap="18" padding="28" radius="28" tonal="SURFACE_CONTAINER_HIGHEST" animate="preparing.card">
+      <div flex="column" gap="4">
+        <div text="Preparing Minecraft" role="HeadlineSmall" on="ON_SURFACE"/>
+        <div text="Downloading the version manifest, libraries and assets." role="BodyMedium" on="ON_SURFACE_VARIANT"/>
+      </div>
+      <div flex="column" gap="14" animate="preparing.steps">
+        <div slot="preparing-steps"/>
+      </div>
+      <div height="6" radius="3" tonal="SURFACE_CONTAINER_HIGHEST" overflow="true">
+        <div height="6" radius="3" tonal="PRIMARY" transition="preparing.progress"/>
+      </div>
+      <div flex="row" justify="end">
+        <div slot="preparing-actions"/>
+      </div>
+    </div>
+  </div>
+</Screen>

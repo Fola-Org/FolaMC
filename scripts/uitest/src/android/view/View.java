@@ -17,6 +17,9 @@ import java.util.Map;
  */
 public class View {
 
+    boolean clipToOutline;
+    ViewOutlineProvider outlineProvider;
+
     public View findViewWithTag(int tag) {
         return null;
     }
@@ -171,6 +174,22 @@ public class View {
 
     public int getVisibility() {
         return visibility;
+    }
+
+    public void setClipToOutline(boolean clip) {
+        this.clipToOutline = clip;
+    }
+
+    public void setOutlineProvider(ViewOutlineProvider provider) {
+        this.outlineProvider = provider;
+    }
+
+    public void setMinimumWidth(int width) {
+        this.minWidth = width;
+    }
+
+    public void setMinimumHeight(int height) {
+        this.minHeight = height;
     }
 
     public void setAlpha(float alpha) {

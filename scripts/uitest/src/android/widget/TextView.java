@@ -121,6 +121,10 @@ public class TextView extends View {
         this.wrapped = new String[0];
     }
 
+    public int getLineHeight() {
+        return Math.round(textSizePx * 1.35f);
+    }
+
     public void setLetterSpacing(float em) {
         this.letterSpacing = em;
         this.wrapped = new String[0];

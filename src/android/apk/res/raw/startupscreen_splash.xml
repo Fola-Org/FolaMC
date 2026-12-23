@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Screen name="startupscreen_splash">
+  <Motion>
+    <Token name="expressive_fast_spatial" duration="350" bezier="0.42,1.67,0.21,0.90" spring="350,0.80"/>
+    <Token name="expressive_default_spatial" duration="500" bezier="0.38,1.21,0.22,1.00" spring="500,0.80"/>
+    <Token name="expressive_slow_spatial" duration="650" bezier="0.39,1.29,0.35,0.98" spring="650,0.80"/>
+    <Token name="expressive_fast_effects" duration="150" bezier="0.31,0.94,0.34,1.00" spring="150,1.00"/>
+  </Motion>
+  <Animate id="splash.icon" token="expressive_fast_spatial" opacity="0:1" offset_y="12:0"/>
+  <Animate id="splash.wordmark" token="expressive_slow_spatial" delay="180" opacity="0:1" offset_y="18:0"/>
+  <Animate id="splash.caption" token="expressive_fast_effects" delay="320" opacity="0:1"/>
+  <Animate id="splash.drop" token="expressive_slow_spatial" delay="1150" offset_y="0:640" opacity="1:0"/>
+  <Transition id="splash.exit" token="expressive_fast_spatial" opacity="1:0" offset_y="0:640"/>
+  <Transition id="splash.cover" token="expressive_slow_spatial" opacity="1:0" radius="0:64"/>
+  <div id="splash-stage" flex="column" items="center" gap="18">
+    <div slot="icon"/>
+  </div>
+</Screen>
