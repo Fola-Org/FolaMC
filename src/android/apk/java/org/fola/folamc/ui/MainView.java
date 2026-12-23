@@ -86,6 +86,8 @@ public final class MainView extends FrameLayout {
     private boolean settingsOpen;
     private ModPageView modPageLayer;
     private boolean modPageOpen;
+    private View consoleFullscreenLayer;
+    private boolean consoleFullscreenOpen;
     private TextView shellNotice;
     private PopupWindow moreSheet;
 
@@ -823,10 +825,26 @@ public final class MainView extends FrameLayout {
     }
 
     /**
-     * Add-more import (§8): the activity hosts the document picker; the
-     * picked files (or the picked world folder) land in the cache first,
-     * the bridge copies them into the instance.
+     * The Java Installation card's Browse (Settings > Java): the SAF
+     * picker for a java executable — major 0 = the main field, a Java
+     * major = that pinned row. The picked answer routes back through
+     * {@link #onJavaExecutablePicked(int, String)}.
      */
+    public void pickJavaExecutable(int major) {
+        if (host() != null) {
+            host().pickJavaExecutable(major);
+        } else {
+            showNotice("No document picker in this context.");
+        }
+    }
+
+    /** The Browse pick answered: fill the field inside Settings. */
+    public void onJavaExecutablePicked(int major, String path) {
+        if (settingsLayer != null) {
+            settingsLayer.onJavaExecutablePicked(major, path);
+        }
+    }
+
     public void pickImport(String rel, String category, boolean folder) {
         if (host() != null) {
             host().pickInstanceImport(rel, category, folder);
@@ -893,6 +911,11 @@ public final class MainView extends FrameLayout {
         refreshHome();
     }
 
+    /** The Instances tab (the render harness drives the details view). */
+    public InstancesTab instancesTab() {
+        return instancesTab;
+    }
+
     /** Back from the details view to the Instances list (the render harness). */
     public void closeDetailsTab() {
         if (instancesTab != null && instancesTab.getViewDetails() != null) {
@@ -936,6 +959,10 @@ public final class MainView extends FrameLayout {
 
     /** @return true when the shell handled the back press. */
     public boolean onBack() {
+        if (consoleFullscreenOpen && consoleFullscreenLayer != null) {
+            closeConsoleFullscreen();
+            return true;
+        }
         if (modPageOpen && modPageLayer != null) {
             closeModPage();
             return true;
@@ -948,6 +975,48 @@ public final class MainView extends FrameLayout {
             return true;
         }
         return false;
+    }
+
+    // ----------------------------------------------------------------
+    // The fullscreen console (the desktop's render_console_fullscreen)
+
+    /**
+     * The Console tab's fullscreen toggle: the console opens as ITS OWN
+     * UI — this layer covers the whole shell (topbar, nav, page), so
+     * nothing behind it can be clicked or scrolled, and the log card
+     * owns the entire window. The exit toggle (or back) returns to the
+     * details view.
+     */
+    public void openConsoleFullscreen(InstanceDetailsView source) {
+        if (source == null) {
+            return;
+        }
+        closeConsoleFullscreen();
+        consoleFullscreenLayer = source.buildConsoleFullscreen();
+        Motion.reset(consoleFullscreenLayer);
+        addView(consoleFullscreenLayer, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        consoleFullscreenLayer.bringToFront();
+        consoleFullscreenOpen = true;
+        Motion.screenIn(consoleFullscreenLayer, true);
+        FolaApp.discordScreen("console-fullscreen", "");
+    }
+
+    /** Back from the fullscreen console to the details view. */
+    public void closeConsoleFullscreen() {
+        consoleFullscreenOpen = false;
+        final View layer = consoleFullscreenLayer;
+        if (layer != null) {
+            consoleFullscreenLayer = null;
+            Motion.fadeOut(layer, new Runnable() {
+                @Override
+                public void run() {
+                    if (!consoleFullscreenOpen && layer.getParent() == MainView.this) {
+                        removeView(layer);
+                    }
+                }
+            });
+        }
     }
 
     // ----------------------------------------------------------------

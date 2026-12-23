@@ -783,7 +783,7 @@ public final class InstancesTab extends FrameLayout {
     }
 
     /** The details view currently hosted on this tab, if any. */
-    InstanceDetailsView getViewDetails() {
+    public InstanceDetailsView getViewDetails() {
         return details;
     }
 

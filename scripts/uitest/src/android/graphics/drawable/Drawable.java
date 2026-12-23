@@ -1,6 +1,7 @@
 package android.graphics.drawable;
 
 import android.graphics.Canvas;
+import android.graphics.ColorFilter;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 
@@ -12,8 +13,11 @@ public abstract class Drawable {
 
     public abstract void draw(Canvas canvas);
 
-    public void setColorFilter(PorterDuffColorFilter filter) {
-        this.filter = filter;
+    public void setColorFilter(ColorFilter filter) {
+        // The framework form (the PorterDuff-specific callers pass a
+        // PorterDuffColorFilter, which is-a ColorFilter).
+        this.filter = filter instanceof PorterDuffColorFilter
+                ? (PorterDuffColorFilter) filter : null;
     }
 
     public void setColorFilter(int color, PorterDuff.Mode mode) {
@@ -67,5 +71,13 @@ public abstract class Drawable {
     }
 
     public void setAlpha(int alpha) {
+    }
+
+    public void invalidateSelf() {
+        // The harness snapshots on demand; nothing to invalidate.
+    }
+
+    public int getOpacity() {
+        return android.graphics.PixelFormat.TRANSLUCENT;
     }
 }

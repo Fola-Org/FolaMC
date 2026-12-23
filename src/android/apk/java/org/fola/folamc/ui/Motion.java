@@ -53,12 +53,18 @@ public final class Motion {
     /** Standard default spatial — nav indicator, subtle moves (500 ms). */
     public static final Interpolator STANDARD_SPATIAL =
             path(0.27f, 1.06f, 0.18f, 1.00f);
+    /** Expressive bouncy spatial — the M3E low-damping tier (damping 0.65,
+     *  desktop xml/motion.rs EXPRESSIVE_BOUNCY_SPATIAL): step rows, hero
+     *  blocks and cards land with a visible jelly overshoot (600 ms). */
+    public static final Interpolator EXPRESSIVE_BOUNCY =
+            path(0.34f, 1.56f, 0.28f, 1.00f);
 
     public static final int T_FAST = 150;
     public static final int T_EFFECTS = 200;
     public static final int T_SPATIAL_FAST = 350;
     public static final int T_SPATIAL = 500;
     public static final int T_SPATIAL_SLOW = 650;
+    public static final int T_BOUNCY = 600;
 
     /** The M3E press scale (the whole component leans into the touch). */
     public static final float PRESS_SCALE = 0.96f;
@@ -221,6 +227,35 @@ public final class Motion {
                 .setStartDelay(delayMs)
                 .setDuration(T_SPATIAL)
                 .setInterpolator(EXPRESSIVE_SPATIAL)
+                .start();
+    }
+
+    // ------------------------------------------------------------ bouncy
+
+    /**
+     * The M3E bouncy entrance (the desktop's EXPRESSIVE_BOUNCY_SPATIAL
+     * step-row treatment): slide-up + fade with an unclamped overshoot
+     * past the rest offset — rows land with the jelly wobble, never a
+     * static pop. `delayMs` staggers rows 90 ms apart like the prepare
+     * menu's cadence.
+     */
+    public static void bouncyIn(View view, long delayMs) {
+        if (view == null) {
+            return;
+        }
+        float ty = Ui.dp(view.getContext(), 8);
+        view.setAlpha(0f);
+        view.setTranslationY(ty);
+        if (seen) {
+            view.setAlpha(1f);
+            view.setTranslationY(0f);
+            return;
+        }
+        view.animate()
+                .alpha(1f).translationY(0f)
+                .setStartDelay(delayMs)
+                .setDuration(T_BOUNCY)
+                .setInterpolator(EXPRESSIVE_BOUNCY)
                 .start();
     }
 

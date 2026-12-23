@@ -1178,97 +1178,304 @@ public final class SettingsLayer extends FrameLayout {
         });
     }
 
+    private static final int[] JAVA_MAJOR_CHOICES = {8, 11, 17, 21, 25};
+
+    /** The last Detect/Test answer, painted into the probe line. */
+    private TextView javaProbeLine;
+    private ImageView javaProbeIcon;
+    /** The main executable field + the per-major pinned fields. */
+    private EditText javaPathField;
+    private final java.util.HashMap<Integer, EditText> javaPinnedFields =
+            new java.util.HashMap<Integer, EditText>();
+    /** The Test Settings results card (rebuilt per run). */
+    private LinearLayout javaTestResults;
+
+    /**
+     * Settings > Java installation — the desktop's redesigned section
+     * (the PrismLauncher-style Java Installation): the Java Manager card
+     * (Download + the installed managed runtimes), the Java Installation
+     * card (the executable with Detect/Browse, the probe line, the four
+     * compatibility preferences, the per-major Pinned Java Installations
+     * and Test Settings with its results), and the Android JVM runtime
+     * bundles the mobile engine actually launches with.
+     */
     private void buildJavaInstallation() {
         final FolaTheme.Spec theme = FolaApp.get().theme();
-        LinearLayout block = block("Detected runtime", null);
-        sectionBody.addView(block);
 
-        String javaPath = FolaApp.optString(FolaApp.get().settings(), "java", "java_path", "");
-        final EditText pathField = new EditText(activity);
-        pathField.setHint("Path to the java executable (empty = auto-detect)");
-        pathField.setTextSize(13);
-        pathField.setTextColor(theme.onBackground);
-        pathField.setHintTextColor(theme.onSurfaceFaint);
-        pathField.setBackground(Ui.outlinedField(activity, theme.surface, theme.outlineVariant, 14));
-        pathField.setPadding(Ui.dp(activity, 12), 0, Ui.dp(activity, 12), 0);
-        pathField.setSingleLine(true);
-        pathField.setText(javaPath);
-        LinearLayout pathRow = row("Custom java path", null);
-        pathRow.addView(pathField, Ui.linear(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        pathField.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            @Override
-            public void onFocusChange(View v, boolean hasFocus) {
-                if (!hasFocus) {
-                    saveField("java", "java_path", pathField.getText().toString());
-                }
-            }
-        });
-        block.addView(pathRow);
-
-        boolean autoPick = FolaApp.optBoolean(FolaApp.get().settings(),
-                "java", "auto_pick_runtime", true);
-        block.addView(switchRow("Auto-pick the detected runtime",
-                null, autoPick, new SwitchChange() {
-                    @Override
-                    public void onChange(boolean value) {
-                        saveField("java", "auto_pick_runtime", Boolean.valueOf(value));
-                    }
-                }));
-
-        // ── JavaManager (nightly-1 parity): the managed installs live in
-        //    folamc/JavaManager/ (downloaded.json / javasource.json, the
-        //    Mojang / Azul / Adoptium providers).
-        LinearLayout manager = block("JavaManager", null);
+        // ── Java Manager: Download + the installed managed runtimes ──────
+        LinearLayout manager = block("Java Manager",
+                "Installed managed runtimes.");
         sectionBody.addView(manager);
 
-        final LinearLayout javas = Ui.column(activity, 0);
-        manager.addView(javas, Ui.linear(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        loadJavaManager(javas);
-
-        LinearLayout actions = Ui.row(activity);
-        actions.setPadding(0, Ui.dp(activity, 10), 0, Ui.dp(activity, 10));
-        TextView install = org.fola.folamc.ui.ModeSelectView.pillButton(activity,
-                "Install Java\u2026", theme.primary, theme.onPrimary, 22);
-        actions.addView(install, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        install.setOnClickListener(new View.OnClickListener() {
+        LinearLayout downloadRow = Ui.row(activity);
+        int dpad = Ui.dp(activity, 10);
+        downloadRow.setPadding(0, dpad, 0, dpad);
+        TextView download = org.fola.folamc.ui.ModeSelectView.pillButton(activity,
+                "Download", theme.primary, theme.onPrimary, 22);
+        downloadRow.addView(download, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 40)));
+        download.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 new org.fola.folamc.ui.dialogs.JavaPickerDialog(activity, null, null,
                         new Runnable() {
                             @Override
                             public void run() {
-                                loadJavaManager(javas);
+                                openSection(SECTION_JAVA_INSTALLATION);
                             }
                         }).show();
             }
         });
-        TextView refresh = org.fola.folamc.ui.ModeSelectView.pillButton(activity,
-                "Refresh sources", theme.secondaryContainer,
-                theme.onSecondaryContainer, 22);
-        LinearLayout.LayoutParams refreshLp = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        refreshLp.leftMargin = Ui.dp(activity, 10);
-        actions.addView(refresh, refreshLp);
-        refresh.setOnClickListener(new View.OnClickListener() {
+        TextView caption = Ui.text(activity,
+                "Mojang \u00B7 Adoptium \u00B7 Azul \u2014 all available Java "
+                        + "versions, including 8, 11, 17, 21 and 25.",
+                12, theme.onSurfaceVariant, false);
+        LinearLayout.LayoutParams captionLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        captionLp.leftMargin = Ui.dp(activity, 12);
+        downloadRow.addView(caption, captionLp);
+        manager.addView(downloadRow, Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final LinearLayout javas = Ui.column(activity, 0);
+        manager.addView(javas, Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        loadJavaManager(javas);
+
+        // ── Java Installation: the PrismLauncher-style executable card ──
+        LinearLayout installation = block("Java Installation",
+                "Java executable, compatibility and update preferences.");
+        sectionBody.addView(installation);
+
+        String javaPath = FolaApp.optString(FolaApp.get().settings(),
+                "java", "java_path", "");
+        javaPathField = new EditText(activity);
+        javaPathField.setHint("Path to the java executable");
+        javaPathField.setTextSize(13);
+        javaPathField.setTextColor(theme.onBackground);
+        javaPathField.setHintTextColor(theme.onSurfaceFaint);
+        javaPathField.setBackground(Ui.outlinedField(activity, theme.surface,
+                theme.outlineVariant, 14));
+        javaPathField.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 10),
+                Ui.dp(activity, 12), Ui.dp(activity, 10));
+        javaPathField.setSingleLine(true);
+        javaPathField.setText(javaPath);
+        LinearLayout execRow = Ui.row(activity);
+        execRow.addView(javaPathField, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView detect = org.fola.folamc.ui.ModeSelectView.pillButton(activity,
+                "Detect", theme.secondaryContainer, theme.onSecondaryContainer, 18);
+        detect.setPadding(Ui.dp(activity, 16), 0, Ui.dp(activity, 16), 0);
+        detect.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                FolaApp.get().call(new FolaApp.LauncherCall<String>() {
-                    @Override
-                    public String run() {
-                        return Launcher.javaSourcesRefresh();
-                    }
-                }, new FolaApp.Ui<String>() {
-                    @Override
-                    public void onUi(String raw) {
-                        loadJavaManager(javas);
-                    }
-                });
+                detectJava(0);
             }
         });
-        manager.addView(actions, Ui.linear(
+        LinearLayout.LayoutParams detectLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 40));
+        detectLp.leftMargin = Ui.dp(activity, 8);
+        execRow.addView(detect, detectLp);
+        TextView browse = org.fola.folamc.ui.ModeSelectView.pillButton(activity,
+                "Browse", theme.secondaryContainer, theme.onSecondaryContainer, 18);
+        browse.setPadding(Ui.dp(activity, 16), 0, Ui.dp(activity, 16), 0);
+        browse.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                shell.pickJavaExecutable(0);
+            }
+        });
+        LinearLayout.LayoutParams browseLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 40));
+        browseLp.leftMargin = Ui.dp(activity, 8);
+        execRow.addView(browse, browseLp);
+        LinearLayout execLabel = row("Java Executable", null);
+        execLabel.addView(execRow, Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        javaPathField.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override
+            public void onFocusChange(View v, boolean hasFocus) {
+                if (!hasFocus) {
+                    saveField("java", "java_path",
+                            javaPathField.getText().toString());
+                }
+            }
+        });
+        installation.addView(execLabel);
+
+        // The probe line: the Detect/Test answer.
+        LinearLayout probeRow = Ui.row(activity);
+        javaProbeIcon = new ImageView(activity);
+        javaProbeIcon.setImageResource(R.drawable.ic_info);
+        javaProbeIcon.setColorFilter(theme.onSurfaceVariant);
+        probeRow.addView(javaProbeIcon, new LinearLayout.LayoutParams(
+                Ui.dp(activity, 16), Ui.dp(activity, 16)));
+        javaProbeLine = Ui.text(activity,
+                "Press Detect or Test Settings to check your Java runtime.",
+                12, theme.onSurfaceVariant, false);
+        LinearLayout.LayoutParams probeLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        probeLp.leftMargin = Ui.dp(activity, 6);
+        javaProbeLine.setMaxLines(3);
+        probeRow.addView(javaProbeLine, probeLp);
+        installation.addView(probeRow);
+
+        // The four compatibility preferences (the desktop's checkboxes).
+        installation.addView(switchRow("Skip Java compatibility checks",
+                "Do not check that the selected Java version matches the game's requirements.",
+                FolaApp.optBoolean(FolaApp.get().settings(),
+                        "java", "skip_compatibility_checks", false),
+                new SwitchChange() {
+                    @Override
+                    public void onChange(boolean value) {
+                        saveField("java", "skip_compatibility_checks",
+                                Boolean.valueOf(value));
+                    }
+                }));
+        installation.addView(switchRow("Skip Java setup prompt on startup",
+                "Do not ask to set up Java when the launcher starts without a usable runtime.",
+                FolaApp.optBoolean(FolaApp.get().settings(),
+                        "java", "skip_java_setup_prompt", false),
+                new SwitchChange() {
+                    @Override
+                    public void onChange(boolean value) {
+                        saveField("java", "skip_java_setup_prompt",
+                                Boolean.valueOf(value));
+                    }
+                }));
+        installation.addView(switchRow("Auto-detect Java version",
+                "Use a matching installed runtime automatically when no pinned Java applies.",
+                FolaApp.optBoolean(FolaApp.get().settings(),
+                        "java", "auto_pick_runtime", true),
+                new SwitchChange() {
+                    @Override
+                    public void onChange(boolean value) {
+                        saveField("java", "auto_pick_runtime",
+                                Boolean.valueOf(value));
+                    }
+                }));
+        installation.addView(switchRow("Auto-download Mojang Java",
+                "Download Mojang's Java runtime automatically when the selected version is missing.",
+                FolaApp.optBoolean(FolaApp.get().settings(),
+                        "java", "auto_download_mojang_java", true),
+                new SwitchChange() {
+                    @Override
+                    public void onChange(boolean value) {
+                        saveField("java", "auto_download_mojang_java",
+                                Boolean.valueOf(value));
+                    }
+                }));
+
+        // Pinned Java Installations: one executable path per Java major.
+        javaPinnedFields.clear();
+        JSONObject pinned = FolaApp.optObject(FolaApp.get().settings(),
+                "java", "pinned_java_paths");
+        TextView pinnedTitle = Ui.text(activity, "Pinned Java Installations",
+                14, theme.onBackground, true);
+        LinearLayout.LayoutParams pinnedTitleLp = Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        Ui.margins(pinnedTitleLp, activity, 0, 12, 0, 0);
+        installation.addView(pinnedTitle, pinnedTitleLp);
+        installation.addView(Ui.text(activity,
+                "Optional executable per Java major. Leave empty to auto-detect that version.",
+                12, theme.onSurfaceVariant, false));
+        for (final int major : JAVA_MAJOR_CHOICES) {
+            LinearLayout pinnedRow = Ui.row(activity);
+            TextView majorLabel = Ui.text(activity, "Java " + major,
+                    13, theme.onBackground, true);
+            LinearLayout.LayoutParams majorLp = new LinearLayout.LayoutParams(
+                    Ui.dp(activity, 56), ViewGroup.LayoutParams.WRAP_CONTENT);
+            majorLp.gravity = Gravity.BOTTOM;
+            Ui.margins(majorLp, activity, 0, 0, 0, 10);
+            pinnedRow.addView(majorLabel, majorLp);
+
+            EditText field = new EditText(activity);
+            field.setHint("Java " + major + " executable path");
+            field.setTextSize(13);
+            field.setTextColor(theme.onBackground);
+            field.setHintTextColor(theme.onSurfaceFaint);
+            field.setBackground(Ui.outlinedField(activity, theme.surface,
+                    theme.outlineVariant, 14));
+            field.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 10),
+                    Ui.dp(activity, 12), Ui.dp(activity, 10));
+            field.setSingleLine(true);
+            field.setText(pinned == null ? "" : pinned.optString(String.valueOf(major), ""));
+            javaPinnedFields.put(major, field);
+            pinnedRow.addView(field, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            final EditText fieldRef = field;
+            field.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+                @Override
+                public void onFocusChange(View v, boolean hasFocus) {
+                    if (!hasFocus) {
+                        savePinned(major,
+                                fieldRef.getText().toString().trim());
+                    }
+                }
+            });
+
+            TextView rowDetect = org.fola.folamc.ui.ModeSelectView.pillButton(
+                    activity, "Detect", theme.secondaryContainer,
+                    theme.onSecondaryContainer, 16);
+            rowDetect.setPadding(Ui.dp(activity, 14), 0, Ui.dp(activity, 14), 0);
+            rowDetect.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    detectJava(major);
+                }
+            });
+            LinearLayout.LayoutParams rowDetectLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 38));
+            rowDetectLp.leftMargin = Ui.dp(activity, 6);
+            pinnedRow.addView(rowDetect, rowDetectLp);
+            TextView rowBrowse = org.fola.folamc.ui.ModeSelectView.pillButton(
+                    activity, "Browse", theme.secondaryContainer,
+                    theme.onSecondaryContainer, 16);
+            rowBrowse.setPadding(Ui.dp(activity, 14), 0, Ui.dp(activity, 14), 0);
+            rowBrowse.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    shell.pickJavaExecutable(major);
+                }
+            });
+            LinearLayout.LayoutParams rowBrowseLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 38));
+            rowBrowseLp.leftMargin = Ui.dp(activity, 6);
+            pinnedRow.addView(rowBrowse, rowBrowseLp);
+            installation.addView(pinnedRow, Ui.linear(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        // Test Settings + its results.
+        LinearLayout testRow = Ui.row(activity);
+        int tpad = Ui.dp(activity, 10);
+        testRow.setPadding(0, tpad, 0, 0);
+        TextView test = org.fola.folamc.ui.ModeSelectView.pillButton(activity,
+                "Test Settings", theme.primary, theme.onPrimary, 22);
+        testRow.addView(test, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 40)));
+        test.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                testJavaSettings();
+            }
+        });
+        TextView testCaption = Ui.text(activity,
+                "Runs java -version on the executable above and every pinned version.",
+                12, theme.onSurfaceVariant, false);
+        LinearLayout.LayoutParams testCaptionLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        testCaptionLp.leftMargin = Ui.dp(activity, 12);
+        testRow.addView(testCaption, testCaptionLp);
+        installation.addView(testRow, Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        javaTestResults = Ui.column(activity, 0);
+        javaTestResults.setBackground(Ui.rounded(activity, theme.surfaceHighest,
+                Ui.R_ROW));
+        javaTestResults.setPadding(Ui.dp(activity, 10), Ui.dp(activity, 10),
+                Ui.dp(activity, 10), Ui.dp(activity, 10));
+        javaTestResults.setVisibility(View.GONE);
+        installation.addView(javaTestResults, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // ── The engine's Android JVM runtimes: the bionic OpenJDK builds
@@ -1281,6 +1488,273 @@ public final class SettingsLayer extends FrameLayout {
         engineBlock.addView(bundles, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         loadEngineBundles(bundles);
+    }
+
+    /** Persist one pinned major's executable into pinned_java_paths. */
+    private void savePinned(int major, String value) {
+        FolaApp app = FolaApp.get();
+        try {
+            JSONObject settings = app.settings();
+            JSONObject child = settings.optJSONObject("java");
+            if (child == null) {
+                child = new JSONObject();
+                settings.put("java", child);
+            }
+            JSONObject pinned = child.optJSONObject("pinned_java_paths");
+            if (pinned == null) {
+                pinned = new JSONObject();
+                child.put("pinned_java_paths", pinned);
+            }
+            if (value == null || value.isEmpty()) {
+                pinned.remove(String.valueOf(major));
+            } else {
+                pinned.put(String.valueOf(major), value);
+            }
+        } catch (Exception ignored) {
+            return;
+        }
+        app.saveSettings(null);
+    }
+
+    /** Paint the probe line: kind 0 = info, 1 = ok, 2 = error. */
+    private void paintJavaProbe(int kind, String text) {
+        final FolaTheme.Spec theme = FolaApp.get().theme();
+        if (javaProbeIcon != null) {
+            javaProbeIcon.setImageResource(kind == 1 ? R.drawable.ic_check_circle
+                    : kind == 2 ? R.drawable.ic_error : R.drawable.ic_info);
+            javaProbeIcon.setColorFilter(kind == 1 ? theme.primary
+                    : kind == 2 ? theme.error : theme.onSurfaceVariant);
+        }
+        if (javaProbeLine != null) {
+            javaProbeLine.setText(text);
+            javaProbeLine.setTextColor(kind == 2 ? theme.error
+                    : theme.onSurfaceVariant);
+        }
+    }
+
+    /** The major out of a java version banner ("17.0.9" -> 17, "1.8.0_392" -> 8). */
+    private static int majorOf(String version) {
+        if (version == null) {
+            return -1;
+        }
+        String[] parts = version.split("\\.");
+        try {
+            int first = Integer.parseInt(parts[0].trim());
+            if (first == 1 && parts.length > 1) {
+                return Integer.parseInt(parts[1].trim());
+            }
+            return first;
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    /**
+     * Detect (main path when major == 0, a pinned major otherwise): the
+     * bridge's runtime probe finds and runs a java executable on this
+     * device. A found runtime fills the field + the probe line; a
+     * missing one says so honestly (the mobile engine bundles its own
+     * JVM when an instance runs).
+     */
+    private void detectJava(final int major) {
+        if (javaProbeLine != null) {
+            paintJavaProbe(0, "Detecting "
+                    + (major > 0 ? "Java " + major + " " : "") + "\u2026");
+        }
+        FolaApp.get().call(new FolaApp.LauncherCall<JSONObject>() {
+            @Override
+            public JSONObject run() throws Exception {
+                return new JSONObject(Launcher.javaRuntimeInfo());
+            }
+        }, new FolaApp.Ui<JSONObject>() {
+            @Override
+            public void onUi(JSONObject info) {
+                boolean found = info != null && info.optBoolean("found", false);
+                String path = info == null ? "" : info.optString("path", "");
+                String version = info == null ? "" : info.optString("version", "");
+                if (found && path != null && !path.isEmpty()) {
+                    if (major > 0 && majorOf(version) != major) {
+                        paintJavaProbe(2, "No Java " + major
+                                + " runtime found \u2014 use Browse to pick java.");
+                        return;
+                    }
+                    if (major > 0) {
+                        EditText field = javaPinnedFields.get(major);
+                        if (field != null) {
+                            field.setText(path);
+                            savePinned(major, path);
+                        }
+                        paintJavaProbe(1, "Detected Java " + major + " at "
+                                + path + " \u2014 " + version);
+                    } else {
+                        if (javaPathField != null) {
+                            javaPathField.setText(path);
+                            saveField("java", "java_path", path);
+                        }
+                        paintJavaProbe(1, "Detected: " + path + " \u2014 " + version);
+                    }
+                    return;
+                }
+                paintJavaProbe(2, major > 0
+                        ? "No Java " + major + " runtime found \u2014 use Browse to pick java."
+                        : "No Java runtime detected \u2014 press Detect or Browse.");
+            }
+        });
+    }
+
+    /** A Browse pick answered: fill the main field or the pinned major's. */
+    public void onJavaExecutablePicked(int major, String path) {
+        if (path == null || path.isEmpty()) {
+            return;
+        }
+        if (major > 0) {
+            EditText field = javaPinnedFields.get(major);
+            if (field != null) {
+                field.setText(path);
+                savePinned(major, path);
+            }
+            paintJavaProbe(1, "Picked a Java " + major + " executable.");
+        } else {
+            if (javaPathField != null) {
+                javaPathField.setText(path);
+                saveField("java", "java_path", path);
+            }
+            paintJavaProbe(0, "Picked " + path + " \u2014 press Test Settings to check it.");
+        }
+    }
+
+    /**
+     * Test Settings (the desktop's probe): runs {@code java -version} on
+     * the executable above and every pinned version, reporting each
+     * answer in the results card.
+     */
+    private void testJavaSettings() {
+        final FolaTheme.Spec theme = FolaApp.get().theme();
+        final java.util.ArrayList<Object[]> probes =
+                new java.util.ArrayList<Object[]>();
+        String main = javaPathField == null
+                ? "" : javaPathField.getText().toString().trim();
+        if (!main.isEmpty()) {
+            probes.add(new Object[]{"Java executable", main});
+        }
+        for (int major : JAVA_MAJOR_CHOICES) {
+            EditText field = javaPinnedFields.get(major);
+            String value = field == null ? "" : field.getText().toString().trim();
+            if (!value.isEmpty()) {
+                probes.add(new Object[]{"Java " + major, value});
+            }
+        }
+        if (javaTestResults != null) {
+            javaTestResults.removeAllViews();
+            javaTestResults.addView(Ui.text(activity, "Testing\u2026", 13,
+                    theme.onSurfaceVariant, false));
+            javaTestResults.setVisibility(View.VISIBLE);
+        }
+        if (probes.isEmpty()) {
+            paintJavaProbe(2, "No Java runtime detected \u2014 use Detect or Browse.");
+            if (javaTestResults != null) {
+                javaTestResults.removeAllViews();
+                javaTestResults.addView(Ui.text(activity,
+                        "No executable to test \u2014 pick one above first.", 13,
+                        theme.onSurfaceVariant, false));
+            }
+            return;
+        }
+        FolaApp.get().worker(new Runnable() {
+            @Override
+            public void run() {
+                final java.util.ArrayList<Object[]> results =
+                        new java.util.ArrayList<Object[]>();
+                for (Object[] probe : probes) {
+                    String label = (String) probe[0];
+                    String path = (String) probe[1];
+                    String banner = probeJava(path);
+                    if (banner == null) {
+                        results.add(new Object[]{label,
+                                path + " did not answer java -version.",
+                                Boolean.FALSE});
+                    } else {
+                        results.add(new Object[]{label, banner, Boolean.TRUE});
+                    }
+                }
+                FolaApp.get().ui(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (javaTestResults == null) {
+                            return;
+                        }
+                        javaTestResults.removeAllViews();
+                        boolean anyOk = false;
+                        for (Object[] result : results) {
+                            boolean ok = Boolean.TRUE.equals(result[2]);
+                            anyOk = anyOk || ok;
+                            LinearLayout line = Ui.row(activity);
+                            ImageView mark = new ImageView(activity);
+                            mark.setImageResource(ok
+                                    ? R.drawable.ic_check_circle : R.drawable.ic_error);
+                            mark.setColorFilter(ok ? theme.primary : theme.error);
+                            line.addView(mark, new LinearLayout.LayoutParams(
+                                    Ui.dp(activity, 16), Ui.dp(activity, 16)));
+                            TextView label = Ui.text(activity,
+                                    result[0] + ":", 12, theme.onBackground, true);
+                            LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                                    ViewGroup.LayoutParams.WRAP_CONTENT);
+                            labelLp.leftMargin = Ui.dp(activity, 8);
+                            line.addView(label, labelLp);
+                            TextView detail = Ui.text(activity,
+                                    (String) result[1], 12,
+                                    ok ? theme.onSurfaceVariant : theme.error, false);
+                            LinearLayout.LayoutParams detailLp = new LinearLayout.LayoutParams(
+                                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                            detailLp.leftMargin = Ui.dp(activity, 8);
+                            detail.setMaxLines(2);
+                            detail.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                            line.addView(detail, detailLp);
+                            javaTestResults.addView(line, Ui.linear(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.WRAP_CONTENT));
+                        }
+                        javaTestResults.setVisibility(View.VISIBLE);
+                        paintJavaProbe(anyOk ? 1 : 2, anyOk
+                                ? "The selected runtimes answered java -version."
+                                : "None of the selected runtimes answered java -version.");
+                    }
+                });
+            }
+        });
+    }
+
+    /** Run java -version on one path; null when it does not answer. */
+    private static String probeJava(String path) {
+        if (path == null || path.isEmpty()) {
+            return null;
+        }
+        try {
+            Process process = Runtime.getRuntime().exec(
+                    new String[]{path, "-version"});
+            java.io.ByteArrayOutputStream out =
+                    new java.io.ByteArrayOutputStream();
+            java.io.InputStream err = process.getErrorStream();
+            byte[] buffer = new byte[4096];
+            int read;
+            while ((read = err.read(buffer)) > 0) {
+                out.write(buffer, 0, read);
+            }
+            try {
+                process.waitFor();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            String banner = new String(out.toByteArray()).trim();
+            if (banner.isEmpty()) {
+                return null;
+            }
+            String first = banner.split("\n")[0].trim();
+            return first.isEmpty() ? banner : first;
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     /** The engine runtime list: install / progress / uninstall per row. */
@@ -1443,10 +1917,27 @@ public final class SettingsLayer extends FrameLayout {
                 final FolaTheme.Spec theme = FolaApp.get().theme();
                 javas.removeAllViews();
                 if (javasList == null || javasList.length() == 0) {
-                    TextView empty = Ui.text(activity,
-                            "No managed Javas yet \u2014 Install Java\u2026 downloads one "
-                                    + "into folamc/JavaManager/.",
-                            13, theme.onSurfaceVariant, false);
+                    // The desktop's empty state: the coffee glyph + its two lines.
+                    LinearLayout empty = Ui.column(activity, 0);
+                    empty.setGravity(Gravity.CENTER_HORIZONTAL);
+                    empty.setPadding(0, Ui.dp(activity, 10), 0, Ui.dp(activity, 10));
+                    ImageView cup = new ImageView(activity);
+                    cup.setImageResource(R.drawable.ic_coffee);
+                    cup.setColorFilter(theme.onSurfaceFaint);
+                    LinearLayout.LayoutParams cupLp = new LinearLayout.LayoutParams(
+                            Ui.dp(activity, 32), Ui.dp(activity, 32));
+                    cupLp.gravity = Gravity.CENTER_HORIZONTAL;
+                    cupLp.bottomMargin = Ui.dp(activity, 4);
+                    empty.addView(cup, cupLp);
+                    empty.addView(Ui.text(activity, "No managed Java installed yet.",
+                            14, theme.onBackground, true));
+                    TextView hint = Ui.text(activity,
+                            "Press Download to open Java Downloader.",
+                            12, theme.onSurfaceVariant, false);
+                    hint.setGravity(Gravity.CENTER);
+                    empty.addView(hint, Ui.linear(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT));
                     javas.addView(empty, Ui.linear(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1457,21 +1948,26 @@ public final class SettingsLayer extends FrameLayout {
                     if (entry == null) {
                         continue;
                     }
+                    // The desktop's row: the version first (TitleSmall), the
+                    // provider label beside it, delete at the end.
                     LinearLayout jrow = Ui.row(activity);
                     jrow.setPadding(0, Ui.dp(activity, 10), 0, Ui.dp(activity, 10));
-                    LinearLayout texts = Ui.column(activity, 0);
-                    LinearLayout.LayoutParams textsLp = new LinearLayout.LayoutParams(0,
-                            ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                    texts.addView(Ui.text(activity,
-                            providerLabel(entry.optString("provider", "")) + "  "
-                                    + entry.optString("version", ""),
-                            14, theme.onBackground, true));
-                    texts.addView(Ui.text(activity,
-                            entry.optLong("size_mib", 0) + " MiB in folamc/JavaManager/",
-                            11, theme.onSurfaceFaint, false));
-                    jrow.addView(texts, textsLp);
-                    jrow.addView(Ui.iconButton(activity, R.drawable.ic_close,
-                            theme.error, "Uninstall " + entry.optString("version", ""),
+                    String version = entry.optString("version", "");
+                    jrow.addView(Ui.text(activity, version, 14,
+                            theme.onBackground, true), new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT));
+                    TextView provider = Ui.text(activity,
+                            providerLabel(entry.optString("provider", "")),
+                            12, theme.onSurfaceVariant, false);
+                    LinearLayout.LayoutParams providerLp = new LinearLayout.LayoutParams(
+                            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                    providerLp.leftMargin = Ui.dp(activity, 10);
+                    provider.setMaxLines(1);
+                    provider.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+                    jrow.addView(provider, providerLp);
+                    jrow.addView(Ui.iconButton(activity, R.drawable.ic_delete,
+                            theme.error, "Delete Java " + version,
                             new View.OnClickListener() {
                                 @Override
                                 public void onClick(View v) {

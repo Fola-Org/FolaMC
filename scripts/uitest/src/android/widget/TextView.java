@@ -108,6 +108,15 @@ public class TextView extends View {
         this.wrapped = new String[0];
     }
 
+    public void setCompoundDrawablesWithIntrinsicBounds(
+            android.graphics.drawable.Drawable left,
+            android.graphics.drawable.Drawable top,
+            android.graphics.drawable.Drawable right,
+            android.graphics.drawable.Drawable bottom) {
+        // The harness paints plain text; compound glyphs are approximated
+        // by nothing (the button still reads by its label).
+    }
+
     public void setMaxLines(int maxLines) {
         this.maxLines = maxLines;
     }

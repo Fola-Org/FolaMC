@@ -392,6 +392,17 @@ public class View {
         return top;
     }
 
+    public int getScrollY() {
+        return 0;
+    }
+
+    public int getScrollX() {
+        return 0;
+    }
+
+    public void scrollTo(int x, int y) {
+    }
+
     public int getRight() {
         return right;
     }

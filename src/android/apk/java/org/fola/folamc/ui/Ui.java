@@ -88,6 +88,19 @@ public final class Ui {
         return d;
     }
 
+    /** A rounded solid with per-corner radii (dp) — segmented strips. */
+    public static GradientDrawable roundedCorners(Context c, int color,
+                                                  int tlDp, int trDp,
+                                                  int brDp, int blDp) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        float r = dp(c, 1);
+        d.setCornerRadii(new float[]{
+                tlDp * r, tlDp * r, trDp * r, trDp * r,
+                brDp * r, brDp * r, blDp * r, blDp * r});
+        return d;
+    }
+
     /** Ripple on a rounded solid — every touch target. */
     public static RippleDrawable ripple(Context c, int baseColor, int radiusDp) {
         GradientDrawable content = new GradientDrawable();

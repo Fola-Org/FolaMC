@@ -57,6 +57,12 @@ public class Handler {
         }
     }
 
+    public static int queueDepth() {
+        synchronized (queue) {
+            return queue.size();
+        }
+    }
+
     /** Drain due posts (harness main loop) — now-posted first, then delayed. */
     public static void flush() {
         while (true) {

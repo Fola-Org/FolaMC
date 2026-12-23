@@ -178,6 +178,49 @@ public final class Render {
     }
 
     private void renderAll(File dir, Size size) throws Exception {
+        // Deterministic calls: the app's worker pool is a two-thread
+        // executor on a device, but a parallel pool races the snapshot's
+        // flush (a drained barrier does not prove a parallel task posted
+        // its UI callback yet). The harness runs every bridge call on the
+        // calling thread instead — the fixtures answer inline and each
+        // callback posts before the next flush, so every snapshot sees
+        // the settled state. The device keeps the real pool.
+        try {
+            java.lang.reflect.Field field = FolaApp.class.getDeclaredField("workers");
+            field.setAccessible(true);
+            field.set(FolaApp.get(), new java.util.concurrent.AbstractExecutorService() {
+                @Override
+                public void execute(Runnable command) {
+                    command.run();
+                }
+
+                @Override
+                public void shutdown() {
+                }
+
+                @Override
+                public java.util.List<Runnable> shutdownNow() {
+                    return java.util.Collections.emptyList();
+                }
+
+                @Override
+                public boolean isShutdown() {
+                    return false;
+                }
+
+                @Override
+                public boolean isTerminated() {
+                    return false;
+                }
+
+                @Override
+                public boolean awaitTermination(long timeout, java.util.concurrent.TimeUnit unit) {
+                    return true;
+                }
+            });
+        } catch (Exception failed) {
+            throw new RuntimeException(failed);
+        }
         DeviceProfile deviceProfile = profile(size);
         FolaTheme.Spec theme = FolaApp.get().theme();
 
@@ -238,7 +281,29 @@ public final class Render {
         snapshot(main, new File(dir, "05-instances.png"));
         main.openInstanceDetails("modded-packs/sky-factory-5");
         flush();
+        // The first open can land on a stale tile cache (the bridge
+        // reload runs behind the flush on some profiles) — one retry
+        // after the reload drained opens the details for every size.
+        if (main.instancesTab() == null
+                || main.instancesTab().getViewDetails() == null) {
+            main.openInstanceDetails("modded-packs/sky-factory-5");
+            flush();
+        }
         snapshot(main, new File(dir, "06-instance-details-mods.png"));
+        // The Console tab: the wrapped log card + Copy + fullscreen.
+        org.fola.folamc.ui.InstanceDetailsView details =
+                main.instancesTab().getViewDetails();
+        if (details != null) {
+            details.setTab(5);
+            flush();
+            snapshot(main, new File(dir, "06b-instance-details-console.png"));
+            // The fullscreen console — its own UI over the whole shell.
+            main.openConsoleFullscreen(details);
+            flush();
+            snapshot(main, new File(dir, "06c-console-fullscreen.png"));
+            main.closeConsoleFullscreen();
+            flush();
+        }
         main.closeDetailsTab();
         main.setSelected(2, false);
         flush();
@@ -328,14 +393,14 @@ public final class Render {
                             }
                         }),
                 "18-dialog-java-picker.png");
-        snapshotDialog(dir, size,
+                snapshotDialog(dir, size,
                 new DestinationDialog(activity, new DestinationDialog.Picked() {
                     @Override
                     public void onPicked(String group) {
                     }
                 }),
                 "19-dialog-destination.png");
-        // The modpack import + install dialogs (the Upload-a-modpack flow).
+                // The modpack import + install dialogs (the Upload-a-modpack flow).
         try {
             org.json.JSONObject info = new org.json.JSONObject(
                     "{\"ok\":true,\"format\":\"MRPACK\",\"bundles_jars\":false,"
@@ -358,25 +423,41 @@ public final class Render {
     private void flush() {
         // The fixtures deliver results inline (Handler shim posts run now),
         // and the launcher worker pool drains before the snapshot — the
-        // details view's two-hop call (worker → UI paint) needs both.
-        drainWorkers();
-        Handler.flush();
-        drainWorkers();
-        Handler.flush();
+        // details view's two-hop call (worker → UI paint) needs both. The
+        // pool runs two threads, so a drained no-op does not prove a
+        // parallel task posted its UI callback yet — the cycle repeats a
+        // few times so every landed post runs before the snapshot.
+        for (int i = 0; i < 3; i++) {
+            drainWorkers();
+            Handler.flush();
+        }
     }
 
-    /** Deterministic renders: wait for the launcher worker pool to drain. */
+    /**
+     * Deterministic renders: wait for the launcher worker pool to drain.
+     * The pool runs two threads, so awaiting ONE no-op future proves
+     * nothing about a parallel task — a barrier of three no-ops (more
+     * than the pool's parallelism) awaited in order guarantees every
+     * task queued before the barrier finished and posted its UI work.
+     */
     private void drainWorkers() {
         try {
             java.lang.reflect.Field field = FolaApp.class.getDeclaredField("workers");
             field.setAccessible(true);
             java.util.concurrent.ExecutorService workers =
                     (java.util.concurrent.ExecutorService) field.get(FolaApp.get());
-            workers.submit(new Runnable() {
-                @Override
-                public void run() {
-                }
-            }).get(2, java.util.concurrent.TimeUnit.SECONDS);
+            java.util.ArrayList<java.util.concurrent.Future<?>> barrier =
+                    new java.util.ArrayList<java.util.concurrent.Future<?>>();
+            for (int i = 0; i < 3; i++) {
+                barrier.add(workers.submit(new Runnable() {
+                    @Override
+                    public void run() {
+                    }
+                }));
+            }
+            for (java.util.concurrent.Future<?> future : barrier) {
+                future.get(2, java.util.concurrent.TimeUnit.SECONDS);
+            }
         } catch (Exception ignored) {
             // harness only
         }
@@ -469,6 +550,10 @@ public final class Render {
             error.printStackTrace();
             return;
         }
+        // Let the dialog's constructor-time loads (group lists, catalogs)
+        // land before the snapshot — the flush drains the worker pool and
+        // the handler queue so every dialog renders its settled state.
+        flush();
         FrameLayout root = root(size);
         if (dialog.getWindow() != null) {
             android.view.Window window = dialog.getWindow();

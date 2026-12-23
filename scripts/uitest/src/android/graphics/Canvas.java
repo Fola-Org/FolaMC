@@ -138,7 +138,7 @@ public class Canvas {
     private void apply(Paint paint) {
         g.setColor(new java.awt.Color(paint.getColor(), true));
         if (paint.getStyle() == Paint.Style.STROKE) {
-            g.setStroke(new BasicStroke(1.5f));
+            g.setStroke(paint.awtStroke());
         }
     }
 

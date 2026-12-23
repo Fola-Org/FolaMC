@@ -437,7 +437,9 @@ public final class Launcher {
                 + "\"[21:12:02] [Render thread/INFO]: Created: 1024x512x4 minecraft:textures/atlas/blocks.png\","
                 + "\"[21:12:03] [Render thread/INFO]: Opened the save Survival\","
                 + "\"[21:12:04] [Server thread/INFO]: Preparing start region for level minecraft:overworld\","
-                + "\"[21:12:05] [Render thread/INFO]: Loaded 1294 advancements\""
+                + "\"[21:12:05] [Render thread/INFO]: Loaded 1294 advancements\","
+                + "\"[21:12:06] [main/INFO]: java -cp /storage/emulated/0/folamcdata/assets/maven/org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3.jar:/storage/emulated/0/folamcdata/assets/maven/com/google/guava/guava/32.1.2-jre/guava-32.1.2-jre.jar:/storage/emulated/0/folamcdata/assets/versions/client-1.20.4.jar net.minecraft.client.main.Main\","
+                + "\"[FolaMC] Session ended with code 0\""
                 + "]}}";
     }
 
@@ -484,12 +486,12 @@ public final class Launcher {
     }
 
     public static String launcherUpdateCheck() {
-        return "{\"current\":\"0.1.0_05a\",\"latest\":\"0.1.0_05a\",\"latest_verid\":1,"
+        return "{\"current\":\"23.12.26/1\",\"latest\":\"23.12.26/1\",\"latest_verid\":1,"
                 + "\"outdated\":false,\"artifact\":\"\",\"release_date\":\"\"}";
     }
 
     public static String launcherUpdateDownload() {
-        return "{\"ok\":true,\"path\":\"update/folamc.apk\",\"name\":\"FolaMC-0.1.0_05a.apk\",\"bytes\":1048576}";
+        return "{\"ok\":true,\"path\":\"update/folamc.apk\",\"name\":\"FolaMC-23.12.26-1.apk\",\"bytes\":1048576}";
     }
 
     public static String searchLive(String source, String kind, String query) {

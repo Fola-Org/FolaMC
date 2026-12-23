@@ -8,14 +8,17 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import org.fola.folamc.Launcher;
 import org.fola.folamc.R;
+import org.fola.folamc.ui.CircularProgress;
 import org.fola.folamc.ui.FolaApp;
 import org.fola.folamc.ui.FolaTheme;
+import org.fola.folamc.ui.WavyProgress;
 import org.fola.folamc.ui.Motion;
 import org.fola.folamc.ui.Ui;
 import org.json.JSONArray;
@@ -220,7 +223,11 @@ public final class PreparingDialog extends Dialog implements Dialogs.Now {
         return "Vanilla".equals(loader) ? "vanilla" : loader;
     }
 
-    /** Render the steps + the running step's progress (desktop sync_steps). */
+    /** Render the steps + the running step's progress (desktop sync_steps
+     * + the Dec-22 launching-popup motion): every row enters on the bouncy
+     * spring staggered 90 ms apart, the active step wears the M3E
+     * circular indicator, and the M3E wavy linear bar rides UNDER the
+     * active row — never a static pop. */
     private void paint(JSONObject status) {
         final FolaTheme.Spec theme = FolaApp.get().theme();
         JSONArray steps = status.optJSONArray("steps");
@@ -228,102 +235,118 @@ public final class PreparingDialog extends Dialog implements Dialogs.Now {
             return;
         }
         statusLine.setText(status.optBoolean("running", false)
-                ? "Working — you can keep this open or come back later."
-                : "Almost done…");
+                ? "Working \u2014 you can keep this open or come back later."
+                : "Almost done\u2026");
         stepsList.removeAllViews();
         for (int i = 0; i < steps.length(); i++) {
             JSONObject step = steps.optJSONObject(i);
             if (step == null) {
                 continue;
             }
-            stepsList.addView(stepRow(theme, step));
+            LinearLayout row = stepRow(theme, step);
+            // The entrance animates a WRAPPER (the desktop animates the
+            // outer div while the row keeps its resting 0.55 pending
+            // alpha inside) — parent and child alpha multiply, so a
+            // pending row still settles at 0.55.
+            LinearLayout wrapper = Ui.column(activity, 0);
+            wrapper.addView(row, Ui.linear(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+            stepsList.addView(wrapper, Ui.linear(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+            // Every step row enters on the bouncy spring, staggered 90 ms
+            // apart (the prepare menu's cadence).
+            Motion.bouncyIn(wrapper, 90L * i);
         }
     }
 
     private LinearLayout stepRow(FolaTheme.Spec theme, JSONObject step) {
-        LinearLayout row = Ui.row(activity);
+        final String state = step.optString("state", "pending");
+        LinearLayout row = Ui.column(activity, 0);
         int pad = Ui.dp(activity, 6);
         row.setPadding(pad, pad, pad, pad);
-
-        String state = step.optString("state", "pending");
-        int icon = "done".equals(state) ? R.drawable.ic_check
-                : "failed".equals(state) ? R.drawable.ic_error
-                : R.drawable.ic_progress_activity;
-        ImageView glyph = new ImageView(activity);
-        glyph.setImageResource(icon);
-        glyph.setColorFilter("done".equals(state) ? theme.primary
-                : "failed".equals(state) ? theme.error
-                : theme.onSurfaceVariant);
-        row.addView(glyph, new LinearLayout.LayoutParams(
-                Ui.dp(activity, 18), Ui.dp(activity, 18)));
-        if ("running".equals(state) && !Motion.seen) {
-            glyph.animate().rotation(360).setDuration(1200)
-                    .setInterpolator(Motion.EXPRESSIVE_SPATIAL)
-                    .withEndAction(spin(glyph)).start();
+        if ("pending".equals(state)) {
+            row.setAlpha(0.55f);
         }
 
-        TextView label = Ui.text(activity, step.optString("label", ""), 14,
-                theme.onBackground, "done".equals(state));
+        LinearLayout line = Ui.row(activity);
+
+        // The leading 22dp cell: schedule (pending), the M3E circular
+        // indicator (running — a real track ring with a spinning arc),
+        // check_circle (done) or error (failed).
+        FrameLayout lead = new FrameLayout(activity);
+        int leadPx = Ui.dp(activity, 22);
+        if ("running".equals(state)) {
+            CircularProgress spinner = new CircularProgress(activity,
+                    theme.primary, theme.secondaryContainer);
+            float fraction = (float) step.optDouble("fraction", 0.0);
+            spinner.setFraction(fraction);
+            spinner.setBounds(0, 0, leadPx, leadPx);
+            lead.setBackground(spinner);
+            spinner.attach(lead);
+        } else {
+            ImageView glyph = new ImageView(activity);
+            int icon = "done".equals(state) ? R.drawable.ic_check_circle
+                    : "failed".equals(state) ? R.drawable.ic_error
+                    : R.drawable.ic_schedule;
+            glyph.setImageResource(icon);
+            glyph.setColorFilter("done".equals(state) ? theme.primary
+                    : "failed".equals(state) ? theme.error
+                    : theme.onSurfaceVariant);
+            lead.addView(glyph, new FrameLayout.LayoutParams(
+                    Ui.dp(activity, 20), Ui.dp(activity, 20), Gravity.CENTER));
+        }
+        line.addView(lead, new LinearLayout.LayoutParams(leadPx, leadPx));
+
+        TextView label = Ui.text(activity, step.optString("label", ""), 15,
+                "failed".equals(state) ? theme.error : theme.onBackground,
+                "done".equals(state));
         label.setSingleLine(true);
         label.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        labelLp.leftMargin = Ui.dp(activity, 10);
-        row.addView(label, labelLp);
+        labelLp.leftMargin = Ui.dp(activity, 12);
+        line.addView(label, labelLp);
+        row.addView(line, Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        float fraction = (float) step.optDouble("fraction", 0.0);
-        if ("running".equals(state) && fraction > 0.0f) {
-            View bar = new View(activity);
-            bar.setBackground(Ui.rounded(activity, theme.primary, 2));
-            LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
-                    Ui.dp(activity, (int) (90 * fraction)), Ui.dp(activity, 4));
-            barLp.gravity = Gravity.CENTER_VERTICAL;
-            row.addView(bar, barLp);
-            View track = new View(activity);
-            track.setBackground(Ui.rounded(activity, theme.surfaceHighest, 2));
-            LinearLayout.LayoutParams trackLp = new LinearLayout.LayoutParams(
-                    Ui.dp(activity, (int) (90 * (1f - fraction))), Ui.dp(activity, 4));
-            trackLp.gravity = Gravity.CENTER_VERTICAL;
-            row.addView(track, trackLp);
-        } else if ("running".equals(state) && !Motion.seen) {
-            // Indeterminate: a thin moving dash (the M3E track). The
-            // harness renders settled frames — no live animation there.
-            View bar = new View(activity);
-            bar.setBackground(Ui.rounded(activity, theme.primary, 2));
-            LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
-                    Ui.dp(activity, 28), Ui.dp(activity, 4));
-            barLp.gravity = Gravity.CENTER_VERTICAL;
-            bar.setTranslationX(-Ui.dp(activity, 28));
-            bar.animate().translationX(Ui.dp(activity, 62)).setDuration(900)
-                    .setInterpolator(Motion.EXPRESSIVE_EFFECTS)
-                    .withEndAction(slide(bar)).start();
-            row.addView(bar, barLp);
+        // The failed step's message rides under its label.
+        if ("failed".equals(state)) {
+            String message = step.optString("error", "");
+            if (message.isEmpty()) {
+                message = step.optString("message", "");
+            }
+            if (!message.isEmpty()) {
+                TextView errorLine = Ui.text(activity, message, 12,
+                        theme.error, false);
+                LinearLayout.LayoutParams errorLp = Ui.linear(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                Ui.margins(errorLp, activity, 34, 2, 0, 0);
+                row.addView(errorLine, errorLp);
+            }
+        }
+
+        // The M3E wavy linear indicator rides UNDER the active row —
+        // determinate (eased fill, the wave from 5%) or the
+        // indeterminate travelling run before the first byte.
+        if ("running".equals(state)) {
+            float fraction = (float) step.optDouble("fraction", 0.0);
+            WavyProgress bar = new WavyProgress(activity,
+                    theme.primary, theme.secondaryContainer);
+            bar.setFraction(fraction);
+            View barHost = new View(activity);
+            barHost.setBackground(bar);
+            LinearLayout.LayoutParams barLp = Ui.linear(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 10));
+            barLp.topMargin = Ui.dp(activity, 6);
+            barLp.leftMargin = Ui.dp(activity, 34);
+            row.addView(barHost, barLp);
+            bar.attach(barHost);
         }
         return row;
-    }
-
-    private Runnable spin(final ImageView glyph) {
-        return new Runnable() {
-            @Override
-            public void run() {
-                glyph.setRotation(0f);
-                glyph.animate().rotation(360).setDuration(1200)
-                        .setInterpolator(Motion.EXPRESSIVE_SPATIAL)
-                        .withEndAction(spin(glyph)).start();
-            }
-        };
-    }
-
-    private Runnable slide(final View bar) {
-        return new Runnable() {
-            @Override
-            public void run() {
-                bar.setTranslationX(-Ui.dp(activity, 28));
-                bar.animate().translationX(Ui.dp(activity, 62)).setDuration(900)
-                        .setInterpolator(Motion.EXPRESSIVE_EFFECTS)
-                        .withEndAction(slide(bar)).start();
-            }
-        };
     }
 
     /** The error state: message + Retry + Close (desktop fail + retry). */

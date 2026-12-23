@@ -9,6 +9,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -228,39 +229,72 @@ public final class DestinationDialog extends Dialog implements Dialogs.Now {
 
         for (final String name : order) {
             rows.addView(destinationRow(theme, name, counts.containsKey(name)
-                    ? counts.get(name) : 0, false));
+                    ? counts.get(name) : 0, false, R.drawable.ic_folder,
+                    membersSubtitle(counts.containsKey(name) ? counts.get(name) : 0)));
         }
-        rows.addView(destinationRow(theme, "No group", -1, true));
-        rows.addView(destinationRow(theme, "Create new group", -2, false));
+        rows.addView(destinationRow(theme, "No group", -1, true,
+                R.drawable.ic_folder_off,
+                "Place the instance at the top level, outside any group"));
+        rows.addView(destinationRow(theme, "Create new group", -2, false,
+                R.drawable.ic_create_new_folder,
+                "Make a new group folder and put the instance in it"));
         paintSelection();
+        // Each row slides in 45 ms after the last — the group-selection
+        // list animates like every other page (the desktop's rule).
+        Motion.stagger(rows, 45);
     }
 
-    /** One destination row: radio glyph, name, member count. */
+    private static String membersSubtitle(int members) {
+        return members + (members == 1 ? " instance" : " instances")
+                + " \u2014 a group folder under instances/";
+    }
+
+    /**
+     * One destination row, the desktop's lists-spec anatomy (the Dec-23
+     * 'breathing room' fix): 16dp leading/trailing padding, 12dp ABOVE
+     * AND BELOW the content (the row grows to \u007E56dp), a 34dp
+     * rounded secondaryContainer badge with an 18dp glyph, the
+     * title/subtitle stack, and the radio mark at the row's end — the
+     * badge and the two text lines never touch the row edges.
+     */
     private LinearLayout destinationRow(final FolaTheme.Spec theme, final String label,
-                                        final int members, final boolean always) {
+                                        final int members, boolean always,
+                                        int badgeIcon, String subtitle) {
         LinearLayout row = Ui.row(activity);
         row.setBackground(Ui.ripple(activity, theme.surface, Ui.R_ROW));
-        int pad = Ui.dp(activity, 12);
-        row.setPadding(pad, pad, pad, pad);
+        row.setPadding(Ui.dp(activity, 16), Ui.dp(activity, 12),
+                Ui.dp(activity, 16), Ui.dp(activity, 12));
 
-        final View radio = new View(activity);
-        radio.setBackground(Ui.dot(activity, theme.primary, Ui.dp(activity, 16)));
-        row.addView(radio, new LinearLayout.LayoutParams(
-                Ui.dp(activity, 16), Ui.dp(activity, 16)));
-        radio.setTag(R.id.tag_radio, Boolean.TRUE);
+        // The 34dp rounded badge with the category glyph.
+        FrameLayout badge = new FrameLayout(activity);
+        badge.setBackground(Ui.rounded(activity, theme.secondaryContainer, 12));
+        ImageView badgeIconView = new ImageView(activity);
+        badgeIconView.setImageResource(badgeIcon);
+        badgeIconView.setColorFilter(theme.onSecondaryContainer);
+        badge.addView(badgeIconView, new FrameLayout.LayoutParams(
+                Ui.dp(activity, 18), Ui.dp(activity, 18), Gravity.CENTER));
+        row.addView(badge, new LinearLayout.LayoutParams(
+                Ui.dp(activity, 34), Ui.dp(activity, 34)));
 
         LinearLayout texts = Ui.column(activity, 0);
         LinearLayout.LayoutParams textsLp = new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        textsLp.leftMargin = Ui.dp(activity, 12);
-        texts.addView(Ui.text(activity, label, 14, theme.onBackground, true));
-        String sub = members >= 0
-                ? members + (members == 1 ? " instance" : " instances")
-                : (always
-                        ? "Created instances land here when no group is picked"
-                        : "Type the name and pick this row to create it");
-        texts.addView(Ui.text(activity, sub, 12, theme.onSurfaceVariant, false));
+        textsLp.leftMargin = Ui.dp(activity, 16);
+        TextView title = Ui.text(activity, label, 14, theme.onBackground, true);
+        title.setMaxLines(1);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        texts.addView(title);
+        texts.addView(Ui.text(activity, subtitle, 12, theme.onSurfaceVariant, false));
         row.addView(texts, textsLp);
+
+        // The radio mark at the row's end (pop-in on flip).
+        final View radio = new View(activity);
+        radio.setBackground(Ui.dot(activity, theme.onSurfaceFaint, Ui.dp(activity, 16)));
+        LinearLayout.LayoutParams radioLp = new LinearLayout.LayoutParams(
+                Ui.dp(activity, 16), Ui.dp(activity, 16));
+        radioLp.leftMargin = Ui.dp(activity, 12);
+        row.addView(radio, radioLp);
+        radio.setTag(R.id.tag_radio, Boolean.TRUE);
 
         row.setOnClickListener(new View.OnClickListener() {
             @Override

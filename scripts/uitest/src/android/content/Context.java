@@ -30,4 +30,11 @@ public abstract class Context {
     public Context getApplicationContext() {
         return this;
     }
+
+    public static final String CLIPBOARD_SERVICE = "clipboard";
+
+    public Object getSystemService(String name) {
+        // The harness has no platform services; callers guard with null.
+        return null;
+    }
 }

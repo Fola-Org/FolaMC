@@ -42,6 +42,11 @@ public class GradientDrawable extends Drawable {
         this.radiusPx = radiusPx;
     }
 
+    public void setCornerRadii(float[] radiiPx) {
+        // The per-corner form; the harness rounds with the first radius.
+        setCornerRadius(radiiPx != null && radiiPx.length > 0 ? radiiPx[0] : 0f);
+    }
+
     public void setStroke(int widthPx, int color) {
         this.strokeWidth = widthPx;
         this.strokeColor = color;

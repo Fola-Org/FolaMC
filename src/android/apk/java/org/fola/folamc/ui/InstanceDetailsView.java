@@ -2,12 +2,14 @@ package org.fola.folamc.ui;
 
 import android.app.Activity;
 import android.graphics.Typeface;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
-import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.fola.folamc.Launcher;
@@ -21,19 +23,26 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * The instance details view (desktop plan §6–§8): the header with the
- * icon, name, loader · game version, group and the Ready / Not prepared
- * chip, the primary action — Prepare while unprepared, Play once
- * prepared (the launch pipeline lands with the engine, so it reports
- * that instead of pretending) — the type-specific content tabs, the
- * recycled entry list with per-entry delete, the "Add more…" menus
- * (category-aware Browse + Import from file…; Screenshots and Console
- * are view/manage-only), and the Console tail of this instance's own
- * {@code minecraft/logs/latest.log}. Tab switches get the subtle ~260 ms
- * content fade; listings are cached in this view and re-scanned on open,
- * tab switch, import and delete — never per frame.
+ * The instance details view (desktop plan §6–§8, the Dec-23 desktop UI):
+ * the header with the icon, name, loader · game version · group ·
+ * created, and the Ready / Not prepared chip; ONE Play split button —
+ * the main segment is the primary action (Play once prepared, Prepare
+ * before that) and the dropdown carries Build, Customise instance and
+ * Export instance…; the type-specific content tabs as ONE connected
+ * segmented strip (edge to edge, persistent icons, the Add more… action
+ * on its own row under it, right-aligned); the recycled entry list with
+ * per-entry delete and per-category empty states; and the Console tab —
+ * word-wrapped lines, a Copy button with the 1.6 s "Copied" receipt on
+ * both headers, and a fullscreen console that opens as its own UI (the
+ * shell's topbar / nav unmount behind it). Tab switches get the ~260 ms
+ * slide + fade from the direction of travel; listings are cached in this
+ * view and re-scanned on open, tab switch, import and delete — never per
+ * frame.
  */
 public final class InstanceDetailsView extends FrameLayout {
+
+    /** The longest run of characters left un-broken inside a console line. */
+    private static final int CONSOLE_TOKEN_CHUNK = 96;
 
     private final Activity activity;
     private final MainView shell;
@@ -42,18 +51,21 @@ public final class InstanceDetailsView extends FrameLayout {
     private final JSONObject cfg;
 
     private LinearLayout header;
-    private LinearLayout primaryRow;
-    private TextView statusChip;
-    private TextView primaryButton;
-    private LinearLayout tabShelf;
+    private LinearLayout splitButtonRow;
+    private LinearLayout tabStripRow;      // the Add-more row under the strip
+    private LinearLayout tabStrip;
     private LinearLayout contentArea;
     private TextView metaLine;
+    private ScrollView scroller;
+    private TextView statusChip;
+    private LinearLayout mainSegment;
 
     private final java.util.ArrayList<String> tabs =
             new java.util.ArrayList<String>();
     private int selectedTab;
     private JSONObject details;   // the instanceDetails(rel) payload
     private boolean prepared;
+    private long copiedAtMs;      // the Copy receipt clock
 
     public InstanceDetailsView(Activity activity, MainView shell,
                                JSONObject tile, Runnable onBack) {
@@ -73,9 +85,8 @@ public final class InstanceDetailsView extends FrameLayout {
     }
 
     /** The §7 tab set — the desktop's detail_tabs exactly: Vanilla shows
-     * Mods / Screenshots / Resourcepacks / World / Console (the old
-     * combined Content overview is gone); every other loader adds
-     * Shaderpacks after Resourcepacks. */
+     * Mods / Screenshots / Resourcepacks / World / Console; every other
+     * loader adds Shaderpacks after Resourcepacks. */
     private void buildTabs() {
         tabs.clear();
         tabs.add("mods");
@@ -102,33 +113,41 @@ public final class InstanceDetailsView extends FrameLayout {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         paintHeader(theme);
 
-        // The primary action lives on its own row under the header (§6).
-        primaryRow = Ui.column(activity, 0);
-        column.addView(primaryRow, Ui.linear(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        paintPrimary(theme);
-
-        // ── tab shelf ─────────────────────────────────────────────────────
-        tabShelf = Ui.row(activity);
-        LinearLayout.LayoutParams shelfLp = Ui.linear(
+        // ── ONE Play split button (its own row under the header — the
+        //    phone surface; the desktop docks it in the header's tail).
+        splitButtonRow = Ui.column(activity, 0);
+        LinearLayout.LayoutParams splitLp = Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        Ui.margins(shelfLp, activity, 0, 14, 0, 8);
-        HorizontalScrollView shelfScroll = new HorizontalScrollView(activity);
-        shelfScroll.setHorizontalScrollBarEnabled(false);
-        shelfScroll.addView(tabShelf, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        column.addView(shelfScroll, shelfLp);
+        Ui.margins(splitLp, activity, 0, 12, 0, 0);
+        column.addView(splitButtonRow, splitLp);
+        paintSplitButton(theme);
+
+        // ── the connected segmented strip (no scroll container: it fills
+        //    the row edge to edge like an M3 navigation bar).
+        tabStrip = Ui.row(activity);
+        LinearLayout.LayoutParams stripLp = Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        Ui.margins(stripLp, activity, 0, 14, 0, 0);
+        column.addView(tabStrip, stripLp);
         paintTabs(theme);
+
+        // The Add-more row under the strip (right-aligned).
+        tabStripRow = Ui.row(activity);
+        LinearLayout.LayoutParams addRowLp = Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        Ui.margins(addRowLp, activity, 0, 8, 0, 8);
+        column.addView(tabStripRow, addRowLp);
+        paintAddRow(theme);
 
         // ── content ────────────────────────────────────────────────────────
         contentArea = Ui.column(activity, 0);
         column.addView(contentArea, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        android.widget.ScrollView scroll = new android.widget.ScrollView(activity);
-        scroll.addView(column, new ViewGroup.LayoutParams(
+        scroller = new ScrollView(activity);
+        scroller.addView(column, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        addView(scroll, new FrameLayout.LayoutParams(
+        addView(scroller, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
 
@@ -165,10 +184,9 @@ public final class InstanceDetailsView extends FrameLayout {
         LinearLayout.LayoutParams textsLp = new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         textsLp.leftMargin = Ui.dp(activity, 12);
-        // Single-line + ellipsize: the status chip and the Edit action
-        // ride the same row, so a long name must yield, not push them off.
-        android.text.TextUtils.TruncateAt ellipsize =
-                android.text.TextUtils.TruncateAt.END;
+        // Single-line + ellipsize: the status chip rides the same row, so
+        // a long name must yield, not push it off.
+        TextUtils.TruncateAt ellipsize = TextUtils.TruncateAt.END;
         TextView titleText = Ui.text(activity, cfg.optString("name", rel),
                 18, theme.onBackground, true);
         titleText.setMaxLines(1);
@@ -187,46 +205,53 @@ public final class InstanceDetailsView extends FrameLayout {
                 prepared ? theme.primaryContainer : theme.errorContainer);
         header.addView(statusChip, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        // The customise action (desktop: the Edit split button) — the
-        // dropdown carries Customise + Export.
-        TextView edit = Ui.pill(activity, "Edit",
-                theme.onSecondaryContainer, theme.secondaryContainer);
-        edit.setPadding(Ui.dp(activity, 14), Ui.dp(activity, 8),
-                Ui.dp(activity, 14), Ui.dp(activity, 8));
-        LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        editLp.leftMargin = Ui.dp(activity, 8);
-        header.addView(edit, editLp);
-        edit.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showEditMenu(v);
-            }
-        });
-        paintPrimary(theme);
     }
 
+    /** loader · game version · in group · created X (the desktop's meta). */
     private String meta() {
         String group = rel.contains("/")
                 ? rel.substring(0, rel.lastIndexOf('/')) : "";
+        String created = Ui.relativeTime(cfg.optString("created_at", ""));
         return cfg.optString("loader", "Vanilla") + " \u00B7 "
                 + cfg.optString("game_version", "")
-                + (group.isEmpty() ? " \u00B7 No group" : " \u00B7 " + group);
+                + (group.isEmpty() ? " \u00B7 No group" : " \u00B7 in " + group)
+                + (created.isEmpty() ? "" : " \u00B7 created " + created);
     }
 
-    /** Prepare while unprepared; Play runs the mobile engine's flow. */
-    private void paintPrimary(FolaTheme.Spec theme) {
-        if (primaryRow == null) {
+    // ── ONE split button: Play/Prepare + the action dropdown ────────────
+
+    /**
+     * The Play split button (desktop picture 2): the main segment IS the
+     * primary action — Play (play_arrow) once prepared, Prepare
+     * (download) before that — and the chevron opens the dropdown:
+     * Build (re-runs the prepare flow), Customise instance (the visual
+     * profile editor) and Export instance….
+     */
+    private void paintSplitButton(FolaTheme.Spec theme) {
+        if (splitButtonRow == null) {
             return;
         }
-        primaryRow.removeAllViews();
-        primaryButton = ModeSelectView.pillButton(activity,
-                prepared ? "Play" : "Prepare",
-                theme.primary, theme.onPrimary, 24);
-        primaryRow.addView(primaryButton, new LinearLayout.LayoutParams(
-                Ui.dp(activity, 170), Ui.dp(activity, 44)));
-        primaryButton.setOnClickListener(new View.OnClickListener() {
+        splitButtonRow.removeAllViews();
+
+        LinearLayout split = Ui.row(activity);
+        split.setBackground(Ui.rounded(activity, theme.primary, 22));
+
+        mainSegment = Ui.row(activity);
+        mainSegment.setGravity(Gravity.CENTER);
+        mainSegment.setPadding(Ui.dp(activity, 18), 0, Ui.dp(activity, 14), 0);
+        ImageView mainIcon = new ImageView(activity);
+        mainIcon.setImageResource(prepared
+                ? R.drawable.ic_play_arrow : R.drawable.ic_download);
+        mainIcon.setColorFilter(theme.onPrimary);
+        mainSegment.addView(mainIcon, new LinearLayout.LayoutParams(
+                Ui.dp(activity, 20), Ui.dp(activity, 20)));
+        TextView mainLabel = Ui.text(activity,
+                prepared ? "Play" : "Prepare", 14, theme.onPrimary, true);
+        LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        labelLp.leftMargin = Ui.dp(activity, 8);
+        mainSegment.addView(mainLabel, labelLp);
+        mainSegment.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 if (prepared) {
@@ -236,7 +261,334 @@ public final class InstanceDetailsView extends FrameLayout {
                 }
             }
         });
+        Motion.press(mainSegment);
+        split.addView(mainSegment, new LinearLayout.LayoutParams(
+                0, Ui.dp(activity, 46), 1f));
+
+        // The hairline seam between the segments.
+        View seam = new View(activity);
+        seam.setBackgroundColor((theme.onPrimary & 0x00FFFFFF) | 0x33000000);
+        split.addView(seam, new LinearLayout.LayoutParams(
+                Ui.dp(activity, 1), Ui.dp(activity, 24)));
+
+        FrameLayout chevron = new FrameLayout(activity);
+        ImageView chevronIcon = new ImageView(activity);
+        chevronIcon.setImageResource(R.drawable.ic_expand_more);
+        chevronIcon.setColorFilter(theme.onPrimary);
+        chevron.addView(chevronIcon, new FrameLayout.LayoutParams(
+                Ui.dp(activity, 22), Ui.dp(activity, 22), Gravity.CENTER));
+        chevron.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showActionMenu(v);
+            }
+        });
+        Motion.press(chevron);
+        split.addView(chevron, new LinearLayout.LayoutParams(
+                Ui.dp(activity, 44), Ui.dp(activity, 46)));
+
+        splitButtonRow.addView(split, Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
+
+    /** The split button's dropdown: Build / Customise / Export (1:1). */
+    private void showActionMenu(View anchor) {
+        final FolaTheme.Spec theme = FolaApp.get().theme();
+        LinearLayout menu = Ui.column(activity, 0);
+        menu.setBackground(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
+        int pad = Ui.dp(activity, 8);
+        menu.setPadding(pad, pad, pad, pad);
+        menu.addView(menuRow(theme, "Build", "Download or verify the game files",
+                R.drawable.ic_construction, new Runnable() {
+                    @Override
+                    public void run() {
+                        shell.prepareInstance(rel, cfg);
+                    }
+                }));
+        menu.addView(menuRow(theme, "Customise instance",
+                "Icon, name, jar, index, LWJGL, log, modloader",
+                R.drawable.ic_edit, new Runnable() {
+                    @Override
+                    public void run() {
+                        new ProfileEditorDialog(activity, rel,
+                                new ProfileEditorDialog.Saved() {
+                                    @Override
+                                    public void onSaved() {
+                                        shell.showNotice(
+                                                "Instance updated \u2014 the launch profile is saved.");
+                                        shell.refreshInstances();
+                                        onInstanceChanged();
+                                    }
+                                }).show();
+                    }
+                }));
+        menu.addView(menuRow(theme, "Export instance\u2026",
+                "Pack the content to share or re-import",
+                R.drawable.ic_upload, new Runnable() {
+                    @Override
+                    public void run() {
+                        new ExportDialog(activity, rel, cfg.optString("name", rel),
+                                new ExportDialog.Ready() {
+                                    @Override
+                                    public void onReady(String stagedPath,
+                                                        String fileName, String mime) {
+                                        shell.showNotice("Packed " + fileName
+                                                + " \u2014 pick where to save it.");
+                                        if (activity instanceof org.fola.folamc.MainActivity) {
+                                            ((org.fola.folamc.MainActivity) activity)
+                                                    .pickExportDestination(stagedPath,
+                                                            fileName, mime);
+                                        }
+                                    }
+                                }).show();
+                    }
+                }));
+        int[] pos = new int[2];
+        anchor.getLocationInWindow(pos);
+        android.widget.PopupWindow popup = new android.widget.PopupWindow(menu,
+                Ui.dp(activity, 300), ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        popup.setBackgroundDrawable(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
+        popup.setOutsideTouchable(true);
+        popup.showAtLocation(this, Gravity.NO_GRAVITY,
+                Math.max(pos[0] - Ui.dp(activity, 220), Ui.dp(activity, 8)),
+                pos[1] + anchor.getHeight() + Ui.dp(activity, 4));
+        Motion.springIn(menu);
+    }
+
+    // ── the segmented strip + the Add-more row ──────────────────────────
+
+    private static String tabLabel(String tab) {
+        if ("mods".equals(tab)) {
+            return "Mods";
+        }
+        if ("screenshots".equals(tab)) {
+            return "Screenshots";
+        }
+        if ("resourcepacks".equals(tab)) {
+            return "Resourcepacks";
+        }
+        if ("shaderpacks".equals(tab)) {
+            return "Shaderpacks";
+        }
+        if ("world".equals(tab)) {
+            return "World";
+        }
+        return "Console";
+    }
+
+    private static int tabIcon(String tab) {
+        if ("mods".equals(tab)) {
+            return R.drawable.ic_extension;
+        }
+        if ("screenshots".equals(tab)) {
+            return R.drawable.ic_image;
+        }
+        if ("resourcepacks".equals(tab)) {
+            return R.drawable.ic_palette;
+        }
+        if ("shaderpacks".equals(tab)) {
+            return R.drawable.ic_auto_awesome;
+        }
+        if ("world".equals(tab)) {
+            return R.drawable.ic_public;
+        }
+        return R.drawable.ic_terminal;
+    }
+
+    /**
+     * The connected segmented strip (desktop d3ec430/0a2e7d1): the loose
+     * pills are gone — one strip of equal segments filling the row edge
+     * to edge, thin 2dp seams, persistent icons, radio semantics (the
+     * active segment fills light, the rest stay dark). Each segment is a
+     * vertical icon-over-label cell, the M3 navigation-bar anatomy, so
+     * six tabs fit a 360dp phone without scrolling.
+     */
+    private void paintTabs(FolaTheme.Spec theme) {
+        tabStrip.removeAllViews();
+        for (int i = 0; i < tabs.size(); i++) {
+            final int index = i;
+            boolean active = index == selectedTab;
+            boolean first = i == 0;
+            boolean last = i == tabs.size() - 1;
+
+            LinearLayout segment = Ui.column(activity, 0);
+            segment.setGravity(Gravity.CENTER);
+            int vpad = Ui.dp(activity, 7);
+            segment.setPadding(0, vpad, 0, vpad);
+            segment.setBackground(Ui.roundedCorners(activity,
+                    active ? theme.secondaryContainer : theme.surface,
+                    first ? 14 : 0, last ? 14 : 0,
+                    last ? 14 : 0, first ? 14 : 0));
+
+            ImageView icon = new ImageView(activity);
+            icon.setImageResource(tabIcon(tabs.get(i)));
+            icon.setColorFilter(active
+                    ? theme.onSecondaryContainer : theme.onSurfaceVariant);
+            segment.addView(icon, new LinearLayout.LayoutParams(
+                    Ui.dp(activity, 18), Ui.dp(activity, 18)));
+
+            TextView label = Ui.text(activity, tabLabel(tabs.get(i)), 10,
+                    active ? theme.onSecondaryContainer : theme.onSurfaceVariant,
+                    active);
+            label.setGravity(Gravity.CENTER);
+            label.setMaxLines(2);
+            label.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            labelLp.topMargin = Ui.dp(activity, 3);
+            segment.addView(label, labelLp);
+
+            segment.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    setTab(index);
+                }
+            });
+            Motion.press(segment);
+
+            // The thin 2dp seam between segments rides the segment's
+            // trailing margin (no seam views — a spacer child with an
+            // unbounded height would defeat the row's measure).
+            LinearLayout.LayoutParams segmentLp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (!last) {
+                segmentLp.rightMargin = Ui.dp(activity, 2);
+            }
+            tabStrip.addView(segment, segmentLp);
+        }
+    }
+
+    /**
+     * The Add-more control rides its OWN row under the strip,
+     * right-aligned (desktop picture 1) — the strip stays a pure section
+     * nav that never reflows. World gets the direct import button (no
+     * catalog category yet); mods / resourcepacks / shaderpacks open the
+     * category menu; Screenshots and Console offer nothing.
+     */
+    private void paintAddRow(FolaTheme.Spec theme) {
+        tabStripRow.removeAllViews();
+        View spring = new View(activity);
+        tabStripRow.addView(spring, new LinearLayout.LayoutParams(0, 1, 1f));
+        String tab = tabs.get(selectedTab);
+        if (!supportsAdd(tab)) {
+            return;
+        }
+        TextView addMore = Ui.pill(activity, "Add more\u2026",
+                theme.onPrimaryContainer, theme.primaryContainer);
+        addMore.setPadding(Ui.dp(activity, 14), Ui.dp(activity, 8),
+                Ui.dp(activity, 14), Ui.dp(activity, 8));
+        addMore.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if ("world".equals(tab)) {
+                    shell.pickImport(rel, tab, true);
+                } else {
+                    showAddMoreMenu(v, tab);
+                }
+            }
+        });
+        tabStripRow.addView(addMore, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    /** §8: every category tab gets the Add-more menu but Screenshots and
+     * Console (view/manage-only). */
+    private boolean supportsAdd(String tab) {
+        return !"screenshots".equals(tab) && !"console".equals(tab);
+    }
+
+    private void showAddMoreMenu(View anchor, final String tab) {
+        final FolaTheme.Spec theme = FolaApp.get().theme();
+        LinearLayout menu = Ui.column(activity, 0);
+        menu.setBackground(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
+        int pad = Ui.dp(activity, 8);
+        menu.setPadding(pad, pad, pad, pad);
+        String browseLabel = "Browse";
+        if ("mods".equals(tab)) {
+            browseLabel = "Browse mods";
+        } else if ("resourcepacks".equals(tab)) {
+            browseLabel = "Browse resource packs";
+        } else if ("shaderpacks".equals(tab)) {
+            browseLabel = "Browse shaders";
+        }
+        if (!"world".equals(tab)) {
+            menu.addView(menuRow(theme, browseLabel, "Jump to Discover",
+                    R.drawable.ic_travel_explore, new Runnable() {
+                        @Override
+                        public void run() {
+                            shell.browseFor(tab);
+                        }
+                    }));
+        }
+        menu.addView(menuRow(theme, "Import from file\u2026",
+                "world".equals(tab)
+                        ? "Pick the world's folder"
+                        : "Copies in; never overwrites",
+                R.drawable.ic_upload_file, new Runnable() {
+                    @Override
+                    public void run() {
+                        shell.pickImport(rel, tab, "world".equals(tab));
+                    }
+                }));
+        // Mods also carry the update check against their providers (the
+        // fola-mods.json origin registry) — the desktop's third entry.
+        if ("mods".equals(tab)) {
+            menu.addView(menuRow(theme, "Check for mod updates",
+                    "The providers are asked for newer files",
+                    R.drawable.ic_update, new Runnable() {
+                        @Override
+                        public void run() {
+                            new ModUpdatesDialog(activity, rel,
+                                    new ModUpdatesDialog.Done() {
+                                        @Override
+                                        public void onDone() {
+                                            reload();
+                                        }
+                                    }).show();
+                        }
+                    }));
+        }
+        int[] pos = new int[2];
+        anchor.getLocationInWindow(pos);
+        android.widget.PopupWindow popup = new android.widget.PopupWindow(menu,
+                Ui.dp(activity, 290), ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        popup.setBackgroundDrawable(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
+        popup.setOutsideTouchable(true);
+        popup.showAtLocation(this, Gravity.NO_GRAVITY,
+                Math.max(pos[0] - Ui.dp(activity, 210), Ui.dp(activity, 8)),
+                pos[1] + anchor.getHeight() + Ui.dp(activity, 4));
+        Motion.springIn(menu);
+    }
+
+    /** One dropdown row: glyph, title, supporting line. */
+    private LinearLayout menuRow(FolaTheme.Spec theme, String label,
+                                 String sub, int iconRes, final Runnable action) {
+        LinearLayout row = Ui.row(activity);
+        int pad = Ui.dp(activity, 10);
+        row.setPadding(pad, pad, pad, pad);
+        row.setBackground(Ui.ripple(activity, theme.surfaceHigh, Ui.R_ROW));
+        ImageView glyph = new ImageView(activity);
+        glyph.setImageResource(iconRes);
+        glyph.setColorFilter(theme.onSurfaceVariant);
+        row.addView(glyph, new LinearLayout.LayoutParams(
+                Ui.dp(activity, 18), Ui.dp(activity, 18)));
+        LinearLayout texts = Ui.column(activity, 0);
+        LinearLayout.LayoutParams textsLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        textsLp.leftMargin = Ui.dp(activity, 10);
+        texts.addView(Ui.text(activity, label, 14, theme.onBackground, true));
+        texts.addView(Ui.text(activity, sub, 11, theme.onSurfaceVariant, false));
+        row.addView(texts, textsLp);
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                action.run();
+            }
+        });
+        return row;
+    }
+
+    // ── launch / refresh ─────────────────────────────────────────────────
 
     /**
      * The Play flow: start the game (the engine installs any missing
@@ -245,7 +597,7 @@ public final class InstanceDetailsView extends FrameLayout {
      */
     private void launch() {
         final String rel = this.rel;
-        shell.showNotice("Launching " + cfg.optString("name", rel) + "…");
+        shell.showNotice("Launching " + cfg.optString("name", rel) + "\u2026");
         org.fola.folamc.ui.FolaApp.get().worker(new Runnable() {
             @Override
             public void run() {
@@ -281,217 +633,36 @@ public final class InstanceDetailsView extends FrameLayout {
         });
     }
 
-    /** Re-paint the status chip + primary action after a prepare flow. */
+    /** Re-paint the status chip + split button after a prepare flow. */
     public void onInstanceChanged() {
         prepared = cfg.optBoolean("prepared", true);
-        paintHeader(FolaApp.get().theme());
-        paintPrimary(FolaApp.get().theme());
+        if (statusChip != null) {
+            paintHeader(FolaApp.get().theme());
+        }
+        paintSplitButton(FolaApp.get().theme());
     }
 
-    private static String tabLabel(String tab) {
-        if ("mods".equals(tab)) {
-            return "Mods";
-        }
-        if ("screenshots".equals(tab)) {
-            return "Screenshots";
-        }
-        if ("resourcepacks".equals(tab)) {
-            return "Resourcepacks";
-        }
-        if ("shaderpacks".equals(tab)) {
-            return "Shaderpacks";
-        }
-        if ("world".equals(tab)) {
-            return "World";
-        }
-        return "Console";
-    }
+    // ── tab switching ────────────────────────────────────────────────────
 
-    private void paintTabs(FolaTheme.Spec theme) {
-        tabShelf.removeAllViews();
-        for (int i = 0; i < tabs.size(); i++) {
-            final int index = i;
-            boolean active = index == selectedTab;
-            TextView chip = Ui.pill(activity, tabLabel(tabs.get(i)),
-                    active ? theme.onSecondaryContainer : theme.onSurfaceVariant,
-                    active ? theme.secondaryContainer : theme.surface);
-            chip.setPadding(Ui.dp(activity, 14), Ui.dp(activity, 8),
-                    Ui.dp(activity, 14), Ui.dp(activity, 8));
-            chip.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    setTab(index);
-                }
-            });
-            tabShelf.addView(chip, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            View gap = new View(activity);
-            tabShelf.addView(gap, new LinearLayout.LayoutParams(Ui.dp(activity, 8), 1));
-        }
-
-        // The Add more… action (§8) rides the shelf's right edge.
-        View spring = new View(activity);
-        tabShelf.addView(spring, new LinearLayout.LayoutParams(0, 1, 1f));
-        String tab = tabs.get(selectedTab);
-        if (supportsAdd(tab)) {
-            TextView addMore = Ui.pill(activity, "Add more\u2026",
-                    theme.onPrimaryContainer, theme.primaryContainer);
-            addMore.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 8),
-                    Ui.dp(activity, 12), Ui.dp(activity, 8));
-            addMore.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    showAddMoreMenu(v, tab);
-                }
-            });
-            tabShelf.addView(addMore, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        }
-    }
-
-    /** §8: every category tab gets the Add-more menu but Screenshots and
-     * Console (view/manage-only). */
-    private boolean supportsAdd(String tab) {
-        return !"screenshots".equals(tab) && !"console".equals(tab);
-    }
-
-    private void showAddMoreMenu(View anchor, final String tab) {
-        final FolaTheme.Spec theme = FolaApp.get().theme();
-        LinearLayout menu = Ui.column(activity, 0);
-        menu.setBackground(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
-        int pad = Ui.dp(activity, 8);
-        menu.setPadding(pad, pad, pad, pad);
-        if ("mods".equals(tab) || "resourcepacks".equals(tab) || "shaderpacks".equals(tab)) {
-            menu.addView(menuRow(theme, "Browse", "Jump to Discover", new Runnable() {
-                @Override
-                public void run() {
-                    shell.browseFor(tab);
-                }
-            }));
-        }
-        menu.addView(menuRow(theme, "Import from file\u2026",
-                "world".equals(tab)
-                        ? "Pick the world's folder"
-                        : "Copies in; never overwrites",
-                new Runnable() {
-                    @Override
-                    public void run() {
-                        shell.pickImport(rel, tab, "world".equals(tab));
-                    }
-                }));
-        // Mods also carry the update check against their providers (the
-        // fola-mods.json origin registry) — the desktop's third entry.
-        if ("mods".equals(tab)) {
-            menu.addView(menuRow(theme, "Check for mod updates",
-                    "The providers are asked for newer files", new Runnable() {
-                        @Override
-                        public void run() {
-                            new ModUpdatesDialog(activity, rel,
-                                    new ModUpdatesDialog.Done() {
-                                        @Override
-                                        public void onDone() {
-                                            reload();
-                                        }
-                                    }).show();
-                        }
-                    }));
-        }
-        int[] pos = new int[2];
-        anchor.getLocationInWindow(pos);
-        android.widget.PopupWindow popup = new android.widget.PopupWindow(menu,
-                Ui.dp(activity, 280), ViewGroup.LayoutParams.WRAP_CONTENT, true);
-        popup.setBackgroundDrawable(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
-        popup.setOutsideTouchable(true);
-        popup.showAtLocation(this, Gravity.NO_GRAVITY,
-                Math.max(pos[0] - Ui.dp(activity, 200), Ui.dp(activity, 8)),
-                pos[1] + anchor.getHeight() + Ui.dp(activity, 4));
-        Motion.springIn(menu);
-    }
-
-    /** The Edit dropdown: Customise instance + Export instance… (the
-     * desktop's edit_menu, entry for entry). */
-    private void showEditMenu(View anchor) {
-        final FolaTheme.Spec theme = FolaApp.get().theme();
-        LinearLayout menu = Ui.column(activity, 0);
-        menu.setBackground(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
-        int pad = Ui.dp(activity, 8);
-        menu.setPadding(pad, pad, pad, pad);
-        menu.addView(menuRow(theme, "Customise instance",
-                "Icon, name, jar, index, LWJGL, log, modloader",
-                new Runnable() {
-                    @Override
-                    public void run() {
-                        new ProfileEditorDialog(activity, rel,
-                                new ProfileEditorDialog.Saved() {
-                                    @Override
-                                    public void onSaved() {
-                                        shell.showNotice(
-                                                "Instance updated \u2014 the launch profile is saved.");
-                                        shell.refreshInstances();
-                                        onInstanceChanged();
-                                    }
-                                }).show();
-                    }
-                }));
-        menu.addView(menuRow(theme, "Export instance\u2026",
-                "Pack the content to share or re-import", new Runnable() {
-                    @Override
-                    public void run() {
-                        new ExportDialog(activity, rel, cfg.optString("name", rel),
-                                new ExportDialog.Ready() {
-                                    @Override
-                                    public void onReady(String stagedPath,
-                                                        String fileName, String mime) {
-                                        shell.showNotice("Packed " + fileName + " \u2014 pick where to save it.");
-                                        if (activity instanceof org.fola.folamc.MainActivity) {
-                                            ((org.fola.folamc.MainActivity) activity)
-                                                    .pickExportDestination(stagedPath,
-                                                            fileName, mime);
-                                        }
-                                    }
-                                }).show();
-                    }
-                }));
-        int[] pos = new int[2];
-        anchor.getLocationInWindow(pos);
-        android.widget.PopupWindow popup = new android.widget.PopupWindow(menu,
-                Ui.dp(activity, 300), ViewGroup.LayoutParams.WRAP_CONTENT, true);
-        popup.setBackgroundDrawable(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
-        popup.setOutsideTouchable(true);
-        popup.showAtLocation(this, Gravity.NO_GRAVITY,
-                Math.max(pos[0] - Ui.dp(activity, 220), Ui.dp(activity, 8)),
-                pos[1] + anchor.getHeight() + Ui.dp(activity, 4));
-        Motion.springIn(menu);
-    }
-
-    private LinearLayout menuRow(FolaTheme.Spec theme, String label,
-                                 String sub, final Runnable action) {
-        LinearLayout row = Ui.row(activity);
-        int pad = Ui.dp(activity, 10);
-        row.setPadding(pad, pad, pad, pad);
-        row.setBackground(Ui.ripple(activity, theme.surfaceHigh, Ui.R_ROW));
-        LinearLayout texts = Ui.column(activity, 0);
-        texts.addView(Ui.text(activity, label, 14, theme.onBackground, true));
-        texts.addView(Ui.text(activity, sub, 11, theme.onSurfaceVariant, false));
-        row.addView(texts, Ui.linear(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        row.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                action.run();
-            }
-        });
-        return row;
-    }
-
-    /** The §6 tab switch: ~260 ms content fade, no full re-entrance. */
+    /**
+     * The §6 tab switch: ~260 ms slide + fade — the pane travels 8dp from
+     * the direction of travel (matching the desktop's animated swap),
+     * never a hard cut.
+     */
     public void setTab(int index) {
+        int previous = selectedTab;
         selectedTab = Math.max(0, Math.min(index, tabs.size() - 1));
-        paintTabs(FolaApp.get().theme());
-        paintContent(FolaApp.get().theme());
-        contentArea.setAlpha(0f);
-        contentArea.animate().alpha(1f).setDuration(260)
-                .setInterpolator(Motion.STANDARD_SPATIAL).start();
+        FolaTheme.Spec theme = FolaApp.get().theme();
+        paintTabs(theme);
+        paintAddRow(theme);
+        paintContent(theme);
+        if (selectedTab != previous && !Motion.seen) {
+            int direction = selectedTab > previous ? 1 : -1;
+            contentArea.setTranslationX(Ui.dp(activity, -8) * direction);
+            contentArea.setAlpha(0f);
+            contentArea.animate().translationX(0f).alpha(1f).setDuration(260)
+                    .setInterpolator(Motion.EXPRESSIVE_SPATIAL_FAST).start();
+        }
     }
 
     /** Re-scan through the bridge (open / tab switch / import / delete). */
@@ -510,6 +681,8 @@ public final class InstanceDetailsView extends FrameLayout {
         });
     }
 
+    // ── the active tab's content ─────────────────────────────────────────
+
     private void paintContent(FolaTheme.Spec theme) {
         contentArea.removeAllViews();
         if (details == null) {
@@ -525,9 +698,7 @@ public final class InstanceDetailsView extends FrameLayout {
         }
         JSONArray entries = details.optJSONArray(tab);
         if (entries == null || entries.length() == 0) {
-            contentArea.addView(Ui.text(activity,
-                    "Nothing here yet \u2014 Add more\u2026 copies content in.",
-                    13, theme.onSurfaceVariant, false), Ui.linear(
+            contentArea.addView(emptyState(theme, tab), Ui.linear(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             return;
         }
@@ -537,6 +708,74 @@ public final class InstanceDetailsView extends FrameLayout {
                 contentArea.addView(entryRow(theme, entry, tab));
             }
         }
+    }
+
+    /**
+     * The category's empty state (the desktop's per-tab copy, 1:1):
+     * glyph, title, body — and for categories that support adding, the
+     * §8 CTA button too.
+     */
+    private LinearLayout emptyState(FolaTheme.Spec theme, final String tab) {
+        String title;
+        String body;
+        if ("mods".equals(tab)) {
+            title = "No mods installed";
+            body = "Add .jar files, or browse mods on Discover.";
+        } else if ("screenshots".equals(tab)) {
+            title = "No screenshots yet";
+            body = "Screenshots from this instance will appear here after you play.";
+        } else if ("resourcepacks".equals(tab)) {
+            title = "No resource packs installed";
+            body = "Import a .zip to change the look of the game.";
+        } else if ("shaderpacks".equals(tab)) {
+            title = "No shader packs installed";
+            body = "Import a .zip to light the game up.";
+        } else {
+            title = "No worlds yet";
+            body = "Import a world folder \u2014 worlds also appear here after you play.";
+        }
+        LinearLayout card = Ui.column(activity, 0);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.setBackground(Ui.rounded(activity, theme.surface, Ui.R_CARD));
+        int pad = Ui.dp(activity, 18);
+        card.setPadding(pad, pad, pad, pad);
+
+        ImageView glyph = new ImageView(activity);
+        glyph.setImageResource(tabIcon(tab));
+        glyph.setColorFilter(theme.onSurfaceFaint);
+        LinearLayout.LayoutParams glyphLp = new LinearLayout.LayoutParams(
+                Ui.dp(activity, 32), Ui.dp(activity, 32));
+        glyphLp.gravity = Gravity.CENTER_HORIZONTAL;
+        glyphLp.bottomMargin = Ui.dp(activity, 6);
+        card.addView(glyph, glyphLp);
+        card.addView(Ui.text(activity, title, 15, theme.onBackground, true));
+        TextView bodyText = Ui.text(activity, body, 12, theme.onSurfaceVariant, false);
+        bodyText.setGravity(Gravity.CENTER);
+        card.addView(bodyText, Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        if (supportsAdd(tab)) {
+            TextView cta = Ui.pill(activity, "Add more\u2026",
+                    theme.onPrimaryContainer, theme.primaryContainer);
+            cta.setPadding(Ui.dp(activity, 14), Ui.dp(activity, 8),
+                    Ui.dp(activity, 14), Ui.dp(activity, 8));
+            LinearLayout.LayoutParams ctaLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            ctaLp.gravity = Gravity.CENTER_HORIZONTAL;
+            ctaLp.topMargin = Ui.dp(activity, 10);
+            card.addView(cta, ctaLp);
+            cta.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if ("world".equals(tab)) {
+                        shell.pickImport(rel, tab, true);
+                    } else {
+                        shell.browseFor(tab);
+                    }
+                }
+            });
+        }
+        return card;
     }
 
     /** One content row: category glyph, name, size/type, delete. */
@@ -590,34 +829,350 @@ public final class InstanceDetailsView extends FrameLayout {
         return row;
     }
 
-    /** The Console tab: this instance's own latest.log tail, monospace. */
+    // ── the Console tab ──────────────────────────────────────────────────
+
+    /** The console snapshot this view last loaded (null/empty = none —
+     * the bridge answers {"console": null} when there is no log). */
+    private JSONObject consoleSnapshot() {
+        JSONObject console = details == null
+                ? null : details.optJSONObject("console");
+        return console != null && console.length() > 0 ? console : null;
+    }
+
+    private java.util.ArrayList<String> consoleLines() {
+        java.util.ArrayList<String> out = new java.util.ArrayList<String>();
+        JSONObject console = consoleSnapshot();
+        JSONArray lines = console == null ? null : console.optJSONArray("lines");
+        if (lines != null) {
+            for (int i = 0; i < lines.length(); i++) {
+                out.add(lines.optString(i, ""));
+            }
+        }
+        return out;
+    }
+
+    /** The header title, the desktop's exact format. */
+    private String consoleTitle() {
+        JSONObject console = consoleSnapshot();
+        String name = cfg.optString("name", rel);
+        if (console == null) {
+            return "No console output yet";
+        }
+        return "latest.log \u2014 last " + linesCount() + " lines of "
+                + name + " (" + Ui.humanBytes(console.optLong("bytes", 0)) + ")";
+    }
+
+    private int linesCount() {
+        JSONObject console = consoleSnapshot();
+        JSONArray lines = console == null ? null : console.optJSONArray("lines");
+        return lines == null ? 0 : lines.length();
+    }
+
+    /**
+     * One console line wrapped for display: tokens longer than 96 chars
+     * (paths, classpaths) get a zero-width space every 96 characters —
+     * the Unicode line breaker treats U+200B as a wrap opportunity, so
+     * the card keeps its width and the path folds. Copy writes the RAW
+     * lines, never this display form (the desktop's rule, 1:1).
+     */
+    static String wrapConsoleLine(String line) {
+        if (line == null) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder(line.length() + 8);
+        int tokenStart = -1;
+        int lastFlush = 0;
+        for (int i = 0; i <= line.length(); i++) {
+            char ch = i < line.length() ? line.charAt(i) : ' ';
+            boolean white = i == line.length() || ch == ' '
+                    || ch == '\t' || ch == '\r' || ch == '\n';
+            if (white) {
+                if (tokenStart >= 0) {
+                    if (i - tokenStart > CONSOLE_TOKEN_CHUNK) {
+                        out.append(line, lastFlush, tokenStart);
+                        int emitted = 0;
+                        for (int j = tokenStart; j < i; j++) {
+                            out.append(line.charAt(j));
+                            emitted++;
+                            if (emitted % CONSOLE_TOKEN_CHUNK == 0) {
+                                out.append('\u200B');
+                            }
+                        }
+                        lastFlush = i;
+                    }
+                    tokenStart = -1;
+                }
+            } else if (tokenStart < 0) {
+                tokenStart = i;
+            }
+        }
+        out.append(line, lastFlush, line.length());
+        return out.toString();
+    }
+
+    /** The console Copy button: RAW lines to the clipboard, then the
+     * check + "Copied" receipt for 1.6 s (the desktop's receipt). A
+     * pill with the glyph + label, tonal like the desktop's. */
+    private LinearLayout consoleCopyButton(FolaTheme.Spec theme,
+                                            final String rawText) {
+        final boolean copied = System.currentTimeMillis() - copiedAtMs < 1600L;
+        LinearLayout button = Ui.row(activity);
+        button.setBackground(Ui.ripple(activity, copied
+                ? theme.secondaryContainer : theme.surfaceHigh, 20));
+        button.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 8),
+                Ui.dp(activity, 12), Ui.dp(activity, 8));
+        ImageView mark = new ImageView(activity);
+        mark.setImageResource(copied ? R.drawable.ic_check_circle
+                : R.drawable.ic_content_copy);
+        mark.setColorFilter(copied ? theme.onSecondaryContainer
+                : theme.onSurfaceVariant);
+        button.addView(mark, new LinearLayout.LayoutParams(
+                Ui.dp(activity, 16), Ui.dp(activity, 16)));
+        TextView label = Ui.text(activity, copied ? "Copied" : "Copy",
+                12, copied ? theme.onSecondaryContainer : theme.onSurfaceVariant,
+                false);
+        LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        labelLp.leftMargin = Ui.dp(activity, 6);
+        button.addView(label, labelLp);
+        button.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                copiedAtMs = System.currentTimeMillis();
+                try {
+                    android.content.ClipboardManager clipboard =
+                            (android.content.ClipboardManager) activity
+                                    .getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+                    if (clipboard != null) {
+                        clipboard.setPrimaryClip(android.content.ClipData
+                                .newPlainText("console", rawText));
+                    }
+                } catch (Throwable ignored) {
+                    // The receipt still shows; the harness has no clipboard.
+                }
+                FolaTheme.Spec now = FolaApp.get().theme();
+                paintContent(now);
+            }
+        });
+        return button;
+    }
+
+    /** The fullscreen toggle glyph pair (the catalog-safe pair). */
+    private View consoleFullscreenButton(FolaTheme.Spec theme, final boolean fullscreen) {
+        return Ui.iconButton(activity,
+                fullscreen ? R.drawable.ic_close_fullscreen
+                        : R.drawable.ic_open_in_full,
+                theme.onSurfaceVariant,
+                fullscreen ? "Exit fullscreen" : "Fullscreen console",
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (fullscreen) {
+                            shell.closeConsoleFullscreen();
+                        } else {
+                            shell.openConsoleFullscreen(InstanceDetailsView.this);
+                        }
+                    }
+                });
+    }
+
+    /**
+     * The Console tab: the header (terminal glyph, the truncated title,
+     * Copy, the fullscreen toggle) and the log card — monospace, folded
+     * lines, stretching to the bottom of the pane and scrolling inside
+     * itself (no dead band under the log).
+     */
     private void paintConsole(FolaTheme.Spec theme) {
-        JSONObject console = details.optJSONObject("console");
-        if (console == null || console.isNull("console")) {
-            contentArea.addView(Ui.text(activity,
-                    "No log yet \u2014 the console fills once this instance runs.",
-                    13, theme.onSurfaceVariant, false), Ui.linear(
+        JSONObject console = consoleSnapshot();
+        if (console == null) {
+            contentArea.addView(emptyConsole(theme), Ui.linear(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             return;
         }
-        long bytes = console.optLong("bytes", 0);
-        contentArea.addView(Ui.text(activity,
-                "latest.log \u00B7 " + Ui.humanBytes(bytes) + " \u00B7 newest first",
-                12, theme.onSurfaceVariant, false), Ui.linear(
+
+        LinearLayout consoleBlock = Ui.column(activity, 0);
+
+        // The header row.
+        LinearLayout head = Ui.row(activity);
+        ImageView glyph = new ImageView(activity);
+        glyph.setImageResource(R.drawable.ic_terminal);
+        glyph.setColorFilter(theme.onSurfaceVariant);
+        head.addView(glyph, new LinearLayout.LayoutParams(
+                Ui.dp(activity, 16), Ui.dp(activity, 16)));
+        TextView title = Ui.text(activity, consoleTitle(), 12,
+                theme.onSurfaceVariant, true);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        titleLp.leftMargin = Ui.dp(activity, 8);
+        title.setMaxLines(1);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        head.addView(title, titleLp);
+        head.addView(consoleCopyButton(theme, rawConsoleText()));
+        View fullscreen = consoleFullscreenButton(theme, false);
+        LinearLayout.LayoutParams fullLp = new LinearLayout.LayoutParams(
+                Ui.dp(activity, 44), Ui.dp(activity, 44));
+        fullLp.leftMargin = Ui.dp(activity, 4);
+        head.addView(fullscreen, fullLp);
+        consoleBlock.addView(head, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // The log card: grows to the bottom of the pane, scrolls inside.
+        LinearLayout card = Ui.column(activity, 0);
+        card.setBackground(Ui.rounded(activity, theme.surfaceHigh, 16));
+        int pad = Ui.dp(activity, 14);
+        card.setPadding(pad, pad, pad, pad);
         TextView log = Ui.text(activity, "", 11, theme.onSurfaceVariant, false);
         log.setTypeface(Typeface.MONOSPACE);
         StringBuilder builder = new StringBuilder();
-        JSONArray lines = console.optJSONArray("lines");
-        if (lines != null) {
-            for (int i = 0; i < lines.length(); i++) {
-                builder.append(lines.optString(i, "")).append('\n');
-            }
+        for (String line : consoleLines()) {
+            builder.append(wrapConsoleLine(line)).append('\n');
         }
         log.setText(builder.toString());
-        LinearLayout.LayoutParams logLp = Ui.linear(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        Ui.margins(logLp, activity, 0, 8, 0, 0);
-        contentArea.addView(log, logLp);
+        card.addView(log, Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams cardLp = Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 300));
+        Ui.margins(cardLp, activity, 0, 8, 0, 0);
+        consoleBlock.addView(card, cardLp);
+        stretchConsoleCard(consoleBlock, card);
+
+        contentArea.addView(consoleBlock, Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    /** The console empty state (still full-card, desktop copy). */
+    private LinearLayout emptyConsole(FolaTheme.Spec theme) {
+        LinearLayout card = Ui.column(activity, 0);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.setBackground(Ui.rounded(activity, theme.surface, Ui.R_CARD));
+        int pad = Ui.dp(activity, 18);
+        card.setPadding(pad, pad, pad, pad);
+        ImageView glyph = new ImageView(activity);
+        glyph.setImageResource(R.drawable.ic_terminal);
+        glyph.setColorFilter(theme.onSurfaceFaint);
+        LinearLayout.LayoutParams glyphLp = new LinearLayout.LayoutParams(
+                Ui.dp(activity, 32), Ui.dp(activity, 32));
+        glyphLp.gravity = Gravity.CENTER_HORIZONTAL;
+        glyphLp.bottomMargin = Ui.dp(activity, 6);
+        card.addView(glyph, glyphLp);
+        card.addView(Ui.text(activity, "No console output yet",
+                15, theme.onBackground, true));
+        TextView body = Ui.text(activity,
+                "This instance has no log \u2014 its own output will appear here after it runs.",
+                12, theme.onSurfaceVariant, false);
+        body.setGravity(Gravity.CENTER);
+        card.addView(body, Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return card;
+    }
+
+    /** The RAW console text (no ZWSP) — what Copy writes. */
+    private String rawConsoleText() {
+        StringBuilder builder = new StringBuilder();
+        java.util.ArrayList<String> lines = consoleLines();
+        for (int i = 0; i < lines.size(); i++) {
+            if (i > 0) {
+                builder.append('\n');
+            }
+            builder.append(lines.get(i));
+        }
+        return builder.toString();
+    }
+
+    /**
+     * The console card owns the rest of the viewport once laid out: its
+     * height becomes (the scroller's height less the card's top offset),
+     * so the card never ends in a dead band and always scrolls inside
+     * itself — the desktop's full-height log card on a phone surface.
+     */
+    private void stretchConsoleCard(final LinearLayout block, final LinearLayout card) {
+        card.post(new Runnable() {
+            @Override
+            public void run() {
+                if (scroller == null || scroller.getHeight() <= 0) {
+                    return;
+                }
+                int topInViewport = card.getTop() - scroller.getScrollY();
+                int available = scroller.getHeight()
+                        - scroller.getPaddingBottom() - topInViewport;
+                int height = Math.max(available, Ui.dp(activity, 240));
+                if (card.getHeight() != height || card.getLayoutParams().height != height) {
+                    ViewGroup.LayoutParams lp = card.getLayoutParams();
+                    lp.height = height;
+                    card.setLayoutParams(lp);
+                }
+            }
+        });
+    }
+
+    // ── the fullscreen console (its own UI) ──────────────────────────────
+
+    /**
+     * The fullscreen console page (the desktop's render_console_fullscreen):
+     * the console opened as ITS OWN UI — while it is mounted the shell's
+     * topbar / nav sit behind it and nothing there can be clicked or
+     * scrolled. One header (terminal glyph, the title, Copy, the exit
+     * toggle) and the log card below with no max height — the card
+     * fills the window and scrolls inside itself.
+     */
+    public View buildConsoleFullscreen() {
+        final FolaTheme.Spec theme = FolaApp.get().theme();
+        FrameLayout layer = new FrameLayout(activity);
+        layer.setBackgroundColor(theme.background);
+
+        LinearLayout column = Ui.column(activity, 0);
+        int hpad = Ui.dp(activity, 20);
+        column.setPadding(hpad, Ui.dp(activity, 16), hpad, Ui.dp(activity, 16));
+
+        // The header.
+        LinearLayout head = Ui.row(activity);
+        ImageView glyph = new ImageView(activity);
+        glyph.setImageResource(R.drawable.ic_terminal);
+        glyph.setColorFilter(theme.onSurfaceVariant);
+        head.addView(glyph, new LinearLayout.LayoutParams(
+                Ui.dp(activity, 20), Ui.dp(activity, 20)));
+        TextView title = Ui.text(activity, consoleTitle(), 16,
+                theme.onBackground, true);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        titleLp.leftMargin = Ui.dp(activity, 12);
+        title.setMaxLines(1);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        head.addView(title, titleLp);
+        head.addView(consoleCopyButton(theme, rawConsoleText()));
+        View exit = consoleFullscreenButton(theme, true);
+        LinearLayout.LayoutParams exitLp = new LinearLayout.LayoutParams(
+                Ui.dp(activity, 44), Ui.dp(activity, 44));
+        exitLp.leftMargin = Ui.dp(activity, 4);
+        head.addView(exit, exitLp);
+        column.addView(head, Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // The card: no max height — it fills the window.
+        ScrollView cardScroll = new ScrollView(activity);
+        LinearLayout card = Ui.column(activity, 0);
+        card.setBackground(Ui.rounded(activity, theme.surfaceHigh, 16));
+        int pad = Ui.dp(activity, 16);
+        card.setPadding(pad, pad, pad, pad);
+        TextView log = Ui.text(activity, "", 11, theme.onSurfaceVariant, false);
+        log.setTypeface(Typeface.MONOSPACE);
+        StringBuilder builder = new StringBuilder();
+        for (String line : consoleLines()) {
+            builder.append(wrapConsoleLine(line)).append('\n');
+        }
+        log.setText(builder.toString());
+        card.addView(log, Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        cardScroll.addView(card, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams cardLp = Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0);
+        cardLp.weight = 1f;
+        Ui.margins(cardLp, activity, 0, 14, 0, 0);
+        column.addView(cardScroll, cardLp);
+
+        layer.addView(column, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        return layer;
     }
 }

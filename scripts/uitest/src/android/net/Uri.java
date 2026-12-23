@@ -19,4 +19,8 @@ public class Uri {
         return null;
     }
 
+    public String getScheme() {
+        return encoded != null && encoded.contains("://")
+                ? encoded.substring(0, encoded.indexOf("://")) : null;
+    }
 }

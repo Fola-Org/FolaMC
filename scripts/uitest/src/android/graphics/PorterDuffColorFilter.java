@@ -1,7 +1,7 @@
 package android.graphics;
 
 /** Harness shim. */
-public final class PorterDuffColorFilter {
+public final class PorterDuffColorFilter extends ColorFilter {
     public final int color;
     public final PorterDuff.Mode mode;
 

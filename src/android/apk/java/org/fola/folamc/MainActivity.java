@@ -315,6 +315,8 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_SAVE_EXPORT = 43;
     private static final int REQUEST_PICK_MODPACK = 45;
     private static final int REQUEST_PICK_LAUNCHER = 46;
+    private static final int REQUEST_PICK_JAVA = 47;
+    private int pickJavaMajor;
 
     private String importRel;
     private String importCategory;
@@ -343,6 +345,81 @@ public final class MainActivity extends Activity {
                 main.showNotice("No document picker on this device.");
             }
         }
+    }
+
+    /**
+     * The Java executable picker (Settings > Java installation, the
+     * Browse button): ACTION_OPEN_DOCUMENT — the picked file's real
+     * path (external-storage documents resolve to /storage/emulated/0/…)
+     * lands in the executable field that asked for it.
+     */
+    public void pickJavaExecutable(int major) {
+        pickJavaMajor = major;
+        try {
+            android.content.Intent intent = new android.content.Intent(
+                    android.content.Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            startActivityForResult(intent, REQUEST_PICK_JAVA);
+        } catch (Throwable noPicker) {
+            if (main != null) {
+                main.showNotice("No document picker on this device.");
+            }
+        }
+    }
+
+    /**
+     * Resolve a picked document Uri to a real filesystem path when the
+     * provider is the external storage (the launcher's public tree);
+     * null when the document lives somewhere the bridge cannot reach.
+     */
+    private String resolveRealPath(android.net.Uri uri) {
+        if (uri == null) {
+            return null;
+        }
+        if ("file".equals(uri.getScheme())) {
+            return uri.getPath();
+        }
+        try {
+            android.database.Cursor cursor = getContentResolver().query(uri,
+                    new String[]{android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID},
+                    null, null, null);
+            if (cursor != null) {
+                try {
+                    if (cursor.moveToFirst()) {
+                        String id = cursor.getString(0);
+                        if (id != null && id.startsWith("primary:")) {
+                            return "/storage/emulated/0/"
+                                    + id.substring("primary:".length());
+                        }
+                    }
+                } finally {
+                    cursor.close();
+                }
+            }
+        } catch (Throwable ignored) {
+            // not an external-storage document
+        }
+        return null;
+    }
+
+    /** The Java executable pick answered: route the path into Settings. */
+    private void handleJavaPick(int resultCode, android.content.Intent data) {
+        int major = pickJavaMajor;
+        pickJavaMajor = 0;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            return;
+        }
+        String path = resolveRealPath(data.getData());
+        if (main == null) {
+            return;
+        }
+        if (path == null || path.isEmpty()) {
+            main.showNotice("That file is not in shared storage \u2014 "
+                    + "type its path instead.");
+            return;
+        }
+        main.onJavaExecutablePicked(major, path);
     }
 
     /**
@@ -423,6 +500,10 @@ public final class MainActivity extends Activity {
         }
         if (requestCode == REQUEST_PICK_LAUNCHER) {
             handleLauncherImportPick(resultCode, data);
+            return;
+        }
+        if (requestCode == REQUEST_PICK_JAVA) {
+            handleJavaPick(resultCode, data);
             return;
         }
         final String rel = importRel;

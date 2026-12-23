@@ -70,11 +70,14 @@ public final class FolaApp {
     private static FolaApp instance;
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ExecutorService workers = Executors.newFixedThreadPool(2);
+    /** The bridge-call pool. Non-final: the render harness swaps in a
+     * same-thread executor so every call's UI callback lands before its
+     * snapshot (the device keeps the fixed pool). */
+    private ExecutorService workers = Executors.newFixedThreadPool(2);
 
     /** Keep in sync with DEFAULT_VERSION in src/version.rs (the source
      * the JNI versionInfo() answer and the APK versionName come from). */
-    private String version = "0.1.0_2a";
+    private String version = "23.12.26/1";
     private FolaTheme.Spec theme = FolaTheme.dark();
     private JSONObject settings = new JSONObject();
     private JSONObject accounts = new JSONObject();
@@ -136,7 +139,7 @@ public final class FolaApp {
             public String run() throws Exception {
                 String raw = Launcher.versionInfo();
                 JSONObject parsed = new JSONObject(raw);
-                return parsed.optString("launcher", "0.1.0_2a");
+                return parsed.optString("launcher", "23.12.26/1");
             }
         }, new Ui<String>() {
             @Override
@@ -243,6 +246,16 @@ public final class FolaApp {
         }
         String value = child.optString(field, fallback);
         return value == null || value.isEmpty() ? fallback : value;
+    }
+
+    /** optJSONObject(section.field), null-safe. */
+    public static JSONObject optObject(JSONObject root, String section,
+                                       String field) {
+        if (root == null) {
+            return null;
+        }
+        JSONObject child = root.optJSONObject(section);
+        return child == null ? null : child.optJSONObject(field);
     }
 
     /** optBoolean(section.field) with a default, null-safe. */
