@@ -1614,11 +1614,6 @@ impl JavaClientView {
         if self.tick_settings_java_install() {
             animating = true;
         }
-        // The Update menu's artifact download (byte counters polled per
-        // frame while it runs).
-        if self.tick_settings_update() {
-            animating = true;
-        }
         if self.tick_tile_drag(now_ms) {
             animating = true;
         }

@@ -385,14 +385,8 @@ pub(super) struct UpdateUi {
     pub artifact: Option<String>,
     /// Check error (network down, unparsable index…).
     pub error: Option<String>,
-    /// An update download is running.
-    pub downloading: bool,
-    /// Byte counters polled by the tick loop.
-    pub progress: Option<(Arc<std::sync::atomic::AtomicU64>, Arc<std::sync::atomic::AtomicU64>)>,
-    pub fraction: f32,
-    /// The downloaded artifact, ready to install.
-    pub downloaded_path: Option<PathBuf>,
-    /// Install/error feedback line.
+    /// Install/quit feedback line (only shown when the updater could not
+    /// be started — a successful hand-off quits the launcher).
     pub status: Option<(String, bool)>,
 }
 
@@ -5248,25 +5242,11 @@ impl JavaClientView {
     // last time a check ran, and offers the platform's `_UPDATE` artifact
     // for download + install.
 
-    pub(super) fn tick_settings_update(&mut self) -> bool {
-        let Some((done, total)) = &self.settings.update.progress else {
-            return false;
-        };
-        let d = done.load(std::sync::atomic::Ordering::Relaxed);
-        let t = total.load(std::sync::atomic::Ordering::Relaxed);
-        self.settings.update.fraction = if t == 0 {
-            0.0
-        } else {
-            (d as f32 / t as f32).clamp(0.0, 1.0)
-        };
-        true
-    }
-
     /// Check FolaAssets' `Binary/index.json` for a newer release. Runs in
     /// the background and stores the result in the menu state + the
     /// persisted updater memory (last check / known latest).
     pub(super) fn check_for_updates(&mut self, cx: &mut Context<Self>) {
-        if self.settings.update.checking || self.settings.update.downloading {
+        if self.settings.update.checking {
             return;
         }
         self.settings.update.checking = true;
@@ -5330,72 +5310,105 @@ impl JavaClientView {
         cx.notify();
     }
 
-    /// Download the platform's `_UPDATE` artifact from FolaAssets.
-    pub(super) fn download_update(&mut self, cx: &mut Context<Self>) {
-        if self.settings.update.downloading {
+    /// Install the update through the bundled updater helper.
+    ///
+    /// The launcher writes the `update.info` hand-off file next to its own
+    /// binary, starts `updater.exe` (Windows) / `updater` (Linux, macOS)
+    /// from the same folder, and quits — the updater's own dialog takes
+    /// over from there: it downloads the target release with the wavy
+    /// progress bar ("Updating 0.1.0 -> 0.2.0 — % (byte / target byte)"),
+    /// replaces the install the way the OS spec asks (Windows: what the
+    /// installer's Update function did; Linux: the bin is deleted and the
+    /// new one takes its place; macOS: the image's contents are copied
+    /// over), then restarts FolaMC.
+    pub(super) fn install_update(&mut self, cx: &mut Context<Self>) {
+        // The target: the newest release the last check saw.
+        let Some(update_verid) = self
+            .settings
+            .update
+            .latest_verid
+            .or(self.settings.data.updater.known_latest_verid)
+        else {
+            self.settings.update.status =
+                Some(("Run a check first — no update version is known.".into(), true));
+            cx.notify();
             return;
-        }
-        let Some(rel) = self.settings.update.artifact.clone() else {
+        };
+        let update_version = self
+            .settings
+            .update
+            .latest
+            .clone()
+            .or_else(|| self.settings.data.updater.known_latest.clone())
+            .unwrap_or_else(|| "unknown".into());
+
+        // Where the launcher lives — the updater ships beside it and the
+        // update.info lands next to both.
+        let Some(exe_dir) = std::env::current_exe()
+            .ok()
+            .and_then(|path| path.parent().map(|p| p.to_path_buf()))
+        else {
             self.settings.update.status = Some((
-                "This version publishes no update artifact for this platform.".into(),
+                "Could not resolve the FolaMC install folder.".into(),
                 true,
             ));
             cx.notify();
             return;
         };
-        let done = Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let total = Arc::new(std::sync::atomic::AtomicU64::new(0));
-        self.settings.update.downloading = true;
-        self.settings.update.progress = Some((done.clone(), total.clone()));
-        self.settings.update.status = None;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let progress = move |d: u64, t: u64| {
-                done.store(d, std::sync::atomic::Ordering::Relaxed);
-                total.store(t, std::sync::atomic::Ordering::Relaxed);
-            };
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    crate::launcher::update::download_update_blocking(&rel, &progress)
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.settings.update.downloading = false;
-                this.settings.update.progress = None;
-                match result {
-                    Ok(path) => {
-                        this.settings.update.downloaded_path = Some(path);
-                        this.settings.update.status =
-                            Some(("Update downloaded — install it now.".into(), false));
-                    }
-                    Err(e) => {
-                        tracing::warn!("update download failed: {e:#}");
-                        this.settings.update.status =
-                            Some((format!("Download failed: {e:#}"), true));
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
 
-    /// Launch the downloaded update artifact (msi / dmg / zip per OS).
-    pub(super) fn install_update(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.settings.update.downloaded_path.clone() else {
+        let info = crate::launcher::update::UpdateInfo {
+            curr_version_id: crate::version::VERID,
+            curr_version: crate::version::version(),
+            installed_date: self
+                .settings
+                .data
+                .updater
+                .installed_date
+                .clone()
+                .unwrap_or_default(),
+            update_version_id: update_verid,
+            update_version,
+        };
+        if let Err(e) = crate::launcher::update::write_update_info(&exe_dir, &info) {
+            self.settings.update.status =
+                Some((format!("Could not write update.info: {e:#}"), true));
+            cx.notify();
             return;
-        };
-        let message = match crate::launcher::update::run_update_installer(&path) {
-            Ok(message) => (message, false),
-            Err(e) => (format!("{e:#}"), true),
-        };
-        self.settings.update.status = Some(message);
-        cx.notify();
+        }
+
+        let updater = exe_dir.join(if cfg!(target_os = "windows") {
+            "updater.exe"
+        } else {
+            "updater"
+        });
+        let spawn = std::process::Command::new(&updater)
+            .current_dir(&exe_dir)
+            .spawn();
+        match spawn {
+            Ok(_child) => {
+                tracing::info!(
+                    "updater started ({}) — quitting so it can replace this install",
+                    updater.display()
+                );
+                // The updater's dialog takes over; this process must exit
+                // so its binaries can be replaced.
+                cx.quit();
+            }
+            Err(e) => {
+                self.settings.update.status = Some((
+                    format!(
+                        "Could not start the updater at {}: {e} — install the update \
+                         from the FolaAssets release.",
+                        updater.display()
+                    ),
+                    true,
+                ));
+                cx.notify();
+            }
+        }
     }
 
     fn render_settings_update(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let now = self.now_ms();
         let current = crate::version::version();
         let last_check = self
             .settings
@@ -5443,8 +5456,9 @@ impl JavaClientView {
         ));
         facts = facts.child(info_row("Last check", last_check));
 
-        // The action row: Check always; Download once an update is known;
-        // Install once the artifact is on disk.
+        // The action row: Check always; Install (hand off to the bundled
+        // updater — its own dialog downloads with the wavy bar) once a
+        // NEWER version is known.
         let mut actions = div().flex().flex_row().flex_wrap().gap(rem(8.0));
         actions = actions.child(
             material_button("java-set-update-check", ButtonVariant::Filled)
@@ -5454,24 +5468,14 @@ impl JavaClientView {
                 } else {
                     "Check for updates"
                 })
-                .disabled(self.settings.update.checking || self.settings.update.downloading)
+                .disabled(self.settings.update.checking)
                 .on_click(cx.listener(|this, _, _, cx| this.check_for_updates(cx))),
         );
         if newer {
             actions = actions.child(
-                material_button("java-set-update-download", ButtonVariant::Tonal)
-                    .icon(button_icon("download"))
-                    .child("Download update")
-                    .disabled(self.settings.update.checking || self.settings.update.downloading)
-                    .on_click(cx.listener(|this, _, _, cx| this.download_update(cx))),
-            );
-        }
-        if self.settings.update.downloaded_path.is_some() {
-            actions = actions.child(
-                material_button("java-set-update-install", ButtonVariant::Filled)
+                material_button("java-set-update-install", ButtonVariant::Tonal)
                     .icon(button_icon("system_update_alt"))
                     .child("Install update")
-                    .disabled(self.settings.update.downloading)
                     .on_click(cx.listener(|this, _, _, cx| this.install_update(cx))),
             );
         }
@@ -5479,18 +5483,6 @@ impl JavaClientView {
         let mut body = div().flex().flex_col().gap(rem(12.0))
             .child(facts)
             .child(actions);
-
-        // Download progress: a real linear indicator while bytes flow.
-        if self.settings.update.downloading {
-            body = body.child(
-                div().flex().flex_col().gap(rem(6.0)).child(
-                    div().h(px(6.0)).w_full().child(m3_linear_indicator(
-                        self.settings.update.fraction,
-                        now,
-                    )),
-                ),
-            );
-        }
 
         // Auto-check preference (the launcher polls FolaAssets on start
         // when on; the catalog's auto_update switch stays separate).
@@ -5530,7 +5522,7 @@ impl JavaClientView {
             "java-set-update-block",
             "system_update",
             "Update",
-            "The launcher checks Binary/index.json from Fola-Org/FolaAssets and installs the _UPDATE build for this platform.",
+            "The launcher checks Binary/index.json from Fola-Org/FolaAssets; the bundled updater downloads the _UPDATE build for this platform and swaps it in.",
             body,
         )
         .into_any_element()

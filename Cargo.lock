@@ -1966,6 +1966,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "folamc-updater"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "folamc-ui-kit",
+ "gpui-kit",
+ "gpui-kit-material",
+ "launcher-core",
+ "rust-embed",
+ "tracing",
+ "tracing-subscriber",
+ "zip",
+]
+
+[[package]]
 name = "foldhash"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

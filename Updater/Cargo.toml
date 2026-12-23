@@ -1,0 +1,33 @@
+[package]
+name = "folamc-updater"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "FolaMC desktop updater — the progress dialog that swaps a running install for the next release"
+readme = "README.md"
+
+[[bin]]
+# The binary's NAME is the contract: updater.exe on Windows, updater on
+# Linux/macOS. The launcher looks for exactly this name beside its own exe.
+name = "updater"
+path = "src/main.rs"
+
+[dependencies]
+# Same UI stack as the installer and the launcher itself, so the updater's
+# progress bar is FolaMC's own M3E wavy bar (wavy from 5%), not a foreign
+# widget.
+folamc-ui-kit.workspace = true
+gpui-kit.workspace = true
+gpui-kit-material.workspace = true
+# The update pipeline: the FolaAssets index parser, the update.info
+# hand-off file and the artifact download with progress.
+launcher-core.workspace = true
+anyhow.workspace = true
+rust-embed.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+# The Windows / Linux update artifacts are .zip archives.
+zip = { version = "2.2", default-features = false, features = ["deflate"] }

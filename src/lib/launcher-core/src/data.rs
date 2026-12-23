@@ -757,6 +757,11 @@ pub struct UpdaterSettings {
     /// last index change, ISO 8601).
     #[serde(default)]
     pub known_release_date: Option<String>,
+    /// When THIS install first started (local time, e.g. "23/12/2026") —
+    /// stamped once on the first run and never overwritten. Written into
+    /// the updater's update.info as INSTALLED_DATE.
+    #[serde(default)]
+    pub installed_date: Option<String>,
     /// Check FolaAssets automatically when the launcher starts (the
     /// launcher updater's own switch; `auto_update` above belongs to the
     /// catalog fetch and stays separate).
@@ -771,6 +776,7 @@ impl Default for UpdaterSettings {
             known_latest: None,
             known_latest_verid: None,
             known_release_date: None,
+            installed_date: None,
             auto_check: true,
         }
     }
@@ -992,12 +998,24 @@ impl Default for LauncherSettings {
 pub fn load_settings() -> Result<LauncherSettings> {
     let path = settings_path()?;
     if !path.exists() {
-        let def = LauncherSettings::default();
+        let mut def = LauncherSettings::default();
+        // First start ever: stamp the install date (the updater's
+        // update.info carries it as INSTALLED_DATE).
+        def.updater.installed_date =
+            Some(chrono::Local::now().format("%d/%m/%Y").to_string());
         save_settings(&def)?;
         return Ok(def);
     }
     let raw = std::fs::read_to_string(&path)?;
-    Ok(serde_json::from_str(&raw).unwrap_or_default())
+    let mut settings: LauncherSettings = serde_json::from_str(&raw).unwrap_or_default();
+    if settings.updater.installed_date.is_none() {
+        // The settings file predates the stamp — this run counts as the
+        // first start.
+        settings.updater.installed_date =
+            Some(chrono::Local::now().format("%d/%m/%Y").to_string());
+        save_settings(&settings)?;
+    }
+    Ok(settings)
 }
 
 pub fn save_settings(settings: &LauncherSettings) -> Result<()> {

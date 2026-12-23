@@ -465,6 +465,124 @@ pub fn run_update_installer(path: &Path) -> Result<String> {
     ))
 }
 
+// ─── update.info — the hand-off file between the launcher and the updater ──
+//
+// When the user accepts an update, the launcher writes this plain-text file
+// next to the updater binary and starts it; the updater reads the current
+// and target identities, fetches the target release's `{OS}_UPDATE`
+// artifact from the index, and replaces the install:
+//
+// ```text
+// # UPDATE INFO
+// CURR_VERSION_ID = 1
+// CURR_VERSION = 0.1.0
+// INSTALLED_DATE = 23/12/2026
+//
+// # UPGRADE INFO
+// UPDATE_VERSION_ID = 2
+// UPDATE_VERSION = 0.1.1
+// ```
+
+/// What the launcher writes into (and the updater reads out of)
+/// `update.info`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UpdateInfo {
+    /// The running build's verid (`src/version.rs`'s `VERID`).
+    pub curr_version_id: u64,
+    /// The running build's display version.
+    pub curr_version: String,
+    /// When this install first started (the settings' `installed_date`).
+    pub installed_date: String,
+    /// The target release's verid (the index's numeric key).
+    pub update_version_id: u64,
+    /// The target release's display version (its `VERSION_STR`).
+    pub update_version: String,
+}
+
+impl UpdateInfo {
+    /// Serialize into the documented plain-text shape.
+    pub fn to_text(&self) -> String {
+        format!(
+            "# UPDATE INFO\n\
+             CURR_VERSION_ID = {}\n\
+             CURR_VERSION = {}\n\
+             INSTALLED_DATE = {}\n\
+             \n\
+             # UPGRADE INFO\n\
+             UPDATE_VERSION_ID = {}\n\
+             UPDATE_VERSION = {}\n",
+            self.curr_version_id,
+            self.curr_version,
+            self.installed_date,
+            self.update_version_id,
+            self.update_version,
+        )
+    }
+
+    /// Parse the documented shape (comments `# …`, blank lines and
+    /// `KEY = VALUE` leaves). `UPDATE_VERSION` is preferred under the
+    /// UPGRADE header, but a second `CURR_VERSION` there is accepted too
+    /// (the hand-written spec sheet names it that way).
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut curr_id: Option<u64> = None;
+        let mut curr_version: Option<String> = None;
+        let mut installed: Option<String> = None;
+        let mut update_id: Option<u64> = None;
+        let mut update_version: Option<String> = None;
+        let mut section = String::new();
+        for raw in text.lines() {
+            let line = raw.trim();
+            if line.is_empty() {
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix('#') {
+                section = rest.trim().to_ascii_uppercase();
+                continue;
+            }
+            let Some(eq) = line.find('=') else { continue };
+            let key = line[..eq].trim().to_ascii_uppercase();
+            let value = line[eq + 1..].trim().to_string();
+            match (section.as_str(), key.as_str()) {
+                ("UPDATE INFO", "CURR_VERSION_ID") => {
+                    curr_id = value.parse().ok();
+                }
+                ("UPDATE INFO", "CURR_VERSION") => curr_version = Some(value),
+                ("UPDATE INFO", "INSTALLED_DATE") => installed = Some(value),
+                ("UPGRADE INFO", "UPDATE_VERSION_ID") => update_id = value.parse().ok(),
+                ("UPGRADE INFO", "UPDATE_VERSION") => update_version = Some(value),
+                // The spec sheet's typo: a CURR_VERSION under UPGRADE INFO
+                // means the target version.
+                ("UPGRADE INFO", "CURR_VERSION") => update_version = Some(value),
+                _ => {}
+            }
+        }
+        Some(UpdateInfo {
+            curr_version_id: curr_id?,
+            curr_version: curr_version?,
+            installed_date: installed.unwrap_or_default(),
+            update_version_id: update_id?,
+            update_version: update_version?,
+        })
+    }
+}
+
+/// Write `update.info` to `dir` for the updater the launcher is about to
+/// start.
+pub fn write_update_info(
+    dir: &Path,
+    info: &UpdateInfo,
+) -> Result<()> {
+    std::fs::write(dir.join("update.info"), info.to_text())
+        .context("writing update.info for the updater")
+}
+
+/// Read `update.info` from `dir` (the updater's entry point).
+pub fn read_update_info(dir: &Path) -> Result<UpdateInfo> {
+    let text = std::fs::read_to_string(dir.join("update.info"))
+        .context("reading update.info")?;
+    UpdateInfo::parse(&text).context("parsing update.info")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -586,5 +704,52 @@ mod tests {
     fn garbage_input_yields_no_releases() {
         assert!(parse_index("").releases.is_empty());
         assert!(parse_index("not an index at all").releases.is_empty());
+    }
+
+    #[test]
+    fn update_info_round_trips_the_documented_shape() {
+        let info = UpdateInfo {
+            curr_version_id: 1,
+            curr_version: "0.1.0".into(),
+            installed_date: "23/12/2026".into(),
+            update_version_id: 2,
+            update_version: "0.1.1".into(),
+        };
+        let text = info.to_text();
+        assert_eq!(
+            text,
+            "# UPDATE INFO\n\
+             CURR_VERSION_ID = 1\n\
+             CURR_VERSION = 0.1.0\n\
+             INSTALLED_DATE = 23/12/2026\n\
+             \n\
+             # UPGRADE INFO\n\
+             UPDATE_VERSION_ID = 2\n\
+             UPDATE_VERSION = 0.1.1\n"
+        );
+        assert_eq!(UpdateInfo::parse(&text), Some(info));
+    }
+
+    #[test]
+    fn update_info_accepts_the_spec_sheets_typo_for_the_target_version() {
+        // The hand-written sheet shows a second CURR_VERSION under
+        // UPGRADE INFO — parse it as the target version.
+        let text = "# UPDATE INFO\n\
+                    CURR_VERSION_ID = 1\n\
+                    CURR_VERSION = 0.1.0\n\
+                    INSTALLED_DATE = 23/12/2026\n\
+                    \n\
+                    # UPGRADE INFO\n\
+                    UPDATE_VERSION_ID = 2\n\
+                    CURR_VERSION = 0.2.0\n";
+        let info = UpdateInfo::parse(text).expect("parses");
+        assert_eq!(info.update_version, "0.2.0");
+        assert_eq!(info.curr_version, "0.1.0");
+    }
+
+    #[test]
+    fn update_info_missing_fields_do_not_parse() {
+        assert!(UpdateInfo::parse("").is_none());
+        assert!(UpdateInfo::parse("# UPDATE INFO\nCURR_VERSION_ID = 1\n").is_none());
     }
 }
