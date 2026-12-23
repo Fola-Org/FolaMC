@@ -15,6 +15,35 @@ use crate::installer::{InstallerView, VersionChoice};
 use crate::pages::{page_body, page_enter, page_header};
 use crate::releases::ReleaseRow;
 use folamc_ui_kit::gui::button_icon;
+use launcher_core::update::UpdateChannel;
+
+/// One Release/Beta target chip (page 3's channel selector).
+fn channel_chip(
+    chip_id: &'static str,
+    label: &'static str,
+    supporting: &'static str,
+    selected: bool,
+    pick: UpdateChannel,
+    view: gpui_kit::WeakEntity<InstallerView>,
+) -> AnyElement {
+    let mut chip = FilterChip::new(chip_id, label).selected(selected);
+    chip = chip.on_toggle(move |_checked, _window, cx| {
+        let _ = view.update(cx, |this, cx| {
+            this.switch_channel(pick, cx);
+        });
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .child(chip)
+        .child(
+            m3_type(div(), TypeRole::LabelSmall)
+                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                .child(supporting),
+        )
+        .into_any_element()
+}
 
 /// One radio row of the version page.
 fn choice_row(
@@ -71,6 +100,48 @@ pub fn render(view: &mut InstallerView, cx: &mut Context<InstallerView>) -> AnyE
     let weak = cx.entity().downgrade();
     let installed = view.installed.clone();
     let choice = view.version_choice;
+    let channel = view.channel;
+
+    // The target channel selector: Release (the stable line) or Beta
+    // (preview builds ahead of it). Switching re-fetches the list below;
+    // the page's supporting line says which channel is being read.
+    let channel_row: AnyElement = div()
+        .w_full()
+        .rounded(px(16.0))
+        .bg(color(ColorRole::SURFACE_CONTAINER_LOW))
+        .p(px(12.0))
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .child(
+            m3_type(div(), TypeRole::LabelLarge)
+                .text_color(color(ColorRole::ON_SURFACE))
+                .child("Target channel"),
+        )
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .gap(px(12.0))
+                .child(channel_chip(
+                    "installer-channel-release",
+                    "Release",
+                    "The stable line",
+                    channel == UpdateChannel::Release,
+                    UpdateChannel::Release,
+                    weak.clone(),
+                ))
+                .child(channel_chip(
+                    "installer-channel-beta",
+                    "Beta",
+                    "Preview builds",
+                    channel == UpdateChannel::Beta,
+                    UpdateChannel::Beta,
+                    weak.clone(),
+                )),
+        )
+        .into_any_element();
 
     // The Custom sub menu: the button that opens the whole-screen picker,
     // with the picked version echoed on it.
@@ -135,7 +206,10 @@ pub fn render(view: &mut InstallerView, cx: &mut Context<InstallerView>) -> AnyE
         .child(choice_row(
             "installer-radio-latest",
             "Latest",
-            "Install the newest FolaMC the project publishes.".to_string(),
+            format!(
+                "Install the newest FolaMC the {} channel publishes.",
+                channel.label().to_lowercase()
+            ),
             choice == VersionChoice::Latest,
             VersionChoice::Latest,
             weak.clone(),
@@ -144,7 +218,10 @@ pub fn render(view: &mut InstallerView, cx: &mut Context<InstallerView>) -> AnyE
         .child(choice_row(
             "installer-radio-custom",
             "Custom",
-            "Pick a specific release from the version list.".to_string(),
+            format!(
+                "Pick a specific {} release from the version list.",
+                channel.label().to_lowercase()
+            ),
             choice == VersionChoice::Custom,
             VersionChoice::Custom,
             weak.clone(),
@@ -176,6 +253,9 @@ pub fn render(view: &mut InstallerView, cx: &mut Context<InstallerView>) -> AnyE
                 "Which FolaMC release should this wizard install?",
             ),
         ))
+        // The Release/Beta target selector rides right under the header —
+        // it re-fetches the list, so every choice below it follows.
+        .child(page_enter("version-channel-enter", channel_row))
         .child(page_enter("version-rows-enter", column));
     if let Some(error) = error_line {
         body = body.child(page_enter("version-error-enter", error));
@@ -210,6 +290,7 @@ fn picked_custom(view: &InstallerView) -> Option<ReleaseRow> {
 /// table of every published track, plus a back arrow.
 fn picker_screen(view: &mut InstallerView, cx: &mut Context<InstallerView>) -> AnyElement {
     let weak = cx.entity().downgrade();
+    let channel = view.channel;
 
     // Table header: LabelMedium caps over each column. The four columns
     // are sized for the locked 400px window: 78 + 88 fixed, the Version
@@ -239,8 +320,8 @@ fn picker_screen(view: &mut InstallerView, cx: &mut Context<InstallerView>) -> A
         None if view.version_error.is_some() => rows = rows.child(error_row(
             view.version_error.clone().unwrap_or_default(),
         )),
-        None => rows = rows.child(loading_row()),
-        Some(list) if list.is_empty() => rows = rows.child(empty_row()),
+        None => rows = rows.child(loading_row(channel)),
+        Some(list) if list.is_empty() => rows = rows.child(empty_row(channel)),
         Some(list) => {
             for row in list {
                 let view_row = weak.clone();
@@ -327,7 +408,10 @@ fn picker_screen(view: &mut InstallerView, cx: &mut Context<InstallerView>) -> A
                     .child(
                         m3_type(div(), TypeRole::TitleMedium)
                             .text_color(color(ColorRole::ON_SURFACE))
-                            .child("Version picker"),
+                            .child(format!(
+                                "Version picker — {} channel",
+                                channel.label()
+                            )),
                     ),
             )
             .child(
@@ -383,7 +467,7 @@ fn cell(text: &str, width: Pixels, header: bool, grow: bool) -> AnyElement {
     el.into_any_element()
 }
 
-fn loading_row() -> AnyElement {
+fn loading_row(channel: launcher_core::update::UpdateChannel) -> AnyElement {
     div()
         .w_full()
         .flex()
@@ -394,19 +478,25 @@ fn loading_row() -> AnyElement {
         .child(
             m3_type(div(), TypeRole::BodyMedium)
                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                .child("Loading versions from FolaAssets…"),
+                .child(format!(
+                    "Loading {} versions from FolaAssets…",
+                    channel.label().to_lowercase()
+                )),
         )
         .into_any_element()
 }
 
-fn empty_row() -> AnyElement {
+fn empty_row(channel: launcher_core::update::UpdateChannel) -> AnyElement {
     div()
         .w_full()
         .p(px(16.0))
         .child(
             m3_type(div(), TypeRole::BodyMedium)
                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                .child("The release index lists no versions right now."),
+                .child(format!(
+                    "The {} channel lists no versions right now.",
+                    channel.label().to_lowercase()
+                )),
         )
         .into_any_element()
 }

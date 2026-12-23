@@ -21,6 +21,7 @@ use crate::detect::{self, InstallKind};
 use crate::install::{self, InstallProgress, SharedProgress};
 use crate::pages;
 use crate::releases::{self, ReleaseRow};
+use launcher_core::update::UpdateChannel;
 
 /// The banner's on-window height. The PNGs are 1024x512 (2:1) and the
 /// window is 400 wide — 400x200 keeps the exact banner aspect.
@@ -74,8 +75,14 @@ pub struct InstallerView {
     browse: Option<(PathSlot, Receiver<Option<String>>)>,
     /// The version choice picked on page 3 (Latest by default).
     pub(crate) version_choice: VersionChoice,
-    /// The published versions, fetched from the FolaAssets index when the
-    /// page (or the picker) first opens; None until the fetch lands.
+    /// Which FolaAssets channel page 3 targets — Release (the stable
+    /// line) or Beta (preview builds). Switching it re-fetches the
+    /// version list; the pick stays in sync with what the channel
+    /// actually publishes.
+    pub(crate) channel: UpdateChannel,
+    /// The published versions of the CURRENT channel, fetched from the
+    /// FolaAssets index + config when the page (or the picker) first
+    /// opens; None until the fetch lands.
     pub(crate) version_rows: Option<Vec<ReleaseRow>>,
     /// The in-flight index fetch's result channel.
     version_fetch: Option<Receiver<anyhow::Result<Vec<ReleaseRow>>>>,
@@ -122,6 +129,7 @@ impl InstallerView {
             portable_input: None,
             browse: None,
             version_choice: VersionChoice::Latest,
+            channel: UpdateChannel::Release,
             version_rows: None,
             version_fetch: None,
             picker_open: false,
@@ -174,16 +182,17 @@ impl InstallerView {
         }
     }
 
-    /// Start (or keep) the background FolaAssets index fetch. Idempotent:
-    /// the page and the picker both call it.
+    /// Start (or keep) the background FolaAssets fetch for the current
+    /// channel. Idempotent: the page and the picker both call it.
     pub(crate) fn start_version_fetch(&mut self, cx: &mut Context<Self>) {
         if self.version_rows.is_some() || self.version_fetch.is_some() {
             return;
         }
         let (tx, rx) = std::sync::mpsc::channel();
         self.version_fetch = Some(rx);
+        let channel = self.channel;
         std::thread::spawn(move || {
-            let mut rows = releases::fetch_rows_blocking();
+            let mut rows = releases::fetch_rows_blocking(channel);
             // Fill Date | Size per row while we are off the UI thread.
             if let Ok(list) = rows.as_mut() {
                 for row in list.iter_mut() {
@@ -192,6 +201,22 @@ impl InstallerView {
             }
             let _ = tx.send(rows);
         });
+        cx.notify();
+    }
+
+    /// Switch the target channel (page 3's Release/Beta selector): drop
+    /// the previous channel's list + pick and start the new fetch. A
+    /// no-op when the channel is already the one requested.
+    pub(crate) fn switch_channel(&mut self, channel: UpdateChannel, cx: &mut Context<Self>) {
+        if self.channel == channel {
+            return;
+        }
+        self.channel = channel;
+        self.version_rows = None;
+        self.version_fetch = None;
+        self.version_error = None;
+        self.custom_verid = None;
+        self.start_version_fetch(cx);
         cx.notify();
     }
 
@@ -308,7 +333,7 @@ impl InstallerView {
             self.version_error = Some(format!(
                 "FolaMC {} publishes no {} artifact to install from.",
                 picked.version,
-                releases::platform_install_key()
+                launcher_core::update::platform_config_key()
             ));
             return None;
         }

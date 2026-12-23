@@ -1,17 +1,21 @@
-//! The FolaAssets release index, read the way the launcher's updater does.
+//! The FolaAssets release index, read the way the new system publishes it.
 //!
-//! `Binary/index.json` in <https://github.com/Fola-Org/FolaAssets> lists
-//! every published FolaMC under numeric track numbers (verids); each
-//! version's `WINDOWS` / `LINUX` / `MACOS` leaf is the **fresh-install**
-//! artifact (the `_UPDATE` twins are the in-place update payloads the
-//! launcher's Update menu uses). The parsing itself is
-//! `launcher_core::update::parse_index` — the same parser, so the wizard
-//! never disagrees with the launcher about what exists.
+//! TWO files at the assets repo root (<https://github.com/Fola-Org/FolaAssets>):
+//! `index.json` maps ONLY the versions, per channel — `release` (the stable
+//! line) and `beta` (preview builds ahead of it) — and `Config.json` maps
+//! EVERYTHING: each platform target's artifact template,
+//! `Binary/<OS>/<VERSIONID>/folamc.zip`, with `<VERSIONID>` substituted by
+//! the release's track number at resolve time. The wizard reads the
+//! channel the user picks on the version page (Release by default) and
+//! resolves every track's artifact through the SAME
+//! `launcher_core::update` helpers the launcher's updater uses, so the
+//! wizard never disagrees with the launcher about what exists.
 //!
 //! The picker table wants Date | Version | Size, which the index does not
-//! carry, so the wizard asks GitHub for the rest, once per version:
-//! - **Date** — the commit that touched the version's Binary folder
-//!   (`commits?path=Binary/WINDOWS/<verid>`), reported as yyyy-mm-dd;
+//! fully carry, so the wizard asks GitHub for the rest, once per version:
+//! - **Date** — the index's own `DATE_ADDED` leaf wins; the fallback is the
+//!   commit that touched the track's Binary folder (`commits?path=`), as
+//!   yyyy-mm-dd;
 //! - **Size** — a HEAD request on the raw artifact URL's Content-Length.
 //!
 //! Both are best-effort: an unreachable API leaves the cell as "…" and the
@@ -19,20 +23,20 @@
 
 use anyhow::{Context, Result};
 use launcher_core::update::{
-    legacy_update_artifact, parse_index, UpdateChannel, UpdateRelease, ASSETS_BASE_URL,
-    ASSETS_INDEX_URL,
+    artifact_for, fetch_config_blocking, fetch_index_blocking, platform_config_key, UpdateChannel,
+    UpdateRelease, ASSETS_BASE_URL,
 };
 use serde_json::Value;
 
-/// One picker row: a published FolaMC version.
+/// One picker row: a published FolaMC version of the chosen channel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReleaseRow {
     /// The index track number (the verid the launcher's updater compares).
     pub verid: u64,
     /// The display version (the index's `VERSION_STR` leaf).
     pub version: String,
-    /// This platform's fresh-install artifact (repo-relative path), when
-    /// the version publishes one.
+    /// This platform's resolved artifact (repo-relative path) — the
+    /// Config.json template with the track number substituted.
     pub artifact: Option<String>,
     /// The version's release date, yyyy-mm-dd (None while loading or when
     /// the API is unreachable).
@@ -42,17 +46,12 @@ pub struct ReleaseRow {
 }
 
 impl ReleaseRow {
-    fn from_release(release: &UpdateRelease) -> Self {
+    fn from_release(release: &UpdateRelease, artifact: Option<String>) -> Self {
         Self {
             verid: release.verid,
             version: release.version.clone(),
-            artifact: legacy_update_artifact(release).map(|p| {
-                // The template-resolved path (Config.json) is the real
-                // system now; the legacy inline leaf is the fallback the
-                // channel/config rework below replaces.
-                p.trim_start_matches('/').to_string()
-            }),
-            // The index's own DATE_ADDED (e.g. 23/12/2026) wins when it is
+            artifact,
+            // The index's own DATE_ADDED (e.g. 24/12/2026) wins when it is
             // there — the GitHub commits API is only the fallback below.
             date: release.date_added.clone(),
             size: None,
@@ -67,24 +66,17 @@ impl ReleaseRow {
     }
 }
 
-/// The bare `{OS}` leaf this platform installs from (the fresh-install
-/// artifact — `platform_update_key()` is the launcher's `_UPDATE` twin).
-pub fn platform_install_key() -> &'static str {
-    if cfg!(target_os = "windows") {
-        "WINDOWS"
-    } else if cfg!(target_os = "macos") {
-        "MACOS"
-    } else if cfg!(target_os = "android") {
-        "ANDROID"
-    } else {
-        "LINUX"
-    }
-}
-
-/// Every published version, newest verid first, with Date/Size still
-/// unloaded (the picker fills them row by row).
-pub fn rows_from_index(index: &launcher_core::update::UpdateIndex) -> Vec<ReleaseRow> {
-    let mut rows: Vec<ReleaseRow> = index.releases.iter().map(ReleaseRow::from_release).collect();
+/// Every published version of `channel`, newest verid first, with
+/// Date/Size still unloaded (the picker fills them row by row).
+pub fn rows_from_index(
+    index: &launcher_core::update::UpdateIndex,
+    config: &launcher_core::update::ArtifactsConfig,
+) -> Vec<ReleaseRow> {
+    let mut rows: Vec<ReleaseRow> = index
+        .releases
+        .iter()
+        .map(|release| ReleaseRow::from_release(release, artifact_for(config, release)))
+        .collect();
     rows.sort_by_key(|row| std::cmp::Reverse(row.verid));
     rows
 }
@@ -96,30 +88,14 @@ fn http_client() -> Result<reqwest::Client> {
         .context("building the release index client")
 }
 
-/// The async form of [`fetch_rows_blocking`].
-pub async fn fetch_rows() -> Result<Vec<ReleaseRow>> {
-    let client = http_client()?;
-    let text = client
-        .get(ASSETS_INDEX_URL)
-        .send()
-        .await
-        .context("requesting the FolaAssets index")?
-        .error_for_status()
-        .context("the FolaAssets index request failed")?
-        .text()
-        .await
-        .context("reading the FolaAssets index")?;
-    Ok(rows_from_index(&parse_index(&text, UpdateChannel::Release)))
-}
-
-/// Blocking twin (current-thread runtime — the same pattern every
-/// launcher-core network helper uses for GPUI executors).
-pub fn fetch_rows_blocking() -> Result<Vec<ReleaseRow>> {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .context("building the release index runtime")?;
-    rt.block_on(fetch_rows())
+/// Fetch the chosen channel's versions + the platform map and resolve the
+/// rows for THIS platform — through launcher-core's blocking twins so
+/// the wizard reads EXACTLY what the launcher's updater reads (one
+/// reactor per call, same as the Settings ▸ Update menu).
+pub fn fetch_rows_blocking(channel: UpdateChannel) -> Result<Vec<ReleaseRow>> {
+    let index = fetch_index_blocking(channel)?;
+    let config = fetch_config_blocking()?;
+    Ok(rows_from_index(&index, &config))
 }
 
 /// Fill one row's Date + Size, best-effort. Blocking; call per row.
@@ -138,9 +114,21 @@ pub fn load_row_meta_blocking(row: &mut ReleaseRow) {
     rt.block_on(async {
         // Date: the index's own DATE_ADDED already filled it (from
         // ReleaseRow::from_release); the commits API is the fallback for
-        // releases the index carries no date for.
+        // releases the index carries no date for — the track's Binary
+        // folder, derived from the artifact path.
         if row.date.is_none() && row.verid > 0 {
-            let path = format!("Binary/{}/{}", platform_install_key(), row.verid);
+            let path = row
+                .artifact
+                .as_deref()
+                .and_then(|artifact| {
+                    // Binary/WINDOWS_AMD/7/folamc.zip -> Binary/WINDOWS_AMD/7
+                    artifact
+                        .rsplit_once('/')
+                        .map(|(folder, _)| folder.to_string())
+                })
+                .unwrap_or_else(|| {
+                    format!("Binary/{}", platform_config_key())
+                });
             if let Ok(value) = client
                 .get("https://api.github.com/repos/Fola-Org/FolaAssets/commits")
                 .query(&[("path", path.as_str()), ("per_page", "1")])
