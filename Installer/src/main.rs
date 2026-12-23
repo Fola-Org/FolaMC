@@ -12,6 +12,7 @@ use anyhow::Result;
 use gpui_kit::AppContext;
 
 mod assets;
+mod detect;
 mod installer;
 mod pages;
 mod theme;

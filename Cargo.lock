@@ -1917,6 +1917,7 @@ name = "folamc-installer"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "dirs",
  "folamc-ui-kit",
  "futures-util",
  "gpui-kit",
@@ -1928,6 +1929,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tracing",
  "zip",
 ]
 

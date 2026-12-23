@@ -32,6 +32,9 @@ serde_json.workspace = true
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 tokio = { version = "1", features = ["rt"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+# Standard user folders for the install-location defaults.
+dirs = "5.0"
+tracing.workspace = true
 # Linux artifacts are .zip archives; Windows/macOS stay as their native
 # installers (.msi/.dmg) placed into the target folder.
 zip = { version = "2.2", default-features = false, features = ["deflate"] }

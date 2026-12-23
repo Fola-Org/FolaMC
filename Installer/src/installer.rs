@@ -8,26 +8,54 @@
 //! snapping. The buttons themselves are the kit's `MaterialButton`, whose
 //! pressed-shape morph + pointer ripple are the M3E bouncy button voice.
 
+use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use gpui_kit_material::prelude::*;
+use std::sync::mpsc::Receiver;
 
 use crate::assets::{self, Page};
+use crate::detect::{self, InstallKind};
 use crate::pages;
 
 /// The banner's on-window height. The PNGs are 1024x512 (2:1) and the
 /// window is 400 wide — 400x200 keeps the exact banner aspect.
 const BANNER_H: f32 = 200.0;
 
+/// Which of the two path inputs a Browse dialog fills.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum PathSlot {
+    Complete,
+    Portable,
+}
+
 pub struct InstallerView {
     /// The visible wizard page.
     page: Page,
+    /// The install type picked on page 2 (Complete by default).
+    pub(crate) selected_kind: InstallKind,
+    /// The existing FolaMC, detected once at startup (Reinstall / Update
+    /// visibility everywhere derives from this).
+    pub(crate) installed: detect::InstalledInfo,
+    /// The two path inputs, created lazily (they need a window to exist).
+    complete_input: Option<Entity<InputState>>,
+    portable_input: Option<Entity<InputState>>,
+    /// A running Browse dialog: which slot it fills + the channel the
+    /// native picker thread reports through.
+    browse: Option<(PathSlot, Receiver<Option<String>>)>,
 }
 
 impl InstallerView {
     pub fn new(_cx: &mut Context<Self>) -> Self {
         Self {
             page: Page::Welcome,
+            // Installed detection runs once up front: page 2's Reinstall row
+            // and page 3's Update row both read it.
+            installed: detect::detect_installed(),
+            selected_kind: InstallKind::Complete,
+            complete_input: None,
+            portable_input: None,
+            browse: None,
         }
     }
 
@@ -40,17 +68,139 @@ impl InstallerView {
         }
     }
 
-    fn cancel(&mut self, _cx: &mut Context<Self>) {
+    fn cancel(&mut self, cx: &mut Context<Self>) {
         // Cancel always ends the wizard without installing anything.
-        _cx.quit();
+        cx.quit();
+    }
+
+    /// The (lazy) path input for a slot, seeded with that slot's default.
+    pub(crate) fn ensure_path_input(
+        &mut self,
+        slot: PathSlot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        let existing = match slot {
+            PathSlot::Complete => self.complete_input.clone(),
+            PathSlot::Portable => self.portable_input.clone(),
+        };
+        if let Some(entity) = existing {
+            return entity;
+        }
+        let entity = cx.new(|cx| InputState::new(window, cx));
+        let default = match slot {
+            PathSlot::Complete => detect::default_complete_dir(),
+            PathSlot::Portable => detect::default_portable_dir(),
+        };
+        entity.update(cx, |state, cx| {
+            state.set_value(default.display().to_string(), window, cx);
+        });
+        match slot {
+            PathSlot::Complete => self.complete_input = Some(entity.clone()),
+            PathSlot::Portable => self.portable_input = Some(entity.clone()),
+        }
+        entity
+    }
+
+    /// Open the native folder picker on a background thread; `tick` polls
+    /// the result (the picker is modal to the user, not to the render loop).
+    pub(crate) fn start_browse(&mut self, cx: &mut Context<Self>) {
+        if self.browse.is_some() {
+            return;
+        }
+        let slot = match self.selected_kind {
+            InstallKind::Complete => PathSlot::Complete,
+            _ => PathSlot::Portable,
+        };
+        let initial = match slot {
+            PathSlot::Complete => detect::default_complete_dir(),
+            PathSlot::Portable => detect::default_portable_dir(),
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let picked = rfd::FileDialog::new()
+                .set_directory(&initial)
+                .pick_folder()
+                .map(|path| path.to_string_lossy().to_string());
+            let _ = tx.send(picked);
+        });
+        self.browse = Some((slot, rx));
+        cx.notify();
+    }
+
+    /// Poll the browse dialog; `true` while a picker is still out.
+    fn tick_browse(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((slot, rx)) = self.browse.as_ref() else {
+            return false;
+        };
+        match rx.try_recv() {
+            Ok(picked) => {
+                let slot = *slot;
+                self.browse = None;
+                if let Some(path) = picked {
+                    self.set_path_value(slot, path, window, cx);
+                }
+                cx.notify();
+                false
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => true,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.browse = None;
+                false
+            }
+        }
+    }
+
+    fn set_path_value(
+        &mut self,
+        slot: PathSlot,
+        value: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let entity = match slot {
+            PathSlot::Complete => &self.complete_input,
+            PathSlot::Portable => &self.portable_input,
+        }
+        .clone();
+        if let Some(entity) = entity {
+            entity.update(cx, |state, cx| {
+                state.set_value(value, window, cx);
+            });
+        }
+    }
+
+    /// The install directory the current page-2 selection resolves to.
+    /// Called by the Version page (part 3) and the Install step (part 4).
+    pub(crate) fn resolve_install_dir(&self, cx: &App) -> std::path::PathBuf {
+        let from_input = |entity: &Option<Entity<InputState>>| {
+            entity
+                .as_ref()
+                .map(|entity| entity.read(cx).value().to_string())
+                .filter(|text| !text.trim().is_empty())
+                .map(std::path::PathBuf::from)
+        };
+        match self.selected_kind {
+            InstallKind::Complete => from_input(&self.complete_input)
+                .unwrap_or_else(detect::default_complete_dir),
+            InstallKind::Portable => from_input(&self.portable_input)
+                .unwrap_or_else(detect::default_portable_dir),
+            // Reinstall replaces the install the manifest recorded.
+            InstallKind::Reinstall => self
+                .installed
+                .manifest
+                .as_ref()
+                .map(|manifest| manifest.install_dir.clone())
+                .unwrap_or_else(detect::default_complete_dir),
+        }
     }
 }
 
 impl Render for InstallerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Pages later in the wizard (progress rings, fetch spinners) ask for
-        // frames through `tick`; the shell only forwards the request.
-        if pages::needs_animation_frame(self.page, cx) {
+        // The browse picker and the later live pages (progress rings, fetch
+        // spinners) keep the frame loop alive through `tick`.
+        if self.tick_browse(window, cx) || pages::tick(self, window, cx) {
             window.request_animation_frame();
             cx.notify();
         }
@@ -85,7 +235,7 @@ impl Render for InstallerView {
                     .flex()
                     .flex_col()
                     .overflow_hidden()
-                    .child(pages::render(self.page, cx)),
+                    .child(pages::render(self.page, self, window, cx)),
             )
             .child(self.render_nav(cx))
     }

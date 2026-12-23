@@ -14,6 +14,7 @@ use folamc_ui_kit::gui::widgets::m3_type;
 use crate::assets::Page;
 use crate::installer::InstallerView;
 
+pub mod install_type;
 pub mod welcome;
 
 /// Wrap a page fragment in the M3 Expressive **bouncy** entrance: a
@@ -46,6 +47,25 @@ pub fn page_body(child: impl IntoElement) -> Div {
         .flex_col()
         .overflow_hidden()
         .child(child)
+}
+
+/// The M3 headline + supporting line every page opens with.
+pub fn page_header(title: &str, supporting: &str) -> Div {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .child(
+            m3_type(div(), TypeRole::HeadlineSmall)
+                .text_color(color(ColorRole::ON_SURFACE))
+                .child(title.to_string()),
+        )
+        .child(
+            m3_type(div(), TypeRole::BodyMedium)
+                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                .child(supporting.to_string()),
+        )
 }
 
 /// Placeholder card for pages that land in a later commit.
@@ -88,19 +108,27 @@ fn placeholder(label: &str, icon: &str) -> AnyElement {
 }
 
 /// Dispatch the shell's page to its module.
-pub fn render(page: Page, cx: &mut Context<InstallerView>) -> AnyElement {
+pub fn render(
+    page: Page,
+    view: &mut InstallerView,
+    window: &mut Window,
+    cx: &mut Context<InstallerView>,
+) -> AnyElement {
     match page {
         Page::Welcome => welcome::render(cx),
-        Page::InstallType => placeholder("Choose type to install", "tune"),
+        Page::InstallType => install_type::render(view, window, cx),
         Page::Version => placeholder("Choose Version", "download"),
         Page::Progress => placeholder("Installing FolaMC", "progress_activity"),
         Page::Final => placeholder("Setup complete", "check_circle"),
     }
 }
 
-/// Whether the visible page keeps animating and needs continuous frames
-/// (page-enter animations drive themselves via `with_animation`; pages with
-/// live indicators report `true` here).
-pub fn needs_animation_frame(page: Page, _cx: &Context<InstallerView>) -> bool {
-    matches!(page, Page::Progress)
+/// Pages with live work (browse pickers, fetches, the install) report
+/// whether the frame loop should keep running.
+pub fn tick(
+    _view: &mut InstallerView,
+    _window: &mut Window,
+    _cx: &mut Context<InstallerView>,
+) -> bool {
+    false
 }
