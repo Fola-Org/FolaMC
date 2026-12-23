@@ -79,11 +79,32 @@ pub fn run(pending: PendingInstall, progress: SharedProgress) -> Result<PathBuf>
         }
         std::fs::create_dir_all(&install_dir).context("creating the install folder")?;
 
+        // An update/reinstall REPLACES what is already there: every file
+        // in the install folder goes first (the Windows update spec:
+        // "doesn't need to create folder but just remove all file and put
+        // new one from .zip"), then the new archive unpacks over the
+        // cleaned folder. A fresh Complete/Portable install keeps whatever
+        // the folder had.
+        let replaces_previous =
+            pending.install_type == "update" || pending.install_type == "reinstall";
+        if replaces_previous {
+            clear_dir_contents(&install_dir)
+                .context("clearing the previous FolaMC install")?;
+        }
+
         let placed = match artifact_kind(&pending.artifact) {
-            ArtifactKind::Zip => extract_zip(&downloaded, &install_dir, &progress)?,
-            // .msi / .dmg: the platform's own installer package — the
-            // wizard places it into the install folder and records it;
-            // the Final page's Launch step hands it to the OS installer.
+            ArtifactKind::Zip => {
+                let placed = extract_zip(&downloaded, &install_dir, &progress)?;
+                // "remove .zip to save space" — the archive already
+                // unpacked into the install folder, the downloaded copy is
+                // dead weight.
+                let _ = std::fs::remove_file(&downloaded);
+                placed
+            }
+            // .dmg: the platform's own installer package — the wizard
+            // places it into the install folder and records it; the Final
+            // page's Launch step hands it to the OS installer. (Windows
+            // publishes .zip archives now, so this is macOS-only.)
             _ => copy_with_progress(&downloaded, &install_dir, &progress)?,
         };
 
@@ -118,7 +139,6 @@ pub fn run(pending: PendingInstall, progress: SharedProgress) -> Result<PathBuf>
 /// The artifact types the FolaAssets index publishes per OS.
 enum ArtifactKind {
     Zip,
-    Msi,
     Dmg,
     Other,
 }
@@ -127,13 +147,30 @@ fn artifact_kind(artifact: &str) -> ArtifactKind {
     let lower = artifact.to_lowercase();
     if lower.ends_with(".zip") {
         ArtifactKind::Zip
-    } else if lower.ends_with(".msi") {
-        ArtifactKind::Msi
     } else if lower.ends_with(".dmg") {
         ArtifactKind::Dmg
     } else {
         ArtifactKind::Other
     }
+}
+
+/// Remove every file and sub-folder INSIDE `dir`, keeping `dir` itself —
+/// the update path's "remove all file" step. Entries that refuse to go
+/// are skipped (a running launcher's locked files must not abort the
+/// whole install); the fresh archive overwrites whatever remains.
+fn clear_dir_contents(dir: &Path) -> Result<()> {
+    for entry in std::fs::read_dir(dir)
+        .with_context(|| format!("reading {} for the replace step", dir.display()))?
+        .flatten()
+    {
+        let path = entry.path();
+        if path.is_dir() {
+            let _ = std::fs::remove_dir_all(&path);
+        } else {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+    Ok(())
 }
 
 /// Copy one file into `dir`, reporting copied bytes through the shared
@@ -168,9 +205,10 @@ fn copy_with_progress(
     Ok(dest)
 }
 
-/// Extract a Linux `.zip` artifact into the install folder, entry by
-/// entry, reporting progress by uncompressed bytes. Entry paths are
-/// normalized and kept inside the folder (zip-slip guard).
+/// Extract a `.zip` artifact (Linux and Windows both publish zips now)
+/// into the install folder, entry by entry, reporting progress by
+/// uncompressed bytes. Entry paths are normalized and kept inside the
+/// folder (zip-slip guard).
 fn extract_zip(
     archive_path: &Path,
     dir: &Path,
