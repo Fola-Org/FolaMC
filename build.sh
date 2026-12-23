@@ -937,7 +937,14 @@ build_android_apk() {
 
     local suffix="universal"
     [ "${#abis[@]}" -eq 1 ] && suffix="$(android_abi_label "${abis[0]}")"
-    local out="Build/android/FolaMC-$ver-$suffix.apk"
+    # The nightly version carries a slash (dd.mm.yy/count — 23.12.26/1):
+    # legal as the manifest's versionName, never in a filename — aapt2's
+    # `--out Build/android/FolaMC-23.12.26/1-universal.apk` reads the
+    # prefix as a directory and apksigner dies on the missing file (run
+    # 51341168550). The installer's name folds the slash to a dash; the
+    # manifest keeps the real version the launcher UI shows.
+    local apk_ver="${ver//\//-}"
+    local out="Build/android/FolaMC-$apk_ver-$suffix.apk"
 
     local apk_src="$ROOT/src/android/apk"
     # MainActivity imports org.fola.folamc.ui.* (the ported launcher UI).
