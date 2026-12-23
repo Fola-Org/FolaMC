@@ -92,11 +92,23 @@ pub struct InstallerView {
     pub(crate) launch_after: bool,
     /// When the wizard opened — the source of every page's now_ms.
     start_time: Instant,
+    /// Whether the locked 400x600 was already forced on the window.
+    size_enforced: bool,
     /// The live install pipeline's shared state (page 4 polls it).
     pub(crate) install_state: Option<SharedProgress>,
     /// When the pipeline first reported Done — the auto-advance linger.
     install_done_ms: Option<f64>,
 }
+
+/// The wizard's locked logical size — the window's CONTENT is exactly
+/// 400x600, enforced both at creation (main.rs bounds + min size) and
+/// once at first render (below). Some compositors size a fresh window
+/// from their own defaults and only treat min_size as a hint, which
+/// left the wizard smaller than the spec (the "gui too small, not even
+/// 400x600" report) — the first-frame resize closes that hole on every
+/// platform.
+pub(crate) const WINDOW_W: f32 = 400.0;
+pub(crate) const WINDOW_H: f32 = 600.0;
 
 impl InstallerView {
     pub fn new(_cx: &mut Context<Self>) -> Self {
@@ -120,6 +132,7 @@ impl InstallerView {
             start_time: Instant::now(),
             install_state: None,
             install_done_ms: None,
+            size_enforced: false,
         }
     }
 
@@ -127,6 +140,24 @@ impl InstallerView {
     /// indicator reads.
     pub(crate) fn now_ms(&self) -> f64 {
         self.start_time.elapsed().as_secs_f64() * 1000.0
+    }
+
+    /// Force the window's content to the locked 400x600 once, on the
+    /// first render. Cheap no-op afterwards (one bool).
+    fn enforce_locked_size(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.size_enforced {
+            return;
+        }
+        self.size_enforced = true;
+        let size = window.viewport_size();
+        let (w, h) = (f32::from(size.width), f32::from(size.height));
+        if (w - WINDOW_W).abs() > 1.0 || (h - WINDOW_H).abs() > 1.0 {
+            window.resize(gpui_kit::size(
+                gpui_kit::px(WINDOW_W),
+                gpui_kit::px(WINDOW_H),
+            ));
+            cx.notify();
+        }
     }
 
     /// Navigate to a page; page-enter animations re-run because the old
@@ -426,6 +457,11 @@ impl InstallerView {
 
 impl Render for InstallerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Lock the window to 400x600 on the first frame (see
+        // `enforce_locked_size` — compositor-dependent initial sizes
+        // otherwise left the wizard small).
+        self.enforce_locked_size(window, cx);
+
         // The browse picker and the later live pages (progress rings, fetch
         // spinners) keep the frame loop alive through `tick`.
         if self.tick_browse(window, cx) || pages::tick(self, window, cx) {

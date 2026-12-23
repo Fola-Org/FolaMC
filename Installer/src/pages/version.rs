@@ -35,7 +35,10 @@ fn choice_row(
         .flex_col()
         .gap(px(8.0))
         .child(
+            // visible_label(true) — same fix as page 2: without it the
+            // "Latest / Custom / Update" choice text never showed.
             MaterialRadio::new(radio_id, title)
+                .visible_label(true)
                 .selected(selected)
                 .on_change(move |selected, _window, cx| {
                     if *selected {
@@ -208,7 +211,12 @@ fn picked_custom(view: &InstallerView) -> Option<ReleaseRow> {
 fn picker_screen(view: &mut InstallerView, cx: &mut Context<InstallerView>) -> AnyElement {
     let weak = cx.entity().downgrade();
 
-    // Table header: LabelMedium caps over each column.
+    // Table header: LabelMedium caps over each column. The four columns
+    // are sized for the locked 400px window: 78 + 88 fixed, the Version
+    // column flexes, and the select button keeps its own width — the old
+    // layout (88+80+110 + a 70px spacer + the button) overflowed the row,
+    // which squeezed the select button out of view entirely (the
+    // "download button doesn't show" bug).
     let header = div()
         .w_full()
         .flex()
@@ -219,7 +227,11 @@ fn picker_screen(view: &mut InstallerView, cx: &mut Context<InstallerView>) -> A
         .child(table_cell_date("Date", true))
         .child(table_cell_version("Version", true))
         .child(table_cell_size("Size", true))
-        .child(cell("", px(70.0), true, false));
+        .child(
+            m3_type(div().w(px(64.0)).flex_shrink_0(), TypeRole::LabelMedium)
+                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                .child(""),
+        );
 
     let mut rows = div().w_full().flex().flex_col().gap(px(6.0)).child(header);
 
@@ -258,21 +270,27 @@ fn picker_screen(view: &mut InstallerView, cx: &mut Context<InstallerView>) -> A
                                 .unwrap_or_else(|| "…".to_string()),
                             false,
                         ))
-                        .child(cell("", px(70.0), false, false))
+                        // The select button rides its own cell — never
+                        // shrunk, never pushed off the 400px row.
                         .child(
-                            material_button(
-                                format!("installer-pick-{}", row.verid),
-                                ButtonVariant::Text,
-                            )
-                            .child("(select)")
-                            .on_click(move |_, _, cx| {
-                                let _ = view_row.update(cx, |this, cx| {
-                                    this.custom_verid = Some(row.verid);
-                                    this.picker_open = false;
-                                    this.version_choice = VersionChoice::Custom;
-                                    cx.notify();
-                                });
-                            }),
+                            div()
+                                .flex_shrink_0()
+                                .child(
+                                    material_button(
+                                        format!("installer-pick-{}", row.verid),
+                                        ButtonVariant::Text,
+                                    )
+                                    .button_size(ButtonSize::Small)
+                                    .child("Select")
+                                    .on_click(move |_, _, cx| {
+                                        let _ = view_row.update(cx, |this, cx| {
+                                            this.custom_verid = Some(row.verid);
+                                            this.picker_open = false;
+                                            this.version_choice = VersionChoice::Custom;
+                                            cx.notify();
+                                        });
+                                    }),
+                                ),
                         ),
                 );
             }
@@ -327,17 +345,18 @@ fn picker_screen(view: &mut InstallerView, cx: &mut Context<InstallerView>) -> A
     .into_any_element()
 }
 
-/// Fixed-width table cells (the four picker columns).
+/// Fixed-width table cells (the picker's Date | Version | Size columns,
+/// sized for the locked 400px window — see `picker_screen`).
 fn table_cell_date(text: &str, header: bool) -> AnyElement {
-    cell(text, px(88.0), header, false)
+    cell(text, px(78.0), header, false)
 }
 
 fn table_cell_version(text: &str, header: bool) -> AnyElement {
-    cell(text, px(80.0), header, true)
+    cell(text, px(72.0), header, true)
 }
 
 fn table_cell_size(text: &str, header: bool) -> AnyElement {
-    cell(text, px(110.0), header, false)
+    cell(text, px(88.0), header, false)
 }
 
 fn cell(text: &str, width: Pixels, header: bool, grow: bool) -> AnyElement {

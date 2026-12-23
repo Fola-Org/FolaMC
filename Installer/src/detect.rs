@@ -70,16 +70,32 @@ impl InstalledInfo {
 /// The manifest file name inside an install folder.
 const MANIFEST_NAME: &str = "folamc-install.json";
 
-/// The default **Complete** install location: a per-user programs folder, no
-/// admin rights needed (the standard Windows per-user programs dir; the XDG
-/// data dir on Linux; ~/Applications on macOS).
+/// The default **Complete** install location.
+///
+/// - **Windows**: `C:\Program Files\FolaMC` — the program (folamc.exe and
+///   its .dlls) goes there (the user's ZIP-work spec: "For windows install
+///   put the program in C:/Program Files/FolaMC/").
+/// - **Linux**: `~/.local/bin/FolaMC-launcher` — a programs folder, NOT
+///   the data folder (the user's spec: "Fix the installation place from
+///   .local/share/FolaMC to .local/bin/FolaMC-launcher, share does use
+///   for data"; the launcher keeps its DATA under
+///   `~/.local/share/folamc` as before — only the PROGRAM moves).
+/// - **macOS**: `~/Applications/FolaMC`.
 pub fn default_complete_dir() -> PathBuf {
     #[cfg(target_os = "windows")]
     {
         dirs_override()
+            .map(|d| d.join("FolaMC"))
+            .or_else(|| {
+                // Program Files needs the machine's real path (x86/x64
+                // redirection is irrelevant for a 64-bit-only program).
+                std::env::var_os("ProgramFiles")
+                    .or_else(|| std::env::var_os("ProgramW6432"))
+                    .map(|base| PathBuf::from(base).join("FolaMC"))
+            })
             .or_else(dirs::data_local_dir)
             .map(|d| d.join("Programs").join("FolaMC"))
-            .unwrap_or_else(|| PathBuf::from(r"C:\Programs\FolaMC"))
+            .unwrap_or_else(|| PathBuf::from(r"C:\Program Files\FolaMC"))
     }
     #[cfg(target_os = "macos")]
     {
@@ -91,9 +107,11 @@ pub fn default_complete_dir() -> PathBuf {
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         dirs_override()
-            .or_else(dirs::data_dir)
-            .map(|d| d.join("FolaMC"))
-            .unwrap_or_else(|| PathBuf::from("~/.local/share/FolaMC"))
+            .or_else(dirs::home_dir)
+            // The program lives in ~/.local/bin/FolaMC-launcher — the
+            // data dir (~/.local/share) is for DATA, not programs.
+            .map(|h| h.join(".local").join("bin").join("FolaMC-launcher"))
+            .unwrap_or_else(|| PathBuf::from("~/.local/bin/FolaMC-launcher"))
     }
 }
 

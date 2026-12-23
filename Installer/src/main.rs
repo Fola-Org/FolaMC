@@ -37,19 +37,25 @@ fn main() -> Result<()> {
             theme::init_installer_theme(cx);
 
             // 400x600, locked: not resizable, no min/max games — the bounds
-            // ARE the size and the window cannot leave it.
+            // ARE the size and the window cannot leave it. The first frame
+            // re-asserts the content size (installer.rs's
+            // enforce_locked_size) for compositors that size a fresh
+            // window from their own defaults.
             gpui_kit::open_window(
                 gpui_kit::WindowOptions {
                     window_bounds: Some(gpui_kit::WindowBounds::Windowed(
                         gpui_kit::Bounds::centered(
                             None,
-                            gpui_kit::size(gpui_kit::px(400.0), gpui_kit::px(600.0)),
+                            gpui_kit::size(
+                                gpui_kit::px(installer::WINDOW_W),
+                                gpui_kit::px(installer::WINDOW_H),
+                            ),
                             cx,
                         ),
                     )),
                     window_min_size: Some(gpui_kit::size(
-                        gpui_kit::px(400.0),
-                        gpui_kit::px(600.0),
+                        gpui_kit::px(installer::WINDOW_W),
+                        gpui_kit::px(installer::WINDOW_H),
                     )),
                     is_resizable: false,
                     titlebar: Some(gpui_kit::TitlebarOptions {

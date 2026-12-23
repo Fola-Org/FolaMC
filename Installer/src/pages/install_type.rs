@@ -40,7 +40,12 @@ fn type_row(
         .flex_col()
         .gap(px(8.0))
         .child(
+            // visible_label(true): MaterialRadio hides its label unless
+            // asked — without it the row showed a bare 20dp ring and the
+            // "Complete / Portable / Reinstall" choice text was missing
+            // entirely (the "gui not show the radio button choice" bug).
             MaterialRadio::new(radio_id, title)
+                .visible_label(true)
                 .selected(selected)
                 .on_change(move |selected, _window, cx| {
                     if *selected {
@@ -147,6 +152,7 @@ pub fn render(
                 .gap(px(8.0))
                 .child(
                     MaterialRadio::new("installer-radio-reinstall", "Reinstall")
+                        .visible_label(true)
                         .selected(kind == InstallKind::Reinstall)
                         .on_change(move |selected, _window, cx| {
                             if *selected {
