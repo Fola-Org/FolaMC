@@ -882,6 +882,54 @@ pub extern "C" fn Java_org_fola_folamc_Launcher_modFiles(
     guarded(env, "modFiles", move || launcher_jni::mod_files(&s, &p))
 }
 
+
+/// `Launcher.modpackInspect(path)` — the modpack import's inspect step.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_modpackInspect(
+    env: JNIEnv,
+    _class: JClass,
+    path: JString,
+) -> JString {
+    let p = unsafe { jstring_to_string(env, path) };
+    guarded(env, "modpackInspect", move || {
+        launcher_jni::modpack_inspect(&p)
+    })
+}
+
+/// `Launcher.modpackInstallStart(cfgJson, groupJson, path)` — create the
+/// instance and run the install on a worker thread; poll
+/// `Launcher.modpackInstallStatus()`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_modpackInstallStart(
+    env: JNIEnv,
+    _class: JClass,
+    cfg_json: JString,
+    group_json: JString,
+    path: JString,
+) -> JString {
+    let (c, g, p) = unsafe {
+        (
+            jstring_to_string(env, cfg_json),
+            jstring_to_string(env, group_json),
+            jstring_to_string(env, path),
+        )
+    };
+    guarded(env, "modpackInstallStart", move || {
+        launcher_jni::modpack_install_start(&c, &g, &p)
+    })
+}
+
+/// `Launcher.modpackInstallStatus()` — the install dialog's snapshot.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_modpackInstallStatus(
+    env: JNIEnv,
+    _class: JClass,
+) -> JString {
+    guarded(env, "modpackInstallStatus", move || {
+        launcher_jni::modpack_install_status()
+    })
+}
+
 /// `Launcher.modInstall(rel, kind, fileJson, originJson)` — download the
 /// picked file into the instance and record its provider origin.
 #[no_mangle]

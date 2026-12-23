@@ -996,6 +996,92 @@ public final class MainView extends FrameLayout {
         return (org.fola.folamc.MainActivity) activity;
     }
 
+    // ----------------------------------------------------------------
+    // Modpack import + launcher import (the create dialog's three flows)
+
+    /**
+     * "Upload a modpack" (§ create dialog): the SAF archive picker —
+     * the picked file is staged into the cache, then the inspect +
+     * destination + install flow runs.
+     */
+    public void pickModpackFile() {
+        if (host() != null) {
+            host().pickModpackArchive();
+        }
+    }
+
+    /**
+     * The staged modpack's inspect (worker) → the import dialog with
+     * the derived name/version/loader; errors surface as a notice.
+     */
+    public void importModpack(final String stagedPath) {
+        FolaApp.get().call(new FolaApp.LauncherCall<String>() {
+            @Override
+            public String run() {
+                return Launcher.modpackInspect(stagedPath);
+            }
+        }, new FolaApp.Ui<String>() {
+            @Override
+            public void onUi(String raw) {
+                org.json.JSONObject parsed;
+                try {
+                    parsed = new org.json.JSONObject(raw == null ? "" : raw);
+                } catch (Exception e) {
+                    parsed = new org.json.JSONObject();
+                }
+                if (parsed.optBoolean("ok")) {
+                    new org.fola.folamc.ui.dialogs.ModpackImportDialog(
+                            activity, MainView.this, parsed).show();
+                } else {
+                    showNotice(parsed.optString("error",
+                            "Could not read the modpack."));
+                }
+            }
+        });
+    }
+
+    /**
+     * "Import instance" (§ create dialog): the SAF folder picker — the
+     * picked launcher folder is staged, then the bridge's
+     * import_launcher_paths scans it (Prism, CurseForge, …).
+     */
+    public void pickLauncherFolder() {
+        if (host() != null) {
+            host().pickLauncherImportFolder();
+        }
+    }
+
+    /** The staged launcher folder's import (worker) → the count notice. */
+    public void importLauncherFolder(final String stagedPath) {
+        FolaApp.get().call(new FolaApp.LauncherCall<String>() {
+            @Override
+            public String run() throws Exception {
+                org.json.JSONArray paths = new org.json.JSONArray();
+                paths.put(stagedPath);
+                return Launcher.instancesImport(paths.toString());
+            }
+        }, new FolaApp.Ui<String>() {
+            @Override
+            public void onUi(String raw) {
+                org.json.JSONObject parsed;
+                try {
+                    parsed = new org.json.JSONObject(raw == null ? "" : raw);
+                } catch (Exception e) {
+                    parsed = new org.json.JSONObject();
+                }
+                if (parsed.optBoolean("ok")) {
+                    int imported = parsed.optInt("imported", 0);
+                    showNotice("Imported " + imported + " instance"
+                            + (imported == 1 ? "" : "s") + ".");
+                    refreshInstances();
+                } else {
+                    showNotice(parsed.optString("error",
+                            "The import failed."));
+                }
+            }
+        });
+    }
+
     private String launcherVersion() {
         return FolaApp.get().version();
     }

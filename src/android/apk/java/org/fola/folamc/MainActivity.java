@@ -313,10 +313,55 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_PICK_FILES = 41;
     private static final int REQUEST_PICK_TREE = 42;
     private static final int REQUEST_SAVE_EXPORT = 43;
+    private static final int REQUEST_PICK_MODPACK = 45;
+    private static final int REQUEST_PICK_LAUNCHER = 46;
 
     private String importRel;
     private String importCategory;
     private String exportStagedPath;
+
+    /**
+     * The modpack archive picker (the create dialog's "Upload a
+     * modpack"): ACTION_OPEN_DOCUMENT for .mrpack/.zip/.fmcpack/.fmczip
+     * — the picked file is staged into the cache, then MainView runs the
+     * inspect + destination + install flow.
+     */
+    public void pickModpackArchive() {
+        try {
+            android.content.Intent intent = new android.content.Intent(
+                    android.content.Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            String[] mimes = {
+                    "application/zip", "application/x-zip-compressed",
+                    "application/octet-stream",
+            };
+            intent.putExtra(android.content.Intent.EXTRA_MIME_TYPES, mimes);
+            startActivityForResult(intent, REQUEST_PICK_MODPACK);
+        } catch (Throwable noPicker) {
+            if (main != null) {
+                main.showNotice("No document picker on this device.");
+            }
+        }
+    }
+
+    /**
+     * The other-launcher folder picker (the create dialog's "Import
+     * instance"): ACTION_OPEN_DOCUMENT_TREE — the picked launcher folder
+     * (Prism/CurseForge/…) is staged, then the bridge's
+     * import_launcher_paths scans it.
+     */
+    public void pickLauncherImportFolder() {
+        try {
+            android.content.Intent intent = new android.content.Intent(
+                    android.content.Intent.ACTION_OPEN_DOCUMENT_TREE);
+            startActivityForResult(intent, REQUEST_PICK_LAUNCHER);
+        } catch (Throwable noPicker) {
+            if (main != null) {
+                main.showNotice("No document picker on this device.");
+            }
+        }
+    }
 
     /**
      * Open the system save picker for a staged export archive (the
@@ -370,6 +415,14 @@ public final class MainActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQUEST_SAVE_EXPORT) {
             handleExportResult(resultCode, data);
+            return;
+        }
+        if (requestCode == REQUEST_PICK_MODPACK) {
+            handleModpackPick(resultCode, data);
+            return;
+        }
+        if (requestCode == REQUEST_PICK_LAUNCHER) {
+            handleLauncherImportPick(resultCode, data);
             return;
         }
         final String rel = importRel;
@@ -437,6 +490,98 @@ public final class MainActivity extends Activity {
                 } catch (Throwable t) {
                     if (main != null) {
                         main.showNotice("The import failed: " + t.getMessage());
+                    }
+                }
+            }
+        });
+    }
+
+    /**
+     * The modpack archive pick answered: stage the file into the cache
+     * (SAF gives a content Uri, the bridge reads a path), then hand it
+     * to MainView's inspect → destination → install flow.
+     */
+    private void handleModpackPick(int resultCode, android.content.Intent data) {
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            return;
+        }
+        final android.net.Uri uri = data.getData();
+        FolaApp.get().worker(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    java.io.File staged = new java.io.File(getCacheDir(), "modpacks");
+                    staged.mkdirs();
+                    java.io.File out = new java.io.File(staged,
+                            uniqueName(staged, displayName(uri) == null
+                                    ? "pack.zip" : displayName(uri)));
+                    java.io.InputStream in = null;
+                    java.io.OutputStream outStream = null;
+                    try {
+                        in = getContentResolver().openInputStream(uri);
+                        outStream = new java.io.FileOutputStream(out);
+                        byte[] buffer = new byte[16384];
+                        int read;
+                        while ((read = in.read(buffer)) > 0) {
+                            outStream.write(buffer, 0, read);
+                        }
+                    } finally {
+                        if (in != null) {
+                            try {
+                                in.close();
+                            } catch (Exception ignored) {
+                                // copy finished or failed cleanly
+                            }
+                        }
+                        if (outStream != null) {
+                            try {
+                                outStream.close();
+                            } catch (Exception ignored) {
+                                // same
+                            }
+                        }
+                    }
+                    if (main != null) {
+                        main.importModpack(out.getAbsolutePath());
+                    }
+                } catch (Throwable t) {
+                    if (main != null) {
+                        main.showNotice("Could not read the picked modpack: "
+                                + t.getMessage());
+                    }
+                }
+            }
+        });
+    }
+
+    /**
+     * The launcher-folder pick answered: stage the tree into the cache
+     * (the whole launcher folder), then the bridge's
+     * import_launcher_paths scans it for instances.
+     */
+    private void handleLauncherImportPick(int resultCode, android.content.Intent data) {
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            return;
+        }
+        final android.net.Uri treeUri = data.getData();
+        FolaApp.get().worker(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    java.io.File staged = new java.io.File(getCacheDir(), "launcher-import");
+                    staged.mkdirs();
+                    java.io.File dir = new java.io.File(staged,
+                            uniqueName(staged, displayName(treeUri) == null
+                                    ? "launcher" : displayName(treeUri)));
+                    dir.mkdirs();
+                    copyTree(treeUri, dir, 0);
+                    if (main != null) {
+                        main.importLauncherFolder(dir.getAbsolutePath());
+                    }
+                } catch (Throwable t) {
+                    if (main != null) {
+                        main.showNotice("Could not read the picked folder: "
+                                + t.getMessage());
                     }
                 }
             }

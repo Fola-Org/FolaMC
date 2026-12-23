@@ -12,4 +12,9 @@ public final class R {
     public static final class style {
         public static final int Theme_Material_NoActionBar = 0x01030008;
     }
+
+    public static final class attr {
+        public static final int progressBarStyleHorizontal = 0x01010148;
+        public static final int progressBarStyle = 0x01010109;
+    }
 }

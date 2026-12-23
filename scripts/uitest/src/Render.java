@@ -140,7 +140,7 @@ public final class Render {
             mipmap = new File(projectRoot(),
                     "src/lib/assets/512/Try2hardx/launcher.png");
         }
-        map.put(0x7f020001, mipmap.getAbsolutePath());
+        map.put(org.fola.folamc.R.mipmap.launcher, mipmap.getAbsolutePath());
         return map;
     }
 
@@ -338,6 +338,24 @@ public final class Render {
                     }
                 }),
                 "19-dialog-destination.png");
+        // The modpack import + install dialogs (the Upload-a-modpack flow).
+        try {
+            org.json.JSONObject info = new org.json.JSONObject(
+                    "{\"ok\":true,\"format\":\"MRPACK\",\"bundles_jars\":false,"
+                            + "\"name\":\"Fabulously Optimized\","
+                            + "\"game_version\":\"1.21.1\",\"loader\":\"Fabric\","
+                            + "\"loader_version\":\"0.16.9\",\"downloads\":213,"
+                            + "\"entries\":48,\"path\":\"/cache/pack.mrpack\"}");
+            snapshotDialog(dir, size,
+                    new org.fola.folamc.ui.dialogs.ModpackImportDialog(activity, main, info),
+                    "20-dialog-modpack-import.png");
+            snapshotDialog(dir, size,
+                    new org.fola.folamc.ui.dialogs.ModpackInstallDialog(activity, main,
+                            "Packs/fabulously-optimized", info),
+                            "21-dialog-modpack-install.png");
+        } catch (Exception malformed) {
+            throw new RuntimeException(malformed);
+        }
     }
 
     private void flush() {

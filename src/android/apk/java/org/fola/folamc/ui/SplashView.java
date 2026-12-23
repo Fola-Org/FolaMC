@@ -63,7 +63,7 @@ public final class SplashView extends FrameLayout {
         final ImageView icon = new ImageView(activity);
         icon.setImageResource(R.mipmap.launcher);
         int size = Ui.dp(activity, 96);
-        FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(size, size);
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(size, size);
         iconLp.gravity = Gravity.CENTER;
         // The desktop's 820ms icon pop, the XML entrance animates the rest.
         icon.setScaleX(0.70f);

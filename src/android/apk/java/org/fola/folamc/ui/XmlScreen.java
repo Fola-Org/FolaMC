@@ -721,6 +721,18 @@ public final class XmlScreen {
         }
         if (slotView != null) {
             LinearLayout.LayoutParams slotLp = slotLayoutParams(activity, node);
+            if (node.width.isEmpty() && node.height.isEmpty()
+                    && slotView.getLayoutParams() instanceof LinearLayout.LayoutParams
+                    && (slotLp.width == ViewGroup.LayoutParams.WRAP_CONTENT
+                    || slotLp.height == ViewGroup.LayoutParams.WRAP_CONTENT)) {
+                LinearLayout.LayoutParams own =
+                        (LinearLayout.LayoutParams) slotView.getLayoutParams();
+                if (own.width != ViewGroup.LayoutParams.WRAP_CONTENT
+                        || own.height != ViewGroup.LayoutParams.WRAP_CONTENT
+                        || own.gravity != 0) {
+                    slotLp = own;
+                }
+            }
             if (slotLp.width != ViewGroup.LayoutParams.MATCH_PARENT
                     && slotLp.width != ViewGroup.LayoutParams.WRAP_CONTENT
                     && slotView.getLayoutParams() != null

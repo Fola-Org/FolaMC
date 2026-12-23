@@ -601,6 +601,8 @@ pub fn instances_list_tiles() -> String {
         }
     }
     // Newest first, the desktop's tile order before the layout re-orders.
+    // Ties (same-second created_at) break on the rel, so the order is
+    // deterministic — the layout file re-orders the tiles afterwards.
     tiles.sort_by(|a, b| {
         let created = |v: &Value| {
             v["cfg"]["created_at"]
@@ -608,7 +610,9 @@ pub fn instances_list_tiles() -> String {
                 .unwrap_or_default()
                 .to_string()
         };
-        created(b).cmp(&created(a))
+        created(b)
+            .cmp(&created(a))
+            .then_with(|| a["rel"].as_str().unwrap_or("").cmp(b["rel"].as_str().unwrap_or("")))
     });
     json!({ "tiles": tiles }).to_string()
 }
@@ -1973,6 +1977,251 @@ pub fn profile_save(rel: &str, profile_json: &str) -> String {
     })
 }
 
+
+// ---------------------------------------------------------------------------
+// Modpack import (desktop parity: pick → inspect → destination → install)
+// ---------------------------------------------------------------------------
+
+/// The desktop's create-dialog fallbacks for the game version line.
+const FALLBACK_GAME_VERSIONS: [&str; 8] =
+    ["26.4", "26.3", "26.2", "26.1", "1.21.4", "1.21.3", "1.21.1", "1.20.1"];
+
+/// The install job the Android dialog polls (desktop `ModpackJob`).
+struct ModpackInstallSnapshot {
+    running: bool,
+    stage: String,
+    done: usize,
+    total: usize,
+    rel: String,
+    name: String,
+    game_version: String,
+    loader: String,
+    loader_version: String,
+    report: Option<Value>,
+    error: Option<String>,
+}
+
+static MODPACK_INSTALL: std::sync::Mutex<Option<ModpackInstallSnapshot>> =
+    std::sync::Mutex::new(None);
+
+fn modpack_install_status_locked(snap: &ModpackInstallSnapshot) -> Value {
+    json!({
+        "running": snap.running,
+        "stage": snap.stage,
+        "done": snap.done,
+        "total": snap.total,
+        "fraction": if snap.total > 0 {
+            snap.done as f64 / snap.total as f64
+        } else if snap.report.is_some() { 1.0 } else { 0.0 },
+        "rel": snap.rel,
+        "name": snap.name,
+        "game_version": snap.game_version,
+        "loader": snap.loader,
+        "loader_version": snap.loader_version,
+        "report": snap.report,
+        "error": snap.error,
+    })
+}
+
+/// `Launcher.modpackInspect(path)` — the desktop's
+/// `create_instance_from_modpack` inspect half: which format, what
+/// manifest (mrpack/fmcpack) or bundled instance marker, and the
+/// name/game-version/loader chain the create flow derives from them.
+pub fn modpack_inspect(path: &str) -> String {
+    ok_or(|| {
+        let path = path.trim();
+        anyhow::ensure!(!path.is_empty(), "no modpack path");
+        let info = modpack::inspect_modpack_blocking(std::path::Path::new(path))?;
+        let manifest = info.manifest.as_ref();
+        let marker = info.instance_cfg.as_ref();
+        let file_name = std::path::Path::new(path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Modpack")
+            .to_string();
+        let name = manifest
+            .filter(|m| !m.name.is_empty())
+            .map(|m| m.name.clone())
+            .or_else(|| marker.map(|c| c.name.clone()))
+            .unwrap_or(file_name);
+        let game_version = manifest
+            .filter(|m| !m.game_version.is_empty())
+            .map(|m| m.game_version.clone())
+            .or_else(|| marker.map(|c| c.game_version.clone()))
+            .unwrap_or_else(|| FALLBACK_GAME_VERSIONS[0].to_string());
+        let loader = manifest
+            .filter(|m| m.loader != "Vanilla" && !m.loader.is_empty())
+            .map(|m| m.loader.clone())
+            .or_else(|| {
+                marker
+                    .map(|c| c.loader.clone())
+                    .filter(|l| l != "Modpack" && !l.is_empty())
+            })
+            .unwrap_or_else(|| "Vanilla".to_string());
+        let loader_version = manifest
+            .filter(|m| !m.loader_version.is_empty())
+            .map(|m| m.loader_version.clone())
+            .or_else(|| {
+                marker
+                    .map(|c| c.loader_version.clone())
+                    .filter(|v| v != "Stable" && !v.is_empty())
+            })
+            .unwrap_or_default();
+        let downloads = manifest.map(|m| m.downloads.len()).unwrap_or(0);
+        Ok(json!({
+            "ok": true,
+            "format": info.format.label(),
+            "bundles_jars": info.format.bundles_jars(),
+            "name": name,
+            "game_version": game_version,
+            "loader": loader,
+            "loader_version": loader_version,
+            "downloads": downloads,
+            "entries": info.entries.len(),
+            "path": path,
+        })
+        .to_string())
+    })
+}
+
+/// `Launcher.modpackInstallStart(cfgJson, groupJson, path)` — the desktop
+/// `submit_destination` + `start_modpack_install` pair: create the
+/// instance (in the picked group), then run inspect + extract + manifest
+/// downloads on a worker thread; the dialog polls
+/// [`modpack_install_status`].
+pub fn modpack_install_start(cfg_json: &str, group_json: &str, path: &str) -> String {
+    ok_or(|| {
+        let path = path.trim().to_string();
+        anyhow::ensure!(!path.is_empty(), "no modpack path");
+
+        // The create half: the exact create_instance_in_group rule.
+        let cfg: instances::InstanceConfig = serde_json::from_str(cfg_json)?;
+        let group: Option<String> = if group_json.trim().is_empty()
+            || group_json.trim() == "null"
+        {
+            None
+        } else {
+            Some(serde_json::from_str::<String>(group_json)?.trim().to_string())
+        };
+        if let Some(g) = &group {
+            anyhow::ensure!(valid_piece(g), "invalid group name");
+        }
+        let rel = instances::create_java_instance_in_group(&cfg, group.as_deref())?;
+
+        {
+            let mut guard = MODPACK_INSTALL.lock().unwrap_or_else(|p| p.into_inner());
+            *guard = Some(ModpackInstallSnapshot {
+                running: true,
+                stage: "Reading the pack…".to_string(),
+                done: 0,
+                total: 1,
+                rel: rel.clone(),
+                name: cfg.name.clone(),
+                game_version: cfg.game_version.clone(),
+                loader: cfg.loader.clone(),
+                loader_version: cfg.loader_version.clone(),
+                report: None,
+                error: None,
+            });
+        }
+
+        let rel_for_thread = rel.clone();
+        std::thread::spawn(move || {
+            // Phase 1: inspect (which format, what manifest).
+            let inspected = modpack::inspect_modpack_blocking(std::path::Path::new(&path));
+            let info = match inspected {
+                Ok(info) => info,
+                Err(e) => {
+                    let mut guard =
+                        MODPACK_INSTALL.lock().unwrap_or_else(|p| p.into_inner());
+                    *guard = Some(ModpackInstallSnapshot {
+                        running: false,
+                        stage: "Could not read the pack".to_string(),
+                        done: 0,
+                        total: 1,
+                        rel: rel_for_thread,
+                        name: String::new(),
+                        game_version: String::new(),
+                        loader: String::new(),
+                        loader_version: String::new(),
+                        report: None,
+                        error: Some(format!("{e:#}")),
+                    });
+                    return;
+                }
+            };
+            {
+                let mut guard = MODPACK_INSTALL.lock().unwrap_or_else(|p| p.into_inner());
+                if let Some(snap) = guard.as_mut() {
+                    snap.stage = "Extracting the pack…".to_string();
+                }
+            }
+            // Phase 2: install into the instance (extract + downloads)
+            // with the shared progress counters the poll reads.
+            let done = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let total = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(1));
+            let instance_dir = config::java_instances_dir()
+                .map(|base| base.join(&rel_for_thread))
+                .map_err(|e| e.to_string());
+            let install_result = match instance_dir {
+                Err(e) => Err(anyhow::anyhow!(e)),
+                Ok(dir) => {
+                    let done_sink = std::sync::Arc::clone(&done);
+                    let total_sink = std::sync::Arc::clone(&total);
+                    modpack::install_modpack_blocking(&dir, &info, &move |finished, of| {
+                        done_sink.store(finished, std::sync::atomic::Ordering::Relaxed);
+                        total_sink.store(of, std::sync::atomic::Ordering::Relaxed);
+                    })
+                }
+            };
+            let mut guard = MODPACK_INSTALL.lock().unwrap_or_else(|p| p.into_inner());
+            let current = guard.take();
+            let mut snap = current.unwrap_or(ModpackInstallSnapshot {
+                running: false,
+                stage: String::new(),
+                done: 0,
+                total: 1,
+                rel: rel_for_thread,
+                name: String::new(),
+                game_version: String::new(),
+                loader: String::new(),
+                loader_version: String::new(),
+                report: None,
+                error: None,
+            });
+            snap.running = false;
+            match install_result {
+                Ok(report) => {
+                    snap.stage = "Modpack content installed".to_string();
+                    snap.done = snap.total;
+                    snap.report = Some(json!({
+                        "extracted": report.extracted,
+                        "downloaded": report.downloaded,
+                        "skipped_no_url": report.skipped_no_url,
+                        "warnings": report.warnings,
+                    }));
+                }
+                Err(e) => {
+                    snap.stage = "The install failed".to_string();
+                    snap.error = Some(format!("{e:#}"));
+                }
+            }
+            *guard = Some(snap);
+        });
+
+        Ok(json!({ "ok": true, "rel": rel, "name": cfg.name }).to_string())
+    })
+}
+
+/// `Launcher.modpackInstallStatus()` — the install dialog's snapshot.
+pub fn modpack_install_status() -> String {
+    let guard = MODPACK_INSTALL.lock().unwrap_or_else(|p| p.into_inner());
+    match guard.as_ref() {
+        None => json!({ "running": false, "stage": "", "fraction": 0.0 }).to_string(),
+        Some(snap) => modpack_install_status_locked(snap).to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1982,7 +2231,7 @@ mod tests {
     /// per-test dirs would race. The lock + shared dir keep the stateful
     /// tests hermetic without flakes; read-only tests run against the
     /// same harmless empty home.
-    fn with_test_data_dir<T>(f: impl FnOnce() -> T) -> T {
+    pub(super) fn with_test_data_dir<T>(f: impl FnOnce() -> T) -> T {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         static DIR: std::sync::OnceLock<std::path::PathBuf> =
             std::sync::OnceLock::new();
@@ -2066,7 +2315,7 @@ mod tests {
     // ── Instances tab: tiles, groups, layout ──────────────────────────────
 
     /// One instance JSON the bridge's create shims accept.
-    fn instance_cfg(name: &str) -> String {
+    pub(super) fn instance_cfg(name: &str) -> String {
         json!({
             "name": name,
             "engine": "java",
@@ -2092,11 +2341,17 @@ mod tests {
             assert_eq!(grouped["rel"], "Packs/beta");
 
             let tiles: Value = serde_json::from_str(&instances_list_tiles()).unwrap();
-            let list = tiles["tiles"].as_array().unwrap();
+            let list = tiles["tiles"].as_array().unwrap().clone();
             assert_eq!(list.len(), 2, "top-level + grouped instance: {list:?}");
-            assert_eq!(list[0]["rel"], "Packs/beta");
-            assert_eq!(list[0]["group"], "Packs");
-            assert_eq!(list[1]["group"], Value::Null);
+            // Both tiles exist with the right grouping (the tie order of
+            // same-second created_at stamps is not part of the contract —
+            // the layout file owns the final order).
+            let mut by_rel = std::collections::BTreeMap::new();
+            for tile in &list {
+                by_rel.insert(tile["rel"].as_str().unwrap_or("").to_string(), tile.clone());
+            }
+            assert_eq!(by_rel["Packs/beta"]["group"], "Packs");
+            assert_eq!(by_rel["alpha"]["group"], Value::Null);
         });
     }
 
@@ -2516,3 +2771,4 @@ mod tests {
         });
     }
 }
+

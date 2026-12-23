@@ -7,6 +7,9 @@ import android.view.Window;
 /** Harness shim: dialog with the window decor the dialogs dress. */
 public class Dialog {
 
+    public void onBackPressed() {
+    }
+
     private final Context context;
     private final Window window = new Window();
     private boolean showing;

@@ -9,6 +9,7 @@ public class Intent {
     public static final String EXTRA_ALLOW_MULTIPLE = "android.intent.extra.ALLOW_MULTIPLE";
     public static final String ACTION_CREATE_DOCUMENT = "android.intent.action.CREATE_DOCUMENT";
     public static final String EXTRA_TITLE = "android.intent.extra.TITLE";
+    public static final String EXTRA_MIME_TYPES = "android.intent.extra.MIME_TYPES";
 
     public Intent() {
     }
@@ -26,6 +27,10 @@ public class Intent {
     private Class<?> target;
     private String stringExtra;
     private String stringKey;
+
+    public Intent putExtra(String name, String[] value) {
+        return this;
+    }
 
     public Intent putExtra(String name, String value) {
         this.stringKey = name;

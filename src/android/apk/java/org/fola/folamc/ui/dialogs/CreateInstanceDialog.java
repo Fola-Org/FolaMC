@@ -158,12 +158,16 @@ public final class CreateInstanceDialog extends Dialog implements Dialogs.Now {
                         showCustomPage();
                     }
                 }), new LinearLayout.LayoutParams(cardLp));
+        // The desktop's choose-page routes: Discover for projects, the
+        // modpack file picker for .mrpack/.zip/.fmcpack/.fmczip, and the
+        // launcher-folder picker for Prism/CurseForge imports.
         page.addView(optionCard("Start from a mod or modpack",
                 "Choose a project and we'll use its latest version.",
                 R.drawable.ic_explore, theme, new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
                         dismiss();
+                        shell.setSelected(2, true);
                     }
                 }), new LinearLayout.LayoutParams(cardLp));
         page.addView(optionCard("Upload a modpack",
@@ -172,6 +176,7 @@ public final class CreateInstanceDialog extends Dialog implements Dialogs.Now {
                     @Override
                     public void onClick(View v) {
                         dismiss();
+                        shell.pickModpackFile();
                     }
                 }), new LinearLayout.LayoutParams(cardLp));
         page.addView(optionCard("Import instance",
@@ -180,6 +185,7 @@ public final class CreateInstanceDialog extends Dialog implements Dialogs.Now {
                     @Override
                     public void onClick(View v) {
                         dismiss();
+                        shell.pickLauncherFolder();
                     }
                 }), new LinearLayout.LayoutParams(cardLp));
 

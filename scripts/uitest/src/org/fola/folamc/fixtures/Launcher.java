@@ -485,4 +485,29 @@ public final class Launcher {
     public static String profileSave(String rel, String profileJson) {
         return "{\"ok\":true}";
     }
+
+    // ── modpack import + launcher import (the create dialog's flows) ──────
+
+    public static String modpackInspect(String path) {
+        return "{\"ok\":true,\"format\":\"MRPACK\",\"bundles_jars\":false,"
+                + "\"name\":\"Fabulously Optimized\",\"game_version\":\"1.21.1\","
+                + "\"loader\":\"Fabric\",\"loader_version\":\"0.16.9\","
+                + "\"downloads\":213,\"entries\":48,\"path\":\"" + path + "\"}";
+    }
+
+    public static String modpackInstallStart(String cfgJson, String groupJson, String path) {
+        return "{\"ok\":true,\"rel\":\"Packs/fabulously-optimized\","
+                + "\"name\":\"Fabulously Optimized\"}";
+    }
+
+    public static String modpackInstallStatus() {
+        return "{\"running\":false,\"stage\":\"Modpack content installed\","
+                + "\"done\":213,\"total\":213,\"fraction\":1.0,"
+                + "\"rel\":\"Packs/fabulously-optimized\","
+                + "\"name\":\"Fabulously Optimized\",\"game_version\":\"1.21.1\","
+                + "\"loader\":\"Fabric\",\"loader_version\":\"0.16.9\","
+                + "\"report\":{\"extracted\":48,\"downloaded\":165,\"skipped_no_url\":0,"
+                + "\"warnings\":[]}}";
+    }
+
 }

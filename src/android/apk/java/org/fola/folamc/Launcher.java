@@ -325,6 +325,32 @@ public final class Launcher {
     public static native String instanceExport(
             String rel, String format, String sectionsJson, String destPath);
 
+    // ── modpack import (the desktop's Upload-a-modpack flow) ──────────────
+
+    /**
+     * The inspect half: {ok, format, bundles_jars, name, game_version,
+     * loader, loader_version, downloads, entries, path} — the manifest /
+     * instance-marker chain the create flow derives its config from.
+     */
+    public static native String modpackInspect(String path);
+
+    /**
+     * The install half (desktop submit_destination +
+     * start_modpack_install): create the instance from cfgJson in the
+     * picked group, then extract + fetch the pack on a worker thread.
+     * Answers {"ok":true,"rel":...}; poll
+     * {@link #modpackInstallStatus()}.
+     */
+    public static native String modpackInstallStart(
+            String cfgJson, String groupJson, String path);
+
+    /**
+     * {running, stage, done, total, fraction, rel, name, game_version,
+     * loader, loader_version, report:{extracted, downloaded,
+     * skipped_no_url, warnings}, error} — the install dialog's snapshot.
+     */
+    public static native String modpackInstallStatus();
+
     // ── the launcher updater ──────────────────────────────────────────────
 
     /**
