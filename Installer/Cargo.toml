@@ -1,0 +1,40 @@
+[package]
+name = "folamc-installer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "FolaMC desktop installer — a Material 3 Expressive setup wizard"
+readme = "README.md"
+
+[[bin]]
+name = "folamc-installer"
+path = "src/main.rs"
+
+[dependencies]
+# The installer reuses the launcher's own widget library so the wizard looks
+# and moves exactly like FolaMC: the M3E wavy progress indicators, the motion
+# tokens, the pill buttons.
+folamc-ui-kit.workspace = true
+gpui-kit.workspace = true
+gpui-kit-material.workspace = true
+# Launcher logic: the folamc data folder (installed detection) and the
+# wallpaper → seed palette extraction.
+launcher-core.workspace = true
+anyhow.workspace = true
+rust-embed.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# The FolaAssets release index + artifact HEAD sizes (blocking twins, the
+# same pattern launcher-core's network helpers use).
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tokio = { version = "1", features = ["rt"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+# Linux artifacts are .zip archives; Windows/macOS stay as their native
+# installers (.msi/.dmg) placed into the target folder.
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
+# Native folder picker for the "Browse" buttons (no GTK dependency: the
+# Linux path goes through xdg-desktop-portal).
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }

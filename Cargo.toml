@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = [".", "src/lib/launcher-core", "src/lib/ui-kit", "src/lib/screens"]
+members = [".", "src/lib/launcher-core", "src/lib/ui-kit", "src/lib/screens", "Installer"]
 # The android libraries under src/android (the mobile-java crate) build on
 # their own — they do not belong to the launcher's workspace.
 exclude = ["src/android"]
