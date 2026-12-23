@@ -272,6 +272,16 @@ public final class Launcher {
     public static native String gameSetSurface(long handle);
 
     /**
+     * Register the game activity's SurfaceView as the renderer's window —
+     * the object form of {@link #gameSetSurface(long)}: the native side
+     * extracts the ANativeWindow from the Surface (dlopen'd libandroid,
+     * no crash when unavailable), releases the previously held reference
+     * and parks the pointer where the graphics bridge reads it. Pass
+     * null to forget (surfaceDestroyed).
+     */
+    public static native String gameSetSurfaceObject(android.view.Surface surface);
+
+    /**
      * {bundles:[{id, version, installed, size_mib, needed_for,
      * download_mib}]} — the Android JVM runtimes for Settings ▸ Java.
      */

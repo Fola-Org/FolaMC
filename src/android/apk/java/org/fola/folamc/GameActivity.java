@@ -107,12 +107,26 @@ public final class GameActivity extends Activity {
 
         // ── the surface slot ──────────────────────────────────────────
         // The renderer's window. It mounts now so the engine's graphics
-        // phase has its hand-off point the day it lands.
+        // phase has its hand-off point the day it lands — and the
+        // hand-off itself is live: every surfaceCreated parks the real
+        // ANativeWindow where the bridge reads it, surfaceDestroyed
+        // releases and forgets it.
         SurfaceView surface = new SurfaceView(this);
         surface.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override
             public void surfaceCreated(SurfaceHolder holder) {
-                // (the graphics bridge consumes the ANativeWindow)
+                // The graphics bridge consumes the ANativeWindow; the
+                // guarded object form extracts it from the live Surface.
+                try {
+                    Launcher.gameSetSurfaceObject(holder.getSurface());
+                } catch (Throwable ignored) {
+                    // older .so without the object shim — forget plainly
+                    try {
+                        Launcher.gameSetSurface(0L);
+                    } catch (Throwable alsoIgnored) {
+                        // nothing to hand off either way
+                    }
+                }
             }
 
             @Override
@@ -122,6 +136,16 @@ public final class GameActivity extends Activity {
 
             @Override
             public void surfaceDestroyed(SurfaceHolder holder) {
+                // Release the held reference and park 0 (no window).
+                try {
+                    Launcher.gameSetSurfaceObject(null);
+                } catch (Throwable ignored) {
+                    try {
+                        Launcher.gameSetSurface(0L);
+                    } catch (Throwable alsoIgnored) {
+                        // same
+                    }
+                }
             }
         });
         column.addView(surface, new LinearLayout.LayoutParams(

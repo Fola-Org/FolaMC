@@ -37,6 +37,7 @@ use crate::launcher_jni;
 type JNIEnv = *mut c_void; // JNIEnv*
 type JClass = *mut c_void;
 type JString = *mut c_void;
+type JObject = *mut c_void;
 type JBoolean = c_uchar; // JNI's jboolean (u8: 0 = false, anything else true)
 
 /// `JNINativeInterface` slot of `NewStringUTF`.
@@ -1162,5 +1163,107 @@ pub extern "C" fn Java_org_fola_folamc_Launcher_confSetEnginepageSelected(
     let sel = selected != 0;
     guarded(env, "confSetEnginepageSelected", move || {
         launcher_jni::conf_set_enginepage_selected(sel)
+    })
+}
+
+// ── the renderer's window (the graphics bridge hand-off) ─────────────────
+
+/// bionic's dynamic loader (the crate's hand-rolled FFI style — no
+/// link-time dependency on libandroid).
+mod android_window_ffi {
+    use std::os::raw::{c_char, c_int, c_void};
+
+    extern "C" {
+        pub fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
+        pub fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    }
+}
+
+const RTLD_NOW: i32 = 0x2;
+
+type FromSurfaceFn = unsafe extern "C" fn(env: JNIEnv, surface: *mut c_void) -> *mut c_void;
+type ReleaseFn = unsafe extern "C" fn(window: *mut c_void);
+
+/// The `ANativeWindow*` this side currently holds a reference on
+/// (0 = none). `ANativeWindow_fromSurface` acquires a reference; the
+/// matching `ANativeWindow_release` runs when the next hand-off (or a
+/// null forget) replaces it.
+static HELD_WINDOW: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+
+/// `ANativeWindow_fromSurface` through dlopen'd `libandroid.so`.
+///
+/// # Safety
+/// `env` must be the VM's JNIEnv and `surface` a live `android.view.Surface`.
+unsafe fn anative_window_from_surface(env: JNIEnv, surface: *mut c_void) -> *mut c_void {
+    let name = b"libandroid.so\0";
+    let handle = android_window_ffi::dlopen(name.as_ptr() as *const c_char, RTLD_NOW);
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    let sym = b"ANativeWindow_fromSurface\0";
+    let fptr = android_window_ffi::dlsym(handle, sym.as_ptr() as *const c_char);
+    if fptr.is_null() {
+        return std::ptr::null_mut();
+    }
+    let from_surface: FromSurfaceFn = std::mem::transmute(fptr);
+    from_surface(env, surface)
+}
+
+/// `ANativeWindow_release` through dlopen'd `libandroid.so`.
+///
+/// # Safety
+/// `window` must be a pointer `ANativeWindow_fromSurface` returned and
+/// whose reference is still held.
+unsafe fn anative_window_release(window: *mut c_void) {
+    let name = b"libandroid.so\0";
+    let handle = android_window_ffi::dlopen(name.as_ptr() as *const c_char, RTLD_NOW);
+    if handle.is_null() {
+        return;
+    }
+    let sym = b"ANativeWindow_release\0";
+    let fptr = android_window_ffi::dlsym(handle, sym.as_ptr() as *const c_char);
+    if fptr.is_null() {
+        return;
+    }
+    let release: ReleaseFn = std::mem::transmute(fptr);
+    release(window);
+}
+
+/// `Launcher.gameSetSurfaceObject(surface)` — register the game
+/// activity's SurfaceView as the renderer's window: extract the
+/// ANativeWindow from the Java Surface (dlopen'd libandroid, no new
+/// link-time deps), release the previously held reference, and hand the
+/// pointer to the same `game_set_surface` parking spot the graphics
+/// bridge reads. `null` forgets the window (surfaceDestroyed) — the
+/// exact lifecycle the GameActivity SurfaceHolder callbacks define.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_gameSetSurfaceObject(
+    env: JNIEnv,
+    _class: JClass,
+    surface: JObject,
+) -> JString {
+    let registered = {
+        let mut held = HELD_WINDOW.lock().unwrap_or_else(|p| p.into_inner());
+        // Release the previous reference first: a recreated surface (or
+        // the same one re-created after a config change) always yields a
+        // fresh pointer from fromSurface.
+        if *held != 0 {
+            // # Safety: held is a fromSurface pointer we still reference.
+            unsafe { anative_window_release(*held as *mut c_void) };
+            *held = 0;
+        }
+        if !surface.is_null() {
+            // # Safety: called from the VM's own SurfaceHolder callback
+            // with the live Surface object it handed us.
+            let window = unsafe { anative_window_from_surface(env, surface) };
+            if !window.is_null() {
+                *held = window as usize;
+            }
+        }
+        *held
+    };
+    // 0 forgets (game.rs parks 0 = none) — including the failure path.
+    guarded(env, "gameSetSurfaceObject", move || {
+        launcher_jni::game_set_surface(registered)
     })
 }
