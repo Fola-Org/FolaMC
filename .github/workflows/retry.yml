@@ -82,16 +82,24 @@ jobs:
                 starved.map((j) => j.name).join(', ')
               );
               try {
-                await github.rest.actions.reRunFailedJobsForWorkflowRun({
-                  owner, repo, run_id: run.id
-                });
+                // Raw REST call rather than an octokit method name —
+                // actions/github-script's bundled octokit does not always
+                // expose reRunFailedJobsForWorkflowRun, and this way only
+                // the failed jobs re-queue instead of the whole run.
+                await github.request(
+                  'POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs',
+                  { owner, repo, run_id: run.id }
+                );
                 core.info(`run ${run.id}: failed jobs re-queued (attempt ${run.run_attempt} -> ${run.run_attempt + 1})`);
               } catch (e) {
                 core.warning(
                   `run ${run.id}: re-run failed jobs failed (${e.status || ''} ${e.message}) — trying a full re-run`
                 );
                 try {
-                  await github.rest.actions.reRunWorkflow({ owner, repo, run_id: run.id });
+                  await github.request(
+                    'POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun',
+                    { owner, repo, run_id: run.id }
+                  );
                   core.info(`run ${run.id}: full re-run requested`);
                 } catch (e2) {
                   core.warning(`run ${run.id}: full re-run failed too (${e2.status || ''} ${e2.message})`);
