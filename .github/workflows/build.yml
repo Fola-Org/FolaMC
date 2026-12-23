@@ -4,15 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       windows:
-        description: 'Windows — folamc.exe (x64, MSVC)'
+        description: 'Windows — folamc.exe + updater.exe, the folamc.zip payload + the installer wizard (x64, MSVC)'
         type: boolean
         default: true
       linux:
-        description: 'Linux — folamc + FolaMC-<arch>.AppImage (x64)'
+        description: 'Linux — folamc + updater, the folamc.zip payload, FolaMC-<arch>.AppImage + the installer wizard (x64)'
         type: boolean
         default: true
       macos:
-        description: 'macOS — folamc (Apple Silicon)'
+        description: 'macOS — FolaMC.app + folamc.dmg, the binaries + the installer wizard (Apple Silicon)'
         type: boolean
         default: true
       android:
@@ -56,19 +56,39 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build (build.ps1, target 0 — native x64)
+      - name: Build (build.ps1, target 0 — the whole desktop family)
         shell: pwsh
         run: ./build.ps1 -Targets "0"
         env:
           FOLAMC_TARGETS: '0'
 
-      - name: Upload folamc.exe + the release .zip
+      - name: Verify the release payload
+        shell: pwsh
+        run: |
+          $missing = @()
+          foreach ($p in @(
+            'Build/windows/bin/folamc.exe',
+            'Build/windows/bin/updater.exe',
+            'Build/windows/folamc.zip',
+            'Build/windows/folamc-installer.exe'
+          )) {
+            if (-not (Test-Path $p)) { $missing += $p }
+          }
+          if ($missing.Count -gt 0) {
+            Write-Host "error: the Windows release family is incomplete — missing: $($missing -join ', ')"
+            exit 1
+          }
+          Write-Host 'payload OK: folamc.exe + updater.exe + folamc.zip + folamc-installer.exe'
+
+      - name: Upload the Windows release family
         uses: actions/upload-artifact@v4
         with:
           name: folamc-windows-x64
           path: |
             Build/windows/bin/folamc.exe
+            Build/windows/bin/updater.exe
             Build/windows/folamc.zip
+            Build/windows/folamc-installer.exe
           if-no-files-found: error
 
   linux:
@@ -102,18 +122,39 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build (build.sh, target 1 — folamc + AppImage)
+      - name: Build (build.sh, target 1 — the whole desktop family)
         run: bash build.sh
         env:
           FOLAMC_TARGETS: '1'
 
-      - name: Upload folamc + AppImage
+      - name: Verify the release payload
+        run: |
+          missing=()
+          for p in \
+            Build/linux/bin/folamc \
+            Build/linux/bin/updater \
+            Build/linux/folamc.zip \
+            Build/linux/folamc-installer \
+            Build/linux/bin/FolaMC-x86_64.AppImage
+          do
+            [ -e "$p" ] || missing+=("$p")
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            printf 'error: the Linux release family is incomplete — missing: %s\n' "${missing[*]}"
+            exit 1
+          fi
+          echo 'payload OK: folamc + updater + folamc.zip + AppImage + folamc-installer'
+
+      - name: Upload the Linux release family
         uses: actions/upload-artifact@v4
         with:
           name: folamc-linux-x64
           path: |
             Build/linux/bin/folamc
+            Build/linux/bin/updater
+            Build/linux/folamc.zip
             Build/linux/bin/FolaMC-*.AppImage
+            Build/linux/folamc-installer
           if-no-files-found: error
 
   macos:
@@ -132,16 +173,37 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build (build.sh, target 2)
+      - name: Build (build.sh, target 2 — the whole desktop family)
         run: bash build.sh
         env:
           FOLAMC_TARGETS: '2'
 
-      - name: Upload folamc
+      - name: Verify the release payload
+        run: |
+          missing=()
+          for p in \
+            Build/macos/bin/folamc \
+            Build/macos/bin/updater \
+            Build/macos/folamc.dmg \
+            Build/macos/folamc-installer
+          do
+            [ -e "$p" ] || missing+=("$p")
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            printf 'error: the macOS release family is incomplete — missing: %s\n' "${missing[*]}"
+            exit 1
+          fi
+          echo 'payload OK: folamc + updater + FolaMC.app in folamc.dmg + folamc-installer'
+
+      - name: Upload the macOS release family
         uses: actions/upload-artifact@v4
         with:
           name: folamc-macos-arm64
-          path: Build/macos/bin/folamc
+          path: |
+            Build/macos/bin/folamc
+            Build/macos/bin/updater
+            Build/macos/folamc.dmg
+            Build/macos/folamc-installer
           if-no-files-found: error
 
   android:
