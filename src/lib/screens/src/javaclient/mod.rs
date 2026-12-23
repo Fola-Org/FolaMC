@@ -267,13 +267,15 @@ impl M3Motion {
 
 // ─── View ───────────────────────────────────────────────────────────────────
 
-const DISCOVER_TABS: [(&str, &str); 6] = [
+/// The Discover category tabs. "Servers" is gone: neither Modrinth nor
+/// CurseForge publishes a servers project class, so the tab could only
+/// ever show a placeholder.
+const DISCOVER_TABS: [(&str, &str); 5] = [
     ("Modpacks", "inventory_2"),
     ("Mods", "extension"),
     ("Resource Packs", "palette"),
     ("Data Packs", "storage"),
     ("Shaders", "auto_awesome"),
-    ("Servers", "dns"),
 ];
 
 /// Precomputed display model for one catalog card row (perf/2): everything
@@ -433,6 +435,8 @@ pub struct JavaClientView {
     loading_cf_shaders: bool,
     loading_mr_resource_packs: bool,
     loading_cf_resource_packs: bool,
+    loading_mr_datapacks: bool,
+    loading_cf_datapacks: bool,
     loading_loaders: bool,
     fetch_errors: Vec<String>,
     /// Generation counter for the notice auto-dismiss timer: a bumped
@@ -580,6 +584,7 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
                     CatalogKind::Shader => "auto_awesome",
                     CatalogKind::ResourcePack => "palette",
                     CatalogKind::Mod => "extension",
+                    CatalogKind::DataPack => "storage",
                 },
                 28.0,
                 ColorRole::ON_SURFACE_VARIANT,
@@ -936,6 +941,8 @@ impl JavaClientView {
             loading_cf_shaders: false,
             loading_mr_resource_packs: false,
             loading_cf_resource_packs: false,
+            loading_mr_datapacks: false,
+            loading_cf_datapacks: false,
             loading_loaders: false,
             fetch_errors: Vec::new(),
             notice: None,
@@ -1183,6 +1190,8 @@ impl JavaClientView {
             || self.loading_cf_shaders
             || self.loading_mr_resource_packs
             || self.loading_cf_resource_packs
+            || self.loading_mr_datapacks
+            || self.loading_cf_datapacks
             || self.loading_loaders
     }
 
@@ -1243,6 +1252,8 @@ impl JavaClientView {
             (CatalogSource::CurseForge, CatalogKind::ResourcePack) => {
                 self.loading_cf_resource_packs
             }
+            (CatalogSource::Modrinth, CatalogKind::DataPack) => self.loading_mr_datapacks,
+            (CatalogSource::CurseForge, CatalogKind::DataPack) => self.loading_cf_datapacks,
         }
     }
 
@@ -1260,6 +1271,8 @@ impl JavaClientView {
         self.loading_cf_shaders = true;
         self.loading_mr_resource_packs = true;
         self.loading_cf_resource_packs = true;
+        self.loading_mr_datapacks = true;
+        self.loading_cf_datapacks = true;
         self.loading_loaders = true;
         self.fetch_errors.clear();
         let (tx, rx) = mpsc::channel::<(FetchJob, Result<FetchOutcome, String>)>();
@@ -1353,6 +1366,14 @@ impl JavaClientView {
                 self.loading_cf_shaders = false;
                 self.catalog.curseforge_shaders = items;
             }
+            Ok(FetchOutcome::ModrinthDataPacks(items)) => {
+                self.loading_mr_datapacks = false;
+                self.catalog.modrinth_data_packs = items;
+            }
+            Ok(FetchOutcome::CurseForgeDataPacks(items)) => {
+                self.loading_cf_datapacks = false;
+                self.catalog.curseforge_data_packs = items;
+            }
             Ok(FetchOutcome::ModrinthResourcePacks(items)) => {
                 self.loading_mr_resource_packs = false;
                 self.catalog.modrinth_resource_packs = items;
@@ -1376,6 +1397,8 @@ impl JavaClientView {
                     FetchJob::CurseForgeResourcePacks => {
                         self.loading_cf_resource_packs = false
                     }
+                    FetchJob::ModrinthDataPacks => self.loading_mr_datapacks = false,
+                    FetchJob::CurseForgeDataPacks => self.loading_cf_datapacks = false,
                     FetchJob::CurseForgeMods => self.loading_cf_mods = false,
                     FetchJob::CurseForgeModpacks => self.loading_cf_modpacks = false,
                     FetchJob::LoaderVersions => self.loading_loaders = false,
@@ -1390,6 +1413,8 @@ impl JavaClientView {
                     FetchJob::CurseForgeResourcePacks => "CurseForge resource packs",
                     FetchJob::CurseForgeMods => "CurseForge mods",
                     FetchJob::CurseForgeModpacks => "CurseForge modpacks",
+                    FetchJob::ModrinthDataPacks => "Modrinth data packs",
+                    FetchJob::CurseForgeDataPacks => "CurseForge data packs",
                     FetchJob::LoaderVersions => "Loader versions",
                 };
                 self.fetch_errors.push(format!("{label}: {error}"));
@@ -1974,6 +1999,7 @@ impl JavaClientView {
             CatalogKind::Mod => "extension".into(),
             CatalogKind::Shader => "auto_awesome".into(),
             CatalogKind::ResourcePack => "palette".into(),
+            CatalogKind::DataPack => "storage".into(),
         });
         cfg.icon_bg = Some("#6750A4".into());
         // perf/4: install writes to disk; run it on the background executor
@@ -2842,6 +2868,7 @@ impl JavaClientView {
             0 => Some(CatalogKind::Modpack),
             1 => Some(CatalogKind::Mod),
             2 => Some(CatalogKind::ResourcePack),
+            3 => Some(CatalogKind::DataPack),
             4 => Some(CatalogKind::Shader),
             _ => None,
         };
@@ -2917,50 +2944,43 @@ impl JavaClientView {
             );
 
         // ── Search row: full-width search + source switch ──────────────────
+        // Picture 8: the Modrinth / CurseForge pills ride the SAME
+        // connected segmented strip the Instance menu's tabs wear (the
+        // newer badge), not the old loose filter chips.
         let source_switch = div()
             .flex()
             .flex_row()
             .items_center()
-            .gap(rem(8.0))
             .flex_shrink_0()
-            .child(
-                FilterChip::new("java-source-modrinth", "Modrinth")
-                    .icon(button_icon("public"))
-                    .selected(source == CatalogSource::Modrinth)
-                    .on_toggle({
-                        let view = view.clone();
-                        move |_next, _window, cx| {
-                            let _ = view.update(cx, |this, cx| {
-                                if this.discover_source != CatalogSource::Modrinth {
-                                    this.discover_source = CatalogSource::Modrinth;
-                                    this.discover_items_dirty = true;
-                                    let now = this.now_ms();
-                                    this.note_content_changed(now);
-                                    cx.notify();
-                                }
-                            });
-                        }
-                    }),
-            )
-            .child(
-                FilterChip::new("java-source-curseforge", "CurseForge")
-                    .icon(button_icon("whatshot"))
-                    .selected(source == CatalogSource::CurseForge)
-                    .on_toggle({
-                        let view = view.clone();
-                        move |_next, _window, cx| {
-                            let _ = view.update(cx, |this, cx| {
-                                if this.discover_source != CatalogSource::CurseForge {
-                                    this.discover_source = CatalogSource::CurseForge;
-                                    this.discover_items_dirty = true;
-                                    let now = this.now_ms();
-                                    this.note_content_changed(now);
-                                    cx.notify();
-                                }
-                            });
-                        }
-                    }),
-            );
+            .child({
+                let view_source = view.clone();
+                ConnectedButtonGroup::new("java-discover-source", "Catalog source")
+                    .options([("modrinth", "Modrinth"), ("curseforge", "CurseForge")])
+                    .icon("modrinth", button_icon("public"))
+                    .icon("curseforge", button_icon("whatshot"))
+                    .selected(if source == CatalogSource::Modrinth {
+                        "modrinth"
+                    } else {
+                        "curseforge"
+                    })
+                    .segmented()
+                    .on_change(move |value, _window, cx| {
+                        let picked = if value.as_ref() == "curseforge" {
+                            CatalogSource::CurseForge
+                        } else {
+                            CatalogSource::Modrinth
+                        };
+                        let _ = view_source.update(cx, |this, cx| {
+                            if this.discover_source != picked {
+                                this.discover_source = picked;
+                                this.discover_items_dirty = true;
+                                let now = this.now_ms();
+                                this.note_content_changed(now);
+                                cx.notify();
+                            }
+                        });
+                    })
+            });
 
         let search_field = div().flex_1().min_w_0().child(
             TextField::new("java-discover-search", &search)
@@ -2980,38 +3000,53 @@ impl JavaClientView {
             .child(search_field)
             .child(source_switch);
 
-        // ── Category tabs: horizontally scrollable shelf ───────────────────
-        let mut tab_row = div().flex().flex_row().items_center().gap(rem(8.0));
-        for (i, (label, icon_name)) in DISCOVER_TABS.iter().enumerate() {
-            let selected = tab == i;
+        // ── Category tabs: the newer badge from the Instance menu ──────────
+        // Pictures 3 + 4: the loose chip row is replaced by the ONE
+        // connected segmented strip (--|--|--|--) the Instance page's
+        // Mods / Screenshots / … tabs wear — persistent icons, radio
+        // semantics, edge-to-edge fill. ("Servers" is gone: neither
+        // provider publishes a servers class.)
+        let tabs_shelf = {
             let view_tab = view.clone();
-            tab_row = tab_row.child(
-                FilterChip::new(format!("java-discover-tab-{i}"), *label)
-                    .icon(button_icon(icon_name))
-                    .selected(selected)
-                    .on_toggle(move |_next, _window, cx| {
-                        let _ = view_tab.update(cx, |this, cx| {
-                            if this.discover_tab != i {
-                                this.discover_tab = i;
-                                this.discover_items_dirty = true;
-                                let now = this.now_ms();
-                                this.note_content_changed(now);
-                                cx.notify();
-                            }
-                        });
-                    }),
-            );
-        }
-        let tabs_shelf = div()
-            .id("java-discover-tabs-scroll")
-            .w_full()
-            .flex()
-            .overflow_x_scroll()
-            .flex_row()
-            .items_center()
-            .gap(rem(8.0))
-            .pb(rem(2.0))
-            .child(tab_row);
+            let mut group = ConnectedButtonGroup::new(
+                "java-discover-tabs",
+                "Discover categories",
+            )
+            .options(
+                DISCOVER_TABS
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (label, _))| (SharedString::from(i.to_string()), *label)),
+            )
+            .selected(SharedString::from(tab.to_string()))
+            .segmented()
+            .on_change(move |value: &SharedString, _window, cx| {
+                let picked = value.as_ref();
+                let _ = view_tab.update(cx, |this, cx| {
+                    if let Ok(i) = picked.parse::<usize>() {
+                        if i < DISCOVER_TABS.len() && this.discover_tab != i {
+                            this.discover_tab = i;
+                            this.discover_items_dirty = true;
+                            let now = this.now_ms();
+                            this.note_content_changed(now);
+                            cx.notify();
+                        }
+                    }
+                });
+            });
+            for (i, (_, icon_name)) in DISCOVER_TABS.iter().enumerate() {
+                group = group.icon(SharedString::from(i.to_string()), button_icon(icon_name));
+            }
+            div()
+                .id("java-discover-tabs-scroll")
+                .w_full()
+                .flex()
+                .overflow_x_scroll()
+                .flex_row()
+                .items_center()
+                .pb(rem(2.0))
+                .child(group)
+        };
 
         // ── Controls row: real dropdown menus for sort + view ─────────────
         // Both ride the lib's `menu_select` (same trigger anatomy, same

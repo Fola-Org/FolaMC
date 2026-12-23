@@ -23,7 +23,7 @@ const ICON_BACKGROUNDS: [u32; 12] = [
     0x39C6C9, 0x8C8C8C, 0xFFB74D,
 ];
 
-const ICON_SYMBOLS: [&str; 24] = [
+const ICON_SYMBOLS: [&str; 26] = [
     "deployed_code",
     "inventory_2",
     "extension",
@@ -48,6 +48,8 @@ const ICON_SYMBOLS: [&str; 24] = [
     "anchor",
     "local_fire_department",
     "public",
+    "palette",
+    "storage",
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2055,9 +2057,13 @@ impl JavaClientView {
         self.dialogs.icon_symbol_idx = match item.kind {
             crate::launcher::java::catalog::CatalogKind::Modpack => 1,
             crate::launcher::java::catalog::CatalogKind::Mod => 2,
-            // Shader packs + resource packs: "auto_awesome" / "palette".
+            // Shader packs + resource packs + data packs:
+            // "auto_awesome" / "palette" / "storage".
             crate::launcher::java::catalog::CatalogKind::Shader => 10,
-            crate::launcher::java::catalog::CatalogKind::ResourcePack => 15,
+            // Resource packs + data packs: "palette" / "storage" (the two
+            // slots appended at the end of the list).
+            crate::launcher::java::catalog::CatalogKind::ResourcePack => 24,
+            crate::launcher::java::catalog::CatalogKind::DataPack => 25,
         };
         if let Some(accent) = item.accent {
             // Pick the nearest palette swatch to the project's accent color.

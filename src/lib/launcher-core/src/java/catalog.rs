@@ -29,6 +29,10 @@ pub const MODRINTH_SHADERS_FILE: &str = "modrinth_shaders.json";
 pub const MODRINTH_RESOURCE_PACKS_FILE: &str = "modrinth_resource_packs.json";
 pub const CURSEFORGE_SHADERS_FILE: &str = "curseforge_shaders.json";
 pub const CURSEFORGE_RESOURCE_PACKS_FILE: &str = "curseforge_resource_packs.json";
+/// Modrinth's `datapack` project type, top-100 by downloads.
+pub const MODRINTH_DATA_PACKS_FILE: &str = "modrinth_data_packs.json";
+/// CurseForge's Data Packs class (6945), top-50 by downloads.
+pub const CURSEFORGE_DATA_PACKS_FILE: &str = "curseforge_data_packs.json";
 pub const FABRIC_LOADER_FILE: &str = "fabric_loader.json";
 pub const QUILT_LOADER_FILE: &str = "quilt_loader.json";
 pub const NEOFORGE_FILE: &str = "neoforge_versions.json";
@@ -68,6 +72,11 @@ pub enum CatalogKind {
     /// Resource packs — the same install system, landing in
     /// `minecraft/resourcepacks`.
     ResourcePack,
+    /// Data packs — installed into the instance's `minecraft/datapacks`
+    /// folder (matching Modrinth's `datapack` project type and
+    /// CurseForge's classId 6945), same install system, matched on game
+    /// version only (a data pack has no loader).
+    DataPack,
 }
 
 impl CatalogKind {
@@ -77,6 +86,7 @@ impl CatalogKind {
             CatalogKind::Mod => "Mod",
             CatalogKind::Shader => "Shader pack",
             CatalogKind::ResourcePack => "Resource pack",
+            CatalogKind::DataPack => "Data pack",
         }
     }
     pub fn storage_label(self) -> &'static str {
@@ -85,6 +95,7 @@ impl CatalogKind {
             CatalogKind::Mod => "mod",
             CatalogKind::Shader => "shader",
             CatalogKind::ResourcePack => "resourcepack",
+            CatalogKind::DataPack => "datapack",
         }
     }
     /// The Minecraft content folder installs of this kind land in.
@@ -94,6 +105,7 @@ impl CatalogKind {
             CatalogKind::Mod => "mods",
             CatalogKind::Shader => "shaderpacks",
             CatalogKind::ResourcePack => "resourcepacks",
+            CatalogKind::DataPack => "datapacks",
         }
     }
 }
@@ -131,6 +143,8 @@ pub struct CatalogCache {
     pub curseforge_shaders: Vec<CatalogItem>,
     pub modrinth_resource_packs: Vec<CatalogItem>,
     pub curseforge_resource_packs: Vec<CatalogItem>,
+    pub modrinth_data_packs: Vec<CatalogItem>,
+    pub curseforge_data_packs: Vec<CatalogItem>,
     /// Modloader versions (Fabric / Quilt / NeoForge / Forge), cached from
     /// each loader's metadata API.
     pub loader_versions: LoaderVersions,
@@ -200,6 +214,8 @@ impl CatalogCache {
             (CatalogSource::CurseForge, CatalogKind::ResourcePack) => {
                 &self.curseforge_resource_packs
             }
+            (CatalogSource::Modrinth, CatalogKind::DataPack) => &self.modrinth_data_packs,
+            (CatalogSource::CurseForge, CatalogKind::DataPack) => &self.curseforge_data_packs,
         }
     }
 
@@ -213,6 +229,8 @@ impl CatalogCache {
             .chain(self.curseforge_shaders.iter())
             .chain(self.modrinth_resource_packs.iter())
             .chain(self.curseforge_resource_packs.iter())
+            .chain(self.modrinth_data_packs.iter())
+            .chain(self.curseforge_data_packs.iter())
     }
 
     /// Search across every cached project. Returns `(top_matches, total)`.
@@ -283,12 +301,14 @@ pub enum FetchJob {
     CurseForgeShaders,
     ModrinthResourcePacks,
     CurseForgeResourcePacks,
+    ModrinthDataPacks,
+    CurseForgeDataPacks,
     /// All four loader version lists (Fabric / Quilt / NeoForge / Forge).
     LoaderVersions,
 }
 
 impl FetchJob {
-    pub const ALL: [FetchJob; 10] = [
+    pub const ALL: [FetchJob; 12] = [
         FetchJob::Minecraft,
         FetchJob::ModrinthMods,
         FetchJob::ModrinthModpacks,
@@ -298,6 +318,8 @@ impl FetchJob {
         FetchJob::CurseForgeShaders,
         FetchJob::ModrinthResourcePacks,
         FetchJob::CurseForgeResourcePacks,
+        FetchJob::ModrinthDataPacks,
+        FetchJob::CurseForgeDataPacks,
         FetchJob::LoaderVersions,
     ];
 }
@@ -313,6 +335,8 @@ pub enum FetchOutcome {
     CurseForgeShaders(Vec<CatalogItem>),
     ModrinthResourcePacks(Vec<CatalogItem>),
     CurseForgeResourcePacks(Vec<CatalogItem>),
+    ModrinthDataPacks(Vec<CatalogItem>),
+    CurseForgeDataPacks(Vec<CatalogItem>),
     LoaderVersions(LoaderVersions),
 }
 
@@ -646,6 +670,12 @@ pub fn load_cached() -> CatalogCache {
     if let Some(v) = read_json(CURSEFORGE_RESOURCE_PACKS_FILE) {
         cache.curseforge_resource_packs = parse_curseforge(&v, CatalogKind::ResourcePack);
     }
+    if let Some(v) = read_json(MODRINTH_DATA_PACKS_FILE) {
+        cache.modrinth_data_packs = parse_modrinth(&v, CatalogKind::DataPack);
+    }
+    if let Some(v) = read_json(CURSEFORGE_DATA_PACKS_FILE) {
+        cache.curseforge_data_packs = parse_curseforge(&v, CatalogKind::DataPack);
+    }
     if let Some(v) = read_json(FABRIC_LOADER_FILE) {
         cache.loader_versions.fabric = parse_loader_list(&v);
     }
@@ -967,6 +997,7 @@ pub fn search_live_blocking(
                     CatalogKind::Modpack => "modpack",
                     CatalogKind::Shader => "shader",
                     CatalogKind::ResourcePack => "resourcepack",
+                    CatalogKind::DataPack => "datapack",
                 };
                 get_json(
                     &client,
@@ -986,6 +1017,7 @@ pub fn search_live_blocking(
                     CatalogKind::Modpack => "4471",
                     CatalogKind::Shader => "6552",
                     CatalogKind::ResourcePack => "12",
+                    CatalogKind::DataPack => "6945",
                 };
                 get_json(
                     &client,
@@ -1032,11 +1064,12 @@ fn live_search_total(value: &Value, parsed: usize) -> usize {
 }
 
 fn run_modrinth(kind: CatalogKind) -> Result<FetchOutcome, String> {
-    let (file, outcome, project_type) = match kind {
-        CatalogKind::Mod => (MODRINTH_MOD_FILE, "mod", "mod"),
-        CatalogKind::Modpack => (MODRINTH_MODPACKS_FILE, "modpack", "modpack"),
-        CatalogKind::Shader => (MODRINTH_SHADERS_FILE, "shader", "shader"),
-        CatalogKind::ResourcePack => (MODRINTH_RESOURCE_PACKS_FILE, "resourcepack", "resourcepack"),
+    let (file, project_type) = match kind {
+        CatalogKind::Mod => (MODRINTH_MOD_FILE, "mod"),
+        CatalogKind::Modpack => (MODRINTH_MODPACKS_FILE, "modpack"),
+        CatalogKind::Shader => (MODRINTH_SHADERS_FILE, "shader"),
+        CatalogKind::ResourcePack => (MODRINTH_RESOURCE_PACKS_FILE, "resourcepack"),
+        CatalogKind::DataPack => (MODRINTH_DATA_PACKS_FILE, "datapack"),
     };
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -1057,18 +1090,24 @@ fn run_modrinth(kind: CatalogKind) -> Result<FetchOutcome, String> {
     })?;
     write_json(file, &value).map_err(|e| e.to_string())?;
     let items = parse_modrinth(&value, kind);
-    Ok(match outcome {
-        "mod" => FetchOutcome::ModrinthMods(items),
-        _ => FetchOutcome::ModrinthModpacks(items),
+    Ok(match kind {
+        CatalogKind::Mod => FetchOutcome::ModrinthMods(items),
+        CatalogKind::Modpack => FetchOutcome::ModrinthModpacks(items),
+        CatalogKind::Shader => FetchOutcome::ModrinthShaders(items),
+        CatalogKind::ResourcePack => FetchOutcome::ModrinthResourcePacks(items),
+        CatalogKind::DataPack => FetchOutcome::ModrinthDataPacks(items),
     })
 }
 
 fn run_curseforge(kind: CatalogKind) -> Result<FetchOutcome, String> {
-    let (file, class_id, outcome) = match kind {
-        CatalogKind::Mod => (CURSEFORGE_MOD_FILE, "6", "mod"),
-        CatalogKind::Modpack => (CURSEFORGE_MODPACK_FILE, "4471", "modpack"),
-        CatalogKind::Shader => (CURSEFORGE_SHADERS_FILE, "6552", "shader"),
-        CatalogKind::ResourcePack => (CURSEFORGE_RESOURCE_PACKS_FILE, "12", "resourcepack"),
+    let (file, class_id) = match kind {
+        CatalogKind::Mod => (CURSEFORGE_MOD_FILE, "6"),
+        CatalogKind::Modpack => (CURSEFORGE_MODPACK_FILE, "4471"),
+        CatalogKind::Shader => (CURSEFORGE_SHADERS_FILE, "6552"),
+        CatalogKind::ResourcePack => (CURSEFORGE_RESOURCE_PACKS_FILE, "12"),
+        // CurseForge files Data Packs under classId 6945 (a category the
+        // search endpoint also accepts as a classId).
+        CatalogKind::DataPack => (CURSEFORGE_DATA_PACKS_FILE, "6945"),
     };
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -1091,11 +1130,12 @@ fn run_curseforge(kind: CatalogKind) -> Result<FetchOutcome, String> {
     })?;
     write_json(file, &value).map_err(|e| e.to_string())?;
     let items = parse_curseforge(&value, kind);
-    Ok(match outcome {
-        "modpack" => FetchOutcome::CurseForgeModpacks(items),
-        "shader" => FetchOutcome::CurseForgeShaders(items),
-        "resourcepack" => FetchOutcome::CurseForgeResourcePacks(items),
-        _ => FetchOutcome::CurseForgeMods(items),
+    Ok(match kind {
+        CatalogKind::Mod => FetchOutcome::CurseForgeMods(items),
+        CatalogKind::Modpack => FetchOutcome::CurseForgeModpacks(items),
+        CatalogKind::Shader => FetchOutcome::CurseForgeShaders(items),
+        CatalogKind::ResourcePack => FetchOutcome::CurseForgeResourcePacks(items),
+        CatalogKind::DataPack => FetchOutcome::CurseForgeDataPacks(items),
     })
 }
 
@@ -1111,6 +1151,8 @@ pub fn run_job(job: FetchJob) -> Result<FetchOutcome, String> {
         FetchJob::CurseForgeShaders => run_curseforge(CatalogKind::Shader),
         FetchJob::ModrinthResourcePacks => run_modrinth(CatalogKind::ResourcePack),
         FetchJob::CurseForgeResourcePacks => run_curseforge(CatalogKind::ResourcePack),
+        FetchJob::ModrinthDataPacks => run_modrinth(CatalogKind::DataPack),
+        FetchJob::CurseForgeDataPacks => run_curseforge(CatalogKind::DataPack),
         FetchJob::LoaderVersions => run_loader_versions(),
     }
 }
