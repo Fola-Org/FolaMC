@@ -18,7 +18,10 @@
 //! row still installs.
 
 use anyhow::{Context, Result};
-use launcher_core::update::{parse_index, UpdateRelease, ASSETS_BASE_URL};
+use launcher_core::update::{
+    legacy_update_artifact, parse_index, UpdateChannel, UpdateRelease, ASSETS_BASE_URL,
+    ASSETS_INDEX_URL,
+};
 use serde_json::Value;
 
 /// One picker row: a published FolaMC version.
@@ -43,11 +46,12 @@ impl ReleaseRow {
         Self {
             verid: release.verid,
             version: release.version.clone(),
-            artifact: release
-                .artifacts
-                .iter()
-                .find(|(key, _)| key.eq_ignore_ascii_case(platform_install_key()))
-                .map(|(_, value)| value.clone()),
+            artifact: legacy_update_artifact(release).map(|p| {
+                // The template-resolved path (Config.json) is the real
+                // system now; the legacy inline leaf is the fallback the
+                // channel/config rework below replaces.
+                p.trim_start_matches('/').to_string()
+            }),
             // The index's own DATE_ADDED (e.g. 23/12/2026) wins when it is
             // there — the GitHub commits API is only the fallback below.
             date: release.date_added.clone(),
@@ -96,7 +100,7 @@ fn http_client() -> Result<reqwest::Client> {
 pub async fn fetch_rows() -> Result<Vec<ReleaseRow>> {
     let client = http_client()?;
     let text = client
-        .get(launcher_core::update::ASSETS_INDEX_URL)
+        .get(ASSETS_INDEX_URL)
         .send()
         .await
         .context("requesting the FolaAssets index")?
@@ -105,7 +109,7 @@ pub async fn fetch_rows() -> Result<Vec<ReleaseRow>> {
         .text()
         .await
         .context("reading the FolaAssets index")?;
-    Ok(rows_from_index(&parse_index(&text)))
+    Ok(rows_from_index(&parse_index(&text, UpdateChannel::Release)))
 }
 
 /// Blocking twin (current-thread runtime — the same pattern every

@@ -5259,9 +5259,16 @@ impl JavaClientView {
             // reqwest futures need a live Tokio reactor at poll time; GPUI's
             // executors are smol-based, so the blocking twins (each with
             // their own runtime) run on the background executor.
+            //
+            // The channel (the "Get Beta Release" switch lands next) —
+            // Release for now.
             let index = cx
                 .background_executor()
-                .spawn(async move { crate::launcher::update::fetch_index_blocking() })
+                .spawn(async move {
+                    crate::launcher::update::fetch_index_blocking(
+                        crate::launcher::update::UpdateChannel::Release,
+                    )
+                })
                 .await;
             let date = cx
                 .background_executor()
@@ -5274,7 +5281,8 @@ impl JavaClientView {
                         let latest = index.latest();
                         let version = latest.map(|r| r.version.clone());
                         let verid = latest.map(|r| r.verid);
-                        let artifact = latest.and_then(|r| r.update_artifact.clone());
+                        let artifact = latest
+                            .and_then(crate::launcher::update::legacy_update_artifact);
                         this.settings.update.latest = version.clone();
                         this.settings.update.latest_verid = verid;
                         this.settings.update.artifact = artifact;
@@ -5371,6 +5379,9 @@ impl JavaClientView {
                 .unwrap_or_default(),
             update_version_id: update_verid,
             update_version,
+            // The channel the check read — Release until the "Get Beta
+            // Release" switch lands in the next part.
+            channel: crate::launcher::update::UpdateChannel::Release,
         };
         if let Err(e) = crate::launcher::update::write_update_info(&exe_dir, &info) {
             self.settings.update.status =

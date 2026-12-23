@@ -1,55 +1,68 @@
 //! The FolaAssets updater — the Settings ▸ Update menu's engine.
 //!
-//! The launcher reads `Binary/index.json` from the assets repo
-//! (<https://github.com/Fola-Org/FolaAssets>) and offers the artifact the
-//! `{OS}_UPDATE` key points at. Releases live under **numeric verids**, not
-//! version strings — every key under `launcher > folamc` is a track number
-//! (`1`, `2`, `3`…) and the version users see is that key's `VERSION_STR`:
+//! The new assets system is TWO files at the repo root
+//! (<https://github.com/Fola-Org/FolaAssets>), outside the `Binary/`
+//! folder:
+//!
+//! - **`index.json` maps only the versions.** Under `launcher > folamc` sit
+//!   two channel blocks — `release` and `beta` — and inside each, numbered
+//!   track keys (`1`, `2`, `3`…) whose leaves are `VERSION_STR` (the
+//!   version users see) and `DATE_ADDED` (the display date). The track
+//!   number is the ONLY comparison input: a higher track than the build's
+//!   `VERID` (src/version.rs) means an update exists; `VERSION_STR` is
+//!   never an ordering input. The launcher's "Get Beta Release" switch
+//!   (and the installer wizard's Release/Beta target) picks the channel.
+//! - **`Config.json` maps everything else**: one key per platform target
+//!   (`windows_intel`, `windows_amd`, `linux_intel`, `linux_amd`,
+//!   `mac_aarch64`, `Android_ARMv7`, `Android_ARM`) whose value is that
+//!   platform's artifact template, `Binary/<OS>/<VERSIONID>/folamc.zip`
+//!   (`.dmg` on macOS ARM, `.apk` on Android). `<VERSIONID>` is
+//!   substituted with the release's track number at resolve time — ONE
+//!   artifact per platform serves both fresh installs and in-place
+//!   updates.
 //!
 //! ```text
-//! {
-//!     launcher{
-//!         folamc{
-//!             1{
-//!                 VERSION_STR=0.1.0
-//!                 DATE_ADDED=23/12/2026
-//!                 ANDROID=Binary/APKS/1/folamc.apk
-//!                 WINDOWS_UPDATE=Binary/WINDOWS/1/Update/folamc.zip
-//!                 WINDOWS=Binary/WINDOWS/1/folamc.zip
-//!                 LINUX_UPDATE=Binary/LINUX/1/Update/folamc.zip
-//!                 LINUX=Binary/LINUX/1/folamc.zip
-//!                 MACOS_UPDATE=Binary/MACOS/1/Update/folamc.dmg
-//!                 MACOS=Binary/MACOS/1/folamc.dmg
-//!             }
-//!         }
-//!     }
-//! }
+//! index.json                        Config.json
+//! launcher{                         launcher{
+//!     folamc{                           folamc{
+//!         release{                         config{
+//!             1{                               windows_intel{
+//!                 VERSION_STR=0.1.0              Binary/WINDOWS_INTEL/<VERSIONID>/folamc.zip
+//!                 DATE_ADDED=24/12/2026       }
+//!             }                               windows_amd{
+//!         }                                       Binary/WINDOWS_AMD/<VERSIONID>/folamc.zip
+//!         beta{                               }
+//!             2{                               …
+//!                 VERSION_STR=0.1.1            Android_ARM{
+//!                 DATE_ADDED=25/12/2026            Binary/ANDROID_ARM/<VERSIONID>/folamc.apk
+//!             }                               }
+//!         }                               }
+//!     }                               }
+//! }                             }
 //! ```
 //!
-//! Key semantics (per the assets repo README discussion):
-//! - The build's own verid lives in `src/version.rs` (`VERID`). A newer
-//!   verid in the index than `VERID` → the launcher is outdated; equal or
-//!   lower → latest. `VERSION_STR` is only ever a display label, never a
-//!   comparison input — bumping the verid is what marks a release.
-//! - `_UPDATE` entries are what the launcher's Update menu downloads and
-//!   installs on top of the running install.
-//! - The bare OS names (`WINDOWS` / `LINUX` / `MACOS`) are installer
-//!   downloads for fresh installs; the launcher never installs those.
-//! - `ANDROID` (the APKS folder) is the exception: an update IS the newer
-//!   APK installed over the old one, so the Android build uses it.
-//!
-//! The file is authored by hand and is NOT strict JSON (bare keys,
-//! `KEY=VALUE` leaves), so [`parse_index`] reads it with a small
-//! brace-stack parser instead of serde_json.
+//! Both files are authored by hand and are NOT strict JSON (bare keys,
+//! `KEY=VALUE` leaves, brace blocks), so [`parse_index`] and
+//! [`parse_config`] read them with a small brace-stack parser instead of
+//! serde_json. The OLD single-file `Binary/index.json` shape (track keys
+//! directly under `folamc`, inline artifact leaves) still parses — it lands
+//! in the Release channel and its inline artifacts act as the fallback
+//! when `Config.json` publishes no template for this platform.
 
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
 use futures_util::StreamExt;
 
-/// The index file the Update menu polls (the repo's default branch).
+/// The index file the Update menu polls (the repo's default branch) —
+/// **outside `Binary/`**, per the new system.
 pub const ASSETS_INDEX_URL: &str =
-    "https://raw.githubusercontent.com/Fola-Org/FolaAssets/main/Binary/index.json";
+    "https://raw.githubusercontent.com/Fola-Org/FolaAssets/main/index.json";
+
+/// The platform-artifact map (the repo root's `Config.json`) — the new
+/// system's "maps everything" half.
+pub const ASSETS_CONFIG_URL: &str =
+    "https://raw.githubusercontent.com/Fola-Org/FolaAssets/main/Config.json";
 
 /// The repo base the artifact paths are relative to.
 pub const ASSETS_BASE_URL: &str = "https://raw.githubusercontent.com/Fola-Org/FolaAssets/main/";
@@ -57,42 +70,94 @@ pub const ASSETS_BASE_URL: &str = "https://raw.githubusercontent.com/Fola-Org/Fo
 /// The last commit touching the index — the "release date" the menu shows
 /// (the index format carries no dates of its own).
 const ASSETS_COMMIT_DATE_URL: &str =
-    "https://api.github.com/repos/Fola-Org/FolaAssets/commits?path=Binary/index.json&per_page=1";
+    "https://api.github.com/repos/Fola-Org/FolaAssets/commits?path=index.json&per_page=1";
 
-/// One published release and its downloadable artifacts.
+/// Which channel of the assets index a caller reads.
+///
+/// `index.json` publishes the tracks under two blocks — `release` (the
+/// stable line) and `beta` (preview builds ahead of it). The launcher's
+/// "Get Beta Release" switch and the installer wizard's target selector
+/// pick the channel; the track numbers inside are compared against the
+/// build's `VERID` exactly the same way either way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UpdateChannel {
+    /// The `release` block.
+    #[default]
+    Release,
+    /// The `beta` block.
+    Beta,
+}
+
+impl UpdateChannel {
+    /// The block key in `index.json` (`release` / `beta`).
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Release => "release",
+            Self::Beta => "beta",
+        }
+    }
+
+    /// The display label ("Release" / "Beta").
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Release => "Release",
+            Self::Beta => "Beta",
+        }
+    }
+
+    /// The block key lookup: `None` when `name` names neither channel
+    /// (a track key or anything else).
+    pub fn from_block_name(name: &str) -> Option<Self> {
+        if name.eq_ignore_ascii_case("release") {
+            Some(Self::Release)
+        } else if name.eq_ignore_ascii_case("beta") {
+            Some(Self::Beta)
+        } else {
+            None
+        }
+    }
+
+    /// From a channel name anywhere (update.info's `CHANNEL` leaf) —
+    /// anything unknown reads as [`UpdateChannel::Release`].
+    pub fn parse(name: &str) -> Self {
+        Self::from_block_name(name).unwrap_or_default()
+    }
+}
+
+/// One published release of a channel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UpdateRelease {
     /// The release's track number — the numeric key it lives under in
-    /// the index (`launcher > folamc > <verid>`). This is the ONLY thing
-    /// compared against the build's `VERID` when deciding outdated vs
-    /// latest.
+    /// the index (`launcher > folamc > {release|beta} > <track>`). This is
+    /// the ONLY thing compared against the build's `VERID` when deciding
+    /// outdated vs latest, and the only thing substituted into
+    /// `Config.json`'s `<VERSIONID>`.
     pub verid: u64,
     /// The release's display label — its `VERSION_STR` leaf (or the key
     /// itself for legacy version-string keys). Never used for ordering.
     pub version: String,
-    /// The release's `DATE_ADDED` leaf, verbatim (`23/12/2026` — the
+    /// The release's `DATE_ADDED` leaf, verbatim (`24/12/2026` — the
     /// index's own date format, display only). `None` when the index
     /// carries no date; callers fall back to the assets repo's commit
     /// timestamps.
     pub date_added: Option<String>,
-    /// The `{OS}_UPDATE` artifact for THIS platform (the repo-relative
-    /// path), or `ANDROID` on Android. `None` when the version publishes
-    /// no update artifact for this OS — the menu can only tell the user to
-    /// install manually then.
-    pub update_artifact: Option<String>,
-    /// Every `KEY=VALUE` artifact of the version, in file order.
+    /// The legacy inline artifacts of the OLD `Binary/index.json` shape
+    /// (`KEY=VALUE` leaves) — the new index carries none, and the new
+    /// system resolves artifacts through [`Config.json`](parse_config)
+    /// instead. Kept as the [`artifact_for`] fallback so an old-shape
+    /// index still installs.
     pub artifacts: Vec<(String, String)>,
 }
 
-/// The parsed index: every release the assets repo currently publishes,
-/// in file order.
+/// The parsed index: every release the requested channel publishes, in
+/// file order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UpdateIndex {
     pub releases: Vec<UpdateRelease>,
 }
 
 impl UpdateIndex {
-    /// The newest release — the highest verid the index publishes.
+    /// The newest release — the highest verid the channel publishes.
     pub fn latest(&self) -> Option<&UpdateRelease> {
         self.releases.iter().fold(None::<&UpdateRelease>, |best, release| {
             match best {
@@ -103,7 +168,7 @@ impl UpdateIndex {
     }
 
     /// Whether the build identified by `current_verid` is outdated: the
-    /// index publishes a HIGHER verid than the build's. Equal or lower
+    /// channel publishes a HIGHER verid than the build's. Equal or lower
     /// (or an empty index) → the build is the latest there is.
     pub fn is_outdated(&self, current_verid: u64) -> bool {
         self.latest().is_some_and(|latest| latest.verid > current_verid)
@@ -114,34 +179,41 @@ impl UpdateIndex {
     }
 }
 
-/// The `{OS}_UPDATE` key for the platform this build targets (`ANDROID` is
-/// the APKS exception: updating means installing the newer APK on top).
-pub fn platform_update_key() -> &'static str {
-    if cfg!(target_os = "windows") {
-        "WINDOWS_UPDATE"
-    } else if cfg!(target_os = "macos") {
-        "MACOS_UPDATE"
-    } else if cfg!(target_os = "android") {
-        "ANDROID"
-    } else {
-        "LINUX_UPDATE"
+/// Which release block the stack currently sits in:
+/// `(channel, raw track key)`. The NEW shape is
+/// `launcher > folamc > {release|beta} > <track>`; the OLD shape
+/// (`launcher > folamc > <track>` with inline artifacts) has no channel
+/// block and lands in the Release channel.
+fn release_block(stack: &[String]) -> Option<(UpdateChannel, String)> {
+    if stack.len() < 3
+        || !stack[0].eq_ignore_ascii_case("launcher")
+        || !stack[1].eq_ignore_ascii_case("folamc")
+    {
+        return None;
     }
+    if stack.len() >= 4 {
+        if let Some(channel) = UpdateChannel::from_block_name(&stack[2]) {
+            return Some((channel, stack[3].clone()));
+        }
+    }
+    // The legacy single-channel shape.
+    Some((UpdateChannel::Release, stack[2].clone()))
 }
 
 /// Parse the assets repo's hand-written index (bare keys, `KEY=VALUE`
-/// leaves, brace blocks). Only the `launcher > folamc > <verid>` subtree
-/// is collected; anything else is skipped.
+/// leaves, brace blocks). Only the requested channel's
+/// `launcher > folamc` subtree is collected; everything else is skipped.
 ///
-/// Each release key is a numeric verid (`1`, `2`, `3`…). A key that is
+/// Each release key is a numeric track (`1`, `2`, `3`…). A key that is
 /// not a number is kept as a verid-0 legacy entry (its display version
-/// falls back to the key text), so an old index still parses — it simply
-/// never wins an outdated comparison against a real verid.
-pub fn parse_index(text: &str) -> UpdateIndex {
+/// falls back to the key text), so a hand-mistyped index still parses —
+/// it simply never wins an outdated comparison against a real track.
+pub fn parse_index(text: &str, channel: UpdateChannel) -> UpdateIndex {
     let mut releases: Vec<UpdateRelease> = Vec::new();
     let mut stack: Vec<String> = Vec::new();
-    // The release block currently being filled: (raw index key, position
-    // in `releases`). Valid only while `stack[2]` still names that key —
-    // the key check makes stale entries self-invalidating.
+    // The release block currently being filled: (channel + "/" + raw key,
+    // position in `releases`). Valid only while the stack still names
+    // that block — the key check makes stale entries self-invalidating.
     let mut open: Option<(String, usize)> = None;
     for raw in text.lines() {
         let line = raw.trim();
@@ -158,11 +230,10 @@ pub fn parse_index(text: &str) -> UpdateIndex {
             }
             // A line like `}` followed by more content is rare; hand it to
             // the normal handling below.
-            let line = rest;
-            handle_line(line, &mut stack, &mut open, &mut releases);
+            handle_line(rest, channel, &mut stack, &mut open, &mut releases);
             continue;
         }
-        handle_line(line, &mut stack, &mut open, &mut releases);
+        handle_line(line, channel, &mut stack, &mut open, &mut releases);
     }
     UpdateIndex { releases }
 }
@@ -171,6 +242,7 @@ pub fn parse_index(text: &str) -> UpdateIndex {
 /// an inline opener/closer combination.
 fn handle_line(
     line: &str,
+    channel: UpdateChannel,
     stack: &mut Vec<String>,
     open: &mut Option<(String, usize)>,
     releases: &mut Vec<UpdateRelease>,
@@ -189,26 +261,27 @@ fn handle_line(
             stack.push(name.trim_end_matches(':').to_string());
         }
         if !rest.trim().is_empty() {
-            handle_line(rest, stack, open, releases);
+            handle_line(rest, channel, stack, open, releases);
         }
         return;
     }
-    // A leaf line: KEY=VALUE. Only artifacts under launcher>folamc>release.
+    // A leaf line: KEY=VALUE. Only leaves of the REQUESTED channel's
+    // `launcher > folamc > …` subtree are collected.
     if let Some(eq) = line.find('=') {
         let key = line[..eq].trim().trim_end_matches(':').to_string();
         let value = line[eq + 1..].trim().to_string();
-        let in_tree = stack.len() >= 3
-            && stack[0].eq_ignore_ascii_case("launcher")
-            && stack[1].eq_ignore_ascii_case("folamc");
-        if !in_tree || key.is_empty() || value.is_empty() {
+        let Some((leaf_channel, raw_key)) = release_block(stack) else {
+            return;
+        };
+        if leaf_channel != channel || key.is_empty() || value.is_empty() {
             return;
         }
-        let raw_key = stack[2].clone();
+        let block_key = format!("{}/{}", leaf_channel.key(), raw_key);
         // Same block as the previous leaf → keep filling that release.
         let index = match open.as_ref() {
-            Some((key, idx)) if *key == raw_key => *idx,
+            Some((key, idx)) if *key == block_key => *idx,
             _ => {
-                // Numeric keys are verids; anything else (a legacy dotted
+                // Numeric keys are tracks; anything else (a legacy dotted
                 // version key) becomes verid 0 so it never outranks a real
                 // track number.
                 releases.push(UpdateRelease {
@@ -218,11 +291,10 @@ fn handle_line(
                     // it below.
                     version: raw_key.clone(),
                     date_added: None,
-                    update_artifact: None,
                     artifacts: Vec::new(),
                 });
                 let idx = releases.len() - 1;
-                *open = Some((raw_key, idx));
+                *open = Some((block_key, idx));
                 idx
             }
         };
@@ -231,15 +303,11 @@ fn handle_line(
             // The version users see — display only, never an ordering input.
             release.version = value.clone();
         } else if key.eq_ignore_ascii_case("DATE_ADDED") {
-            // The release's own date, display only (e.g. 23/12/2026) —
+            // The release's own date, display only (e.g. 24/12/2026) —
             // not an artifact.
             release.date_added = Some(value.clone());
         } else {
             release.artifacts.push((key.clone(), value.clone()));
-        }
-        let update_key = platform_update_key();
-        if key.eq_ignore_ascii_case(update_key) {
-            release.update_artifact = Some(value);
         }
         return;
     }
@@ -252,8 +320,185 @@ fn handle_line(
     }
 }
 
+// ─── Config.json — the "maps everything" half ────────────────────────────────
+
+/// The parsed `Config.json`: each platform target's artifact template, in
+/// file order (`(key, Binary/…/<VERSIONID>/folamc.zip)`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ArtifactsConfig {
+    pub platforms: Vec<(String, String)>,
+}
+
+impl ArtifactsConfig {
+    /// One platform's template, matched case-insensitively (the file
+    /// mixes `windows_amd` with `Android_ARM`).
+    pub fn template(&self, platform_key: &str) -> Option<&str> {
+        self.platforms
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(platform_key))
+            .map(|(_, template)| template.as_str())
+    }
+}
+
+/// Parse the assets repo's hand-written `Config.json` (bare keys, brace
+/// blocks, bare value leaves). Only the
+/// `launcher > folamc > config > <platform>` blocks are collected; a
+/// platform's single bare-value line (no `=`) is its artifact template.
+///
+/// The text is first normalized so every brace sits on its own line —
+/// that makes inline blocks (`windows_intel{ Binary/… }`) and the file's
+/// one-per-line layout parse identically.
+pub fn parse_config(text: &str) -> ArtifactsConfig {
+    let mut platforms: Vec<(String, String)> = Vec::new();
+    let mut stack: Vec<String> = Vec::new();
+    for line in text.replace('{', "\n{\n").replace('}', "\n}\n").lines() {
+        let line = line.trim();
+        if line.is_empty() || line == "{" {
+            continue;
+        }
+        if line == "}" {
+            stack.pop();
+            continue;
+        }
+        // A section NAME is one bare word; a VALUE (the artifact
+        // template) always carries `/` or `<` — the two never collide.
+        let is_name = line.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-');
+        if is_name {
+            stack.push(line.to_string());
+            continue;
+        }
+        // A value line: the artifact template of the platform block the
+        // stack sits in (`launcher > folamc > config > <platform>`).
+        let in_config = stack.len() >= 4
+            && stack[0].eq_ignore_ascii_case("launcher")
+            && stack[1].eq_ignore_ascii_case("folamc")
+            && stack[2].eq_ignore_ascii_case("config");
+        if !in_config {
+            continue;
+        }
+        let platform = stack[3].clone();
+        let template = line.trim_matches('"').trim_start_matches('/');
+        if template.is_empty() {
+            continue;
+        }
+        // The file publishes one template per platform key; keep the first.
+        if !platforms.iter().any(|(key, _)| key.eq_ignore_ascii_case(&platform)) {
+            platforms.push((platform, template.to_string()));
+        }
+    }
+    ArtifactsConfig { platforms }
+}
+
+/// The platform target key this build resolves artifacts with — one of
+/// `Config.json`'s `launcher > folamc > config` keys.
+///
+/// The build's own flavor tag wins: `FOLAMC_ARCH_TAG` (`amd64` /
+/// `intel64` / `arm64`) is exported per CI leg by the build scripts, so
+/// an intel64 build knows it installs `windows_intel` / `linux_intel`
+/// artifacts. Local, untagged builds probe the CPU instead: the
+/// x86-64-v3 feature set (AVX2 + BMI2 + FMA together) selects the
+/// `_intel` tuning, anything else the `_amd` baseline.
+pub fn platform_config_key() -> &'static str {
+    // Android: the two APK flavors — 32-bit `armeabi-v7a` and 64-bit
+    // `arm64-v8a`.
+    #[cfg(target_os = "android")]
+    {
+        if cfg!(target_arch = "arm") {
+            return "Android_ARMv7";
+        }
+        return "Android_ARM";
+    }
+    // macOS: the workflow ships one arm64 flavor (Apple Silicon).
+    #[cfg(target_os = "macos")]
+    {
+        return "mac_aarch64";
+    }
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        let (intel, amd): (&'static str, &'static str) = if cfg!(target_os = "windows") {
+            ("windows_intel", "windows_amd")
+        } else {
+            ("linux_intel", "linux_amd")
+        };
+        match option_env!("FOLAMC_ARCH_TAG") {
+            Some(tag) if tag.eq_ignore_ascii_case("intel64") => return intel,
+            Some(tag) if tag.eq_ignore_ascii_case("amd64") => return amd,
+            // An untagged (or arm64-tagged desktop) build probes the CPU.
+            _ => {}
+        }
+        #[cfg(target_arch = "x86_64")]
+        {
+            // x86-64-v3 proxy: AVX2 + BMI2 + FMA together.
+            if std::arch::is_x86_feature_detected!("avx2")
+                && std::arch::is_x86_feature_detected!("bmi2")
+                && std::arch::is_x86_feature_detected!("fma")
+            {
+                return intel;
+            }
+        }
+        return amd;
+    }
+    // Any other platform never ships today; the universal baseline key.
+    #[allow(unreachable_code)]
+    {
+        "windows_amd"
+    }
+}
+
+/// The legacy inline artifact keys of the OLD `Binary/index.json` shape
+/// for this platform, best first — the [`artifact_for`] fallback.
+fn legacy_platform_keys() -> &'static [&'static str] {
+    if cfg!(target_os = "windows") {
+        &["WINDOWS_UPDATE", "WINDOWS"]
+    } else if cfg!(target_os = "macos") {
+        &["MACOS_UPDATE", "MACOS"]
+    } else if cfg!(target_os = "android") {
+        &["ANDROID"]
+    } else {
+        &["LINUX_UPDATE", "LINUX"]
+    }
+}
+
+/// Resolve `release`'s artifact for THIS platform: the `Config.json`
+/// template with `<VERSIONID>` substituted by the release's track number;
+/// the legacy inline `{OS}`/`{OS}_UPDATE` leaves are the fallback for
+/// old-shape indexes. `None` when neither side publishes one.
+pub fn artifact_for(config: &ArtifactsConfig, release: &UpdateRelease) -> Option<String> {
+    if let Some(template) = config.template(platform_config_key()) {
+        let path = template.replace("<VERSIONID>", &release.verid.to_string());
+        if !path.is_empty() {
+            return Some(path);
+        }
+    }
+    let legacy_keys = legacy_platform_keys();
+    release
+        .artifacts
+        .iter()
+        .find(|(key, _)| legacy_keys.iter().any(|k| key.eq_ignore_ascii_case(k)))
+        .map(|(_, value)| value.trim_start_matches('/').to_string())
+}
+
+/// The release's artifact path resolved the LEGACY way (the inline
+/// `{OS}_UPDATE` / `{OS}` leaves of the old `Binary/index.json` shape) —
+/// kept only so the not-yet-migrated callers keep working; the new
+/// system resolves through [`artifact_for`] instead.
+pub fn platform_update_key() -> &'static str {
+    legacy_platform_keys()[0]
+}
+
+/// Resolve `release`'s legacy inline artifact (the
+/// [`platform_update_key`] leaf), for the not-yet-migrated callers.
+pub fn legacy_update_artifact(release: &UpdateRelease) -> Option<String> {
+    let key = platform_update_key();
+    release
+        .artifacts
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(key))
+        .map(|(_, value)| value.trim_start_matches('/').to_string())
+}
+
 /// Fetch and parse the assets index over HTTPS.
-pub async fn fetch_index() -> Result<UpdateIndex> {
+pub async fn fetch_index(channel: UpdateChannel) -> Result<UpdateIndex> {
     let client = crate::java::catalog::http_client()?;
     let text = client
         .get(ASSETS_INDEX_URL)
@@ -265,11 +510,27 @@ pub async fn fetch_index() -> Result<UpdateIndex> {
         .text()
         .await
         .context("reading the FolaAssets index")?;
-    Ok(parse_index(&text))
+    Ok(parse_index(&text, channel))
+}
+
+/// Fetch and parse the assets `Config.json` over HTTPS.
+pub async fn fetch_config() -> Result<ArtifactsConfig> {
+    let client = crate::java::catalog::http_client()?;
+    let text = client
+        .get(ASSETS_CONFIG_URL)
+        .send()
+        .await
+        .context("requesting the FolaAssets config")?
+        .error_for_status()
+        .context("the FolaAssets config request failed")?
+        .text()
+        .await
+        .context("reading the FolaAssets config")?;
+    Ok(parse_config(&text))
 }
 
 /// The "release date" the Update menu shows: the assets repo's last commit
-/// touching `Binary/index.json`, as the GitHub API reports it (ISO 8601).
+/// touching the root `index.json`, as the GitHub API reports it (ISO 8601).
 /// `None` when the API is unreachable or rate-limited — the menu just
 /// leaves the line out.
 pub async fn fetch_release_date() -> Option<String> {
@@ -307,13 +568,24 @@ pub async fn fetch_release_date() -> Option<String> {
 // the twin on `cx.background_executor()`; feature-unified tokio (reqwest
 // pulls `net`/`time`) supplies the IO + timer drivers.
 
-/// Blocking wrapper of [`fetch_index`] for GPUI's background executor.
-pub fn fetch_index_blocking() -> Result<UpdateIndex> {
+/// Blocking wrapper of [`fetch_index`] for GPUI's background executor —
+/// the channel to read (`Release` or `Beta`) decides which block of the
+/// root `index.json` is collected.
+pub fn fetch_index_blocking(channel: UpdateChannel) -> Result<UpdateIndex> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .context("building the FolaAssets index runtime")?;
-    rt.block_on(fetch_index())
+    rt.block_on(fetch_index(channel))
+}
+
+/// Blocking wrapper of [`fetch_config`] for GPUI's background executor.
+pub fn fetch_config_blocking() -> Result<ArtifactsConfig> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("building the FolaAssets config runtime")?;
+    rt.block_on(fetch_config())
 }
 
 /// Blocking wrapper of [`fetch_release_date`] for GPUI's background
@@ -469,8 +741,9 @@ pub fn run_update_installer(path: &Path) -> Result<String> {
 //
 // When the user accepts an update, the launcher writes this plain-text file
 // next to the updater binary and starts it; the updater reads the current
-// and target identities, fetches the target release's `{OS}_UPDATE`
-// artifact from the index, and replaces the install:
+// and target identities, fetches the target release from the index (the
+// channel block named by CHANNEL — release by default) and the artifact
+// from Config.json, and replaces the install:
 //
 // ```text
 // # UPDATE INFO
@@ -481,6 +754,7 @@ pub fn run_update_installer(path: &Path) -> Result<String> {
 // # UPGRADE INFO
 // UPDATE_VERSION_ID = 2
 // UPDATE_VERSION = 0.1.1
+// CHANNEL = beta
 // ```
 
 /// What the launcher writes into (and the updater reads out of)
@@ -497,6 +771,10 @@ pub struct UpdateInfo {
     pub update_version_id: u64,
     /// The target release's display version (its `VERSION_STR`).
     pub update_version: String,
+    /// Which channel block of `index.json` the target lives in —
+    /// `UpdateChannel::key()` ("release" / "beta"). Older files carry no
+    /// CHANNEL leaf and read as release.
+    pub channel: UpdateChannel,
 }
 
 impl UpdateInfo {
@@ -510,25 +788,29 @@ impl UpdateInfo {
              \n\
              # UPGRADE INFO\n\
              UPDATE_VERSION_ID = {}\n\
-             UPDATE_VERSION = {}\n",
+             UPDATE_VERSION = {}\n\
+             CHANNEL = {}\n",
             self.curr_version_id,
             self.curr_version,
             self.installed_date,
             self.update_version_id,
             self.update_version,
+            self.channel.key(),
         )
     }
 
     /// Parse the documented shape (comments `# …`, blank lines and
     /// `KEY = VALUE` leaves). `UPDATE_VERSION` is preferred under the
     /// UPGRADE header, but a second `CURR_VERSION` there is accepted too
-    /// (the hand-written spec sheet names it that way).
+    /// (the hand-written spec sheet names it that way). `CHANNEL` names
+    /// the target's index block; missing files read as release.
     pub fn parse(text: &str) -> Option<Self> {
         let mut curr_id: Option<u64> = None;
         let mut curr_version: Option<String> = None;
         let mut installed: Option<String> = None;
         let mut update_id: Option<u64> = None;
         let mut update_version: Option<String> = None;
+        let mut channel = UpdateChannel::Release;
         let mut section = String::new();
         for raw in text.lines() {
             let line = raw.trim();
@@ -553,6 +835,8 @@ impl UpdateInfo {
                 // The spec sheet's typo: a CURR_VERSION under UPGRADE INFO
                 // means the target version.
                 ("UPGRADE INFO", "CURR_VERSION") => update_version = Some(value),
+                // Which channel block the target release lives in.
+                ("UPGRADE INFO", "CHANNEL") => channel = UpdateChannel::parse(&value),
                 _ => {}
             }
         }
@@ -562,6 +846,7 @@ impl UpdateInfo {
             installed_date: installed.unwrap_or_default(),
             update_version_id: update_id?,
             update_version: update_version?,
+            channel,
         })
     }
 }
@@ -587,7 +872,36 @@ pub fn read_update_info(dir: &Path) -> Result<UpdateInfo> {
 mod tests {
     use super::*;
 
+    /// The NEW two-channel root index (versions only — artifacts live in
+    /// Config.json).
     const SAMPLE: &str = r#"
+{
+    launcher{
+        folamc{
+            release{
+                1{
+                    VERSION_STR=0.1.0
+                    DATE_ADDED=24/12/2026
+                }
+                2{
+                    VERSION_STR=0.1.1
+                    DATE_ADDED=25/12/2026
+                }
+            }
+            beta{
+                3{
+                    VERSION_STR=0.2.0-beta.1
+                    DATE_ADDED=25/12/2026
+                }
+            }
+        }
+    }
+}
+"#;
+
+    /// The OLD single-file Binary/index.json shape (tracks directly under
+    /// folamc, inline artifacts) — still parses, into the Release channel.
+    const LEGACY: &str = r#"
 {
     launcher{
         folamc{
@@ -602,24 +916,14 @@ mod tests {
                 MACOS_UPDATE=Binary/MACOS/1/Update/folamc.dmg
                 MACOS=Binary/MACOS/1/folamc.dmg
             }
-            2{
-                VERSION_STR=0.2.0
-                ANDROID=Binary/APKS/2/folamc.apk
-                WINDOWS_UPDATE=Binary/WINDOWS/2/Update/folamc.zip
-                WINDOWS=Binary/WINDOWS/2/folamc.zip
-                LINUX_UPDATE=Binary/LINUX/2/Update/folamc.zip
-                LINUX=Binary/LINUX/2/folamc.zip
-                MACOS_UPDATE=Binary/MACOS/2/Update/folamc.dmg
-                MACOS=Binary/MACOS/2/folamc.dmg
-            }
         }
     }
 }
 "#;
 
     #[test]
-    fn parses_the_documented_index_shape() {
-        let index = parse_index(SAMPLE);
+    fn parses_the_release_channel_of_the_new_index() {
+        let index = parse_index(SAMPLE, UpdateChannel::Release);
         assert_eq!(index.releases.len(), 2);
         assert_eq!(index.releases[0].verid, 1);
         assert_eq!(index.releases[0].version, "0.1.0");
@@ -627,34 +931,58 @@ mod tests {
         // artifact.
         assert_eq!(
             index.releases[0].date_added.as_deref(),
-            Some("23/12/2026")
+            Some("24/12/2026")
         );
-        assert_eq!(index.releases[1].date_added, None);
-        assert_eq!(index.releases[0].artifacts.len(), 7);
+        assert_eq!(index.releases[1].date_added.as_deref(), Some("25/12/2026"));
+        // The new index maps ONLY versions: no inline artifacts.
+        assert!(index.releases[0].artifacts.is_empty());
         let latest = index.latest().unwrap();
         assert_eq!(latest.verid, 2);
         // The display version comes from VERSION_STR, never the key.
-        assert_eq!(latest.version, "0.2.0");
-        // The key that matters depends on the host platform; every OS has
-        // its _UPDATE entry in the sample, so the artifact is found.
-        assert!(latest.update_artifact.is_some());
-        assert!(latest
-            .update_artifact
-            .as_deref()
-            .unwrap()
-            .contains("/2/"));
+        assert_eq!(latest.version, "0.1.1");
+    }
+
+    #[test]
+    fn parses_the_beta_channel_of_the_new_index() {
+        let index = parse_index(SAMPLE, UpdateChannel::Beta);
+        assert_eq!(index.releases.len(), 1);
+        let latest = index.latest().unwrap();
+        assert_eq!(latest.verid, 3);
+        assert_eq!(latest.version, "0.2.0-beta.1");
+        // The release channel's tracks never leak into the beta channel
+        // (and vice versa: the beta track 3 does not make the release
+        // channel outdated).
+        let release = parse_index(SAMPLE, UpdateChannel::Release);
+        assert!(!release.is_outdated(2));
+        assert!(index.is_outdated(2));
+    }
+
+    #[test]
+    fn the_old_single_file_shape_lands_in_the_release_channel() {
+        let index = parse_index(LEGACY, UpdateChannel::Release);
+        assert_eq!(index.releases.len(), 1);
+        let release = &index.releases[0];
+        assert_eq!(release.verid, 1);
+        assert_eq!(release.version, "0.1.0");
+        // The inline leaves stay as the legacy artifact fallback.
+        assert_eq!(release.artifacts.len(), 7);
+        assert!(legacy_update_artifact(release).is_some());
+        // The old shape has no beta block — the beta channel is empty.
+        assert!(parse_index(LEGACY, UpdateChannel::Beta)
+            .releases
+            .is_empty());
     }
 
     #[test]
     fn outdated_is_verid_comparison_not_version_strings() {
-        let index = parse_index(SAMPLE);
-        // Index tops out at verid 2: only a build on verid 1 is outdated.
+        let index = parse_index(SAMPLE, UpdateChannel::Release);
+        // Release tops out at track 2: only a build on track 1 is outdated.
         assert!(index.is_outdated(1));
         // Equal verid → latest (even though the display strings differ).
         assert!(!index.is_outdated(2));
-        // A build newer than the index → latest.
+        // A build newer than the channel → latest.
         assert!(!index.is_outdated(3));
-        // An empty index publishes nothing → nothing to be outdated by.
+        // An empty channel publishes nothing → nothing to be outdated by.
         assert!(!UpdateIndex::default().is_outdated(1));
     }
 
@@ -663,16 +991,18 @@ mod tests {
         let shuffled = r#"
             launcher{
                 folamc{
-                    7{
-                        VERSION_STR=0.1.0
-                    }
-                    3{
-                        VERSION_STR=9.9.9
+                    release{
+                        7{
+                            VERSION_STR=0.1.0
+                        }
+                        3{
+                            VERSION_STR=9.9.9
+                        }
                     }
                 }
             }
         "#;
-        let index = parse_index(shuffled);
+        let index = parse_index(shuffled, UpdateChannel::Release);
         let latest = index.latest().unwrap();
         assert_eq!(latest.verid, 7);
         assert_eq!(latest.version, "0.1.0");
@@ -690,7 +1020,7 @@ mod tests {
                 }
             }
         "#;
-        let index = parse_index(legacy);
+        let index = parse_index(legacy, UpdateChannel::Release);
         let release = index.latest().unwrap();
         assert_eq!(release.verid, 0);
         assert_eq!(release.version, "0.1.0");
@@ -702,8 +1032,109 @@ mod tests {
 
     #[test]
     fn garbage_input_yields_no_releases() {
-        assert!(parse_index("").releases.is_empty());
-        assert!(parse_index("not an index at all").releases.is_empty());
+        assert!(parse_index("", UpdateChannel::Release).releases.is_empty());
+        assert!(parse_index("not an index at all", UpdateChannel::Beta)
+            .releases
+            .is_empty());
+    }
+
+    #[test]
+    fn parses_the_config_platform_map() {
+        let config = parse_config(
+            r#"
+{
+    launcher{
+        folamc{
+            config{
+                windows_intel{
+                        Binary/WINDOWS_INTEL/<VERSIONID>/folamc.zip
+                }
+                windows_amd{
+                        Binary/WINDOWS_AMD/<VERSIONID>/folamc.zip
+                }
+                linux_intel{
+                        Binary/LINUX_INTEL/<VERSIONID>/folamc.zip
+                }
+                linux_amd{
+                        Binary/LINUX_AMD/<VERSIONID>/folamc.zip
+                }
+                mac_aarch64{
+                        Binary/MAC_ARM/<VERSIONID>/folamc.dmg
+                }
+                Android_ARMv7{
+                        Binary/ANDROIDv7/<VERSIONID>/folamc.apk
+                }
+                Android_ARM{
+                        Binary/ANDROID_ARM/<VERSIONID>/folamc.apk
+                }
+            }
+        }
+    }
+}
+            "#,
+        );
+        assert_eq!(config.platforms.len(), 7);
+        // The keys match case-insensitively (the file mixes cases).
+        assert_eq!(
+            config.template("android_arm"),
+            Some("Binary/ANDROID_ARM/<VERSIONID>/folamc.apk")
+        );
+        assert_eq!(config.template("MAC_AARCH64").unwrap().ends_with(".dmg"), true);
+        assert!(config.template("windows_phone").is_none());
+    }
+
+    #[test]
+    fn artifact_resolution_substitutes_the_track_number() {
+        // The platform key is whatever THIS build resolves with — the
+        // test seeds the template for the runtime key, not a hardcoded OS.
+        let key = platform_config_key();
+        let config_text = format!(
+            "launcher{{\n folamc{{\n  config{{\n   {key}{{\n    \
+             Binary/LINUX_AMD/<VERSIONID>/folamc.zip\n   }}\n  }}\n }}\n}}\n"
+        );
+        let config = parse_config(&config_text);
+        let release = UpdateRelease {
+            verid: 4,
+            version: "0.4.0".into(),
+            date_added: None,
+            artifacts: Vec::new(),
+        };
+        // <VERSIONID> is the release's TRACK number, not its display string.
+        assert_eq!(
+            artifact_for(&config, &release).as_deref(),
+            Some("Binary/LINUX_AMD/4/folamc.zip")
+        );
+    }
+
+    #[test]
+    fn artifact_resolution_falls_back_to_legacy_inline_leaves() {
+        let config = parse_config("launcher{ folamc{ config{ } } }");
+        let legacy_release = parse_index(LEGACY, UpdateChannel::Release)
+            .latest()
+            .unwrap()
+            .clone();
+        let resolved = artifact_for(&config, &legacy_release);
+        // The `{OS}_UPDATE` twin wins over the bare `{OS}`.
+        let expected = legacy_update_artifact(&legacy_release).unwrap();
+        assert_eq!(resolved.as_deref(), Some(expected.as_str()));
+        assert!(resolved.unwrap().starts_with("Binary/"));
+    }
+
+    #[test]
+    fn platform_config_key_names_a_published_key_shape() {
+        // Whatever this build is, the key it resolves with is one of the
+        // documented shapes.
+        let key = platform_config_key();
+        assert!(matches!(
+            key,
+            "windows_intel"
+                | "windows_amd"
+                | "linux_intel"
+                | "linux_amd"
+                | "mac_aarch64"
+                | "Android_ARMv7"
+                | "Android_ARM"
+        ));
     }
 
     #[test]
@@ -714,6 +1145,7 @@ mod tests {
             installed_date: "23/12/2026".into(),
             update_version_id: 2,
             update_version: "0.1.1".into(),
+            channel: UpdateChannel::Beta,
         };
         let text = info.to_text();
         assert_eq!(
@@ -725,9 +1157,25 @@ mod tests {
              \n\
              # UPGRADE INFO\n\
              UPDATE_VERSION_ID = 2\n\
-             UPDATE_VERSION = 0.1.1\n"
+             UPDATE_VERSION = 0.1.1\n\
+             CHANNEL = beta\n"
         );
         assert_eq!(UpdateInfo::parse(&text), Some(info));
+    }
+
+    #[test]
+    fn update_info_defaults_to_the_release_channel() {
+        // An old update.info with no CHANNEL leaf reads as release.
+        let text = "# UPDATE INFO\n\
+                    CURR_VERSION_ID = 1\n\
+                    CURR_VERSION = 0.1.0\n\
+                    INSTALLED_DATE = 23/12/2026\n\
+                    \n\
+                    # UPGRADE INFO\n\
+                    UPDATE_VERSION_ID = 2\n\
+                    UPDATE_VERSION = 0.1.1\n";
+        let info = UpdateInfo::parse(text).expect("parses");
+        assert_eq!(info.channel, UpdateChannel::Release);
     }
 
     #[test]

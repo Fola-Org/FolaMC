@@ -62,24 +62,30 @@ pub fn run(install_dir: &Path, info: &UpdateInfo, progress: SharedProgress) -> R
         {
             progress.lock().unwrap().phase = Phase::Resolving;
         }
-        let index = update::fetch_index_blocking().context("fetching the FolaAssets index")?;
+        // The target's channel comes from the hand-off file (Release for
+        // older files); the artifact comes from the release's track
+        // number substituted into the platform's Config.json template.
+        let index = update::fetch_index_blocking(info.channel)
+            .context("fetching the FolaAssets index")?;
         let release = index
             .find(info.update_version_id)
             .with_context(|| {
                 format!(
-                    "the release index publishes no track {} (FolaMC {})",
+                    "the {} channel publishes no track {} (FolaMC {})",
+                    info.channel.key(),
                     info.update_version_id, info.update_version
                 )
             })?;
-        let artifact = release
-            .update_artifact
-            .clone()
-            .with_context(|| {
-                format!(
-                    "FolaMC {} publishes no update artifact for this platform",
-                    info.update_version
-                )
-            })?;
+        let artifact = update::artifact_for(
+            &update::fetch_config_blocking().context("fetching the FolaAssets config")?,
+            release,
+        )
+        .with_context(|| {
+            format!(
+                "FolaMC {} publishes no artifact for this platform",
+                info.update_version
+            )
+        })?;
 
         // ── Download ─────────────────────────────────────────────────────
         {

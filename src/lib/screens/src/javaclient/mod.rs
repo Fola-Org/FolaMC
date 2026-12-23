@@ -1081,14 +1081,22 @@ impl JavaClientView {
                 // its own runtime, so run it off the main thread.
                 let index = cx
                     .background_executor()
-                    .spawn(async move { crate::launcher::update::fetch_index_blocking() })
+                    .spawn(async move {
+                        // The channel (Release until the "Get Beta Release"
+                        // switch lands) — the auto-check reads the same
+                        // channel the Settings ▸ Update menu will.
+                        crate::launcher::update::fetch_index_blocking(
+                            crate::launcher::update::UpdateChannel::Release,
+                        )
+                    })
                     .await;
                 let _ = this.update(cx, |this, cx| {
                     if let Ok(index) = index {
                         let latest = index.latest();
                         let version = latest.map(|r| r.version.clone());
                         let verid = latest.map(|r| r.verid);
-                        let artifact = latest.and_then(|r| r.update_artifact.clone());
+                        let artifact = latest
+                            .and_then(crate::launcher::update::legacy_update_artifact);
                         this.settings.update.latest = version.clone();
                         this.settings.update.latest_verid = verid;
                         this.settings.update.artifact = artifact;
