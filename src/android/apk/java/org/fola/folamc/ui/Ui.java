@@ -21,6 +21,14 @@ import android.widget.TextView;
  * layout shorthand. Everything is programmatic — the app stays
  * framework-only (no AndroidX, no layout XML), the constraint the P0
  * shell set.
+ *
+ * <p>The dp/sp scale is pinned to the launcher's <b>target DPI: HDPI 240
+ * (density 1.5)</b> — the design density the desktop window's layout
+ * maps onto (its px values convert to dp, which at 240dpi are 1.5×px).
+ * Every device renders the same absolute px sizes (a 24dp gutter is
+ * 36px everywhere), so the UI keeps one fixed, desktop-like scale
+ * instead of re-flowing per device density; DeviceProfile still reads
+ * the system dp for the phone/tablet/extended layout decisions.
  */
 public final class Ui {
 
@@ -29,16 +37,35 @@ public final class Ui {
 
     // ---------------------------------------------------------------- units
 
+    /** The target DPI: HDPI 240 — the launcher's design density. */
+    public static final int TARGET_DENSITY_DPI = 240;
+
+    /** The target density scale: 240 / 160 = 1.5. */
+    public static final float TARGET_DENSITY = 1.5f;
+
+    /**
+     * The metrics every dp/sp conversion uses: a copy of the display
+     * metrics with the density pinned to the 240dpi target (density 1.5).
+     */
+    private static android.util.DisplayMetrics pinnedMetrics(Context c) {
+        android.util.DisplayMetrics metrics =
+                new android.util.DisplayMetrics();
+        metrics.density = TARGET_DENSITY;
+        metrics.scaledDensity = TARGET_DENSITY;
+        metrics.densityDpi = TARGET_DENSITY_DPI;
+        metrics.widthPixels = c.getResources().getDisplayMetrics().widthPixels;
+        metrics.heightPixels = c.getResources().getDisplayMetrics().heightPixels;
+        return metrics;
+    }
+
     public static int dp(Context c, int d) {
         return (int) TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP, d,
-                c.getResources().getDisplayMetrics());
+                TypedValue.COMPLEX_UNIT_DIP, d, pinnedMetrics(c));
     }
 
     public static float sp(Context c, int s) {
         return TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_SP, s,
-                c.getResources().getDisplayMetrics());
+                TypedValue.COMPLEX_UNIT_SP, s, pinnedMetrics(c));
     }
 
     // ------------------------------------------------- spacing + radii scale

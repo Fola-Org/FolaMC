@@ -1,6 +1,5 @@
 package org.fola.folamc.ui;
 
-import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.Interpolator;
@@ -98,9 +97,7 @@ public final class Motion {
             return;
         }
         int w = incoming.getResources().getDisplayMetrics().widthPixels;
-        int dx = (int) TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP, AXIS_SLIDE_DP,
-                incoming.getResources().getDisplayMetrics());
+        int dx = Ui.dp(incoming.getContext(), AXIS_SLIDE_DP);
         incoming.setTranslationX(forward ? dx : -dx);
         incoming.setAlpha(0f);
         if (seen) {
@@ -120,9 +117,7 @@ public final class Motion {
         if (outgoing == null || seen) {
             return;
         }
-        int dx = (int) TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP, AXIS_SLIDE_DP,
-                outgoing.getResources().getDisplayMetrics());
+        int dx = Ui.dp(outgoing.getContext(), AXIS_SLIDE_DP);
         outgoing.animate()
                 .translationX(forward ? -dx : dx).alpha(0f)
                 .setDuration(T_SPATIAL_FAST)
@@ -138,9 +133,7 @@ public final class Motion {
         if (incoming == null) {
             return;
         }
-        int dx = (int) TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP, AXIS_SLIDE_DP,
-                incoming.getResources().getDisplayMetrics());
+        int dx = Ui.dp(incoming.getContext(), AXIS_SLIDE_DP);
         incoming.setTranslationX(delta == 0 ? 0 : (delta > 0 ? dx : -dx));
         incoming.setAlpha(delta == 0 ? 1f : 0.4f);
         if (seen || delta == 0) {
@@ -191,9 +184,7 @@ public final class Motion {
             if (child == null) {
                 continue;
             }
-            float ty = TypedValue.applyDimension(
-                    TypedValue.COMPLEX_UNIT_DIP, 16,
-                    parent.getResources().getDisplayMetrics());
+            float ty = Ui.dp(parent.getContext(), 16);
             child.setAlpha(0f);
             child.setTranslationY(ty);
             if (seen) {
@@ -217,9 +208,7 @@ public final class Motion {
         if (view == null) {
             return;
         }
-        float ty = TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP, 16,
-                view.getResources().getDisplayMetrics());
+        float ty = Ui.dp(view.getContext(), 16);
         view.setAlpha(0f);
         view.setTranslationY(ty);
         if (seen) {

@@ -56,10 +56,12 @@ public final class Render {
         }
     }
 
+    // Every size renders at the launcher's target DPI: HDPI 240
+    // (density 1.5) — Ui.dp pins the same scale on the device.
     private static final Size[] SIZES = {
-            new Size("phone-360x800", 360, 800, 2.6f),
-            new Size("tablet-800x1200", 800, 1200, 2.0f),
-            new Size("tablet-landscape-1000x640", 1000, 640, 2.0f),
+            new Size("phone-360x800", 360, 800, 1.5f),
+            new Size("tablet-800x1200", 800, 1200, 1.5f),
+            new Size("tablet-landscape-1000x640", 1000, 640, 1.5f),
     };
 
     private Resources resources;
