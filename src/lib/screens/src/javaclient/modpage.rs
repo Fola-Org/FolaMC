@@ -236,6 +236,99 @@ impl JavaClientView {
     }
 
     /// Install the picked file into one matching instance.
+    /// The modpack branch of the content page's Install button: download
+    /// the picked pack file, then hand it to the destination dialog (the
+    /// "install into what group" step) exactly like the custom-create
+    /// flow — the group pick then creates the instance and
+    /// start_modpack_install takes over.
+    pub(super) fn install_modpack_from_page(&mut self, cx: &mut Context<Self>) {
+        if self.mod_page.busy.is_some() {
+            return;
+        }
+        let Some(file) = self.mod_page.picked_file() else {
+            return;
+        };
+        let Some((game_version, loader)) = self.mod_page.picked_target() else {
+            return;
+        };
+        let item = self.mod_page.item.clone();
+        // Untagged packs ("Any") fall back to the project's primary loader
+        // so the instance config stays a real loader label.
+        let loader_label = if loader == "Any" {
+            item.primary_loader().to_string()
+        } else {
+            loader
+        };
+        let file_label = file.label.clone();
+        let filename = file.filename.clone();
+        let url = file.url.clone();
+
+        self.mod_page.busy = Some(format!("Downloading {file_label}…"));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    // The pack lands in the launcher's own cache (it must
+                    // survive until the destination confirm creates the
+                    // instance; temp cleanup could race that).
+                    let dir = crate::launcher::data::data_dir()
+                        .map(|d| d.join("launcher").join("modpack-cache"))
+                        .unwrap_or_else(|_| std::path::PathBuf::from("."));
+                    std::fs::create_dir_all(&dir)?;
+                    // Keep the provider's file name but strip any path
+                    // parts (the same rule the mod download applies).
+                    let safe_name = filename
+                        .trim()
+                        .rsplit(['/', '\\'])
+                        .next()
+                        .unwrap_or("pack")
+                        .to_string();
+                    anyhow::ensure!(!safe_name.is_empty() && !safe_name.contains(".."));
+                    let dest = dir.join(safe_name);
+                    modinstall::download_to_blocking(&url, &dest)?;
+                    anyhow::Ok(dest)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.mod_page.busy = None;
+                match result {
+                    Ok(dest) => {
+                        // Same shape the pick_modpack flow builds: the
+                        // instance-to-be + the pack it installs from.
+                        let mut cfg = InstanceConfig::new_java(
+                            item.title.clone(),
+                            loader_label,
+                            game_version,
+                            "Stable",
+                            item.id
+                                .bytes()
+                                .fold(17u32, |acc, b| {
+                                    acc.wrapping_mul(31).wrapping_add(b as u32)
+                                }),
+                        );
+                        cfg.icon_symbol = Some("inventory_2".into());
+                        cfg.icon_bg = Some("#6750A4".into());
+                        cfg.modpack_file = Some(dest.to_string_lossy().to_string());
+                        this.dialogs.destination_pending =
+                            Some(super::dialogs::DestinationPending {
+                                cfg,
+                                modpack: Some(dest),
+                            });
+                        this.mod_page.open = false;
+                        this.open_destination_dialog(cx);
+                        cx.notify();
+                    }
+                    Err(e) => {
+                        this.mod_page.error = Some(format!("{e:#}"));
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn install_mod_into_instance(
         &mut self,
         rel: String,
@@ -600,7 +693,11 @@ impl JavaClientView {
         let mut content = div().flex().flex_col().gap(rem(14.0)).child(header);
 
         if let Some((game_version, loader)) = target.clone() {
-            let section_title = if self.mod_page.picking {
+            let is_pack =
+                item.kind == crate::launcher::java::catalog::CatalogKind::Modpack;
+            let section_title = if is_pack {
+                format!("{loader} · {game_version}")
+            } else if self.mod_page.picking {
                 format!("Install into a {loader} {game_version} instance")
             } else {
                 format!("{loader} · {game_version}")
@@ -619,7 +716,33 @@ impl JavaClientView {
                     ),
             );
 
-            if self.mod_page.picking || self.mod_page.busy.is_some() {
+            if is_pack {
+                // The modpack install step: the destination (group) pick
+                // happens in the dialog that opens from the button.
+                content = content.child(
+                    div()
+                        .w_full()
+                        .rounded(radius(R_LIST))
+                        .bg(color(ColorRole::SURFACE_CONTAINER_LOW))
+                        .p(sp(SP_4))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(sp(SP_4))
+                        .child(role_icon(
+                            "folder",
+                            20.0,
+                            ColorRole::ON_SECONDARY_CONTAINER,
+                        ))
+                        .child(
+                            m3_type(div(), TypeRole::BodyMedium)
+                                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                .child(
+                                    "A new instance is created for this pack — the next                                      step asks which group it should live in (or No group).",
+                                ),
+                        ),
+                );
+            } else if self.mod_page.picking || self.mod_page.busy.is_some() {
                 let tiles = self.instance_tiles.clone();
                 let require_loader = item.kind
                     == crate::launcher::java::catalog::CatalogKind::Mod;
@@ -766,6 +889,21 @@ impl JavaClientView {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.mod_page.picking = false;
                         cx.notify();
+                    }))
+            } else if item.kind == crate::launcher::java::catalog::CatalogKind::Modpack {
+                // Modpacks do not install into an existing instance: the
+                // button downloads the picked pack and opens the
+                // destination (group) dialog — the create flow handles
+                // the rest.
+                material_button("java-mod-page-install-pack", ButtonVariant::Filled)
+                    .icon(button_icon(if can_install { "download" } else { "block" }))
+                    .child(match self.mod_page.busy.as_deref() {
+                        Some(busy) => busy.to_string(),
+                        None => "Install into a group…".to_string(),
+                    })
+                    .when(!can_install, |b| b.disabled(true))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.install_modpack_from_page(cx);
                     }))
             } else {
                 material_button("java-mod-page-install", ButtonVariant::Filled)

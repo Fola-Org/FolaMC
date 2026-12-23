@@ -1571,7 +1571,7 @@ impl JavaClientView {
     /// Show the destination-selection dialog for the pending instance.
     /// Defaults to No group; works with zero groups (Create new group and
     /// No group are always offered).
-    fn open_destination_dialog(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn open_destination_dialog(&mut self, cx: &mut Context<Self>) {
         self.dialogs.destination_open = true;
         self.dialogs.destination_group = None;
         self.dialogs.destination_new_group = false;

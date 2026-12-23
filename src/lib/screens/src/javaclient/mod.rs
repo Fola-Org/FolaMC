@@ -477,9 +477,6 @@ pub struct JavaClientView {
     noti_next_id: u64,
     /// An in-progress swipe-to-hide on a notification.
     noti_drag: Option<NotiDrag>,
-    /// perf/4: busy flag while a catalog install runs on the background
-    /// executor.
-    installing: bool,
 
     // QoL: Java instances shown on the Home page (newest first), plus the
     // background JDK probe.
@@ -689,15 +686,13 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
                 .on_click(move |_, _, cx| {
                     let item = Rc::clone(&item_for_click);
                     let _ = view.update(cx, |this, cx| {
-                        // Mods, shader packs and resource packs open the
-                        // content page (project content from the provider +
-                        // the instance install flow); modpacks keep the
-                        // create-instance flow.
-                        if item.kind != CatalogKind::Modpack {
-                            this.open_mod_page(item.clone(), cx);
-                        } else {
-                            this.install_catalog_project(item.as_ref(), cx)
-                        }
+                        // EVERY kind opens the content page (project
+                        // details + version pickers from the provider).
+                        // Modpacks used to install instantly; they now
+                        // pick a version here and choose the destination
+                        // group in the next step, exactly like mods pick
+                        // an instance.
+                        this.open_mod_page(item.clone(), cx);
                     });
                 }),
         )
@@ -982,7 +977,6 @@ impl JavaClientView {
             notices: Vec::new(),
             noti_next_id: 1,
             noti_drag: None,
-            installing: false,
             instances: instances::load_java_instances(),
             instance_tiles: preparing::scan_instance_tiles(),
             open_instance: None,
@@ -2033,76 +2027,6 @@ impl JavaClientView {
                     .opacity(delta.clamp(0.0, 1.0))
             })
             .child(menu)
-    }
-
-    fn install_catalog_project(&mut self, item: &CatalogItem, cx: &mut Context<Self>) {
-        if self.installing {
-            return;
-        }
-        let version = item
-            .versions
-            .last()
-            .cloned()
-            .unwrap_or_else(|| self.dialogs.game_version.clone());
-        let version = if version.is_empty() {
-            self.catalog
-                .versions
-                .first()
-                .map(|v| v.id.clone())
-                .unwrap_or_else(|| FALLBACK_GAME_VERSIONS[0].to_string())
-        } else {
-            version
-        };
-        let loader = item.primary_loader();
-        let mut cfg = InstanceConfig::new_java(
-            item.title.clone(),
-            loader,
-            version.clone(),
-            "Stable",
-            item.id
-                .bytes()
-                .fold(17u32, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u32)),
-        );
-        cfg.icon_symbol = Some(match item.kind {
-            CatalogKind::Modpack => "inventory_2".into(),
-            CatalogKind::Mod => "extension".into(),
-            CatalogKind::Shader => "auto_awesome".into(),
-            CatalogKind::ResourcePack => "palette".into(),
-            CatalogKind::DataPack => "storage".into(),
-        });
-        cfg.icon_bg = Some("#6750A4".into());
-        // perf/4: install writes to disk; run it on the background executor
-        // and report through the notice banner when it lands.
-        self.installing = true;
-        let title = item.title.clone();
-        let loader_label = loader;
-        self.set_notice(format!("Installing {title}…"), false, cx);
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { instances::create_java_instance(&cfg) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.installing = false;
-                match result {
-                    Ok(dir) => {
-                        tracing::info!("Installed {} at {}", title, dir.display());
-                        this.refresh_instances();
-                        this.set_notice(
-                            format!("Installed {} • {} {}", title, loader_label, version),
-                            false,
-                            cx,
-                        );
-                    }
-                    Err(e) => {
-                        tracing::error!("Failed to install {}: {e}", title);
-                        this.set_notice(format!("Could not install {}: {e}", title), true, cx);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     fn render_home(&mut self, now_ms: f64, cx: &mut Context<Self>) -> AnyElement {
@@ -3241,6 +3165,7 @@ impl JavaClientView {
             return div().into_any_element();
         }
         let drag = self.noti_drag;
+        let now = self.now_ms();
         let mut stack = div()
             .absolute()
             .top(px(12.0))
@@ -3272,6 +3197,15 @@ impl JavaClientView {
                 Some(d) if d.id == id => (d.dx, (1.0 + d.dx / 120.0).clamp(0.15, 1.0)),
                 _ => (0.0, 1.0),
             };
+            // The auto-dismiss fade: successes melt away over their last
+            // 500 ms so the removal is seen, never a snap.
+            let fade = if noti.is_error {
+                1.0
+            } else {
+                let age = now - noti.born_ms;
+                let remaining = (6_000.0 - age) as f32;
+                (remaining / 500.0).clamp(0.0, 1.0)
+            };
 
             // The entrance: slide from the left + fade on the bouncy
             // spring, keyed per notification so it plays once.
@@ -3285,7 +3219,7 @@ impl JavaClientView {
                     // The swipe offset + fade ride OUTSIDE the entrance
                     // animation (AnimationElement takes no static styles).
                     .ml(px(dx))
-                    .opacity(opacity)
+                    .opacity(opacity * fade)
                     .w(px(360.0))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -3405,7 +3339,20 @@ impl Render for JavaClientView {
                 }
                 _ => false,
             };
-        if animating || games_live || job_live || launch_live || mod_page_live || discover_live {
+        // A success notification inside its fade-out window keeps frames
+        // coming so the melt-away is actually animated.
+        let noti_fading = self
+            .notices
+            .iter()
+            .any(|n| !n.is_error && now_ms - n.born_ms > 5_400.0);
+        if animating
+            || games_live
+            || job_live
+            || launch_live
+            || mod_page_live
+            || discover_live
+            || noti_fading
+        {
             window.request_animation_frame();
             cx.notify();
         }
