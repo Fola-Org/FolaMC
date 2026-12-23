@@ -315,6 +315,11 @@ impl JavaClientView {
         let view = cx.entity().downgrade();
         let item = self.mod_page.item.clone();
         let busy = self.mod_page.busy.clone();
+        // Video 7 ("loading circle doesn't load"): the loading circle is
+        // the REAL animated M3E indicator, so it needs the view clock —
+        // and the frame loop must stay alive while it spins (the root
+        // render feeds off mod_page loading state).
+        let now_ms = self.now_ms();
 
         // The header: provider icon (live-resolved), title, author, tags.
         let icon_path = item
@@ -558,7 +563,7 @@ impl JavaClientView {
                     .items_center()
                     .gap(rem(8.0))
                     .py(rem(6.0))
-                    .child(role_icon("progress_activity", 18.0, ColorRole::PRIMARY))
+                    .child(m3e_circular_indicator(18.0, now_ms, None, true))
                     .child(
                         m3_type(div(), TypeRole::BodyMedium)
                             .text_color(color(ColorRole::ON_SURFACE_VARIANT))
@@ -977,6 +982,7 @@ impl JavaClientView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let view = cx.entity().downgrade();
+        let now_ms = self.now_ms();
         let checking = self.update_check.checking;
         let busy_file = self.update_check.busy_file.clone();
         let updates = self.update_check.updates.clone();
@@ -991,7 +997,7 @@ impl JavaClientView {
                     .items_center()
                     .gap(rem(8.0))
                     .py(rem(6.0))
-                    .child(role_icon("progress_activity", 18.0, ColorRole::PRIMARY))
+                    .child(m3e_circular_indicator(18.0, now_ms, None, true))
                     .child(
                         m3_type(div(), TypeRole::BodyMedium)
                             .text_color(color(ColorRole::ON_SURFACE_VARIANT))

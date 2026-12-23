@@ -82,6 +82,8 @@ pub(super) use folamc_ui_kit::gui::scroll::{
 };
 
 pub(super) use folamc_ui_kit::gui::widgets::m3_type;
+// The animated M3E progress indicators (the mod page's loading circle).
+pub(super) use folamc_ui_kit::gui::progress::m3e_circular_indicator;
 
 /// Wrap a `MaterialDialog` body with the 24dp Material horizontal inset.
 /// The kit's non-divider content slot lays children flush against the
@@ -278,6 +280,36 @@ const DISCOVER_TABS: [(&str, &str); 5] = [
     ("Shaders", "auto_awesome"),
 ];
 
+/// One toast in the top-left notification stack.
+///
+/// Video 7: "the instance created it still create as a card instead of
+/// noti which on top everything and appear can be slide or fade away" —
+/// notifications are OVERLAYS pinned to the window's top-left corner,
+/// stacked downward, on top of every page and dialog; each slides in on
+/// the bouncy spring, auto-fades after ~6s (successes), and can be
+/// swiped left to dismiss.
+#[derive(Clone, Debug)]
+pub(super) struct Noti {
+    /// Unique id (auto-dismiss and swipe target it).
+    pub id: u64,
+    pub msg: String,
+    /// true = error styling and it stays until dismissed manually.
+    pub is_error: bool,
+    /// View-clock ms when it appeared (entrance + swipe fade math).
+    pub born_ms: f64,
+}
+
+/// An in-progress swipe on one notification.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct NotiDrag {
+    /// The noti being swiped.
+    pub id: u64,
+    /// Where the press began (window x).
+    pub press_x: f32,
+    /// Current horizontal offset (<= 0 while swiping left).
+    pub dx: f32,
+}
+
 /// Precomputed display model for one catalog card row (perf/2): everything
 /// `catalog_card` needs is built once when the list is (re)filtered, so
 /// the render path does no RFC-3339 parsing, no `format!` label building and
@@ -439,10 +471,12 @@ pub struct JavaClientView {
     loading_cf_datapacks: bool,
     loading_loaders: bool,
     fetch_errors: Vec<String>,
-    /// Generation counter for the notice auto-dismiss timer: a bumped
-    /// generation cancels the pending clear (new notice or manual dismiss).
-    notice: Option<(String, bool)>,
-    notice_gen: usize,
+    /// The top-left notification stack (see [`Noti`]).
+    notices: Vec<Noti>,
+    /// Id for the next pushed notification.
+    noti_next_id: u64,
+    /// An in-progress swipe-to-hide on a notification.
+    noti_drag: Option<NotiDrag>,
     /// perf/4: busy flag while a catalog install runs on the background
     /// executor.
     installing: bool,
@@ -945,8 +979,9 @@ impl JavaClientView {
             loading_cf_datapacks: false,
             loading_loaders: false,
             fetch_errors: Vec::new(),
-            notice: None,
-            notice_gen: 0,
+            notices: Vec::new(),
+            noti_next_id: 1,
+            noti_drag: None,
             installing: false,
             instances: instances::load_java_instances(),
             instance_tiles: preparing::scan_instance_tiles(),
@@ -1195,32 +1230,66 @@ impl JavaClientView {
             || self.loading_loaders
     }
 
-    /// Set the notice banner message. Success notices auto-dismiss after
-    /// ~6s; error notices stay until replaced or dismissed manually.
+    /// Push a notification onto the top-left overlay stack (video 7: the
+    /// notice must be "on top everything and appear can be slide or fade
+    /// away", not a card inside the page — the old inline banner was
+    /// hidden from the very dialog that created it). Successes
+    /// auto-dismiss after ~6s; errors stay until swiped or closed.
+    /// The stack keeps the newest four.
     pub(super) fn set_notice(
         &mut self,
         msg: impl Into<String>,
         is_error: bool,
         cx: &mut Context<Self>,
     ) {
-        self.notice = Some((msg.into(), is_error));
-        self.notice_gen = self.notice_gen.wrapping_add(1);
-        let gen = self.notice_gen;
+        let id = self.noti_next_id;
+        self.noti_next_id = self.noti_next_id.wrapping_add(1).max(1);
+        self.notices.push(Noti {
+            id,
+            msg: msg.into(),
+            is_error,
+            born_ms: self.now_ms(),
+        });
+        if self.notices.len() > 4 {
+            let drop = self.notices.len() - 4;
+            self.notices.drain(0..drop);
+        }
+        // A new swipe target surviving this push is dropped (the ids do
+        // not collide anyway, but the drag must never outlive its card).
+        self.noti_drag = None;
         if !is_error {
             cx.spawn(async move |this, cx| {
                 cx.background_executor()
                     .timer(Duration::from_millis(6_000))
                     .await;
                 let _ = this.update(cx, |this, cx| {
-                    if this.notice_gen == gen {
-                        this.notice = None;
-                        cx.notify();
-                    }
+                    this.notices.retain(|noti| noti.id != id);
+                    cx.notify();
                 });
             })
             .detach();
         }
         cx.notify();
+    }
+
+    /// The swipe moved: update the dragged card's offset (the root's
+    /// mouse-move feeds this, exactly like the instance tile drag).
+    pub(super) fn noti_drag_moved(&mut self, x: f32, cx: &mut Context<Self>) {
+        if let Some(drag) = &mut self.noti_drag {
+            drag.dx = (x - drag.press_x).min(0.0);
+            cx.notify();
+        }
+    }
+
+    /// The swipe ended: past −80px the notification is dismissed (it slid
+    /// out), anything less springs back.
+    pub(super) fn noti_drag_released(&mut self, cx: &mut Context<Self>) {
+        if let Some(drag) = self.noti_drag.take() {
+            if drag.dx <= -80.0 {
+                self.notices.retain(|noti| noti.id != drag.id);
+            }
+            cx.notify();
+        }
     }
 
     /// Re-scan `launcher/java/instances/` so the Home list reflects new,
@@ -2036,87 +2105,6 @@ impl JavaClientView {
         .detach();
     }
 
-    /// Shared notice banner (Home + Discover). Success notices auto-dismiss
-    /// (see `set_notice`); every notice can be closed manually.
-    fn render_notice_banner(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (msg, is_error) = self.notice.clone()?;
-        let role_bg = if is_error {
-            ColorRole::ERROR_CONTAINER
-        } else {
-            ColorRole::SECONDARY_CONTAINER
-        };
-        let role_fg = if is_error {
-            ColorRole::ON_ERROR_CONTAINER
-        } else {
-            ColorRole::ON_SECONDARY_CONTAINER
-        };
-        // The banner drops in on the bouncy spring (slide + overshoot) —
-        // a notice never just appears.
-        let token = folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL;
-        let anim = gpui_kit::Animation::new(std::time::Duration::from_millis(token.duration_ms))
-            .with_easing(folamc_ui_kit::xml::motion::easing(token));
-        Some(
-            div()
-                .id("java-notice-anim")
-                .with_animation("java-notice-enter", anim, |el, delta| {
-                    el.mt(px(-12.0 * (1.0 - delta.clamp(0.0, 1.0))))
-                        .opacity(delta.clamp(0.0, 1.0))
-                })
-                .child(
-                    MaterialCard::new("java-notice-banner", CardVariant::Filled)
-                        .rounded(px(16.0))
-                        .w_full()
-                        .child(
-                            div()
-                                .w_full()
-                                .px(rem(12.0))
-                                .py(px(8.0))
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(rem(8.0))
-                                .child(
-                                    div()
-                                        .size(px(24.0))
-                                        .rounded_full()
-                                        .bg(color(role_bg))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(role_icon(
-                                            if is_error { "error" } else { "check" },
-                                            15.0,
-                                            role_fg,
-                                        )),
-                                )
-                                .child(
-                                    div().flex_1().min_w_0().child(
-                                        m3_type(div(), TypeRole::LabelLarge)
-                                            .text_color(color(ColorRole::ON_SURFACE))
-                                            .child(msg),
-                                    ),
-                                )
-                                .child(
-                                    IconButton::new(
-                                        "java-notice-close",
-                                        button_icon("close"),
-                                        "Dismiss notice",
-                                    )
-                                    .button_size(ButtonSize::Small)
-                                    .on_click(cx.listener(
-                                        |this, _, _, cx| {
-                                            this.notice = None;
-                                            this.notice_gen = this.notice_gen.wrapping_add(1);
-                                            cx.notify();
-                                        },
-                                    )),
-                                ),
-                        ),
-                )
-                .into_any_element(),
-        )
-    }
-
     fn render_home(&mut self, now_ms: f64, cx: &mut Context<Self>) -> AnyElement {
         let p_hero = self.entrance_hero.sample(now_ms);
         let p_footer = self.entrance_footer.sample(now_ms);
@@ -2511,19 +2499,9 @@ impl JavaClientView {
                 .into_any_element()
         };
 
-        // Shared notice banner (also rendered on Discover).
-        let notice_top: AnyElement = match self.render_notice_banner(cx) {
-            Some(banner) => div()
-                .w_full()
-                .h(px(46.0))
-                .flex()
-                .items_center()
-                .px(rem(24.0))
-                .pt(rem(6.0))
-                .child(banner)
-                .into_any_element(),
-            None => div().h(px(10.0)).into_any_element(),
-        };
+        // Video 7: the notice is no longer a card inside the page — the
+        // top-left overlay stack (rendered above every layer at the root)
+        // carries it.
 
         div()
             .flex_1()
@@ -2539,7 +2517,6 @@ impl JavaClientView {
                     .size_full()
                     .flex()
                     .flex_col()
-                    .child(notice_top)
                     .child(
                         div()
                             .flex_1()
@@ -2697,7 +2674,7 @@ impl JavaClientView {
                         .flex_row()
                         .items_center()
                         .gap(rem(8.0))
-                        .child(role_icon("progress_activity", 20.0, ColorRole::PRIMARY))
+                        .child(m3e_circular_indicator(20.0, now_ms, None, true))
                         .child(
                             m3_type(div(), TypeRole::LabelLarge)
                                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
@@ -3131,26 +3108,7 @@ impl JavaClientView {
                     .child(view_popup),
             );
 
-        // Shared notice banner helper (also used on Home); success notices
-        // auto-dismiss and every notice can be closed manually.
-        let notice_banner = self.render_notice_banner(cx);
-
         let mut content = div().flex_1().min_h_0().flex().flex_col();
-        // m3/5 + picture 1: the notice slot COLLAPSES to 10px when there is
-        // no banner — the old always-reserved 40px left a dead band between
-        // the Sort by / View controls and the first card. When a banner is
-        // up, the slot keeps the banner's own height so the list never
-        // jumps between the two states.
-        let notice_slot = match notice_banner {
-            Some(banner) => div()
-                .w_full()
-                .h(px(40.0))
-                .flex()
-                .items_center()
-                .child(banner),
-            None => div().w_full().h(px(10.0)),
-        };
-        content = content.child(notice_slot);
         content =
             content.child(self.render_discover_list(now_ms, loading, &query, source, tab, cx));
 
@@ -3273,6 +3231,140 @@ impl JavaClientView {
     }
 }
 
+impl JavaClientView {
+    /// The top-left notification overlay: the stack of live notices, on
+    /// top of every page and dialog. Each card slides in from the left on
+    /// the bouncy spring, follows an in-progress swipe, fades as it slides
+    /// out, and carries a close button.
+    fn render_noti_layer(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if self.notices.is_empty() {
+            return div().into_any_element();
+        }
+        let drag = self.noti_drag;
+        let mut stack = div()
+            .absolute()
+            .top(px(12.0))
+            .left(px(12.0))
+            .flex()
+            .flex_col()
+            .gap(px(8.0));
+            // The layer is sized by its cards — it never covers the app
+            // below, so clicks pass through everywhere except the toasts.
+
+        for noti in self.notices.clone() {
+            let role_bg = if noti.is_error {
+                ColorRole::ERROR_CONTAINER
+            } else {
+                ColorRole::SECONDARY_CONTAINER
+            };
+            let role_fg = if noti.is_error {
+                ColorRole::ON_ERROR_CONTAINER
+            } else {
+                ColorRole::ON_SECONDARY_CONTAINER
+            };
+            let id = noti.id;
+            let msg = noti.msg.clone();
+            let is_error = noti.is_error;
+
+            // The swipe: the card rides dx while fading with the travel;
+            // release past -80px dismisses it (noti_drag_released).
+            let (dx, opacity) = match drag {
+                Some(d) if d.id == id => (d.dx, (1.0 + d.dx / 120.0).clamp(0.15, 1.0)),
+                _ => (0.0, 1.0),
+            };
+
+            // The entrance: slide from the left + fade on the bouncy
+            // spring, keyed per notification so it plays once.
+            let token = folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL;
+            let anim = gpui_kit::Animation::new(std::time::Duration::from_millis(token.duration_ms))
+                .with_easing(folamc_ui_kit::xml::motion::easing(token));
+            let anim_id: SharedString = format!("noti-{id}-enter").into();
+
+            stack = stack.child(
+                div()
+                    // The swipe offset + fade ride OUTSIDE the entrance
+                    // animation (AnimationElement takes no static styles).
+                    .ml(px(dx))
+                    .opacity(opacity)
+                    .w(px(360.0))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                            this.noti_drag = Some(NotiDrag {
+                                id,
+                                press_x: f32::from(ev.position.x),
+                                dx: 0.0,
+                            });
+                            cx.notify();
+                        }),
+                    )
+                    .child(
+                        div()
+                            .with_animation(anim_id, anim, move |el, delta| {
+                                let d = delta.clamp(0.0, 1.0);
+                                el.ml(px(-24.0 * (1.0 - d)))
+                                    .opacity(d.clamp(0.0, 1.0) * 0.98)
+                            })
+                            .child(
+                        MaterialCard::new(SharedString::from(format!("java-noti-{id}")), CardVariant::Filled)
+                            .rounded(px(16.0))
+                            .w_full()
+                            .shadow_lg()
+                            .child(
+                                div()
+                                    .w_full()
+                                    .px(rem(12.0))
+                                    .py(px(8.0))
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(rem(8.0))
+                                    .child(
+                                        div()
+                                            .size(px(24.0))
+                                            .rounded_full()
+                                            .bg(color(role_bg))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(role_icon(
+                                                if is_error { "error" } else { "check" },
+                                                15.0,
+                                                role_fg,
+                                            )),
+                                    )
+                                    .child(
+                                        div().flex_1().min_w_0().child(
+                                            m3_type(div(), TypeRole::LabelLarge)
+                                                .text_color(color(ColorRole::ON_SURFACE))
+                                                .child(msg),
+                                        ),
+                                    )
+                                    .child(
+                                        IconButton::new(
+                                            SharedString::from(format!("java-noti-close-{id}")),
+                                            button_icon("close"),
+                                            "Dismiss notification",
+                                        )
+                                        .button_size(ButtonSize::Small)
+                                        .on_click(cx.listener(
+                                            move |this, _, _, cx| {
+                                                this.notices.retain(|n| n.id != id);
+                                                this.noti_drag = None;
+                                                cx.notify();
+                                            },
+                                        )),
+                                    ),
+                            ),
+                            ),
+                    ),
+            );
+        }
+        stack.into_any_element()
+    }
+
+}
+
 impl Render for JavaClientView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now_ms = self.now_ms();
@@ -3285,7 +3377,35 @@ impl Render for JavaClientView {
         // The launching popup's indicators (the spinning circular ring +
         // the travelling linear bar) animate while it is open.
         let launch_live = self.launch.open;
-        if animating || games_live || job_live || launch_live {
+        // Video 7 ("loading circle doesn't load"): the mod page's loading
+        // circle is the real animated M3E indicator — it only spins while
+        // frames keep coming, so a loading mod page (or its update check)
+        // keeps the loop alive too.
+        let mod_page_live = (self.mod_page.open && self.mod_page.files.is_none()
+            && self.mod_page.error.is_none())
+            || self.mod_page.busy.is_some()
+            || self.update_check.checking
+            || self.update_check.busy_file.is_some();
+        // A Discover fetch in flight also spins the list's loading
+        // circle (the same animated indicator).
+        let discover_live = self.selected_nav == 2
+            && match self.discover_tab.min(DISCOVER_TABS.len() - 1) {
+                0 | 1 | 2 | 3 | 4 => {
+                    let kind = match self.discover_tab.min(DISCOVER_TABS.len() - 1) {
+                        0 => CatalogKind::Modpack,
+                        1 => CatalogKind::Mod,
+                        2 => CatalogKind::ResourcePack,
+                        3 => CatalogKind::DataPack,
+                        _ => CatalogKind::Shader,
+                    };
+                    self.catalog
+                        .items(self.discover_source, kind)
+                        .is_empty()
+                        && self.loading_for(self.discover_source, kind)
+                }
+                _ => false,
+            };
+        if animating || games_live || job_live || launch_live || mod_page_live || discover_live {
             window.request_animation_frame();
             cx.notify();
         }
@@ -3508,6 +3628,10 @@ impl Render for JavaClientView {
                 if this.banner_hold.is_some() {
                     this.tick_banner_hold(ev.position);
                 }
+                // The notification swipe rides the same root move feed.
+                if this.noti_drag.is_some() {
+                    this.noti_drag_moved(f32::from(ev.position.x), cx);
+                }
             }))
             // The release can land anywhere — not just over the tile that
             // started the press. Without this window-level mouse-up the
@@ -3521,6 +3645,9 @@ impl Render for JavaClientView {
                     }
                     if this.banner_hold.is_some() || this.banner_drag.is_some() {
                         this.banner_released(cx);
+                    }
+                    if this.noti_drag.is_some() {
+                        this.noti_drag_released(cx);
                     }
                 }),
             )
@@ -3570,6 +3697,10 @@ impl Render for JavaClientView {
                 self.render_instance_overlays(window, cx)
             })
             .child(version_picker)
+            // Video 7: the notification stack — on top of EVERYTHING (the
+            // fullscreen picker included), pinned to the window's top-left
+            // corner, slide-in + swipe/fade-away per card.
+            .child(self.render_noti_layer(cx))
     }
 }
 
