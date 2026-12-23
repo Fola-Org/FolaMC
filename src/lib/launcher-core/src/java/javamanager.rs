@@ -1049,10 +1049,120 @@ fn read_u32(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]))
 }
 
-/// Parse every local file header of a zip file. Entries with sizes of
-/// `0xFFFFFFFF` (streamed zips with a data descriptor) are rejected — the
-/// provider archives carry plain local headers.
+/// Parse every entry of a zip file.
+///
+/// The **central directory** is the source of truth: it always carries
+/// the real sizes and local-header offsets, even for streamed zips whose
+/// local headers hold zeros plus a data descriptor after the data
+/// (packwiz/Go writes `.mrpack` files that way — the old local-header-only
+/// reader sliced an EMPTY deflate stream out of those and every Modrinth
+/// modpack install died with "incomplete deflate stream"). The local
+/// header at each central entry's offset only contributes the data
+/// offset (its own name/extra lengths can differ from the central copy).
+///
+/// The old local-header scan stays as the fallback for archives without a
+/// readable central directory — with the same limits as before: entries
+/// with `0xFFFFFFFF` sizes (zip64) are rejected, and a data-descriptor
+/// local header says `compressed_size = 0`, so those only ever worked
+/// through the central directory anyway.
 pub(crate) fn parse_zip_entries(data: &[u8]) -> Result<Vec<ZipEntry>> {
+    match parse_central_directory(data) {
+        Ok(Some(entries)) => Ok(entries),
+        Ok(None) => parse_local_headers(data),
+        Err(e) => Err(e),
+    }
+}
+
+/// The end-of-central-directory record, found by scanning backwards from
+/// the file's tail.
+fn find_eocd(data: &[u8]) -> Option<usize> {
+    if data.len() < 22 {
+        return None;
+    }
+    // The record itself is 22 bytes; a trailing comment can add up to
+    // 65535 — scan the last ~64K window backwards for the signature.
+    let window = data.len().min(22 + 65_535);
+    let start = data.len() - window;
+    (start..=data.len() - 22).rev().find(|&at| &data[at..at + 4] == b"PK\x05\x06")
+}
+
+/// Read the central directory into entries. `Ok(None)` when the file
+/// carries no readable central record at all (fall back to the local
+/// scan); `Err` when there IS one but it is unusable (truncated, zip64)
+/// — a half-parsed archive must fail loudly, not silently.
+fn parse_central_directory(data: &[u8]) -> Result<Option<Vec<ZipEntry>>> {
+    let Some(eocd) = find_eocd(data) else {
+        return Ok(None);
+    };
+    let count = read_u16(data, eocd + 10).unwrap_or(0) as usize;
+    let cd_size = read_u32(data, eocd + 12).unwrap_or(0) as usize;
+    let cd_offset = read_u32(data, eocd + 16).unwrap_or(0) as usize;
+    // The zip64 markers: an EOCD holding 0xFFFF/0xFFFFFFFF is a zip64
+    // file the reader does not support — say so instead of parsing
+    // garbage offsets.
+    if count == 0xFFFF || cd_size == 0xFFFF_FFFF || cd_offset == 0xFFFF_FFFF {
+        bail!("zip64 archives are not supported");
+    }
+    if cd_offset + cd_size > data.len() || (count > 0 && cd_size == 0) {
+        bail!("the zip central directory is truncated");
+    }
+    let mut entries = Vec::with_capacity(count);
+    let mut at = cd_offset;
+    for _ in 0..count {
+        if at + 46 > data.len() || &data[at..at + 4] != b"PK\x01\x02" {
+            bail!("truncated zip central directory entry");
+        }
+        let method = read_u16(data, at + 10).context("zip method")?;
+        let crc = read_u32(data, at + 16).context("zip crc")?;
+        let csize = read_u32(data, at + 20).context("zip csize")? as u64;
+        let usize_ = read_u32(data, at + 24).context("zip usize")? as u64;
+        let name_len = read_u16(data, at + 28).context("zip name len")? as usize;
+        let extra_len = read_u16(data, at + 30).context("zip extra len")? as usize;
+        let comment_len = read_u16(data, at + 32).context("zip comment len")? as usize;
+        let local_offset = read_u32(data, at + 42).context("zip local offset")? as u64;
+        if at + 46 + name_len + extra_len + comment_len > data.len() {
+            bail!("truncated zip central directory name");
+        }
+        let name =
+            String::from_utf8_lossy(&data[at + 46..at + 46 + name_len]).into_owned();
+        if csize == u32::MAX as u64 || usize_ == u32::MAX as u64 || local_offset == u32::MAX as u64
+        {
+            bail!("zip64 / data-descriptor entries are not supported");
+        }
+        // The data offset comes from the LOCAL header (its own name +
+        // extra lengths can differ from the central copy's).
+        let lo = local_offset as usize;
+        if lo + 30 > data.len() || &data[lo..lo + 4] != b"PK\x03\x04" {
+            bail!("the zip entry {name:?} has no local header at its offset");
+        }
+        let local_name_len = read_u16(data, lo + 26).context("local name len")? as usize;
+        let local_extra_len = read_u16(data, lo + 28).context("local extra len")? as usize;
+        if lo + 30 + local_name_len + local_extra_len > data.len() {
+            bail!("truncated zip local header for {name:?}");
+        }
+        entries.push(ZipEntry {
+            method,
+            crc,
+            compressed_size: csize,
+            uncompressed_size: usize_,
+            name,
+            data_offset: (lo + 30 + local_name_len + local_extra_len) as u64,
+        });
+        at += 46 + name_len + extra_len + comment_len;
+    }
+    if entries.is_empty() {
+        // A central directory that lists nothing: keep the old behavior
+        // for empty archives and let the local scan judge the file.
+        return Ok(None);
+    }
+    Ok(Some(entries))
+}
+
+/// The fallback: scan local file headers. Entries with sizes of
+/// `0xFFFFFFFF` (zip64) are rejected, and streamed entries whose local
+/// header says `compressed_size = 0` (data descriptor after the data)
+/// cannot be read this way — see [`parse_zip_entries`].
+fn parse_local_headers(data: &[u8]) -> Result<Vec<ZipEntry>> {
     let mut entries = Vec::new();
     let mut at = 0usize;
     while at + 4 <= data.len() {
@@ -1359,6 +1469,181 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).expect("temp dir");
         dir
+    }
+
+    /// Hand-build a STREAMED zip the way Go's `archive/zip` (packwiz, the
+    /// tool behind Modrinth's `.mrpack` files) writes them: every local
+    /// header carries flag bit 3 with crc/sizes ZERO, the real numbers sit
+    /// in a `PK\x07\x08` data descriptor AFTER the data, and the truth
+    /// lives in the central directory. The pre-central-directory reader
+    /// sliced an empty stream out of these and every entry failed with
+    /// "incomplete deflate stream" — the "can't install modpacks" bug.
+    fn build_streamed_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::io::Write as _;
+        let mut zip: Vec<u8> = Vec::new();
+        let mut central: Vec<u8> = Vec::new();
+        for (name, content) in files {
+            let mut deflated = Vec::new();
+            let mut encoder = flate2::write::DeflateEncoder::new(
+                Vec::new(),
+                flate2::Compression::default(),
+            );
+            encoder.write_all(content).expect("deflate");
+            deflated = encoder.finish().expect("finish");
+            let crc = crc32(content);
+            let local_offset = zip.len() as u32;
+
+            // Local header: bit 3 set, sizes zero — the streaming layout.
+            let mut local = [0u8; 30];
+            local[0..4].copy_from_slice(b"PK\x03\x04");
+            local[4..6].copy_from_slice(&20u16.to_le_bytes()); // version
+            local[6..8].copy_from_slice(&0x0008u16.to_le_bytes()); // flag bit 3
+            local[8..10].copy_from_slice(&8u16.to_le_bytes()); // deflate
+            local[26..28].copy_from_slice(&(name.len() as u16).to_le_bytes());
+            zip.extend_from_slice(&local);
+            zip.extend_from_slice(name.as_bytes());
+            zip.extend_from_slice(&deflated);
+            // The data descriptor carries the real numbers.
+            let mut descriptor = Vec::new();
+            descriptor.extend_from_slice(b"PK\x07\x08");
+            descriptor.extend_from_slice(&crc.to_le_bytes());
+            descriptor.extend_from_slice(&(deflated.len() as u32).to_le_bytes());
+            descriptor.extend_from_slice(&(content.len() as u32).to_le_bytes());
+            zip.extend_from_slice(&descriptor);
+
+            // The central record: the truth about this entry.
+            let mut record = [0u8; 46];
+            record[0..4].copy_from_slice(b"PK\x01\x02");
+            record[4..6].copy_from_slice(&20u16.to_le_bytes()); // version made by
+            record[6..8].copy_from_slice(&20u16.to_le_bytes()); // version needed
+            record[10..12].copy_from_slice(&8u16.to_le_bytes()); // deflate
+            record[16..20].copy_from_slice(&crc.to_le_bytes());
+            record[20..24].copy_from_slice(&(deflated.len() as u32).to_le_bytes());
+            record[24..28].copy_from_slice(&(content.len() as u32).to_le_bytes());
+            record[28..30].copy_from_slice(&(name.len() as u16).to_le_bytes());
+            record[42..46].copy_from_slice(&local_offset.to_le_bytes());
+            central.extend_from_slice(&record);
+            central.extend_from_slice(name.as_bytes());
+        }
+        let cd_offset = zip.len() as u32;
+        let cd_size = central.len() as u32;
+        zip.extend_from_slice(&central);
+        // EOCD.
+        let mut eocd = [0u8; 22];
+        eocd[0..4].copy_from_slice(b"PK\x05\x06");
+        eocd[8..10].copy_from_slice(&(files.len() as u16).to_le_bytes());
+        eocd[10..12].copy_from_slice(&(files.len() as u16).to_le_bytes());
+        eocd[12..16].copy_from_slice(&cd_size.to_le_bytes());
+        eocd[16..20].copy_from_slice(&cd_offset.to_le_bytes());
+        zip.extend_from_slice(&eocd);
+        zip
+    }
+
+    #[test]
+    fn streamed_zips_with_data_descriptors_install() {
+        let files: Vec<(&str, &[u8])> = vec![
+            (
+                "modrinth.index.json",
+                br#"{"formatVersion":1,"game":"minecraft","files":[]}"#,
+            ),
+            ("overrides/config/pack.toml", b"author = \"xREJENx\"\n"),
+            ("overrides/minecraft/options.txt", b"gui_scale:2\n"),
+        ];
+        let archive = build_streamed_zip(&files);
+
+        // Parse: all three entries resolve with their REAL sizes.
+        let entries = parse_zip_entries(&archive).expect("parse");
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].name, "modrinth.index.json");
+        assert_eq!(entries[1].name, "overrides/config/pack.toml");
+        assert_eq!(
+            entries[0].uncompressed_size,
+            br#"{"formatVersion":1,"game":"minecraft","files":[]}"#.len() as u64
+        );
+
+        // Extract: every file lands with its exact content — the old
+        // reader died on the first entry with "incomplete deflate stream".
+        let dir = temp_dir("streamed");
+        let archive_path = dir.join("pack.mrpack");
+        std::fs::write(&archive_path, &archive).expect("write archive");
+        let out = dir.join("out");
+        std::fs::create_dir_all(&out).expect("out");
+        extract_zip(&archive_path, &out).expect("extract");
+        assert_eq!(
+            std::fs::read_to_string(out.join("modrinth.index.json")).expect("read"),
+            String::from_utf8_lossy(files[0].1)
+        );
+        assert_eq!(
+            std::fs::read_to_string(out.join("overrides/config/pack.toml")).expect("read"),
+            String::from_utf8_lossy(files[1].1)
+        );
+        assert_eq!(
+            std::fs::read_to_string(out.join("overrides/minecraft/options.txt")).expect("read"),
+            String::from_utf8_lossy(files[2].1)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn plain_local_header_zips_still_parse() {
+        // The old-style archive (local headers with real sizes, like the
+        // bundled .zip/.fmczip packs FolaMC itself writes): the fallback
+        // path and the central path both read it identically.
+        let mut zip: Vec<u8> = Vec::new();
+        let content = b"bundled jar bytes";
+        let crc = crc32(content);
+        let mut local = [0u8; 30];
+        local[0..4].copy_from_slice(b"PK\x03\x04");
+        local[8..10].copy_from_slice(&0u16.to_le_bytes()); // stored
+        local[14..18].copy_from_slice(&crc.to_le_bytes());
+        local[18..22].copy_from_slice(&(content.len() as u32).to_le_bytes());
+        local[22..26].copy_from_slice(&(content.len() as u32).to_le_bytes());
+        local[26..28].copy_from_slice(&(9u16).to_le_bytes()); // "pack.toml"
+        zip.extend_from_slice(&local);
+        zip.extend_from_slice(b"pack.toml");
+        zip.extend_from_slice(content);
+        let cd_offset = zip.len() as u32;
+        let cd_size = 46 + 9;
+        let mut record = [0u8; 46];
+        record[0..4].copy_from_slice(b"PK\x01\x02");
+        record[10..12].copy_from_slice(&0u16.to_le_bytes()); // stored
+        record[16..20].copy_from_slice(&crc.to_le_bytes());
+        record[20..24].copy_from_slice(&(content.len() as u32).to_le_bytes());
+        record[24..28].copy_from_slice(&(content.len() as u32).to_le_bytes());
+        record[28..30].copy_from_slice(&9u16.to_le_bytes());
+        record[42..46].copy_from_slice(&0u32.to_le_bytes());
+        zip.extend_from_slice(&record);
+        zip.extend_from_slice(b"pack.toml");
+        let mut eocd = [0u8; 22];
+        eocd[0..4].copy_from_slice(b"PK\x05\x06");
+        eocd[8..10].copy_from_slice(&1u16.to_le_bytes());
+        eocd[10..12].copy_from_slice(&1u16.to_le_bytes());
+        eocd[12..16].copy_from_slice(&(cd_size as u32).to_le_bytes());
+        eocd[16..20].copy_from_slice(&cd_offset.to_le_bytes());
+        zip.extend_from_slice(&eocd);
+
+        let entries = parse_zip_entries(&zip).expect("parse");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "pack.toml");
+        assert_eq!(entries[0].compressed_size, content.len() as u64);
+        // The local-header fallback agrees on the very same bytes.
+        let fallback = parse_local_headers(&zip).expect("fallback");
+        assert_eq!(fallback.len(), 1);
+        assert_eq!(fallback[0].name, entries[0].name);
+        assert_eq!(fallback[0].data_offset, entries[0].data_offset);
+    }
+
+    #[test]
+    fn corrupt_central_directory_fails_loudly() {
+        // A central directory that promises entries it does not carry
+        // must error, never silently extract a half-empty pack.
+        let files: Vec<(&str, &[u8])> = vec![("a.txt", b"a".as_slice())];
+        let mut zip = build_streamed_zip(&files);
+        // Claim 5 entries in the EOCD while the directory holds 1.
+        let eocd = zip.len() - 22;
+        zip[eocd + 8] = 5;
+        zip[eocd + 10] = 5;
+        assert!(parse_zip_entries(&zip).is_err());
     }
 
     #[test]
