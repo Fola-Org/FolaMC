@@ -132,9 +132,9 @@ public final class ModeSelectView extends ScrollView {
         card.setPadding(pad, pad, pad, pad);
 
         // The hero tile with the engine logo — the real marks, not letters:
-        // the Horizon logo (the Rust reimplementation's own icon) for the
-        // Rust engine, and the Minecraft grass block for the Java Edition
-        // card. The grass block ships in res/raw (the build script copies that
+        // the Rust logo (the programming language's gear mark) for the Rust
+        // engine, and the Minecraft grass block for the Java Edition card.
+        // The grass block ships in res/raw (the build script copies that
         // directory; it compiles drawable XML only), so it is decoded here the
         // same way the preset skins are.
         FrameLayout heroTile = new FrameLayout(activity);
@@ -146,7 +146,7 @@ public final class ModeSelectView extends ScrollView {
                     activity.getResources(), R.raw.grass_block);
             logo.setImageBitmap(block);
         } else {
-            logo.setImageResource(R.drawable.ic_horizon);
+            logo.setImageResource(R.drawable.ic_rust);
         }
         logo.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
         int logoInset = Ui.dp(activity, java ? 8 : 12);
@@ -154,7 +154,7 @@ public final class ModeSelectView extends ScrollView {
                 heroSize - 2 * logoInset, heroSize - 2 * logoInset, Gravity.CENTER);
         logo.setLayoutParams(logoLp);
         heroTile.addView(logo, logoLp);
-        logo.setContentDescription(java ? "Minecraft grass block" : "Horizon");
+        logo.setContentDescription(java ? "Minecraft grass block" : "Rust logo");
         card.addView(heroTile, new LinearLayout.LayoutParams(heroSize, heroSize));
 
         TextView name = Ui.text(activity,
