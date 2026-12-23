@@ -15,6 +15,7 @@ use crate::assets::Page;
 use crate::installer::InstallerView;
 
 pub mod install_type;
+pub mod version;
 pub mod welcome;
 
 /// Wrap a page fragment in the M3 Expressive **bouncy** entrance: a
@@ -117,7 +118,7 @@ pub fn render(
     match page {
         Page::Welcome => welcome::render(cx),
         Page::InstallType => install_type::render(view, window, cx),
-        Page::Version => placeholder("Choose Version", "download"),
+        Page::Version => version::render(view, cx),
         Page::Progress => placeholder("Installing FolaMC", "progress_activity"),
         Page::Final => placeholder("Setup complete", "check_circle"),
     }
@@ -126,9 +127,13 @@ pub fn render(
 /// Pages with live work (browse pickers, fetches, the install) report
 /// whether the frame loop should keep running.
 pub fn tick(
-    _view: &mut InstallerView,
-    _window: &mut Window,
-    _cx: &mut Context<InstallerView>,
+    view: &mut InstallerView,
+    window: &mut Window,
+    cx: &mut Context<InstallerView>,
 ) -> bool {
-    false
+    match view.page {
+        Page::Version => view.tick_version(window, cx),
+        Page::Progress => view.tick_progress(window, cx),
+        _ => false,
+    }
 }

@@ -15,6 +15,7 @@ mod assets;
 mod detect;
 mod installer;
 mod pages;
+mod releases;
 mod theme;
 
 fn main() -> Result<()> {

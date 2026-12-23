@@ -1,0 +1,394 @@
+//! Page 3 — Choose Version.
+//!
+//! Radio rows for Latest (no sub menu), Custom (a "Version picker" button
+//! that swaps the ENTIRE screen to the picker: Date | Version | Size |
+//! select per row) and Update, which only appears when a FolaMC was
+//! detected on the device.
+
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use gpui_kit_material::prelude::*;
+use folamc_ui_kit::gui::role_icon;
+use folamc_ui_kit::gui::widgets::m3_type;
+
+use crate::installer::{InstallerView, VersionChoice};
+use crate::pages::{page_body, page_enter, page_header};
+use crate::releases::ReleaseRow;
+use folamc_ui_kit::gui::button_icon;
+
+/// One radio row of the version page.
+fn choice_row(
+    radio_id: &'static str,
+    title: &'static str,
+    supporting: String,
+    selected: bool,
+    pick: VersionChoice,
+    view: gpui_kit::WeakEntity<InstallerView>,
+    below: Option<AnyElement>,
+) -> Div {
+    let mut row = div()
+        .w_full()
+        .rounded(px(16.0))
+        .bg(color(ColorRole::SURFACE_CONTAINER_LOW))
+        .p(px(12.0))
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .child(
+            MaterialRadio::new(radio_id, title)
+                .selected(selected)
+                .on_change(move |selected, _window, cx| {
+                    if *selected {
+                        let _ = view.update(cx, |this, cx| {
+                            this.version_choice = pick;
+                            cx.notify();
+                        });
+                    }
+                }),
+        )
+        .child(
+            m3_type(div(), TypeRole::BodySmall)
+                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                .child(supporting),
+        );
+
+    if let Some(below) = below {
+        row = row.child(below);
+    }
+    row
+}
+
+pub fn render(view: &mut InstallerView, cx: &mut Context<InstallerView>) -> AnyElement {
+    // "click to change entirely screen to Version picker": while the picker
+    // is open, THIS page renders the picker instead of itself.
+    if view.picker_open {
+        return picker_screen(view, cx);
+    }
+
+    let weak = cx.entity().downgrade();
+    let installed = view.installed.clone();
+    let choice = view.version_choice;
+
+    // The Custom sub menu: the button that opens the whole-screen picker,
+    // with the picked version echoed on it.
+    let custom_below: AnyElement = div()
+        .w_full()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .child(
+            material_button("installer-open-picker", ButtonVariant::Tonal)
+                .icon(role_icon("format_list_numbered", 18.0, ColorRole::ON_SURFACE_VARIANT))
+                .child("Version picker")
+                .on_click({
+                    let weak = weak.clone();
+                    move |_, _, cx| {
+                        let _ = weak.update(cx, |this, cx| {
+                            this.picker_open = true;
+                            this.start_version_fetch(cx);
+                            cx.notify();
+                        });
+                    }
+                }),
+        )
+        .child(match picked_custom(view) {
+            Some(row) => m3_type(div(), TypeRole::BodySmall)
+                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                .child(format!("Picked: {} (track {})", row.version, row.verid)),
+            None => m3_type(div(), TypeRole::BodySmall)
+                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                .child("Pick a track from the version picker."),
+        })
+        .into_any_element();
+    let update_supporting = match &installed.manifest {
+        Some(manifest) => format!(
+            "The FolaMC {} at {} is replaced with the newest version.",
+            manifest.version,
+            manifest.install_dir.display()
+        ),
+        None => "Replace the FolaMC found on this device with the newest version.".to_string(),
+    };
+
+    let error_line: Option<AnyElement> = view.version_error.clone().map(|error| {
+        div()
+            .w_full()
+            .rounded(px(12.0))
+            .bg(color(ColorRole::ERROR_CONTAINER))
+            .p(px(10.0))
+            .child(
+                m3_type(div(), TypeRole::BodySmall)
+                    .text_color(color(ColorRole::ON_ERROR_CONTAINER))
+                    .child(error),
+            )
+            .into_any_element()
+    });
+
+    let mut column = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .child(choice_row(
+            "installer-radio-latest",
+            "Latest",
+            "Install the newest FolaMC the project publishes.".to_string(),
+            choice == VersionChoice::Latest,
+            VersionChoice::Latest,
+            weak.clone(),
+            None,
+        ))
+        .child(choice_row(
+            "installer-radio-custom",
+            "Custom",
+            "Pick a specific release from the version list.".to_string(),
+            choice == VersionChoice::Custom,
+            VersionChoice::Custom,
+            weak.clone(),
+            Some(custom_below),
+        ));
+
+    // Update only shows when the device has FolaMC (the page-2 detection).
+    if installed.is_installed() {
+        column = column.child(choice_row(
+            "installer-radio-update",
+            "Update",
+            update_supporting,
+            choice == VersionChoice::Update,
+            VersionChoice::Update,
+            weak.clone(),
+            None,
+        ));
+    }
+
+    let mut body = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+        .child(page_enter(
+            "version-enter",
+            page_header(
+                "Choose Version",
+                "Which FolaMC release should this wizard install?",
+            ),
+        ))
+        .child(page_enter("version-rows-enter", column));
+    if let Some(error) = error_line {
+        body = body.child(page_enter("version-error-enter", error));
+    }
+
+    page_body(
+        div()
+            .id("installer-version-scroll")
+            .w_full()
+            .h_full()
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .child(body),
+    )
+    .into_any_element()
+}
+
+/// The Custom radio's currently picked row, if any.
+fn picked_custom(view: &InstallerView) -> Option<ReleaseRow> {
+    let verid = view.custom_verid?;
+    view.version_rows
+        .as_ref()?
+        .iter()
+        .find(|row| row.verid == verid)
+        .cloned()
+}
+
+// ─── The whole-screen version picker ─────────────────────────────────────────
+
+/// The picker replaces the whole screen: a Date | Version | Size | (select)
+/// table of every published track, plus a back arrow.
+fn picker_screen(view: &mut InstallerView, cx: &mut Context<InstallerView>) -> AnyElement {
+    let weak = cx.entity().downgrade();
+
+    // Table header: LabelMedium caps over each column.
+    let header = div()
+        .w_full()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .px(px(4.0))
+        .child(table_cell_date("Date", true))
+        .child(table_cell_version("Version", true))
+        .child(table_cell_size("Size", true))
+        .child(table_cell_select("", true));
+
+    let mut rows = div().w_full().flex().flex_col().gap(px(6.0)).child(header);
+
+    match &view.version_rows {
+        None => rows = rows.child(loading_row()),
+        Some(list) if list.is_empty() => rows = rows.child(empty_row()),
+        Some(list) => {
+            for row in list {
+                let view_row = weak.clone();
+                let row = row.clone();
+                let selected = view.custom_verid == Some(row.verid);
+                rows = rows.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .px(px(4.0))
+                        .py(px(2.0))
+                        .rounded(px(12.0))
+                        .when(selected, |el| {
+                            el.bg(color(ColorRole::SECONDARY_CONTAINER))
+                        })
+                        .child(table_cell_date(
+                            &row.date.clone().unwrap_or_else(|| "…".to_string()),
+                            false,
+                        ))
+                        .child(table_cell_version(&row.version, false))
+                        .child(table_cell_size(
+                            &row.size
+                                .map(|bytes| format!("{bytes} bytes"))
+                                .unwrap_or_else(|| "…".to_string()),
+                            false,
+                        ))
+                        .child(cell("", px(70.0), false, false))
+                        .child(
+                            material_button(
+                                format!("installer-pick-{}", row.verid),
+                                ButtonVariant::Text,
+                            )
+                            .child("(select)")
+                            .on_click(move |_, _, cx| {
+                                let _ = view_row.update(cx, |this, cx| {
+                                    this.custom_verid = Some(row.verid);
+                                    this.picker_open = false;
+                                    this.version_choice = VersionChoice::Custom;
+                                    cx.notify();
+                                });
+                            }),
+                        ),
+                );
+            }
+        }
+    }
+
+    page_body(
+        div()
+            .w_full()
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(
+                // The picker's own header row: back arrow + title.
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        IconButton::new(
+                            "installer-picker-back",
+                            button_icon("arrow_back"),
+                            "Back to versions",
+                        )
+                        .button_size(ButtonSize::Small)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.picker_open = false;
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        m3_type(div(), TypeRole::TitleMedium)
+                            .text_color(color(ColorRole::ON_SURFACE))
+                            .child("Version picker"),
+                    ),
+            )
+            .child(
+                div()
+                    .id("installer-picker-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .overflow_y_scroll()
+                    .child(page_enter("picker-rows-enter", rows)),
+            ),
+    )
+    .into_any_element()
+}
+
+/// Fixed-width table cells (the four picker columns).
+fn table_cell_date(text: &str, header: bool) -> AnyElement {
+    cell(text, px(88.0), header, false)
+}
+
+fn table_cell_version(text: &str, header: bool) -> AnyElement {
+    cell(text, px(80.0), header, true)
+}
+
+fn table_cell_size(text: &str, header: bool) -> AnyElement {
+    cell(text, px(110.0), header, false)
+}
+
+fn table_cell_select(text: &str, header: bool) -> AnyElement {
+    cell(text, px(70.0), header, false)
+}
+
+fn cell(text: &str, width: Pixels, header: bool, grow: bool) -> AnyElement {
+    let mut el = m3_type(
+        div(),
+        if header {
+            TypeRole::LabelMedium
+        } else {
+            TypeRole::BodyMedium
+        },
+    )
+    .text_color(color(if header {
+        ColorRole::ON_SURFACE_VARIANT
+    } else {
+        ColorRole::ON_SURFACE
+    }))
+    .w(width)
+    .flex_shrink_0()
+    .truncate()
+    .child(text.to_string());
+    if grow {
+        el = el.flex_grow(1.0).min_w_0();
+    }
+    el.into_any_element()
+}
+
+fn loading_row() -> AnyElement {
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .p(px(16.0))
+        .child(role_icon("progress_activity", 18.0, ColorRole::ON_SURFACE_VARIANT))
+        .child(
+            m3_type(div(), TypeRole::BodyMedium)
+                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                .child("Loading versions from FolaAssets…"),
+        )
+        .into_any_element()
+}
+
+fn empty_row() -> AnyElement {
+    div()
+        .w_full()
+        .p(px(16.0))
+        .child(
+            m3_type(div(), TypeRole::BodyMedium)
+                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                .child("The release index lists no versions right now."),
+        )
+        .into_any_element()
+}

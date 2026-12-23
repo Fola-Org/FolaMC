@@ -17,6 +17,7 @@ use std::sync::mpsc::Receiver;
 use crate::assets::{self, Page};
 use crate::detect::{self, InstallKind};
 use crate::pages;
+use crate::releases::{self, ReleaseRow};
 
 /// The banner's on-window height. The PNGs are 1024x512 (2:1) and the
 /// window is 400 wide — 400x200 keeps the exact banner aspect.
@@ -29,9 +30,35 @@ pub(crate) enum PathSlot {
     Portable,
 }
 
+/// The version choice picked on page 3.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum VersionChoice {
+    Latest,
+    Custom,
+    Update,
+}
+
+/// Everything the Install step (page 4) needs, resolved the moment the
+/// user leaves page 3 with Next.
+#[derive(Clone, Debug)]
+pub(crate) struct PendingInstall {
+    /// Display version (the index's VERSION_STR).
+    pub version: String,
+    /// The index track number.
+    pub verid: u64,
+    /// Repo-relative fresh-install artifact path for this OS.
+    pub artifact: String,
+    /// The absolute download URL for the artifact.
+    pub artifact_url: String,
+    /// Where the launcher goes.
+    pub install_dir: std::path::PathBuf,
+    /// Manifest label: complete / portable / reinstall / update.
+    pub install_type: &'static str,
+}
+
 pub struct InstallerView {
     /// The visible wizard page.
-    page: Page,
+    pub(crate) page: Page,
     /// The install type picked on page 2 (Complete by default).
     pub(crate) selected_kind: InstallKind,
     /// The existing FolaMC, detected once at startup (Reinstall / Update
@@ -43,6 +70,22 @@ pub struct InstallerView {
     /// A running Browse dialog: which slot it fills + the channel the
     /// native picker thread reports through.
     browse: Option<(PathSlot, Receiver<Option<String>>)>,
+    /// The version choice picked on page 3 (Latest by default).
+    pub(crate) version_choice: VersionChoice,
+    /// The published versions, fetched from the FolaAssets index when the
+    /// page (or the picker) first opens; None until the fetch lands.
+    pub(crate) version_rows: Option<Vec<ReleaseRow>>,
+    /// The in-flight index fetch's result channel.
+    version_fetch: Option<Receiver<anyhow::Result<Vec<ReleaseRow>>>>,
+    /// The whole-screen version picker (page 3's Custom sub screen).
+    pub(crate) picker_open: bool,
+    /// The track the user picked inside the picker.
+    pub(crate) custom_verid: Option<u64>,
+    /// A resolve failure to show on the version page (offline index,
+    /// no artifact for this OS, nothing picked).
+    pub(crate) version_error: Option<String>,
+    /// What page 4 installs, resolved at Next.
+    pub(crate) pending_install: Option<PendingInstall>,
 }
 
 impl InstallerView {
@@ -56,6 +99,13 @@ impl InstallerView {
             complete_input: None,
             portable_input: None,
             browse: None,
+            version_choice: VersionChoice::Latest,
+            version_rows: None,
+            version_fetch: None,
+            picker_open: false,
+            custom_verid: None,
+            version_error: None,
+            pending_install: None,
         }
     }
 
@@ -64,8 +114,115 @@ impl InstallerView {
     fn go(&mut self, page: Page, cx: &mut Context<Self>) {
         if self.page != page {
             self.page = page;
+            // The version list starts loading the moment the page shows;
+            // the picker reuses the same fetch.
+            if page == Page::Version {
+                self.start_version_fetch(cx);
+            }
             cx.notify();
         }
+    }
+
+    /// Start (or keep) the background FolaAssets index fetch. Idempotent:
+    /// the page and the picker both call it.
+    pub(crate) fn start_version_fetch(&mut self, cx: &mut Context<Self>) {
+        if self.version_rows.is_some() || self.version_fetch.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.version_fetch = Some(rx);
+        std::thread::spawn(move || {
+            let mut rows = releases::fetch_rows_blocking();
+            // Fill Date | Size per row while we are off the UI thread.
+            if let Ok(list) = rows.as_mut() {
+                for row in list.iter_mut() {
+                    releases::load_row_meta_blocking(row);
+                }
+            }
+            let _ = tx.send(rows);
+        });
+        cx.notify();
+    }
+
+    /// Poll the version fetch; `true` while it is still running.
+    pub(crate) fn tick_version(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(rx) = self.version_fetch.as_ref() else {
+            return false;
+        };
+        match rx.try_recv() {
+            Ok(result) => {
+                self.version_fetch = None;
+                match result {
+                    Ok(rows) => {
+                        if rows.is_empty() {
+                            self.version_error =
+                                Some("The release index lists no versions.".to_string());
+                        }
+                        self.version_rows = Some(rows);
+                    }
+                    Err(error) => {
+                        self.version_error = Some(format!("Could not load versions: {error:#}"));
+                    }
+                }
+                cx.notify();
+                false
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => true,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.version_fetch = None;
+                false
+            }
+        }
+    }
+
+    /// Poll the install pipeline on page 4 (the real flow lands with the
+    /// Progress page in the next part).
+    pub(crate) fn tick_progress(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> bool {
+        false
+    }
+
+    /// Turn the page-3 selection into a [`PendingInstall`]: Latest and
+    /// Update resolve to the newest published track, Custom to the picked
+    /// one. `None` (with an error message) when the index is missing, the
+    /// platform has no artifact, or Custom has no pick yet.
+    fn resolve_picked_release(&mut self, cx: &App) -> Option<PendingInstall> {
+        let rows = self.version_rows.as_ref()?;
+        let picked = match self.version_choice {
+            VersionChoice::Latest | VersionChoice::Update => rows
+                .iter()
+                .filter(|row| row.artifact.is_some())
+                .max_by_key(|row| row.verid),
+            VersionChoice::Custom => match self.custom_verid {
+                Some(verid) => rows.iter().find(|row| row.verid == verid),
+                None => {
+                    self.version_error =
+                        Some("Open the version picker and select a version first.".to_string());
+                    return None;
+                }
+            },
+        }?;
+        if picked.artifact.is_none() {
+            self.version_error = Some(format!(
+                "FolaMC {} publishes no {} artifact to install from.",
+                picked.version,
+                releases::platform_install_key()
+            ));
+            return None;
+        }
+        let install_dir = self.resolve_install_dir(cx);
+        Some(PendingInstall {
+            version: picked.version.clone(),
+            verid: picked.verid,
+            artifact: picked.artifact.clone().unwrap(),
+            artifact_url: picked.artifact_url().unwrap(),
+            install_dir,
+            // The manifest label keeps both facts: the page-2 shape of the
+            // install, or "update" when page 3 chose Update.
+            install_type: match self.version_choice {
+                VersionChoice::Update => "update",
+                _ => self.selected_kind.as_label(),
+            },
+        })
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
@@ -263,6 +420,8 @@ impl InstallerView {
         {
             Page::Welcome => ("Cancel", false, ("Next", ButtonVariant::Filled)),
             Page::InstallType => ("Cancel", true, ("Next", ButtonVariant::Filled)),
+            // The picker owns the whole screen — the nav bar hides with it.
+            Page::Version if self.picker_open => return div().h(px(0.0)).into_any_element(),
             Page::Version => ("Cancel", true, ("Next", ButtonVariant::Filled)),
             // The wizard is working — no navigation while it runs.
             Page::Progress => return div().h(px(0.0)).into_any_element(),
@@ -295,7 +454,13 @@ impl InstallerView {
                 .on_click(cx.listener(|this, _, _, cx| match this.page {
                     Page::Welcome => this.go(Page::InstallType, cx),
                     Page::InstallType => this.go(Page::Version, cx),
-                    Page::Version => this.go(Page::Progress, cx),
+                    Page::Version => match this.resolve_picked_release(cx) {
+                        Some(pending) => {
+                            this.pending_install = Some(pending);
+                            this.go(Page::Progress, cx);
+                        }
+                        None => cx.notify(),
+                    },
                     Page::Final => this.cancel(cx),
                     Page::Progress => {}
                 })),
