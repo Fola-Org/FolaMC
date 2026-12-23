@@ -10,13 +10,18 @@
 #
 # Outputs live OUTSIDE src/, in the repository root's Build/ folder:
 #
-#   Build/windows/bin/folamc.exe + updater.exe
+#   Build/windows/bin/folamc.exe + updater.exe + the VC runtime .dlls
+#                                      (VCRUNTIME140.dll & co. — deployed
+#                                      ALONGSIDE the exes as separate
+#                                      sibling files, the standard
+#                                      installed-app layout; NOT one
+#                                      compacted portable-style .exe)
 #                                      (+ Build/windows/folamc.zip — the
-#                                      release archive: exe + updater.exe +
-#                                      the .dlls it needs, NOT one
-#                                      compacted .exe; Build/windows/
-#                                      folamc-installer.exe — the setup
-#                                      wizard — beside the archive)
+#                                      release archive: exactly that bin/
+#                                      folder, exe + dlls side by side;
+#                                      Build/windows/folamc-installer.exe
+#                                      — the setup wizard — beside the
+#                                      archive)
 #   Build/linux/bin/folamc + updater  (+ Build/linux/folamc.zip + the
 #                                      FolaMC-<arch>.AppImage + the
 #                                      installer wizard beside them)
@@ -297,21 +302,89 @@ function Build-Launcher([string]$Os) {
         }
     }
 
-    # The Windows release ships as a .zip carrying folamc.exe + the .dlls
-    # it needs (NOT one compacted .exe): FolaAssets' index points
-    # WINDOWS=Binary/WINDOWS/1/folamc.zip and
+    # The Windows release is a folder of separate sibling files:
+    # folamc.exe + updater.exe + the .dlls they import, deployed
+    # ALONGSIDE each other — NOT one compacted portable-style .exe.
+    # FolaAssets' index points WINDOWS=Binary/WINDOWS/1/folamc.zip and
     # WINDOWS_UPDATE=Binary/WINDOWS/1/Update/folamc.zip at exactly this
-    # archive. A native MSVC build needs no MinGW runtime DLLs (the VC /
-    # UCRT runtimes ship with Windows), so the zip simply wraps whatever
-    # landed in the bin folder — exe, updater.exe, any .dlls.
+    # archive, and both the installer and the updater unpack every entry
+    # of it into the install folder — so the exe + .dlls layout lands in
+    # the install dir as-is. (A cross-compiled x86_64-pc-windows-gnu build
+    # statically links its CRT, so the dll step is native-MSVC only.)
     if ($Os -eq 'windows') {
+        if ($HostOs -eq 'windows') {
+            $copiedDlls = @(Deploy-AppLocalCrt $outdir)
+            if ($copiedDlls.Count -eq 0) {
+                Note 'windows: the app-local .dlls were not deployed — the release family is incomplete'
+                return $false
+            }
+        }
         $zip = Join-Path $Root 'Build/windows/folamc.zip'
         if (Test-Path $zip) { Remove-Item -Force $zip }
         $items = Get-ChildItem $outdir -File
         Compress-Archive -Path $items.FullName -DestinationPath $zip
-        Say "    -> Build/windows/folamc.zip (exe + updater + dlls, for FolaAssets Binary/WINDOWS)"
+        Say "    -> Build/windows/folamc.zip (folamc.exe + updater.exe + the .dlls alongside, for FolaAssets Binary/WINDOWS)"
     }
     return $true
+}
+
+# ---------------------------------------------------------------------------
+# App-local VC runtime (Windows)
+# ---------------------------------------------------------------------------
+
+function Find-VcRedistCrtDir {
+    # The MSVC exes import VCRUNTIME140.dll (dynamically linked CRT), and
+    # that .dll is NOT part of Windows. Visual Studio ships it precisely
+    # so apps can copy it next to their own .exe — the "Redist" folder.
+    # Find <VS>\<year>\<edition>\VC\Redist\MSVC\<ver>\x64\Microsoft.VC*.CRT.
+    $roots = @()
+    if ($env:ProgramFiles)       { $roots += (Join-Path $env:ProgramFiles 'Microsoft Visual Studio') }
+    if (${env:ProgramFiles(x86)}) { $roots += (Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio') }
+    $crtDirs = @()
+    foreach ($root in $roots) {
+        if (-not $root -or -not (Test-Path $root)) { continue }
+        $crtDirs += Get-Item -Path (Join-Path $root '*\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT') -ErrorAction SilentlyContinue
+    }
+    if ($crtDirs.Count -eq 0) { return $null }
+    # Highest Redist toolkit version wins (the segment right after
+    # `MSVC\` — sorting the full path would let an edition name like
+    # BuildTools outrank a newer Enterprise redist).
+    $best = $crtDirs | Sort-Object { Redist-VersionKey $_.FullName } -Descending |
+        Select-Object -First 1
+    return $best.FullName
+}
+
+function Redist-VersionKey([string]$Path) {
+    # .../VC/Redist/MSVC/14.40.33807/x64/Microsoft.VC143.CRT -> 14.40.33807
+    $parts = $Path -split '[\\/]'
+    $i = [array]::IndexOf($parts, 'MSVC')
+    if ($i -ge 0 -and $i + 1 -lt $parts.Count) {
+        try { return [version]$parts[$i + 1] } catch { return [version]'0.0' }
+    }
+    return [version]'0.0'
+}
+
+function Deploy-AppLocalCrt([string]$Dest) {
+    # Copy the VC runtime .dlls INTO the release bin folder so they ship
+    # as separate sibling files ALONGSIDE the .exe files — the standard
+    # installed-app layout, not one compacted portable-style .exe that
+    # leaves the runtime to the machine. Returns the copied names
+    # (empty = the release family is incomplete).
+    $crt = Find-VcRedistCrtDir
+    if (-not $crt) {
+        Write-Host "error: the VC Redist (Microsoft.VC*.CRT\x64) was not found — the Windows release needs the .dlls deployed alongside the .exe"
+        return @()
+    }
+    $dlls = @(Get-ChildItem $crt -Filter '*.dll' -File)
+    if ($dlls.Count -eq 0) {
+        Write-Host "error: no .dll files under $crt — the Windows release needs the .dlls deployed alongside the .exe"
+        return @()
+    }
+    foreach ($dll in $dlls) {
+        Copy-Item $dll.FullName (Join-Path $Dest $dll.Name) -Force
+        Say "    -> $(Split-Path $Dest -Leaf)/$($dll.Name) (deployed alongside the exe)"
+    }
+    return @($dlls | ForEach-Object { $_.Name })
 }
 
 # ---------------------------------------------------------------------------

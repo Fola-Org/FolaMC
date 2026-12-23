@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       windows:
-        description: 'Windows — folamc.exe + updater.exe, the folamc.zip payload + the installer wizard (x64, MSVC)'
+        description: 'Windows — folamc.exe + updater.exe + the .dlls deployed alongside them, the folamc.zip payload + the installer wizard (x64, MSVC)'
         type: boolean
         default: true
       linux:
@@ -74,11 +74,30 @@ jobs:
           )) {
             if (-not (Test-Path $p)) { $missing += $p }
           }
+          # The release deploys the VC runtime .dlls ALONGSIDE the exe —
+          # a lone .exe (or a zip without any .dll) is the portable-app
+          # shape, not the release layout.
+          $dlls = @(Get-ChildItem 'Build/windows/bin' -Filter '*.dll' -File -ErrorAction SilentlyContinue)
+          if ($dlls.Count -eq 0) {
+            $missing += 'Build/windows/bin/*.dll (the app-local VC runtime)'
+          }
+          elseif (-not (Test-Path 'Build/windows/bin/vcruntime140.dll')) {
+            $missing += 'Build/windows/bin/vcruntime140.dll'
+          }
+          if (Test-Path 'Build/windows/folamc.zip') {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path 'Build/windows/folamc.zip').Path)
+            $zipDlls = @($archive.Entries | Where-Object { $_.FullName -like '*.dll' })
+            $zipExe  = @($archive.Entries | Where-Object { $_.FullName -eq 'folamc.exe' })
+            $archive.Dispose()
+            if ($zipDlls.Count -eq 0) { $missing += 'a .dll inside folamc.zip' }
+            if ($zipExe.Count -eq 0)  { $missing += 'folamc.exe inside folamc.zip' }
+          }
           if ($missing.Count -gt 0) {
             Write-Host "error: the Windows release family is incomplete — missing: $($missing -join ', ')"
             exit 1
           }
-          Write-Host 'payload OK: folamc.exe + updater.exe + folamc.zip + folamc-installer.exe'
+          Write-Host "payload OK: folamc.exe + updater.exe + $($dlls.Count) .dlls deployed alongside + folamc.zip (exe + dlls) + folamc-installer.exe"
 
       - name: Upload the Windows release family
         uses: actions/upload-artifact@v4
@@ -87,6 +106,7 @@ jobs:
           path: |
             Build/windows/bin/folamc.exe
             Build/windows/bin/updater.exe
+            Build/windows/bin/*.dll
             Build/windows/folamc.zip
             Build/windows/folamc-installer.exe
           if-no-files-found: error
