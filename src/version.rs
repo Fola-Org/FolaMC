@@ -1,27 +1,4 @@
-//! Launcher version — ENV override with the in-source default.
-//!
-//! The version the UI shows and the log line prints is
-//! [`version()`]: the `FOLAMC_VERSION` environment variable when it is set
-//! (release builds pass their own number in), otherwise the
-//! [`DEFAULT_VERSION`] defined in this file.
-
-/// The default version. Keep in sync with `[workspace.package] version`
-/// in `Cargo.toml` — this constant is the source the launcher falls back
-/// to when no `FOLAMC_VERSION` is provided.
 pub const DEFAULT_VERSION: &str = "0.1.0_05a";
-
-/// The launcher's update-track ID — the `verid`.
-///
-/// FolaAssets' `Binary/index.json` publishes launcher releases under
-/// numeric keys — `launcher > folamc > 1 { VERSION_STR=… }`, `2 { … }` —
-/// and this constant is the key THIS build identifies as. The updater
-/// compares verids, never version strings: the index's highest key above
-/// [`VERID`] means "launcher outdated" (the menu shows that key's
-/// `VERSION_STR`), equal or below means "latest".
-///
-/// Bump this together with `DEFAULT_VERSION` on every release, so an
-/// assets-index key one higher than the previous verid always pairs with
-/// the new version.
 pub const VERID: u64 = 1;
 
 /// The launcher's user-facing version.
