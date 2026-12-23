@@ -15,6 +15,7 @@ use crate::assets::Page;
 use crate::installer::InstallerView;
 
 pub mod install_type;
+pub mod progress;
 pub mod version;
 pub mod welcome;
 
@@ -119,7 +120,7 @@ pub fn render(
         Page::Welcome => welcome::render(cx),
         Page::InstallType => install_type::render(view, window, cx),
         Page::Version => version::render(view, cx),
-        Page::Progress => placeholder("Installing FolaMC", "progress_activity"),
+        Page::Progress => progress::render(view, cx),
         Page::Final => placeholder("Setup complete", "check_circle"),
     }
 }

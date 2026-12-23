@@ -13,6 +13,7 @@ use gpui_kit::AppContext;
 
 mod assets;
 mod detect;
+mod install;
 mod installer;
 mod pages;
 mod releases;

@@ -13,9 +13,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use gpui_kit_material::prelude::*;
 use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use crate::assets::{self, Page};
 use crate::detect::{self, InstallKind};
+use crate::install::{self, InstallProgress, SharedProgress};
 use crate::pages;
 use crate::releases::{self, ReleaseRow};
 
@@ -46,10 +49,9 @@ pub(crate) struct PendingInstall {
     pub version: String,
     /// The index track number.
     pub verid: u64,
-    /// Repo-relative fresh-install artifact path for this OS.
+    /// Repo-relative fresh-install artifact path for this OS (the URL is
+    /// derived from the assets base).
     pub artifact: String,
-    /// The absolute download URL for the artifact.
-    pub artifact_url: String,
     /// Where the launcher goes.
     pub install_dir: std::path::PathBuf,
     /// Manifest label: complete / portable / reinstall / update.
@@ -86,6 +88,12 @@ pub struct InstallerView {
     pub(crate) version_error: Option<String>,
     /// What page 4 installs, resolved at Next.
     pub(crate) pending_install: Option<PendingInstall>,
+    /// When the wizard opened — the source of every page's now_ms.
+    start_time: Instant,
+    /// The live install pipeline's shared state (page 4 polls it).
+    pub(crate) install_state: Option<SharedProgress>,
+    /// When the pipeline first reported Done — the auto-advance linger.
+    install_done_ms: Option<f64>,
 }
 
 impl InstallerView {
@@ -106,7 +114,16 @@ impl InstallerView {
             custom_verid: None,
             version_error: None,
             pending_install: None,
+            start_time: Instant::now(),
+            install_state: None,
+            install_done_ms: None,
         }
+    }
+
+    /// Milliseconds since the wizard opened — the clock every animated
+    /// indicator reads.
+    pub(crate) fn now_ms(&self) -> f64 {
+        self.start_time.elapsed().as_secs_f64() * 1000.0
     }
 
     /// Navigate to a page; page-enter animations re-run because the old
@@ -175,10 +192,62 @@ impl InstallerView {
         }
     }
 
-    /// Poll the install pipeline on page 4 (the real flow lands with the
-    /// Progress page in the next part).
-    pub(crate) fn tick_progress(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> bool {
-        false
+    /// Poll the install pipeline on page 4: starts it the first frame the
+    /// page shows, keeps the frame loop alive while it runs, and
+    /// auto-advances to Final once both phases succeeded ("when both
+    /// successfully make the page auto change to final"), after a short
+    /// linger so the full bars are actually seen.
+    pub(crate) fn tick_progress(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.install_state.is_none() {
+            match self.pending_install.clone() {
+                Some(pending) => self.start_install(pending, cx),
+                None => return false,
+            }
+        }
+        let snapshot = self
+            .install_state
+            .as_ref()
+            .expect("install state started above")
+            .lock()
+            .unwrap()
+            .clone();
+        match snapshot.phase {
+            install::Phase::Done => {
+                let now = self.now_ms();
+                let since = self.install_done_ms.get_or_insert(now);
+                if now - *since > 500.0 {
+                    self.go(Page::Final, cx);
+                    return false;
+                }
+                true
+            }
+            // Failed stops the frame loop; the page's error card + Retry
+            // take over.
+            install::Phase::Failed => false,
+            _ => true,
+        }
+    }
+
+    /// Spawn the install pipeline on a background thread.
+    pub(crate) fn start_install(&mut self, pending: PendingInstall, cx: &mut Context<Self>) {
+        let progress: SharedProgress = Arc::new(Mutex::new(InstallProgress {
+            phase: install::Phase::Downloading,
+            version: pending.version.clone(),
+            done: 0,
+            total: 0,
+            error: None,
+        }));
+        self.install_state = Some(progress.clone());
+        self.install_done_ms = None;
+        let pending_clone = pending.clone();
+        std::thread::spawn(move || {
+            if let Err(error) = install::run(pending_clone, progress) {
+                // The shared state already carries Phase::Failed + the
+                // message; the thread's only job is to not panic.
+                let _ = error;
+            }
+        });
+        cx.notify();
     }
 
     /// Turn the page-3 selection into a [`PendingInstall`]: Latest and
@@ -214,7 +283,6 @@ impl InstallerView {
             version: picked.version.clone(),
             verid: picked.verid,
             artifact: picked.artifact.clone().unwrap(),
-            artifact_url: picked.artifact_url().unwrap(),
             install_dir,
             // The manifest label keeps both facts: the page-2 shape of the
             // install, or "update" when page 3 chose Update.
