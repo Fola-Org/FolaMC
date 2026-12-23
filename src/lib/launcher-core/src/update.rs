@@ -12,9 +12,10 @@
 //!         folamc{
 //!             1{
 //!                 VERSION_STR=0.1.0
+//!                 DATE_ADDED=23/12/2026
 //!                 ANDROID=Binary/APKS/1/folamc.apk
-//!                 WINDOWS_UPDATE=Binary/WINDOWS/1/Update/folamc.msi
-//!                 WINDOWS=Binary/WINDOWS/1/folamc.msi
+//!                 WINDOWS_UPDATE=Binary/WINDOWS/1/Update/folamc.zip
+//!                 WINDOWS=Binary/WINDOWS/1/folamc.zip
 //!                 LINUX_UPDATE=Binary/LINUX/1/Update/folamc.zip
 //!                 LINUX=Binary/LINUX/1/folamc.zip
 //!                 MACOS_UPDATE=Binary/MACOS/1/Update/folamc.dmg
@@ -69,6 +70,11 @@ pub struct UpdateRelease {
     /// The release's display label — its `VERSION_STR` leaf (or the key
     /// itself for legacy version-string keys). Never used for ordering.
     pub version: String,
+    /// The release's `DATE_ADDED` leaf, verbatim (`23/12/2026` — the
+    /// index's own date format, display only). `None` when the index
+    /// carries no date; callers fall back to the assets repo's commit
+    /// timestamps.
+    pub date_added: Option<String>,
     /// The `{OS}_UPDATE` artifact for THIS platform (the repo-relative
     /// path), or `ANDROID` on Android. `None` when the version publishes
     /// no update artifact for this OS — the menu can only tell the user to
@@ -211,6 +217,7 @@ fn handle_line(
                     // the key itself (legacy format) — VERSION_STR replaces
                     // it below.
                     version: raw_key.clone(),
+                    date_added: None,
                     update_artifact: None,
                     artifacts: Vec::new(),
                 });
@@ -223,6 +230,10 @@ fn handle_line(
         if key.eq_ignore_ascii_case("VERSION_STR") {
             // The version users see — display only, never an ordering input.
             release.version = value.clone();
+        } else if key.eq_ignore_ascii_case("DATE_ADDED") {
+            // The release's own date, display only (e.g. 23/12/2026) —
+            // not an artifact.
+            release.date_added = Some(value.clone());
         } else {
             release.artifacts.push((key.clone(), value.clone()));
         }
@@ -464,9 +475,10 @@ mod tests {
         folamc{
             1{
                 VERSION_STR=0.1.0
+                DATE_ADDED=23/12/2026
                 ANDROID=Binary/APKS/1/folamc.apk
-                WINDOWS_UPDATE=Binary/WINDOWS/1/Update/folamc.msi
-                WINDOWS=Binary/WINDOWS/1/folamc.msi
+                WINDOWS_UPDATE=Binary/WINDOWS/1/Update/folamc.zip
+                WINDOWS=Binary/WINDOWS/1/folamc.zip
                 LINUX_UPDATE=Binary/LINUX/1/Update/folamc.zip
                 LINUX=Binary/LINUX/1/folamc.zip
                 MACOS_UPDATE=Binary/MACOS/1/Update/folamc.dmg
@@ -475,8 +487,8 @@ mod tests {
             2{
                 VERSION_STR=0.2.0
                 ANDROID=Binary/APKS/2/folamc.apk
-                WINDOWS_UPDATE=Binary/WINDOWS/2/Update/folamc.msi
-                WINDOWS=Binary/WINDOWS/2/folamc.msi
+                WINDOWS_UPDATE=Binary/WINDOWS/2/Update/folamc.zip
+                WINDOWS=Binary/WINDOWS/2/folamc.zip
                 LINUX_UPDATE=Binary/LINUX/2/Update/folamc.zip
                 LINUX=Binary/LINUX/2/folamc.zip
                 MACOS_UPDATE=Binary/MACOS/2/Update/folamc.dmg
@@ -493,6 +505,13 @@ mod tests {
         assert_eq!(index.releases.len(), 2);
         assert_eq!(index.releases[0].verid, 1);
         assert_eq!(index.releases[0].version, "0.1.0");
+        // The release's own DATE_ADDED leaf, verbatim — and it is not an
+        // artifact.
+        assert_eq!(
+            index.releases[0].date_added.as_deref(),
+            Some("23/12/2026")
+        );
+        assert_eq!(index.releases[1].date_added, None);
         assert_eq!(index.releases[0].artifacts.len(), 7);
         let latest = index.latest().unwrap();
         assert_eq!(latest.verid, 2);

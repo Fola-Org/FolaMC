@@ -48,7 +48,9 @@ impl ReleaseRow {
                 .iter()
                 .find(|(key, _)| key.eq_ignore_ascii_case(platform_install_key()))
                 .map(|(_, value)| value.clone()),
-            date: None,
+            // The index's own DATE_ADDED (e.g. 23/12/2026) wins when it is
+            // there — the GitHub commits API is only the fallback below.
+            date: release.date_added.clone(),
             size: None,
         }
     }
@@ -130,8 +132,10 @@ pub fn load_row_meta_blocking(row: &mut ReleaseRow) {
         Err(_) => return,
     };
     rt.block_on(async {
-        // Date: the last commit that touched this version's platform folder.
-        if row.verid > 0 {
+        // Date: the index's own DATE_ADDED already filled it (from
+        // ReleaseRow::from_release); the commits API is the fallback for
+        // releases the index carries no date for.
+        if row.date.is_none() && row.verid > 0 {
             let path = format!("Binary/{}/{}", platform_install_key(), row.verid);
             if let Ok(value) = client
                 .get("https://api.github.com/repos/Fola-Org/FolaAssets/commits")
