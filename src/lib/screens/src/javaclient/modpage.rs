@@ -310,8 +310,11 @@ impl JavaClientView {
                         cfg.icon_symbol = Some("inventory_2".into());
                         cfg.icon_bg = Some("#6750A4".into());
                         cfg.modpack_file = Some(dest.to_string_lossy().to_string());
-                        this.dialogs.destination_pending =
-                            Some(super::dialogs::DestinationPending {
+                        // The Instance Group Select component
+                        // (modpack_groupselect) takes it from here — the
+                        // group pick happens in its own dialog.
+                        this.dialogs.group_select.pending =
+                            Some(super::modpack_groupselect::DestinationPending {
                                 cfg,
                                 modpack: Some(dest),
                             });
@@ -737,8 +740,10 @@ impl JavaClientView {
                         .child(
                             m3_type(div(), TypeRole::BodyMedium)
                                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                .flex_1()
+                                .min_w_0()
                                 .child(
-                                    "A new instance is created for this pack — the next                                      step asks which group it should live in (or No group).",
+                                    "A new instance is created for this pack — the next step asks which group it should live in (or No group).",
                                 ),
                         ),
                 );

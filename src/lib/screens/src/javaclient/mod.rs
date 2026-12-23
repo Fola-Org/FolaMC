@@ -31,6 +31,7 @@ mod dialogs;
 mod home_bg;
 pub(super) mod launch;
 mod modpack;
+mod modpack_groupselect;
 mod modpage;
 mod preparing;
 pub(crate) mod settings;
@@ -3452,7 +3453,7 @@ impl Render for JavaClientView {
         // the create flow and must not fight it for the modal layer).
         let create_dialog = if self.dialogs.create_open
             && !self.dialogs.version_picker_open
-            && !self.dialogs.destination_open
+            && !self.dialogs.group_select.open
         {
             self.render_create_dialog(window, cx).into_any_element()
         } else {
@@ -3492,11 +3493,12 @@ impl Render for JavaClientView {
         } else {
             div().into_any_element()
         };
-        // The §3.1 destination-selection dialog: opens on top of the
-        // create flow (which unmounts beneath it) and asks where the
-        // new instance should live before completing creation.
-        let destination_dialog = if self.dialogs.destination_open {
-            self.render_destination_dialog(window, cx)
+        // The Instance Group Select component (modpack_groupselect, §3.1):
+        // opens on top of the create flow (which unmounts beneath it) and
+        // asks where the new instance should live before completing
+        // creation.
+        let destination_dialog = if self.dialogs.group_select.open {
+            self.render_modpack_groupselect(window, cx)
                 .into_any_element()
         } else {
             div().into_any_element()
