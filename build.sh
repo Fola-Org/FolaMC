@@ -11,7 +11,10 @@
 #
 # Outputs live OUTSIDE src/, in the repository root's Build/ folder:
 #
-#   Build/windows/bin/folamc.exe
+#   Build/windows/bin/folamc.exe      (+ Build/windows/folamc.zip — the
+#                                      release archive: exe + updater.exe +
+#                                      the .dlls it needs, NOT one
+#                                      compacted .exe)
 #   Build/linux/bin/folamc            (+ FolaMC-<arch>.AppImage)
 #   Build/macos/bin/folamc
 #   Build/android/FolaMC-<version>-<abi>.apk   <- installable (org.fola.folamc)
@@ -254,6 +257,108 @@ build_launcher() {
     [ -f "$bin" ] || fail "launcher binary not found at $bin"
     cp "$bin" "$outdir/$BIN_NAME$ext"
     say "    -> $outdir/$BIN_NAME$ext"
+
+    # The Windows release ships as a .zip that carries folamc.exe + the
+    # .dlls it needs (NOT one compacted .exe): FolaAssets' index points
+    # WINDOWS=Binary/WINDOWS/1/folamc.zip and
+    # WINDOWS_UPDATE=Binary/WINDOWS/1/Update/folamc.zip at exactly this
+    # archive (the release step copies it to both paths).
+    if [ "$os" = windows ]; then
+        collect_windows_dlls "$triple" "$outdir"
+        # The updater helper ships beside the launcher when it was built
+        # (cargo builds every workspace [[bin]]).
+        local updater_bin
+        updater_bin="$(dirname "$bin")/updater$ext"
+        if [ -f "$updater_bin" ]; then
+            cp "$updater_bin" "$outdir/updater$ext"
+            say "    -> $outdir/updater$ext"
+        fi
+        package_windows_zip "$outdir"
+    fi
+}
+
+# Copy the MinGW runtime DLLs the built launcher imports into the bin
+# folder — a GNU-toolchain build links libgcc/libwinpthread/libstdc++
+# dynamically, so the .zip must carry them. The import list comes from
+# the binary itself (objdump); system DLLs (kernel32, ws2_32, …) are
+# skipped, everything else is searched in the toolchain's directories.
+collect_windows_dlls() {
+    local triple="$1" outdir="$2"
+    local bin="$outdir/$BIN_NAME.exe"
+    [ -f "$bin" ] || return 0
+
+    local objdump=""
+    if [ -n "$triple" ]; then
+        objdump="${triple}-objdump"
+    elif command -v objdump >/dev/null 2>&1; then
+        objdump="objdump"
+    else
+        return 0
+    fi
+    command -v "$objdump" >/dev/null 2>&1 || return 0
+
+    # DLLs Windows always provides — never bundled.
+    local system_dlls="advapi32 bcrypt cfgmgr32 combase comctl32 comdlg32 crypt32 dnsapi dwmapi gdi32 gdiplus glu32 imm32 iphlpapi kernel32 ksuser mf mfplat mfreadwrite mp Ole32 oleaut32 opengl32 propsys rasapi32 rpcrt4 secur32 setupapi shell32 shlwapi user32 uxtheme vcruntime140 vcruntime140_1 vcruntime140_thread_wait msvcp140 msvcp140_1 msvcp140_2 msvcp140_atomic_wait msvcp140_codecvt_ids ucrtbase ntdll version winmm ws2_32 wsock32"
+    local gcc=""
+    [ -n "$triple" ] && gcc="${triple}-gcc" && command -v "$gcc" >/dev/null 2>&1 || gcc=""
+
+    "$objdump" -p "$bin" 2>/dev/null | awk '/DLL Name:/{print $3}' | while read -r dll; do
+        [ -n "$dll" ] || continue
+        local base="${dll%.*}"
+        local base_lower
+        base_lower="$(printf '%s' "$base" | tr '[:upper:]' '[:lower:]')"
+        local is_system=0
+        local sys
+        for sys in $system_dlls; do
+            [ "$base_lower" = "$sys" ] && is_system=1 && break
+        done
+        [ "$is_system" = 0 ] || continue
+        # Already bundled? Skip.
+        [ -f "$outdir/$dll" ] && continue
+        # Find the DLL in the toolchain (its bin dir next to gcc, or the
+        # lib search dirs).
+        local found=""
+        if [ -n "$gcc" ]; then
+            local gccbin
+            gccbin="$(dirname "$(command -v "$gcc")")"
+            [ -f "$gccbin/$dll" ] && found="$gccbin/$dll"
+        fi
+        if [ -z "$found" ] && [ -n "$triple" ]; then
+            local search
+            search="/usr/lib/gcc/$triple /usr/$triple/lib /usr/$triple/bin /usr/x86_64-w64-mingw32/lib /usr/share/mingw-w64/toolchain-x86_64/x86_64-w64-mingw32/lib"
+            for dir in $search; do
+                [ -f "$dir/$dll" ] && found="$dir/$dll" && break
+            done
+        fi
+        if [ -n "$found" ]; then
+            cp "$found" "$outdir/"
+            say "    -> $outdir/$dll"
+        else
+            note "windows: $dll is imported but was not found in the toolchain — the .zip may need it"
+        fi
+    done
+}
+
+# Zip the Windows bin folder (folamc.exe + updater.exe + .dlls) into
+# Build/windows/folamc.zip — the artifact FolaAssets publishes.
+package_windows_zip() {
+    local outdir="$1"
+    local zippath="Build/windows/folamc.zip"
+    rm -f "$zippath"
+    if command -v zip >/dev/null 2>&1; then
+        (cd "$outdir" && zip -q -X "$ROOT/$zippath" ./*) || { note "windows: zip failed"; return 1; }
+    else
+        # No `zip`: python's zipfile writes the same archive.
+        command -v python3 >/dev/null 2>&1 || { note "windows: no zip tool — the .zip step was skipped"; return 1; }
+        python3 - "$outdir" "$ROOT/$zippath" <<'PYEOF'
+import sys, zipfile, os
+src, dest = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
+    for name in sorted(os.listdir(src)):
+        z.write(os.path.join(src, name), name)
+PYEOF
+    fi
+    say "    -> $zippath (exe + dlls, for FolaAssets Binary/WINDOWS)"
 }
 
 # ---------------------------------------------------------------------------

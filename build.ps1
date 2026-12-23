@@ -10,7 +10,10 @@
 #
 # Outputs live OUTSIDE src/, in the repository root's Build/ folder:
 #
-#   Build/windows/bin/folamc.exe
+#   Build/windows/bin/folamc.exe      (+ Build/windows/folamc.zip — the
+#                                      release archive: exe + updater.exe +
+#                                      the .dlls it needs, NOT one
+#                                      compacted .exe)
 #   Build/linux/bin/folamc            (+ FolaMC-<arch>.AppImage)
 #   Build/macos/bin/folamc
 #   Build/android/<abi>/libdayzmc_mobile_java.{a,so,rlib}
@@ -256,6 +259,27 @@ function Build-Launcher([string]$Os) {
     New-Item -ItemType Directory -Force -Path $outdir | Out-Null
     Copy-Item $built (Join-Path $outdir "$BinName$ext") -Force
     Say "    -> Build/$Os/bin/$BinName$ext"
+
+    # The Windows release ships as a .zip carrying folamc.exe + the .dlls
+    # it needs (NOT one compacted .exe): FolaAssets' index points
+    # WINDOWS=Binary/WINDOWS/1/folamc.zip and
+    # WINDOWS_UPDATE=Binary/WINDOWS/1/Update/folamc.zip at exactly this
+    # archive. A native MSVC build needs no MinGW runtime DLLs (the VC /
+    # UCRT runtimes ship with Windows), so the zip simply wraps whatever
+    # landed in the bin folder — exe, updater.exe, any .dlls.
+    if ($Os -eq 'windows') {
+        $builtDir = Split-Path $built -Parent
+        $updater = Join-Path $builtDir "updater$ext"
+        if (Test-Path $updater) {
+            Copy-Item $updater (Join-Path $outdir "updater$ext") -Force
+            Say "    -> Build/windows/bin/updater$ext"
+        }
+        $zip = Join-Path $Root 'Build/windows/folamc.zip'
+        if (Test-Path $zip) { Remove-Item -Force $zip }
+        $items = Get-ChildItem $outdir -File
+        Compress-Archive -Path $items.FullName -DestinationPath $zip
+        Say "    -> Build/windows/folamc.zip (exe + dlls, for FolaAssets Binary/WINDOWS)"
+    }
     return $true
 }
 

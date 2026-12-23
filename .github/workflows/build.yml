@@ -59,11 +59,13 @@ jobs:
         env:
           FOLAMC_TARGETS: '0'
 
-      - name: Upload folamc.exe
+      - name: Upload folamc.exe + the release .zip
         uses: actions/upload-artifact@v4
         with:
           name: folamc-windows-x64
-          path: Build/windows/bin/folamc.exe
+          path: |
+            Build/windows/bin/folamc.exe
+            Build/windows/folamc.zip
           if-no-files-found: error
 
   linux:
