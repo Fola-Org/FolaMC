@@ -10,12 +10,19 @@
 #
 # Outputs live OUTSIDE src/, in the repository root's Build/ folder:
 #
-#   Build/windows/bin/folamc.exe      (+ Build/windows/folamc.zip — the
+#   Build/windows/bin/folamc.exe + updater.exe
+#                                      (+ Build/windows/folamc.zip — the
 #                                      release archive: exe + updater.exe +
 #                                      the .dlls it needs, NOT one
-#                                      compacted .exe)
-#   Build/linux/bin/folamc            (+ FolaMC-<arch>.AppImage)
-#   Build/macos/bin/folamc
+#                                      compacted .exe; Build/windows/
+#                                      folamc-installer.exe — the setup
+#                                      wizard — beside the archive)
+#   Build/linux/bin/folamc + updater  (+ Build/linux/folamc.zip + the
+#                                      FolaMC-<arch>.AppImage + the
+#                                      installer wizard beside them)
+#   Build/macos/bin/folamc + updater  (+ the FolaMC.app / folamc.dmg the
+#                                      bash flow assembles + the installer
+#                                      wizard beside them)
 #   Build/android/<abi>/libdayzmc_mobile_java.{a,so,rlib}
 #
 # Flag manager / flag chooser:
@@ -215,7 +222,13 @@ function Choose-AndroidFlags {
 # ---------------------------------------------------------------------------
 
 function Build-Launcher([string]$Os) {
-    $cargoArgs = @('build', '--release')
+    # The desktop release is a family, not one file: the launcher
+    # (dayz-horizon-m3), the updater helper (folamc-updater) and the
+    # installer wizard (folamc-installer). A plain `cargo build` in the
+    # workspace root only builds the ROOT crate — which is why the
+    # release .zip used to carry a lone folamc.exe — so --workspace is
+    # what makes all three land in target/release together.
+    $cargoArgs = @('build', '--release', '--workspace')
     $triple = $null
 
     if ($Os -eq 'windows' -and $HostOs -ne 'windows') {
@@ -236,7 +249,7 @@ function Build-Launcher([string]$Os) {
         return $false
     }
 
-    Say "==> launcher: cargo build --release$(if ($triple) { " ($triple)" })"
+    Say "==> launcher: cargo build --release --workspace$(if ($triple) { " ($triple)" })"
     & cargo @cargoArgs
     if ($LASTEXITCODE -ne 0) {
         Note "launcher build failed for $Os"
@@ -260,6 +273,30 @@ function Build-Launcher([string]$Os) {
     Copy-Item $built (Join-Path $outdir "$BinName$ext") -Force
     Say "    -> Build/$Os/bin/$BinName$ext"
 
+    # The updater helper ships beside the launcher: the launcher writes
+    # its update.info hand-off file next to it and starts it right before
+    # quitting. The installer wizard lands one folder up, beside the
+    # release archives — it is the app users run first, not part of the
+    # payload it later downloads. cargo built both with --workspace
+    # above; copy whatever exists without failing a partial build.
+    $builtDir = Split-Path $built -Parent
+    foreach ($sidekick in @('updater', 'folamc-installer')) {
+        $sidekickBin = Join-Path $builtDir "$sidekick$ext"
+        if (Test-Path $sidekickBin) {
+            if ($sidekick -eq 'updater') {
+                Copy-Item $sidekickBin (Join-Path $outdir "$sidekick$ext") -Force
+                Say "    -> Build/$Os/bin/$sidekick$ext"
+            }
+            else {
+                Copy-Item $sidekickBin (Join-Path $Root "Build/$Os/$sidekick$ext") -Force
+                Say "    -> Build/$Os/$sidekick$ext (the installer wizard)"
+            }
+        }
+        else {
+            Note "$Os`: $sidekick$ext was not built — the release family is incomplete"
+        }
+    }
+
     # The Windows release ships as a .zip carrying folamc.exe + the .dlls
     # it needs (NOT one compacted .exe): FolaAssets' index points
     # WINDOWS=Binary/WINDOWS/1/folamc.zip and
@@ -268,17 +305,11 @@ function Build-Launcher([string]$Os) {
     # UCRT runtimes ship with Windows), so the zip simply wraps whatever
     # landed in the bin folder — exe, updater.exe, any .dlls.
     if ($Os -eq 'windows') {
-        $builtDir = Split-Path $built -Parent
-        $updater = Join-Path $builtDir "updater$ext"
-        if (Test-Path $updater) {
-            Copy-Item $updater (Join-Path $outdir "updater$ext") -Force
-            Say "    -> Build/windows/bin/updater$ext"
-        }
         $zip = Join-Path $Root 'Build/windows/folamc.zip'
         if (Test-Path $zip) { Remove-Item -Force $zip }
         $items = Get-ChildItem $outdir -File
         Compress-Archive -Path $items.FullName -DestinationPath $zip
-        Say "    -> Build/windows/folamc.zip (exe + dlls, for FolaAssets Binary/WINDOWS)"
+        Say "    -> Build/windows/folamc.zip (exe + updater + dlls, for FolaAssets Binary/WINDOWS)"
     }
     return $true
 }
