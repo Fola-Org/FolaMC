@@ -290,33 +290,66 @@ pub fn build_game_plan(
         ],
     };
 
-    // The modloader's main class — the same mapping the desktop runs.
+    // The main class — the desktop's resolve_main_class rule: the
+    // version JSON's own mainClass first (launchwrapper pre-1.6, the
+    // real modern class), then the loader's class.
     let loader = LoaderKind::from_label(&profile.loader_label(cfg));
-    let main_class = launch::main_class_for(loader).to_string();
+    let main_class = launch::resolve_main_class(loader, &cfg.game_version);
 
-    // Game arguments — the desktop's exact order, with absolute paths.
-    let mut game_args = vec![
-        "--username".to_string(),
-        account.username.clone(),
-        "--version".to_string(),
-        cfg.game_version.clone(),
-        "--gameDir".to_string(),
-        game_dir.to_string_lossy().to_string(),
-        "--assetsDir".to_string(),
-        assets_dir.to_string_lossy().to_string(),
-        "--assetIndex".to_string(),
-        cfg.game_version.clone(),
-        "--accessToken".to_string(),
-        if account.offline {
-            "0".to_string()
+    // Game arguments — the desktop's exact shapes. Modern versions get
+    // the argument block with the version JSON's real assetIndex id
+    // (pre-1.6 indexes are named "legacy"/"pre-1.6", not the version);
+    // pre-1.6 versions boot through launchwrapper, whose jopt-simple
+    // parser rejects unknown options — positional args only.
+    let version_json = launcher_core::downloads::cached_version_json(&cfg.game_version);
+    let mut game_args = if launch::version_is_pre_1_6(&cfg.game_version) {
+        let session = if account.offline {
+            "token:0".to_string()
         } else {
-            account.access_token.clone()
-        },
-        "--uuid".to_string(),
-        account.uuid.clone(),
-        "--userType".to_string(),
-        account.user_type.to_string(),
-    ];
+            format!("token:{}", account.access_token)
+        };
+        vec![
+            account.username.clone(),
+            session,
+            "--gameDir".to_string(),
+            game_dir.to_string_lossy().to_string(),
+            "--assetsDir".to_string(),
+            assets_dir.to_string_lossy().to_string(),
+        ]
+    } else {
+        let index_id = version_json
+            .as_ref()
+            .and_then(|json_val| {
+                json_val
+                    .pointer("/assetIndex/id")
+                    .and_then(|i| i.as_str())
+                    .map(str::to_string)
+            })
+            .filter(|id| !id.is_empty())
+            .unwrap_or_else(|| cfg.game_version.clone());
+        vec![
+            "--username".to_string(),
+            account.username.clone(),
+            "--version".to_string(),
+            cfg.game_version.clone(),
+            "--gameDir".to_string(),
+            game_dir.to_string_lossy().to_string(),
+            "--assetsDir".to_string(),
+            assets_dir.to_string_lossy().to_string(),
+            "--assetIndex".to_string(),
+            index_id,
+            "--accessToken".to_string(),
+            if account.offline {
+                "0".to_string()
+            } else {
+                account.access_token.clone()
+            },
+            "--uuid".to_string(),
+            account.uuid.clone(),
+            "--userType".to_string(),
+            account.user_type.to_string(),
+        ]
+    };
     if settings.java.window_width > 0 && settings.java.window_height > 0 {
         game_args.push("--width".into());
         game_args.push(settings.java.window_width.to_string());
@@ -987,6 +1020,95 @@ mod tests {
         assert!(has("POJAV_RENDERER"));
         assert!(has("LIBGL_ES"));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn asset_index_and_pre_1_6_args_match_the_desktop() {
+        // No cached version JSON: the game version stands in as the
+        // asset index id (the desktop's fallback rule). Hermetic: the
+        // versions cache is cleared wherever the data dir resolves
+        // (BASE_DIR may or may not be pinned by a parallel jni test),
+        // and cleaned again at the end.
+        let _ = std::fs::remove_file(config::version_json_path("1.21.4").unwrap());
+        let dir = scratch("asset-index");
+        let plan = test_plan(&dir);
+        let args = &plan.spec.game_args;
+        let index = args
+            .iter()
+            .position(|a| a == "--assetIndex")
+            .expect("--assetIndex present");
+        assert_eq!(args[index + 1], "1.21.4", "fallback id");
+
+        // A cached version JSON with assetIndex.id: the real id wins
+        // (indexes are named "17"/"legacy", not the game version). The
+        // versions cache lives under the pinned data dir.
+        let versions = config::assets_versions_dir().unwrap();
+        std::fs::create_dir_all(&versions).unwrap();
+        std::fs::write(
+            versions.join("1.21.4.json"),
+            br#"{"assetIndex": {"id": "17"}}"#,
+        )
+        .unwrap();
+        let plan2 = test_plan(&dir);
+        let args2 = &plan2.spec.game_args;
+        let index2 = args2
+            .iter()
+            .position(|a| a == "--assetIndex")
+            .expect("--assetIndex present");
+        assert_eq!(args2[index2 + 1], "17", "the version JSON's id");
+
+        // Pre-1.6: launchwrapper's positional command line — no modern
+        // argument block at all, and the version JSON's mainClass
+        // (launchwrapper's Launch) resolves as the main class.
+        let cfg = InstanceConfig::new_java("Old", "Vanilla", "1.5.2", "Stable", 5);
+        let instance = dir.join("old-pack");
+        std::fs::create_dir_all(instance.join("minecraft/logs")).unwrap();
+        let profile = LaunchProfile {
+            icon: "launcher:1".into(),
+            name: "Old".into(),
+            client_jar_file: dir.join("client.jar").to_string_lossy().to_string(),
+            index: dir.join("index.json").to_string_lossy().to_string(),
+            lwjgl: dir.join("assets/download").to_string_lossy().to_string(),
+            log: instance.join("minecraft/logs").to_string_lossy().to_string(),
+            modloader: None,
+            modloader_version: None,
+        };
+        let account = LaunchAccount {
+            username: "Steve".into(),
+            uuid: "0-0-0".into(),
+            access_token: "token123".into(),
+            user_type: "msa",
+            offline: false,
+        };
+        let plan3 = build_game_plan(
+            "old-pack",
+            &instance,
+            &cfg,
+            &profile,
+            &account,
+            &test_settings(),
+            &test_content(&dir),
+            AndroidAbi::Aarch64,
+        )
+        .unwrap();
+        let args3 = &plan3.spec.game_args;
+        assert!(
+            !args3.contains(&"--username".to_string()),
+            "no modern block on pre-1.6: {args3:?}"
+        );
+        assert_eq!(args3.first().map(String::as_str), Some("Steve"));
+        assert!(
+            args3.iter().any(|a| a.starts_with("token:")),
+            "the session token is positional"
+        );
+        assert!(
+            plan3.spec.main_class.contains("launchwrapper")
+                || plan3.spec.main_class.contains("Main"),
+            "pre-1.6 main class: {}",
+            plan3.spec.main_class
+        );
+        let _ = std::fs::remove_file(config::version_json_path("1.21.4").unwrap());
+        let _ = std::fs::remove_file(config::version_json_path("1.5.2").unwrap());
     }
 
     #[test]
