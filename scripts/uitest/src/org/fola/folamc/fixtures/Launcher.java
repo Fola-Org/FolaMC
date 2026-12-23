@@ -429,4 +429,60 @@ public final class Launcher {
     public static String instanceDeleteEntry(String rel, String category, String name) {
         return "{\"ok\":true,\"notice\":\"Deleted " + name + "\"}";
     }
+
+    // ── the mod page, updates, export, updater, live search, profile ──────
+    // (the bridge methods added with the parity work — same shapes as the
+    // device .so answers)
+
+    public static String modFiles(String source, String projectId) {
+        return "{\"files\":[{\"label\":\"1.0.0\",\"filename\":\"fabric-example-1.0.0.jar\","
+                + "\"url\":\"https://example.com/fabric-example-1.0.0.jar\",\"size\":123456,"
+                + "\"game_versions\":[\"1.20.4\"],\"loaders\":[\"fabric\"],"
+                + "\"date_published\":\"2026-12-01T00:00:00Z\",\"downloads\":42000}],"
+                + "\"game_versions\":[\"1.20.4\"],\"loaders\":[\"fabric\"]}";
+    }
+
+    public static String modInstall(String rel, String kind, String fileJson, String originJson) {
+        return "{\"ok\":true,\"path\":\"mods/fabric-example-1.0.0.jar\"}";
+    }
+
+    public static String modUpdatesCheck(String rel) {
+        return "{\"updates\":[{\"filename\":\"fabric-example-1.0.0.jar\",\"current\":\"1.0.0\","
+                + "\"file\":{\"label\":\"1.0.1\",\"filename\":\"fabric-example-1.0.1.jar\","
+                + "\"url\":\"https://example.com/fabric-example-1.0.1.jar\",\"size\":123999,"
+                + "\"game_versions\":[\"1.20.4\"],\"loaders\":[\"fabric\"],"
+                + "\"date_published\":\"2026-12-10T00:00:00Z\",\"downloads\":43000},"
+                + "\"source\":\"modrinth\",\"project_id\":\"AABBCCDD\"}]}";
+    }
+
+    public static String modUpdateApply(String rel, String filename) {
+        return "{\"ok\":true,\"label\":\"1.0.1\"}";
+    }
+
+    public static String instanceExport(String rel, String format, String sectionsJson, String destPath) {
+        return "{\"ok\":true,\"path\":\"" + destPath + "\",\"name\":\"export.zip\",\"bytes\":2048}";
+    }
+
+    public static String launcherUpdateCheck() {
+        return "{\"current\":\"0.1.0_05a\",\"latest\":\"0.1.0_05a\",\"latest_verid\":1,"
+                + "\"outdated\":false,\"artifact\":\"\",\"release_date\":\"\"}";
+    }
+
+    public static String launcherUpdateDownload() {
+        return "{\"ok\":true,\"path\":\"update/folamc.apk\",\"name\":\"FolaMC-0.1.0_05a.apk\",\"bytes\":1048576}";
+    }
+
+    public static String searchLive(String source, String kind, String query) {
+        return "{\"total\":1,\"items\":[{\"title\":\"Fabric Example\",\"description\":\"A fabric mod\","
+                + "\"author\":\"Ari\",\"downloads\":42000,\"follows\":1300,\"icon_url\":\"\"}]}";
+    }
+
+    public static String profileGet(String rel) {
+        return "{\"profile\":{\"ICON\":\"\",\"NAME\":\"Vanilla 1.0\",\"CLIENT_JAR_FILE\":\"\","
+                + "\"INDEX\":1,\"LWJGL\":\"\",\"LOG\":\"\"},\"loader\":\"\",\"loader_version\":\"\"}";
+    }
+
+    public static String profileSave(String rel, String profileJson) {
+        return "{\"ok\":true}";
+    }
 }

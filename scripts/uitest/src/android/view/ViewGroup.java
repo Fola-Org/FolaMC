@@ -98,6 +98,12 @@ public abstract class ViewGroup extends View {
         child.attach();
     }
 
+    public void removeViewAt(int index) {
+        if (index >= 0 && index < children.size()) {
+            removeView(children.get(index));
+        }
+    }
+
     public void removeView(View child) {
         children.remove(child);
         child.parent = null;

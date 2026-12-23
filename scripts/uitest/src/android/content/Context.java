@@ -18,6 +18,11 @@ public abstract class Context {
         return new File(System.getProperty("java.io.tmpdir"), "folamc-uitest");
     }
 
+    /** Harness shim: the app-storage fallback root. */
+    public File getExternalFilesDir(java.io.File type) {
+        return new File(System.getProperty("java.io.tmpdir"), "folamc-uitest-external");
+    }
+
     public ContentResolver getContentResolver() {
         return new ContentResolver();
     }

@@ -15,6 +15,7 @@ import org.fola.folamc.ui.MainView;
 import org.fola.folamc.ui.ModeSelectView;
 import org.fola.folamc.ui.Motion;
 import org.fola.folamc.ui.SplashView;
+import org.fola.folamc.ui.StorageGateView;
 
 /**
  * The FolaMC Android launcher — the RootView equivalent of the desktop
@@ -41,31 +42,17 @@ public final class MainActivity extends Activity {
     private ModeSelectView modeSelect;
     private MainView main;
 
+    /** The storage-permission gate (null once resolved). */
+    private View storageGate;
+    /** A notice kept until MainView exists (the fallback-data notice). */
+    private String pendingNotice;
+    private static final int REQUEST_STORAGE = 44;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
         FolaApp app = FolaApp.get();
-        app.worker(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    // Pin the launcher data folder (folamc/) to the app's
-                    // private storage before anything touches it.
-                    Launcher.init(getFilesDir().getAbsolutePath());
-                } catch (Throwable ignored) {
-                    // Engine/Launcher natives missing: the UI shows a
-                    // "library not loaded" card instead of crashing.
-                }
-                // Queue the loads only after init has pinned the data dir —
-                // settings/accounts read the wrong home otherwise. These
-                // still run on the shared worker pool (never the UI thread)
-                // and deliver their results through FolaApp's callbacks.
-                app.loadSettings(null);
-                app.loadAccounts(null);
-                app.loadVersionInfo();
-            }
-        });
 
         profile = DeviceProfile.of(getResources());
 
@@ -86,6 +73,108 @@ public final class MainActivity extends Activity {
         });
         root.addView(splash, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // The data folder is the PUBLIC /storage/emulated/0/folamcdata —
+        // users must be able to drop mods, packs and worlds in with any
+        // file manager, which Android/data forbids. Launcher.init pins
+        // exactly one root per process, so the pin only happens once the
+        // access resolved: granted → public now, declined → the fallback
+        // root with a notice.
+        if (DataHome.hasPublicAccess()) {
+            initLauncher(DataHome.publicDir());
+        } else {
+            showStorageGate();
+        }
+    }
+
+    /**
+     * Pin the launcher data root and queue the first loads. Runs on the
+     * worker pool; the migration moves any earlier private/fallback tree
+     * into the public home first (best effort, sources kept as backup).
+     */
+    private void initLauncher(final java.io.File dataDir) {
+        final FolaApp app = FolaApp.get();
+        app.worker(new Runnable() {
+            @Override
+            public void run() {
+                if (dataDir != null) {
+                    DataHome.migrateInto(dataDir, MainActivity.this);
+                }
+                try {
+                    Launcher.init(dataDir == null
+                            ? DataHome.fallbackDir(MainActivity.this).getAbsolutePath()
+                            : dataDir.getAbsolutePath());
+                } catch (Throwable ignored) {
+                    // Engine/Launcher natives missing: the UI shows a
+                    // "library not loaded" card instead of crashing.
+                }
+                // Queue the loads only after init has pinned the data dir —
+                // settings/accounts read the wrong home otherwise. These
+                // still run on the shared worker pool (never the UI thread)
+                // and deliver their results through FolaApp's callbacks.
+                app.loadSettings(null);
+                app.loadAccounts(null);
+                app.loadVersionInfo();
+            }
+        });
+    }
+
+    // ----------------------------------------------------------------
+    // Storage gate
+
+    /**
+     * The storage gate over the splash: the public folamcdata card
+     * (StorageGateView) until the permission resolves.
+     */
+    private void showStorageGate() {
+        StorageGateView gate = new StorageGateView(this, REQUEST_STORAGE,
+                new StorageGateView.Resolved() {
+                    @Override
+                    public void onGateResolved(java.io.File dir, String notice) {
+                        resolveStorageGate(dir, notice);
+                    }
+                });
+        root.addView(gate, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        storageGate = gate;
+    }
+
+    /** The gate resolved: pin {@code dir} and lift the card away. */
+    private void resolveStorageGate(java.io.File dir, String notice) {
+        if (storageGate == null) {
+            return;
+        }
+        View gate = storageGate;
+        storageGate = null;
+        pendingNotice = notice;
+        if (gate.getParent() == root) {
+            root.removeView(gate);
+        }
+        if (splash != null) {
+            // The splash timer was covered by the gate; give it its full
+            // run now (the desktop's reveal stays continuous).
+            splash.resetHold();
+        }
+        initLauncher(dir);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (storageGate != null && DataHome.hasPublicAccess()) {
+            // Back from the All-files-access screen with the grant.
+            resolveStorageGate(DataHome.publicDir(), null);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions,
+                                           int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_STORAGE && storageGate != null
+                && DataHome.hasPublicAccess()) {
+            resolveStorageGate(DataHome.publicDir(), null);
+        }
     }
 
     @Override
@@ -102,7 +191,7 @@ public final class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (splash != null) {
+        if (splash != null || storageGate != null) {
             return;
         }
         if (main != null && main.onBack()) {
@@ -198,6 +287,16 @@ public final class MainActivity extends Activity {
         transition(previous, main, true);
         if (main != null) {
             main.setSelected(0, false);
+            if (pendingNotice != null) {
+                final String notice = pendingNotice;
+                pendingNotice = null;
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        main.showNotice(notice);
+                    }
+                });
+            }
         }
     }
 

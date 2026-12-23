@@ -197,7 +197,7 @@ public class JSONObject {
         return out.toString();
     }
 
-    static final Object NULL = new Object() {
+    public static final Object NULL = new Object() {
         public String toString() {
             return "null";
         }

@@ -7,11 +7,16 @@ public class Intent {
             "android.intent.action.OPEN_DOCUMENT_TREE";
     public static final String CATEGORY_OPENABLE = "android.intent.category.OPENABLE";
     public static final String EXTRA_ALLOW_MULTIPLE = "android.intent.extra.ALLOW_MULTIPLE";
+    public static final String ACTION_CREATE_DOCUMENT = "android.intent.action.CREATE_DOCUMENT";
+    public static final String EXTRA_TITLE = "android.intent.extra.TITLE";
 
     public Intent() {
     }
 
     public Intent(String action) {
+    }
+
+    public Intent(String action, android.net.Uri uri) {
     }
 
     public Intent(android.content.Context packageContext, Class<?> cls) {

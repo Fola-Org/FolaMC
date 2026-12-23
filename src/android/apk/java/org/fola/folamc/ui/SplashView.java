@@ -26,8 +26,12 @@ public final class SplashView extends FrameLayout {
 
     private static final long HOLD_MS = 2600;
 
+    /** The finish callback (the host drops its reference). */
+    private final Listener listener;
+
     public SplashView(final Activity activity, final Listener listener) {
         super(activity);
+        this.listener = listener;
         setBackgroundColor(FolaApp.get().theme().background);
 
         FrameLayout content = new FrameLayout(activity);
@@ -89,16 +93,30 @@ public final class SplashView extends FrameLayout {
             // Harness: snapshot the settled splash, never exit.
             return;
         }
-        postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                exit(listener);
-            }
-        }, HOLD_MS);
+        postDelayed(exitRunnable, HOLD_MS);
     }
 
+    /**
+     * The storage gate covered the splash while the permission resolved:
+     * re-arm the hold timer so the reveal gets its full screen time
+     * (the desktop's hand-off stays continuous).
+     */
+    public void resetHold() {
+        removeCallbacks(exitRunnable);
+        if (!Motion.seen) {
+            postDelayed(exitRunnable, HOLD_MS);
+        }
+    }
+
+    private final Runnable exitRunnable = new Runnable() {
+        @Override
+        public void run() {
+            exit();
+        }
+    };
+
     /** The cover lifts away, then the host drops the reference. */
-    private void exit(final Listener listener) {
+    private void exit() {
         animate()
                 .alpha(0f)
                 .scaleX(1.06f).scaleY(1.06f)

@@ -182,6 +182,18 @@ public final class Render {
         DeviceProfile deviceProfile = profile(size);
         FolaTheme.Spec theme = FolaApp.get().theme();
 
+        // 00 — the storage gate (the public folamcdata permission card)
+        FrameLayout gateRoot = root(size);
+        org.fola.folamc.ui.StorageGateView gate =
+                org.fola.folamc.ui.StorageGateView.create(activity, 44,
+                        new org.fola.folamc.ui.StorageGateView.Resolved() {
+                            @Override
+                            public void onGateResolved(java.io.File dir, String notice) {
+                            }
+                        });
+        mount(gateRoot, gate, size);
+        snapshot(gateRoot, new File(dir, "00-storage-gate.png"));
+
         // 01 — splash (settled)
         FrameLayout root = root(size);
         SplashView splash = new SplashView(activity, new SplashView.Listener() {

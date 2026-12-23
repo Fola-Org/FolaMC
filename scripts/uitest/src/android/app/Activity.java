@@ -56,6 +56,21 @@ public abstract class Activity extends Context {
     public void onConfigurationChanged(android.content.res.Configuration newConfig) {
     }
 
+    protected void onResume() {
+    }
+
+    public String getPackageName() {
+        return "org.fola.folamc";
+    }
+
+    public void requestPermissions(String[] permissions, int requestCode) {
+        // (the harness auto-grants: onPermissionResult is fired by the test)
+    }
+
+    public void onRequestPermissionsResult(int requestCode, String[] permissions,
+                                            int[] grantResults) {
+    }
+
     public void startActivityForResult(Intent intent, int requestCode) {
     }
 

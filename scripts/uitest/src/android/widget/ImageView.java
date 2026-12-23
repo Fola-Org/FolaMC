@@ -39,6 +39,10 @@ public class ImageView extends View {
         this.tint = color;
     }
 
+    public void setColorFilter(android.graphics.PorterDuffColorFilter filter) {
+        this.tint = 0; // (null clears the tint on the device)
+    }
+
     public void setScaleType(ScaleType type) {
         this.scaleType = type;
     }
