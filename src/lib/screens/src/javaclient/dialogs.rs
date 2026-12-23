@@ -414,9 +414,13 @@ fn destination_row_body(
     );
     div()
         .w_full()
-        // The lists spec's two-line row anatomy: 16dp leading/trailing
-        // padding, 16dp between the leading badge and the text block.
+        // The lists-spec's two-line row anatomy: 16dp leading/trailing
+        // padding, 16dp between the leading badge and the text block —
+        // and 12dp ABOVE AND BELOW the content (picture 5's 'Size': the
+        // 34dp badge and the two text lines used to fill the row edge
+        // to edge, with ~1.5dp of air, so every row read as crammed).
         .px(sp(SP_4))
+        .py(sp(SP_3))
         .flex()
         .flex_row()
         .items_center()
@@ -1873,6 +1877,10 @@ impl JavaClientView {
         let mut dialog = MaterialDialog::new("java-destination-dialog")
             .size(DialogSize::Medium)
             .width(460.0)
+            // Picture 5's 'Size': on a narrow window the 560dp basic
+            // dialog swallowed nearly the whole surface — the destination
+            // menu now never grows past the window less its margins.
+            .max_width(f32::from(window.bounds().size.width) - 48.0)
             .headline("Choose a destination")
             .animation(DialogAnimation::SlideUp)
             .modal(self.dialogs.destination_open)
