@@ -79,7 +79,7 @@ pub fn platform_install_key() -> &'static str {
 /// unloaded (the picker fills them row by row).
 pub fn rows_from_index(index: &launcher_core::update::UpdateIndex) -> Vec<ReleaseRow> {
     let mut rows: Vec<ReleaseRow> = index.releases.iter().map(ReleaseRow::from_release).collect();
-    rows.sort_by(|a, b| b.verid.cmp(&a.verid));
+    rows.sort_by_key(|row| std::cmp::Reverse(row.verid));
     rows
 }
 
