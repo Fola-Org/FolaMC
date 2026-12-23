@@ -23,7 +23,10 @@
 #                                      Binary/LINUX entry points at;
 #                                      FolaMC-<arch>.AppImage; the
 #                                      folamc-installer wizard beside them)
-#   Build/macos/bin/folamc            (+ the updater helper beside it)
+#   Build/macos/bin/folamc + updater  (+ Build/macos/FolaMC.app and the
+#                                      folamc.dmg FolaAssets' Binary/MACOS
+#                                      entry points at; the installer
+#                                      wizard beside them)
 #   Build/android/FolaMC-<version>-<abi>.apk   <- installable (org.fola.folamc)
 #   Build/android/<abi>/libdayzmc_mobile_java.{a,so,rlib}
 #
@@ -481,6 +484,106 @@ DESKTOP
 
     "$cache/squashfs-root/AppRun" "$appdir" "Build/linux/bin/FolaMC-$arch.AppImage"
     say "    -> Build/linux/bin/FolaMC-$arch.AppImage"
+}
+
+# ---------------------------------------------------------------------------
+# macOS .app bundle + .dmg
+# ---------------------------------------------------------------------------
+
+# Assemble Build/macos/FolaMC.app (launcher + updater inside
+# Contents/MacOS, the icon converted to a real .icns) and wrap it into
+# Build/macos/folamc.dmg — the artifact FolaAssets publishes as
+# Binary/MACOS/1/folamc.dmg. The installer wizard places a .dmg for its
+# native flow, and the updater mounts it and copies the contents over
+# the running install, so the .app inside is the update payload itself.
+build_macos_dmg() {
+    [ "$HOST" = macos ] || { note "macos dmg: needs a macOS host (hdiutil) — skipped"; return 1; }
+
+    local appdir="Build/macos/FolaMC.app"
+    rm -rf "$appdir"
+    mkdir -p "$appdir/Contents/MacOS" "$appdir/Contents/Resources"
+
+    cp "Build/macos/bin/$BIN_NAME" "$appdir/Contents/MacOS/$BIN_NAME"
+    if [ -f "Build/macos/bin/updater" ]; then
+        cp "Build/macos/bin/updater" "$appdir/Contents/MacOS/updater"
+    else
+        note "macos dmg: the updater helper was not built — the .app ships without it"
+    fi
+
+    # The app version (Info.plist wants it): read it out of the
+    # workspace manifest instead of hardcoding a number that rots.
+    local ver
+    ver="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)"
+    [ -n "$ver" ] || ver="0.1.0"
+
+    # The .icns: grow a full iconset out of the launcher's 512px icon.
+    # sips + iconutil only exist on macOS; every step is best-effort so a
+    # missing icon never fails the release.
+    local icon_src="src/lib/ui-kit/src/assets/512/Try2hardx/launcher.png"
+    if [ -f "$icon_src" ] && command -v iconutil >/dev/null 2>&1; then
+        local iconset="Build/.dmg-icon.iconset" size png
+        rm -rf "$iconset"
+        mkdir -p "$iconset"
+        for size in 16 32 128 256 512; do
+            png="$iconset/icon_${size}x${size}.png"
+            sips -z "$size" "$size" "$icon_src" --out "$png" >/dev/null 2>&1 || true
+            png="$iconset/icon_${size}x${size}@2x.png"
+            sips -z $((size * 2)) $((size * 2)) "$icon_src" --out "$png" >/dev/null 2>&1 || true
+        done
+        if iconutil -c icns "$iconset" -o "$appdir/Contents/Resources/AppIcon.icns" >/dev/null 2>&1; then
+            say "    -> FolaMC.app/Contents/Resources/AppIcon.icns"
+        else
+            note "macos dmg: the .icns conversion failed — the .app ships without an icon"
+        fi
+        rm -rf "$iconset"
+    else
+        note "macos dmg: sips/iconutil unavailable — the .app ships without an icon"
+    fi
+
+    cat > "$appdir/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>FolaMC</string>
+    <key>CFBundleDisplayName</key><string>FolaMC</string>
+    <key>CFBundleIdentifier</key><string>org.fola.folamc</string>
+    <key>CFBundleVersion</key><string>$ver</string>
+    <key>CFBundleShortVersionString</key><string>$ver</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleExecutable</key><string>folamc</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>LSMinimumSystemVersion</key><string>11.0</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.games</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+</dict>
+</plist>
+PLIST
+
+    # Ad-hoc signature (no identity, no Apple account): arm64 Gatekeeper
+    # refuses to run fully unsigned downloads at all, while an ad-hoc
+    # signed bundle gets the right-click > Open escape hatch.
+    if command -v codesign >/dev/null 2>&1; then
+        if codesign --force --sign - "$appdir" >/dev/null 2>&1; then
+            say "    -> FolaMC.app ad-hoc signed"
+        else
+            note "macos dmg: the ad-hoc codesign failed — the .app stays unsigned"
+        fi
+    fi
+
+    say "    -> Build/macos/FolaMC.app ($BIN_NAME + updater)"
+
+    if ! command -v hdiutil >/dev/null 2>&1; then
+        note "macos dmg: hdiutil not found — the .dmg step was skipped"
+        return 1
+    fi
+    rm -f "Build/macos/folamc.dmg"
+    if ! hdiutil create -volname "FolaMC" -srcfolder "$appdir" -ov -format UDZO "Build/macos/folamc.dmg" >/dev/null; then
+        note "macos dmg: hdiutil failed"
+        return 1
+    fi
+    say "    -> Build/macos/folamc.dmg (FolaMC.app, for FolaAssets Binary/MACOS)"
 }
 
 # ---------------------------------------------------------------------------
@@ -1220,6 +1323,9 @@ for target in "${TARGETS[@]}"; do
                         package_linux_zip || SKIPPED+=("linux zip")
                         build_appimage || SKIPPED+=("linux appimage")
                         ;;
+                    macos)
+                        build_macos_dmg || SKIPPED+=("macos dmg")
+                        ;;
                 esac
             else
                 SKIPPED+=("$target")
@@ -1237,6 +1343,13 @@ for target in "${TARGETS[@]}"; do
                 say "  $target: Build/$target/bin/"
             else
                 say "  $target: SKIPPED/FAILED"
+            fi
+            if [ "$target" = macos ]; then
+                if [ -f "Build/macos/folamc.dmg" ]; then
+                    say "  dmg:     Build/macos/folamc.dmg (FolaMC.app)"
+                else
+                    say "  dmg:     SKIPPED/FAILED"
+                fi
             fi
             ;;
         linux)
