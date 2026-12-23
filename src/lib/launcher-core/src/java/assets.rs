@@ -182,6 +182,111 @@ pub fn needs_index(version: &str) -> bool {
 }
 
 // ---------------------------------------------------------------------------
+// The pre-1.6 resources folder — the legacy sound fix
+// ---------------------------------------------------------------------------
+
+/// Rebuild the `resources` folder inside a pre-1.6 game dir — the legacy
+/// sound fix.
+///
+/// Minecraft 1.0–1.5.2 boots its sound system by syncing from the
+/// long-dead `http://s3.amazonaws.com/MinecraftResources/` bucket
+/// (`java.io.FileNotFoundException` and the SoundSystem silently shuts
+/// down — no sound at all). What the game actually reads at runtime is
+/// `<game dir>/resources/` — which is exactly what the "legacy" asset
+/// index maps to. This materializes every index object the old sound
+/// system expects, from the shared asset-objects store:
+///
+/// 1. the version's asset index (cached at prepare time, fetched on
+///    demand);
+/// 2. any still-missing object downloads through the normal objects
+///    step (the legacy index IS the pre-1.6 sound pack, ~100 MB on the
+///    first pre-1.6 launch — the same files the old launcher synced);
+/// 3. every object copies to `resources/<index name>` when absent or
+///    size-mismatched — a no-op walk after the first launch.
+///
+/// Blocking — call from a background executor. Returns how many files
+/// the sync copied this run.
+pub fn sync_legacy_resources_blocking(game_dir: &std::path::Path, version: &str) -> Result<usize> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("building the legacy resources runtime")?;
+    let (index_id, index) = rt.block_on(download_index(version))?;
+
+    // Only the legacy indexes map to a resources folder ("legacy" is the
+    // 1.0–1.5.2 id; "pre-1.6" is the modern-era name for the same pack).
+    // Modern indexes (1.6+) read from the assets dir instead — nothing to
+    // rebuild there.
+    if !index_id.contains("legacy") && !index_id.contains("pre-1.6") {
+        return Ok(0);
+    }
+    let objects = index
+        .get("objects")
+        .and_then(|o| o.as_object())
+        .ok_or_else(|| anyhow!("the asset index has no objects map"))?;
+
+    // Any object the store is missing (a pre-1.6 version prepared before
+    // the objects step existed) downloads first — same worker pool the
+    // vanilla prep uses.
+    let missing = objects
+        .iter()
+        .filter(|(_, obj)| {
+            obj.get("hash")
+                .and_then(|h| h.as_str())
+                .and_then(|hash| config::asset_object_path(hash).ok())
+                .map(|path| !path.is_file())
+                .unwrap_or(false)
+        })
+        .count();
+    if missing > 0 {
+        let progress = ProgressHandle::new();
+        progress.set_objects_total(objects.len() as u64);
+        download_objects_blocking(&index, &progress)?;
+    }
+
+    let resources_dir = game_dir.join("resources");
+    std::fs::create_dir_all(&resources_dir)
+        .with_context(|| format!("creating {}", resources_dir.display()))?;
+    let mut copied = 0usize;
+    for (name, obj) in objects {
+        let Some(hash) = obj.get("hash").and_then(|h| h.as_str()) else {
+            continue;
+        };
+        let size = obj.get("size").and_then(|s| s.as_u64()).unwrap_or(0);
+        let Ok(src) = config::asset_object_path(hash) else {
+            continue;
+        };
+        if !src.is_file() {
+            tracing::warn!("legacy resource {name}: object {hash} is missing");
+            continue;
+        }
+        // The index names are the game's own relative paths
+        // (`sound3/random/bow.wav`) — never let one escape the folder.
+        if name.contains("..") || name.starts_with('/') || name.starts_with('\\') {
+            continue;
+        }
+        let dest = resources_dir.join(name);
+        let present_right_size = std::fs::metadata(&dest)
+            .map(|meta| size == 0 || meta.len() == size)
+            .unwrap_or(false);
+        if dest.is_file() && present_right_size {
+            continue;
+        }
+        let Some(parent) = dest.parent() else { continue };
+        std::fs::create_dir_all(parent).ok();
+        if let Err(e) = std::fs::copy(&src, &dest) {
+            tracing::warn!("legacy resource {name}: {e}");
+            continue;
+        }
+        copied += 1;
+    }
+    if copied > 0 {
+        tracing::info!("Legacy resources: {copied} file(s) synced into the game's resources folder");
+    }
+    Ok(copied)
+}
+
+// ---------------------------------------------------------------------------
 // Version / index fetching (async — driven by a caller's runtime)
 // ---------------------------------------------------------------------------
 

@@ -683,6 +683,21 @@ pub fn build_launch_plan(
 
     let assets_dir = config::assets_dir()?;
 
+    // The pre-1.6 boot reads its sounds from `<game dir>/resources/` —
+    // without it the old sound system hits the dead MinecraftResources
+    // bucket and the game runs silent. Best-effort: the launch continues
+    // when the sync fails (offline, missing index); the game's own log
+    // says what is missing.
+    if version_is_pre_1_6(&cfg.game_version) {
+        if let Err(e) = crate::java::assets::sync_legacy_resources_blocking(&cwd, &cfg.game_version)
+        {
+            tracing::warn!("legacy resources sync failed (sounds may be missing): {e:#}");
+        }
+    }
+
+    // The window icons VanillaTweakInjector reads at boot (see the fn).
+    ensure_window_icons(&assets_dir);
+
     // The modloader this launch uses: the profile's MODLOADER field wins
     // (the user may have switched it in the editor); older profiles fall
     // back to the instance config's loader. Fabric / Quilt boot through
@@ -840,7 +855,9 @@ pub fn ensure_launch_dependencies(cfg: &InstanceConfig) {
     }
 }
 
-/// The full command line a plan runs (the console shows it on launch).
+/// The full command line a plan runs. Careful: this carries the whole
+/// classpath AND the account's session token — the console deliberately
+/// shows the compact [`plan_summary`] instead.
 pub fn plan_command(plan: &LaunchPlan) -> String {
     use std::fmt::Write;
     let mut out = String::new();
@@ -861,6 +878,44 @@ pub fn plan_command(plan: &LaunchPlan) -> String {
         let _ = write!(out, " {arg}");
     }
     out
+}
+
+/// A compact one-line summary of what the launch runs — the console's
+/// launch header. The old console printed the FULL command line: a
+/// screen-wide classpath wall that also leaked the Microsoft session
+/// token; this says what the launch actually is in one readable line.
+pub fn plan_summary(plan: &LaunchPlan) -> String {
+    format!(
+        "Main class {} — {} jar(s) on the classpath",
+        plan.main_class,
+        plan.classpath.len()
+    )
+}
+
+/// Write the window icons launchwrapper's `VanillaTweakInjector` looks
+/// for — `<assetsDir>/icons/icon_16x16.png` + `icon_32x32.png` (the
+/// pre-1.6 boot reads them for the window's title bar). Missing icons
+/// leave the `javax.imageio.IIOException: Can't read input file!`
+/// stack in every pre-1.6 launch log. Best-effort: present files are
+/// never rewritten, failures only warn.
+fn ensure_window_icons(assets_dir: &Path) {
+    const ICON_16: &[u8] = include_bytes!("../../assets/icons/icon_16x16.png");
+    const ICON_32: &[u8] = include_bytes!("../../assets/icons/icon_32x32.png");
+    let icons = [("icon_16x16.png", ICON_16), ("icon_32x32.png", ICON_32)];
+    let dir = assets_dir.join("icons");
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        tracing::warn!("window icons folder {}: {e}", dir.display());
+        return;
+    }
+    for (name, bytes) in icons {
+        let dest = dir.join(name);
+        if dest.is_file() {
+            continue;
+        }
+        if let Err(e) = std::fs::write(&dest, bytes) {
+            tracing::warn!("window icon {}: {e}", dest.display());
+        }
+    }
 }
 
 /// Spawn the game: the java process with piped stdout / stderr (the

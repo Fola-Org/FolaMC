@@ -51,6 +51,22 @@ fn push_capped(buf: &Arc<Mutex<Vec<String>>>, line: impl Into<String>) {
     }
 }
 
+/// The game-output noise filter — the launch log's diet. The old clients
+/// spew lines nobody acts on: jinput's permission failure for every
+/// `/dev/input/eventN` device (a 17-line wall per launch on most Linux
+/// boxes), the java.util.logging headers those come wrapped in, and the
+/// blank separators around them — which buried the game's real output.
+/// Lines are dropped verbatim, never rewritten; everything else (even
+/// LWJGL's own INFO lines) streams as before.
+fn console_noise(line: &str) -> bool {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    trimmed.contains("Failed to open device")
+        || trimmed.contains("net.java.games.input.ControllerEnvironment")
+}
+
 // ─── A running game ─────────────────────────────────────────────────────────
 
 /// One live game process, keyed by the instance's rel folder. The reader
@@ -444,7 +460,7 @@ impl JavaClientView {
         };
 
         // The console's shared line buffer + the reader threads that fill
-        // it (the game's stdout and stderr, merged, capped).
+        // it (the game's stdout and stderr, merged, capped, noise-filtered).
         let lines = Arc::new(Mutex::new(Vec::<String>::new()));
         push_capped(
             &lines,
@@ -457,12 +473,16 @@ impl JavaClientView {
             &lines,
             format!("[FolaMC] Java: {}", plan.java_exe.to_string_lossy()),
         );
-        push_capped(&lines, format!("[FolaMC] {}", launch::plan_command(&plan)));
+        // The compact launch summary — the old full command line was a
+        // classpath wall that also printed the session token.
+        push_capped(&lines, format!("[FolaMC] {}", launch::plan_summary(&plan)));
         if let Some(stdout) = stdout {
             let sink = Arc::clone(&lines);
             std::thread::spawn(move || {
                 for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                    push_capped(&sink, line);
+                    if !console_noise(&line) {
+                        push_capped(&sink, line);
+                    }
                 }
             });
         }
@@ -470,7 +490,9 @@ impl JavaClientView {
             let sink = Arc::clone(&lines);
             std::thread::spawn(move || {
                 for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                    push_capped(&sink, line);
+                    if !console_noise(&line) {
+                        push_capped(&sink, line);
+                    }
                 }
             });
         }
@@ -1575,5 +1597,40 @@ impl JavaClientView {
             },
             cx,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // See skin3d.rs: importing the kit's test macro wholesale would shadow
+    // the built-in #[test], so the helper under test is imported directly.
+    use super::console_noise;
+
+    #[test]
+    fn jinput_device_spam_is_noise() {
+        // The 17-line wall jinput prints on most Linux boxes, plus the
+        // java.util.logging headers it arrives wrapped in.
+        assert!(console_noise(
+            "INFO: Failed to open device (/dev/input/event13): Failed to open device /dev/input/event13 (13)"
+        ));
+        assert!(console_noise(
+            "Dec 24, 2026 5:38:28 AM net.java.games.input.ControllerEnvironment log"
+        ));
+        assert!(console_noise("   "));
+        assert!(console_noise(""));
+    }
+
+    #[test]
+    fn real_game_output_streams_through() {
+        assert!(!console_noise("[FolaMC] Launching Vanilla 1.0 — Vanilla 1.0"));
+        assert!(!console_noise("INFO: Loading: net.java.games.input.LinuxEnvironmentPlugin"));
+        assert!(!console_noise("INFO: Linux plugin claims to have found 0 controllers"));
+        assert!(!console_noise("Starting up SoundSystem..."));
+        assert!(!console_noise("27 achievements"));
+        // An error that matters (the dead-sounds stack of a pre-1.6 game
+        // without its resources folder) must stay visible.
+        assert!(!console_noise(
+            "java.io.FileNotFoundException: http://s3.amazonaws.com/MinecraftResources/"
+        ));
     }
 }
