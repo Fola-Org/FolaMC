@@ -212,7 +212,9 @@ public final class ModeSelectView extends ScrollView {
         return button;
     }
 
-    /** Persist the engine choice through the shared settings code. */
+    /** Persist the engine choice through the shared settings code, and
+     *  write the launcher.conf ENGINEPAGE_SELECTED flag right next to it —
+     *  the desktop's two writes in one pick. */
     private void pick(final String engine, final boolean enterShell) {
         FolaApp app = FolaApp.get();
         try {
@@ -224,6 +226,18 @@ public final class ModeSelectView extends ScrollView {
         app.saveSettings(new FolaApp.Ui<Boolean>() {
             @Override
             public void onUi(Boolean ok) {
+                // The conf flag is a plain file write — the worker pool.
+                app.worker(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            Launcher.confSetEnginepageSelected(true);
+                        } catch (Throwable ignored) {
+                            // older .so without the shim — the conf flag
+                            // is bookkeeping only, never fatal
+                        }
+                    }
+                });
                 if (enterShell) {
                     listener.onEngineChosen();
                 }

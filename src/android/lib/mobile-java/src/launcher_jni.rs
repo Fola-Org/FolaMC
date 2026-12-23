@@ -2358,6 +2358,25 @@ pub fn discord_shutdown() -> String {
     json!({ "ok": true }).to_string()
 }
 
+// ---------------------------------------------------------------------------
+// launcher.conf writes (the desktop's mode-select bookkeeping)
+// ---------------------------------------------------------------------------
+
+/// `Launcher.confSetEnginepageSelected(selected)` — the launcher.conf
+/// ENGINEPAGE_SELECTED flag the desktop's mode select writes next to
+/// persisting `engine` in settings.json (both Choose-Java and
+/// Choose-Rust paths call it). The shared core owns the file; this is
+/// the same write, exposed so the Android picker keeps the conf byte
+/// identical between platforms. `set_loginscreen_skipped` needs no twin:
+/// the shared auth flows (device code / elyby / the session save) write
+/// it themselves on both platforms.
+pub fn conf_set_enginepage_selected(selected: bool) -> String {
+    ok_or(|| {
+        data::set_enginepage_selected(selected)?;
+        Ok(json!({ "ok": true, "enginepage_selected": selected }).to_string())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

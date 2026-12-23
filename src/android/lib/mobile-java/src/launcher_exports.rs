@@ -26,7 +26,7 @@
 //! an NDK.
 
 use std::ffi::CString;
-use std::os::raw::{c_char, c_void};
+use std::os::raw::{c_char, c_uchar, c_void};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use serde_json::json;
@@ -37,6 +37,7 @@ use crate::launcher_jni;
 type JNIEnv = *mut c_void; // JNIEnv*
 type JClass = *mut c_void;
 type JString = *mut c_void;
+type JBoolean = c_uchar; // JNI's jboolean (u8: 0 = false, anything else true)
 
 /// `JNINativeInterface` slot of `NewStringUTF`.
 const NEW_STRING_UTF: usize = 167;
@@ -1145,4 +1146,21 @@ pub extern "C" fn Java_org_fola_folamc_Launcher_discordShutdown(
     _class: JClass,
 ) -> JString {
     guarded(env, "discordShutdown", launcher_jni::discord_shutdown)
+}
+
+// ── launcher.conf writes (the mode-select bookkeeping) ───────────────────
+
+/// `Launcher.confSetEnginepageSelected(selected)` — the launcher.conf
+/// ENGINEPAGE_SELECTED flag the desktop's mode select writes alongside
+/// persisting `engine` in settings.json.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_confSetEnginepageSelected(
+    env: JNIEnv,
+    _class: JClass,
+    selected: JBoolean,
+) -> JString {
+    let sel = selected != 0;
+    guarded(env, "confSetEnginepageSelected", move || {
+        launcher_jni::conf_set_enginepage_selected(sel)
+    })
 }

@@ -427,4 +427,14 @@ public final class Launcher {
      * path does the same).
      */
     public static native String discordShutdown();
+
+    // ── launcher.conf (the mode-select bookkeeping) ───────────────────────
+
+    /**
+     * The launcher.conf ENGINEPAGE_SELECTED flag the desktop's mode
+     * select writes alongside persisting `engine` in settings.json —
+     * called by both Choose-Java and Choose-Rust so the conf file stays
+     * byte-identical between platforms.
+     */
+    public static native String confSetEnginepageSelected(boolean selected);
 }
