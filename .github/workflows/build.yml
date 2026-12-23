@@ -1,18 +1,40 @@
 name: Build
 
+# Manual dispatch ONLY — nothing here starts on push/PR/cron, so the
+# repo spends zero CI minutes unless a user clicks "Run workflow".
+#
+# The desktop family builds per CPU flavor (the arch matrix):
+#   amd64   — the universal x86-64 baseline, runs on every 64-bit
+#             AMD/Intel PC ever shipped (Windows + Linux).
+#   intel64 — the x86-64-v3 tuning (AVX2/FMA/BMI2), for modern CPUs:
+#             Intel Haswell (2013)+ / AMD Zen (2017)+ (Windows + Linux).
+#   arm64   — Apple Silicon, M-series (macOS; macOS is arm64 only).
+# Each leg names its installer wizard after the flavor —
+# folamc-installer-win-<tag>.exe / folamc-installer-linux-<tag> /
+# folamc-installer-macos-arm64 — so users pick the right optimized
+# binary for their PC's CPU.
+
 on:
   workflow_dispatch:
     inputs:
-      windows:
-        description: 'Windows — folamc.exe + updater.exe + the .dlls deployed alongside them, the folamc.zip payload + the installer wizard (x64, MSVC)'
+      windows_amd64:
+        description: 'Windows amd64 — universal x86-64 baseline: every 64-bit AMD/Intel PC (x64, MSVC)'
         type: boolean
         default: true
-      linux:
-        description: 'Linux — folamc + updater, the folamc.zip payload, FolaMC-<arch>.AppImage + the installer wizard (x64)'
+      windows_intel64:
+        description: 'Windows intel64 — x86-64-v3 (AVX2-era): Intel 2013+ / AMD Zen+ (x64, MSVC)'
         type: boolean
         default: true
-      macos:
-        description: 'macOS — FolaMC.app + folamc.dmg, the binaries + the installer wizard (Apple Silicon)'
+      linux_amd64:
+        description: 'Linux amd64 — universal x86-64 baseline: every 64-bit AMD/Intel PC'
+        type: boolean
+        default: true
+      linux_intel64:
+        description: 'Linux intel64 — x86-64-v3 (AVX2-era): Intel 2013+ / AMD Zen+'
+        type: boolean
+        default: true
+      macos_arm64:
+        description: 'macOS arm64 — Apple Silicon (M-series)'
         type: boolean
         default: true
       android:
@@ -25,8 +47,9 @@ on:
         default: 'aarch64-linux-android armv7-linux-androideabi x86_64-linux-android'
 
 run-name: >-
-  build — win:${{ inputs.windows }} linux:${{ inputs.linux }}
-  mac:${{ inputs.macos }} android:${{ inputs.android }}
+  build — win-amd64:${{ inputs.windows_amd64 }} win-intel64:${{ inputs.windows_intel64 }}
+  linux-amd64:${{ inputs.linux_amd64 }} linux-intel64:${{ inputs.linux_intel64 }}
+  mac-arm64:${{ inputs.macos_arm64 }} android:${{ inputs.android }}
 
 permissions:
   contents: read
@@ -41,10 +64,21 @@ env:
 
 jobs:
   windows:
-    name: Windows (x64, MSVC)
-    if: ${{ inputs.windows }}
+    name: Windows ${{ matrix.tag }} (x64, MSVC)
+    if: ${{ (matrix.tag == 'amd64' && inputs.windows_amd64) || (matrix.tag == 'intel64' && inputs.windows_intel64) }}
     runs-on: windows-latest
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tag: amd64
+            cpu: x86-64
+          - tag: intel64
+            cpu: x86-64-v3
+    env:
+      RUSTFLAGS: -C target-cpu=${{ matrix.cpu }}
+      FOLAMC_ARCH_TAG: ${{ matrix.tag }}
     steps:
       - uses: actions/checkout@v4
 
@@ -55,6 +89,8 @@ jobs:
           components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-${{ matrix.tag }}
 
       - name: Build (build.ps1, target 0 — the whole desktop family)
         shell: pwsh
@@ -70,7 +106,7 @@ jobs:
             'Build/windows/bin/folamc.exe',
             'Build/windows/bin/updater.exe',
             'Build/windows/folamc.zip',
-            'Build/windows/folamc-installer.exe'
+            'Build/windows/folamc-installer-win-${{ matrix.tag }}.exe'
           )) {
             if (-not (Test-Path $p)) { $missing += $p }
           }
@@ -94,28 +130,39 @@ jobs:
             if ($zipExe.Count -eq 0)  { $missing += 'folamc.exe inside folamc.zip' }
           }
           if ($missing.Count -gt 0) {
-            Write-Host "error: the Windows release family is incomplete — missing: $($missing -join ', ')"
+            Write-Host "error: the Windows ${{ matrix.tag }} release family is incomplete — missing: $($missing -join ', ')"
             exit 1
           }
-          Write-Host "payload OK: folamc.exe + updater.exe + $($dlls.Count) .dlls deployed alongside + folamc.zip (exe + dlls) + folamc-installer.exe"
+          Write-Host "payload OK (win-${{ matrix.tag }}, -C target-cpu=${{ matrix.cpu }}): folamc.exe + updater.exe + $($dlls.Count) .dlls deployed alongside + folamc.zip (exe + dlls) + folamc-installer-win-${{ matrix.tag }}.exe"
 
       - name: Upload the Windows release family
         uses: actions/upload-artifact@v4
         with:
-          name: folamc-windows-x64
+          name: folamc-windows-${{ matrix.tag }}
           path: |
             Build/windows/bin/folamc.exe
             Build/windows/bin/updater.exe
             Build/windows/bin/*.dll
             Build/windows/folamc.zip
-            Build/windows/folamc-installer.exe
+            Build/windows/folamc-installer-win-${{ matrix.tag }}.exe
           if-no-files-found: error
 
   linux:
-    name: Linux (x64)
-    if: ${{ inputs.linux }}
+    name: Linux ${{ matrix.tag }} (x64)
+    if: ${{ (matrix.tag == 'amd64' && inputs.linux_amd64) || (matrix.tag == 'intel64' && inputs.linux_intel64) }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tag: amd64
+            cpu: x86-64
+          - tag: intel64
+            cpu: x86-64-v3
+    env:
+      RUSTFLAGS: -C target-cpu=${{ matrix.cpu }}
+      FOLAMC_ARCH_TAG: ${{ matrix.tag }}
     steps:
       - uses: actions/checkout@v4
 
@@ -141,6 +188,8 @@ jobs:
           components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-${{ matrix.tag }}
 
       - name: Build (build.sh, target 1 — the whole desktop family)
         run: bash build.sh
@@ -154,36 +203,46 @@ jobs:
             Build/linux/bin/folamc \
             Build/linux/bin/updater \
             Build/linux/folamc.zip \
-            Build/linux/folamc-installer \
-            Build/linux/bin/FolaMC-x86_64.AppImage
+            "Build/linux/bin/FolaMC-${{ matrix.tag }}.AppImage" \
+            "Build/linux/folamc-installer-linux-${{ matrix.tag }}"
           do
             [ -e "$p" ] || missing+=("$p")
           done
           if [ "${#missing[@]}" -gt 0 ]; then
-            printf 'error: the Linux release family is incomplete — missing: %s\n' "${missing[*]}"
+            printf 'error: the Linux ${{ matrix.tag }} release family is incomplete — missing: %s\n' "${missing[*]}"
             exit 1
           fi
-          echo 'payload OK: folamc + updater + folamc.zip + AppImage + folamc-installer'
+          echo "payload OK (linux-${{ matrix.tag }}, -C target-cpu=${{ matrix.cpu }}): folamc + updater + folamc.zip + FolaMC-${{ matrix.tag }}.AppImage + folamc-installer-linux-${{ matrix.tag }}"
 
       - name: Upload the Linux release family
         uses: actions/upload-artifact@v4
         with:
-          name: folamc-linux-x64
+          name: folamc-linux-${{ matrix.tag }}
           path: |
             Build/linux/bin/folamc
             Build/linux/bin/updater
             Build/linux/folamc.zip
-            Build/linux/bin/FolaMC-*.AppImage
-            Build/linux/folamc-installer
+            Build/linux/bin/FolaMC-${{ matrix.tag }}.AppImage
+            Build/linux/folamc-installer-linux-${{ matrix.tag }}
           if-no-files-found: error
 
   macos:
-    name: macOS (Apple Silicon)
-    if: ${{ inputs.macos }}
+    name: macOS arm64 (Apple Silicon)
+    if: ${{ inputs.macos_arm64 }}
     runs-on: macos-latest
     timeout-minutes: 120
+    env:
+      # Every M-series chip (M1/M2/M3/M4) is a superset of the M1
+      # feature set, so apple-m1 tuning is safe across all of them.
+      RUSTFLAGS: -C target-cpu=apple-m1
+      FOLAMC_ARCH_TAG: arm64
     steps:
       - uses: actions/checkout@v4
+
+      - name: Guard — Apple Silicon runner only
+        run: |
+          [ "$(uname -m)" = "arm64" ] \
+            || { echo "error: expected an arm64 (Apple Silicon) runner, got $(uname -m)"; exit 1; }
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@master
@@ -205,15 +264,15 @@ jobs:
             Build/macos/bin/folamc \
             Build/macos/bin/updater \
             Build/macos/folamc.dmg \
-            Build/macos/folamc-installer
+            Build/macos/folamc-installer-macos-arm64
           do
             [ -e "$p" ] || missing+=("$p")
           done
           if [ "${#missing[@]}" -gt 0 ]; then
-            printf 'error: the macOS release family is incomplete — missing: %s\n' "${missing[*]}"
+            printf 'error: the macOS arm64 release family is incomplete — missing: %s\n' "${missing[*]}"
             exit 1
           fi
-          echo 'payload OK: folamc + updater + FolaMC.app in folamc.dmg + folamc-installer'
+          echo 'payload OK (macos-arm64, -C target-cpu=apple-m1): folamc + updater + FolaMC.app in folamc.dmg + folamc-installer-macos-arm64'
 
       - name: Upload the macOS release family
         uses: actions/upload-artifact@v4
@@ -223,7 +282,7 @@ jobs:
             Build/macos/bin/folamc
             Build/macos/bin/updater
             Build/macos/folamc.dmg
-            Build/macos/folamc-installer
+            Build/macos/folamc-installer-macos-arm64
           if-no-files-found: error
 
   android:
