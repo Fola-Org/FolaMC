@@ -199,11 +199,10 @@ pub fn block_card(
     supporting: &str,
     body: impl IntoElement,
 ) -> AnyElement {
-    // Picture 5: the badge belongs on the TITLE line — (icon) Title — like
+    // Picture 2: the badge belongs on the TITLE line — (icon) Title — like
     // a normal settings header. Centering it against the whole two-line
     // header block dropped it level with the supporting text, so the name
     // read as unaccompanied and the icon floated next to the description.
-    let indent = rem(36.0 + SP_3); // badge width + the badge↔title gap
     MaterialCard::new(id, CardVariant::Filled)
         .rounded(radius(R_CARD))
         .w_full()
@@ -229,7 +228,7 @@ pub fn block_card(
                         .flex_row()
                         .items_center()
                         .gap(sp(SP_3))
-                        .pb(sp(SP_3))
+                        .pb(sp(SP_2))
                         .child(icon_badge(
                             icon_name,
                             ColorRole::SECONDARY_CONTAINER,
@@ -242,11 +241,17 @@ pub fn block_card(
                         ),
                 )
                 .child(
+                    // Picture 2, second round: the supporting line used to
+                    // be indented to align under the TITLE text (48px in)
+                    // while the body below starts at the card's content
+                    // edge — two different left edges made the sub-header
+                    // read as a floating boxed fragment between them. It
+                    // now aligns with the badge and the body, like the
+                    // other description lines in the card.
                     div()
                         .w_full()
                         .flex_shrink_0()
-                        .pl(indent)
-                        .pb(sp(SP_1))
+                        .pb(sp(SP_2))
                         .child(
                             m3_type(div(), TypeRole::BodySmall)
                                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
