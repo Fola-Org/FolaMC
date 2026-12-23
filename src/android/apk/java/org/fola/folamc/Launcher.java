@@ -325,6 +325,21 @@ public final class Launcher {
     public static native String instanceExport(
             String rel, String format, String sectionsJson, String destPath);
 
+    // ── the desktop parity extras (dominant color, java warning) ─────────
+
+    /**
+     * The Discover card seed: the cached icon's dominant color.
+     * {"hex": "#RRGGBB"} or {} when the icon is missing/undecodable.
+     */
+    public static native String catalogDominantIconColor(String url);
+
+    /**
+     * The Home rule: {show} — true while no Java exists for launching
+     * (no detected java, no managed JavaManager install, no engine
+     * bundle installed).
+     */
+    public static native String javaHomeWarning();
+
     // ── modpack import (the desktop's Upload-a-modpack flow) ──────────────
 
     /**

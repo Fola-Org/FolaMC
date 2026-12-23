@@ -486,6 +486,16 @@ public final class Launcher {
         return "{\"ok\":true}";
     }
 
+    // ── the desktop parity extras (dominant color, java warning) ─────────
+
+    public static String catalogDominantIconColor(String url) {
+        return "{\"hex\":\"#7A5AF8\"}";
+    }
+
+    public static String javaHomeWarning() {
+        return "{\"show\":false}";
+    }
+
     // ── modpack import + launcher import (the create dialog's flows) ──────
 
     public static String modpackInspect(String path) {

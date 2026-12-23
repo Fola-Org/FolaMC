@@ -30,6 +30,7 @@ public final class HomeTab extends FrameLayout {
     private LinearLayout instancesRow;
     private TextView instancesCount;
     private LinearLayout engineCard;
+    private LinearLayout javaWarning;
     private boolean built;
 
     public HomeTab(Activity activity, MainView shell) {
@@ -176,6 +177,52 @@ public final class HomeTab extends FrameLayout {
         headerLp.bottomMargin = Ui.dp(activity, 8);
         content.addView(header, headerLp);
 
+        // The desktop's java-runtime-warning card: hidden while a Java
+        // exists (detected, managed, or an engine bundle), shown with the
+        // exact desktop copy when none does. Checked on every reload.
+        javaWarning = Ui.row(activity, theme.surfaceHigh);
+        javaWarning.setBackground(Ui.rounded(activity, theme.surfaceHigh, 20));
+        int warnPad = Ui.dp(activity, 18);
+        javaWarning.setPadding(warnPad, warnPad, warnPad, warnPad);
+        javaWarning.setVisibility(View.GONE);
+        android.widget.ImageView warnIcon = new android.widget.ImageView(activity);
+        warnIcon.setImageResource(R.drawable.ic_warning);
+        warnIcon.setColorFilter(theme.onSurfaceVariant);
+        LinearLayout.LayoutParams warnIconLp = new LinearLayout.LayoutParams(
+                Ui.dp(activity, 20), Ui.dp(activity, 20));
+        warnIconLp.rightMargin = Ui.dp(activity, 12);
+        javaWarning.addView(warnIcon, warnIconLp);
+        LinearLayout warnTexts = Ui.column(activity, 0);
+        warnTexts.addView(Ui.text(activity, "No Java runtime detected",
+                14, theme.onBackground, true));
+        TextView warnBody = Ui.text(activity,
+                "FolaMC can install a JDK for you before the first launch.",
+                12, theme.onSurfaceVariant, false);
+        LinearLayout.LayoutParams warnBodyLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        warnBodyLp.topMargin = Ui.dp(activity, 2);
+        warnTexts.addView(warnBody, warnBodyLp);
+        javaWarning.addView(warnTexts, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView warnAction = Ui.text(activity, "Install Java",
+                13, theme.primary, true);
+        warnAction.setPadding(Ui.dp(activity, 8), Ui.dp(activity, 8),
+                Ui.dp(activity, 8), Ui.dp(activity, 8));
+        javaWarning.addView(warnAction, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        warnAction.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                shell.openSettings(
+                        org.fola.folamc.ui.settings.SettingsLayer.SECTION_JAVA_INSTALLATION);
+            }
+        });
+        LinearLayout.LayoutParams warnLp = Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        warnLp.topMargin = Ui.dp(activity, 12);
+        warnLp.bottomMargin = Ui.dp(activity, 4);
+        content.addView(javaWarning, warnLp);
+
         HorizontalScrollView scroller = new HorizontalScrollView(activity);
         scroller.setHorizontalScrollBarEnabled(false);
         instancesRow = new LinearLayout(activity);
@@ -283,6 +330,25 @@ public final class HomeTab extends FrameLayout {
             @Override
             public void onUi(JSONArray tiles) {
                 paintInstances(tiles);
+            }
+        });
+        // The desktop's java-runtime-warning rule (detect any java, a
+        // managed install, or an engine bundle — all count as found).
+        FolaApp.get().call(new FolaApp.LauncherCall<Boolean>() {
+            @Override
+            public Boolean run() {
+                try {
+                    return new JSONObject(Launcher.javaHomeWarning())
+                            .optBoolean("show", false);
+                } catch (Exception e) {
+                    return Boolean.FALSE;
+                }
+            }
+        }, new FolaApp.Ui<Boolean>() {
+            @Override
+            public void onUi(Boolean show) {
+                javaWarning.setVisibility(
+                        Boolean.TRUE.equals(show) ? View.VISIBLE : View.GONE);
             }
         });
     }

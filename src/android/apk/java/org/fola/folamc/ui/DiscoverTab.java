@@ -1,5 +1,7 @@
 package org.fola.folamc.ui;
 
+import android.graphics.Color;
+
 import android.app.Activity;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -629,6 +631,11 @@ public final class DiscoverTab extends LinearLayout {
             card.addView(icon, iconLp);
             icon.setImageResource(R.drawable.ic_inventory_2);
             loadIcon(icon, item.optString("icon_url", ""));
+            // The desktop's palette rule (picture 4): the card wears a
+            // wash generated from its own logo — the dominant icon color
+            // tints the card surface (0x12) and backs the icon square
+            // (0x55); tags and text keep their theme roles.
+            tintCardFromIcon(card, icon, item.optString("icon_url", ""));
 
             // Middle: title / author / description / meta.
             LinearLayout middle = Ui.column(activity, 0);
@@ -722,6 +729,67 @@ public final class DiscoverTab extends LinearLayout {
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             card.addView(right, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        /**
+         * The desktop's card palette: ask the bridge for the cached
+         * icon's dominant color, then wash the card surface and the
+         * icon square (both translucent, so dark and light themes stay
+         * readable). No color / no icon — the theme surfaces stay.
+         */
+        private void tintCardFromIcon(final LinearLayout card, final ImageView icon,
+                                      final String url) {
+            if (url == null || url.isEmpty()) {
+                return;
+            }
+            FolaApp.get().worker(new Runnable() {
+                @Override
+                public void run() {
+                    String hex = "";
+                    try {
+                        JSONObject color = new JSONObject(
+                                Launcher.catalogDominantIconColor(url));
+                        hex = color.optString("hex", "");
+                    } catch (Exception ignored) {
+                        // no color — the theme surfaces stay
+                    }
+                    if (hex.isEmpty()) {
+                        return;
+                    }
+                    try {
+                        final int accent = Color.parseColor(hex);
+                        final int surface = FolaApp.get().theme().surface;
+                        FolaApp.get().ui(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (card.getParent() == null) {
+                                    return;
+                                }
+                                card.setBackground(Ui.rounded(activity,
+                                        blend(surface, accent, 0x12), 22));
+                                icon.setBackground(Ui.rounded(activity,
+                                        blend(surface, accent, 0x55), 14));
+                            }
+                        });
+                    } catch (IllegalArgumentException badHex) {
+                        // undecodable — keep the theme surfaces
+                    }
+                }
+            });
+        }
+
+        /** The alpha-blend the washes use: accent over the theme surface. */
+        private static int blend(int base, int accent, int alpha) {
+            int r = (accent >> 16) & 0xFF;
+            int g = (accent >> 8) & 0xFF;
+            int b = accent & 0xFF;
+            int baseR = (base >> 16) & 0xFF;
+            int baseG = (base >> 8) & 0xFF;
+            int baseB = base & 0xFF;
+            r = (r * alpha + baseR * (255 - alpha)) / 255;
+            g = (g * alpha + baseG * (255 - alpha)) / 255;
+            b = (b * alpha + baseB * (255 - alpha)) / 255;
+            return (0xFF << 24) | (r << 16) | (g << 8) | b;
         }
 
         private void loadIcon(final ImageView icon, final String url) {

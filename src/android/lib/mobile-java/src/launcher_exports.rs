@@ -883,6 +883,30 @@ pub extern "C" fn Java_org_fola_folamc_Launcher_modFiles(
 }
 
 
+/// `Launcher.catalogDominantIconColor(url)` — the Discover card seed.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_catalogDominantIconColor(
+    env: JNIEnv,
+    _class: JClass,
+    url: JString,
+) -> JString {
+    let u = unsafe { jstring_to_string(env, url) };
+    guarded(env, "catalogDominantIconColor", move || {
+        launcher_jni::catalog_dominant_icon_color(&u)
+    })
+}
+
+/// `Launcher.javaHomeWarning()` — the Home tab's no-Java warning rule.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_javaHomeWarning(
+    env: JNIEnv,
+    _class: JClass,
+) -> JString {
+    guarded(env, "javaHomeWarning", move || {
+        launcher_jni::java_home_warning()
+    })
+}
+
 /// `Launcher.modpackInspect(path)` — the modpack import's inspect step.
 #[no_mangle]
 pub extern "C" fn Java_org_fola_folamc_Launcher_modpackInspect(

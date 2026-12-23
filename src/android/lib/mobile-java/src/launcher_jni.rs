@@ -496,6 +496,40 @@ pub fn java_runtime_info() -> String {
     value.to_string()
 }
 
+/// `Launcher.catalogDominantIconColor(url)` — the desktop's Discover
+/// card seed: the cached icon's dominant color (colorful pixels only,
+/// 16³ buckets over a 24px thumbnail). Answers {"hex": "#RRGGBB"} or
+/// an empty object when the icon is missing or undecodable.
+pub fn catalog_dominant_icon_color(url: &str) -> String {
+    let Some(path) = catalog::cached_icon_path_if_exists(url) else {
+        return json!({}).to_string();
+    };
+    match catalog::dominant_icon_color(&path) {
+        Some(color) => json!({ "hex": format!("#{color:06X}") }).to_string(),
+        None => json!({}).to_string(),
+    }
+}
+
+/// `Launcher.javaHomeWarning()` — the desktop Home rule: the warning
+/// card shows while no Java is found (detect_any_java, a managed
+/// JavaManager install, or an installed engine bundle all count as
+/// found on Android).
+pub fn java_home_warning() -> String {
+    let detected = javamanager::detect_any_java().is_some()
+        || javamanager::load_downloaded()
+            .map(|list| !list.java.installed.is_empty())
+            .unwrap_or(false);
+    let bundles = serde_json::from_str::<Value>(&crate::launcher_jni::engine_bundles())
+        .ok()
+        .and_then(|v| {
+            v["bundles"].as_array().map(|list| {
+                list.iter().any(|b| b["installed"].as_bool().unwrap_or(false))
+            })
+        })
+        .unwrap_or(false);
+    json!({ "show": !(detected || bundles) }).to_string()
+}
+
 /// `Launcher.cacheClear(kind)` — Settings ▸ Resources: "icons" empties the
 /// icon cache dir, "catalog" the catalog cache dir.
 pub fn cache_clear(kind: &str) -> String {
@@ -1491,6 +1525,12 @@ pub fn instance_delete_entry(rel: &str, category: &str, name: &str) -> String {
             std::fs::remove_dir_all(&target)?;
         } else {
             std::fs::remove_file(&target)?;
+        }
+        // The desktop's details.rs rule: a deleted Mods entry also drops
+        // its provider origin row, so the update check forgets the mod
+        // (best effort — the delete itself already succeeded).
+        if category.eq_ignore_ascii_case("mods") {
+            let _ = modinstall::remove_origin_blocking(rel, name);
         }
         Ok(json!({ "ok": true, "notice": format!("Deleted {name}") }).to_string())
     })
