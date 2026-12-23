@@ -51,6 +51,25 @@ public final class DiscoverTab extends LinearLayout {
     };
     private static final String[] VIEW_LABELS = {"30", "60", "100", "Unlimited"};
 
+    /**
+     * The alpha-blend the discover-card washes use: accent over the
+     * theme surface. Lives on the top-level class on purpose: javac's
+     * Android source level rejects static members declared inside an
+     * inner class (the CardAdapter), and the whole tab shares this.
+     */
+    private static int blend(int base, int accent, int alpha) {
+        int r = (accent >> 16) & 0xFF;
+        int g = (accent >> 8) & 0xFF;
+        int b = accent & 0xFF;
+        int baseR = (base >> 16) & 0xFF;
+        int baseG = (base >> 8) & 0xFF;
+        int baseB = base & 0xFF;
+        r = (r * alpha + baseR * (255 - alpha)) / 255;
+        g = (g * alpha + baseG * (255 - alpha)) / 255;
+        b = (b * alpha + baseB * (255 - alpha)) / 255;
+        return (0xFF << 24) | (r << 16) | (g << 8) | b;
+    }
+
     private final Activity activity;
     private final MainView shell;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -776,20 +795,6 @@ public final class DiscoverTab extends LinearLayout {
                     }
                 }
             });
-        }
-
-        /** The alpha-blend the washes use: accent over the theme surface. */
-        private static int blend(int base, int accent, int alpha) {
-            int r = (accent >> 16) & 0xFF;
-            int g = (accent >> 8) & 0xFF;
-            int b = accent & 0xFF;
-            int baseR = (base >> 16) & 0xFF;
-            int baseG = (base >> 8) & 0xFF;
-            int baseB = base & 0xFF;
-            r = (r * alpha + baseR * (255 - alpha)) / 255;
-            g = (g * alpha + baseG * (255 - alpha)) / 255;
-            b = (b * alpha + baseB * (255 - alpha)) / 255;
-            return (0xFF << 24) | (r << 16) | (g << 8) | b;
         }
 
         private void loadIcon(final ImageView icon, final String url) {
