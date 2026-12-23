@@ -202,12 +202,23 @@ impl JavaClientView {
                             .iter()
                             .position(|l| *l == primary)
                             .unwrap_or(0);
-                        // Shader packs (no loader tags) match any loader.
-                        let _ = "Any";
+                        // Shader packs (no loader tags at all) match any
+                        // loader — `matching()` already falls back to "Any"
+                        // for an empty loaders list, so index it the same
+                        // way instead of panicking on `loaders[loader]`
+                        // (the random launch crash: "index out of bounds:
+                        // the len is 0 but the index is 0").
+                        let loader_tag = files
+                            .loaders
+                            .get(loader)
+                            .cloned()
+                            .unwrap_or_else(|| "Any".into());
                         let game_version = files
                             .game_versions
                             .iter()
-                            .position(|v| !files.matching(v, &files.loaders[loader]).is_empty())
+                            .position(|v| {
+                                !files.matching(v, &loader_tag).is_empty()
+                            })
                             .unwrap_or(0);
                         this.mod_page.files = Some(files);
                         this.mod_page.loader = loader;
