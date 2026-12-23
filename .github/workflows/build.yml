@@ -1,9 +1,5 @@
-name: Build (click to run)
+name: Build
 
-# Manual ONLY — no push and no pull_request triggers. Start it from the
-# Actions tab: "Build (click to run)" -> "Run workflow", tick the targets,
-# click the green button. Every job is independent; untick what you do
-# not want.
 on:
   workflow_dispatch:
     inputs:
@@ -24,7 +20,7 @@ on:
         type: boolean
         default: true
       android_abis:
-        description: 'Android ABIs (space-separated rust triples, e.g. aarch64-linux-android armv7-linux-androideabi x86_64-linux-android)'
+        description: 'Android ABIs (space-separated rust triples)'
         type: string
         default: 'aarch64-linux-android armv7-linux-androideabi x86_64-linux-android'
 
@@ -35,8 +31,6 @@ run-name: >-
 permissions:
   contents: read
 
-# A second manual click queues behind the running one instead of
-# canceling it mid-build.
 concurrency:
   group: build-manual-${{ github.ref }}
   cancel-in-progress: false
@@ -54,28 +48,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Ensure the Rust toolchain (rust-toolchain.toml)
-        shell: pwsh
-        run: |
-          if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
-            Invoke-RestMethod https://win.rustup.rs -OutFile rustup-init.exe
-            .\rustup-init.exe -y --profile minimal --default-toolchain stable | Out-Null
-            "$env:USERPROFILE\.cargo\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-            $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
-          }
-          rustup show
-          cargo --version
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
 
       - uses: Swatinem/rust-cache@v2
 
-      # build.bat is just this same invocation; -Targets "0" = Windows.
       - name: Build (build.ps1, target 0 — native x64)
         shell: pwsh
-        # The script in-process, straight from the pwsh the step already
-        # runs — no nested powershell.exe -File argument layer (whose
-        # -Targets binding behaved inconsistently between PS 5.1 and 7
-        # on the runners), and the env var as the belt-and-suspenders
-        # non-interactive channel (the script accepts either).
         run: ./build.ps1 -Targets "0"
         env:
           FOLAMC_TARGETS: '0'
@@ -95,12 +74,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The native link set Cargo.lock actually pulls in: the x11 crate
-      # links libX11 (pkg-config), xcb/x11rb link the XCB family, the
-      # xkbcommon crate links libxkbcommon[-x11], cosmic-text's
-      # freetype/fontconfig, plus EGL/Vulkan headers for the dlopen'd
-      # loader paths. wayland-sys/ash/khronos-egl load at runtime, the
-      # dev packages are cheap insurance.
       - name: Native build deps
         run: |
           sudo apt-get update
@@ -116,19 +89,11 @@ jobs:
             libfontconfig1-dev libfreetype-dev \
             libegl-dev libvulkan-dev
 
-      - name: Ensure the Rust toolchain (rust-toolchain.toml)
-        run: |
-          if ! command -v cargo >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-            export PATH="$HOME/.cargo/bin:$PATH"
-          fi
-          rustup show
-          cargo --version
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
 
       - uses: Swatinem/rust-cache@v2
 
-      # Target 1 = Linux: cargo --release + the AppImage pack.
       - name: Build (build.sh, target 1 — folamc + AppImage)
         run: bash build.sh
         env:
@@ -151,19 +116,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Ensure the Rust toolchain (rust-toolchain.toml)
-        run: |
-          if ! command -v cargo >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-            export PATH="$HOME/.cargo/bin:$PATH"
-          fi
-          rustup show
-          cargo --version
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
 
       - uses: Swatinem/rust-cache@v2
 
-      # Target 2 = macOS: native build on the arm64 runner.
       - name: Build (build.sh, target 2)
         run: bash build.sh
         env:
@@ -184,43 +141,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # build.sh resolves the toolchain itself: the runner's preinstalled
-      # NDK (ANDROID_NDK_HOME) and JDK are reused read-only, and it
-      # bootstraps its own SDK into Build/.cache when the runner's SDK
-      # is not writable. The cache ALSO carries the generated sideload
-      # keystore, so every run signs the .apk with the SAME key — new
-      # builds update in place over the old one instead of dying with
-      # a signature mismatch.
       - name: Cache the Android build kit (SDK bootstrap, R8, keystore)
         uses: actions/cache@v4
         with:
           path: Build/.cache
           key: folamc-android-buildkit-v1
 
-      - name: Ensure the Rust toolchain (rust-toolchain.toml)
-        run: |
-          if ! command -v cargo >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-            export PATH="$HOME/.cargo/bin:$PATH"
-          fi
-          rustup show
-          cargo --version
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src/android/lib/mobile-java
 
-      # Target 3 = Android: the .a/.rlib artifacts, the cdylib .so and
-      # the aapt2/javac/d8/zipalign/apksigner-packed installer.
       - name: Build (build.sh, target 3 — the signed .apk)
         run: bash build.sh
         env:
           FOLAMC_TARGETS: '3'
           FOLAMC_ANDROID_ABIS: ${{ inputs.android_abis }}
-          # One full cross-compile per ABI runs 2-4 GB of intermediates;
-          # dropping them after each .so is copied keeps the 14 GB runner
-          # disk comfortable with all three ABIs in one job.
           FOLAMC_ANDROID_CLEAN_TARGET: '1'
 
       - name: Upload the .apk
