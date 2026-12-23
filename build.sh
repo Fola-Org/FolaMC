@@ -519,12 +519,12 @@ DESKTOP
     printf '#!/bin/sh\nexec "$(dirname "$0")/usr/bin/folamc" "$@"\n' > "$appdir/AppRun"
     chmod +x "$appdir/AppRun"
 
-    local cache="Build/.cache/appimagetool-$arch"
+    local cache="Build/.cache/appimagetool-$tool_arch"
     if [ ! -x "$cache/squashfs-root/AppRun" ]; then
         say "==> appimagetool: fetching (one-time, into $cache)"
         mkdir -p "$cache"
         curl -sSfL \
-            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-$arch.AppImage" \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-$tool_arch.AppImage" \
             -o "$cache/tool.AppImage" \
             || { note "appimage: could not download appimagetool — skipped"; return 1; }
         chmod +x "$cache/tool.AppImage"
