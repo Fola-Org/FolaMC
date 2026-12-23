@@ -71,7 +71,7 @@ public class VectorDrawable extends Drawable {
         return 0xFF000000;
     }
 
-    /** SVG path parser: M L H V C S Q Z (+ lowercase). */
+    /** SVG path parser: M L H V C S Q A Z (+ lowercase). */
     static Path parsePathData(String data) {
         Path path = new Path();
         Matcher matcher = Pattern.compile(
@@ -184,6 +184,28 @@ public class VectorDrawable extends Drawable {
                     }
                     break;
                 }
+                case "A":
+                case "a": {
+                    boolean rel = cmd.equals("a");
+                    while (i + 6 < args.length) {
+                        float rx = args[i];
+                        float ry = args[i + 1];
+                        float rot = (float) Math.toRadians(args[i + 2]);
+                        boolean largeArc = args[i + 3] != 0;
+                        boolean sweep = args[i + 4] != 0;
+                        float x = rel ? cx + args[i + 5] : args[i + 5];
+                        float y = rel ? cy + args[i + 6] : args[i + 6];
+                        arcTo(path, cx, cy, rx, ry, rot, largeArc, sweep, x, y);
+                        // an arc is not a C/S command, so a following S/s
+                        // reflects off the current point (the SVG spec)
+                        lastCx = x;
+                        lastCy = y;
+                        cx = x;
+                        cy = y;
+                        i += 7;
+                    }
+                    break;
+                }
                 case "Z":
                 case "z":
                     path.close();
@@ -193,6 +215,86 @@ public class VectorDrawable extends Drawable {
             }
         }
         return path;
+    }
+
+    /** SVG arc (endpoint form) → cubic Bézier segments: the spec
+     * appendix F.6 centre-form conversion, split into ≤ 90° pieces, each
+     * approximated with the 4/3·tan(δ/4) control-point offsets. */
+    private static void arcTo(Path path, float x1, float y1, float rx, float ry,
+                              float phi, boolean largeArc, boolean sweep,
+                              float x2, float y2) {
+        if (rx == 0f || ry == 0f || (x1 == x2 && y1 == y2)) {
+            path.lineTo(x2, y2);
+            return;
+        }
+        double cosPhi = Math.cos(phi);
+        double sinPhi = Math.sin(phi);
+        double hx = (x1 - x2) / 2.0;
+        double hy = (y1 - y2) / 2.0;
+        double x1p = cosPhi * hx + sinPhi * hy;
+        double y1p = -sinPhi * hx + cosPhi * hy;
+        double rx2 = rx * (double) rx;
+        double ry2 = ry * (double) ry;
+        double lambda = x1p * x1p / rx2 + y1p * y1p / ry2;
+        if (lambda > 1) {
+            double s = Math.sqrt(lambda);
+            rx = (float) (rx * s);
+            ry = (float) (ry * s);
+            rx2 = rx * (double) rx;
+            ry2 = ry * (double) ry;
+        }
+        double sign = (largeArc != sweep) ? 1.0 : -1.0;
+        double num = rx2 * ry2 - rx2 * y1p * y1p - ry2 * x1p * x1p;
+        double den = rx2 * y1p * y1p + ry2 * x1p * x1p;
+        double co = sign * Math.sqrt(Math.max(0, num / Math.max(den, Double.MIN_NORMAL)));
+        double cxp = co * rx * y1p / ry;
+        double cyp = -co * ry * x1p / rx;
+        double ccx = cosPhi * cxp - sinPhi * cyp + (x1 + x2) / 2.0;
+        double ccy = sinPhi * cxp + cosPhi * cyp + (y1 + y2) / 2.0;
+
+        double theta = angleOf(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry);
+        double delta = angleOf((x1p - cxp) / rx, (y1p - cyp) / ry,
+                (-x1p - cxp) / rx, (-y1p - cyp) / ry);
+        if (!sweep && delta > 0) {
+            delta -= 2 * Math.PI;
+        } else if (sweep && delta < 0) {
+            delta += 2 * Math.PI;
+        }
+        int segments = (int) Math.ceil(Math.abs(delta) / (Math.PI / 2));
+        double step = delta / segments;
+        double k = 4.0 / 3.0 * Math.tan(step / 4.0);
+        double px = x1;
+        double py = y1;
+        double t = theta;
+        for (int seg = 0; seg < segments; seg++) {
+            double t2 = t + step;
+            double p2 = Math.cos(phi) * rx * Math.cos(t2)
+                    - Math.sin(phi) * ry * Math.sin(t2) + ccx;
+            double q2 = Math.sin(phi) * rx * Math.cos(t2)
+                    + Math.cos(phi) * ry * Math.sin(t2) + ccy;
+            double dpx = -Math.cos(phi) * rx * Math.sin(t) - Math.sin(phi) * ry * Math.cos(t);
+            double dpy = -Math.sin(phi) * rx * Math.sin(t) + Math.cos(phi) * ry * Math.cos(t);
+            double dqx = -Math.cos(phi) * rx * Math.sin(t2) - Math.sin(phi) * ry * Math.cos(t2);
+            double dqy = -Math.sin(phi) * rx * Math.sin(t2) + Math.cos(phi) * ry * Math.cos(t2);
+            path.cubicTo(
+                    (float) (px + k * dpx), (float) (py + k * dpy),
+                    (float) (p2 - k * dqx), (float) (q2 - k * dqy),
+                    (float) p2, (float) q2);
+            px = p2;
+            py = q2;
+            t = t2;
+        }
+    }
+
+    /** The signed angle from vector u to v (the SVG F.6.5/F.6.6 form). */
+    private static double angleOf(double ux, double uy, double vx, double vy) {
+        double dot = ux * vx + uy * vy;
+        double len = Math.sqrt(ux * ux + uy * uy) * Math.sqrt(vx * vx + vy * vy);
+        double a = Math.acos(Math.max(-1.0, Math.min(1.0, dot / Math.max(len, Double.MIN_NORMAL))));
+        if (ux * vy - uy * vx < 0) {
+            a = -a;
+        }
+        return a;
     }
 
     private static void curveTo(Path path, float cx, float cy,

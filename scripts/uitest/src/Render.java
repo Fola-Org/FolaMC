@@ -80,16 +80,20 @@ public final class Render {
 
     private void run() throws Exception {
         File resDir = new File(projectRoot(), "src/android/apk/res");
-        for (File file : new File(resDir, "drawable").listFiles()) {
-            String name = file.getName();
-            int dot = name.lastIndexOf('.');
-            drawableNames.put(0x7f010000 | (absHash(name.substring(0, dot)) & 0xFFFF),
-                    name.substring(0, dot));
-        }
-        for (File file : new File(resDir, "raw").listFiles()) {
-            String name = file.getName();
-            rawNames.put(0x7f030000 | (absHash(name.substring(0, name.lastIndexOf('.'))) & 0xFFFF),
-                    name.substring(0, name.lastIndexOf('.')));
+        // The id→name maps come straight from the generated R classes, so
+        // the harness renders exactly the ids the app compiles against —
+        // a second id scheme here would silently blank every image.
+        try {
+            for (java.lang.reflect.Field f
+                    : org.fola.folamc.R.drawable.class.getFields()) {
+                drawableNames.put(f.getInt(null), f.getName());
+            }
+            for (java.lang.reflect.Field f
+                    : org.fola.folamc.R.raw.class.getFields()) {
+                rawNames.put(f.getInt(null), f.getName());
+            }
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException(e);
         }
 
         resources = new Resources();
@@ -124,13 +128,6 @@ public final class Render {
         System.out.println("Rendered " + pngIndex + " pages into Build/uitest");
     }
 
-    private static int absHash(String value) {
-        int hash = 0;
-        for (int i = 0; i < value.length(); i++) {
-            hash = 31 * hash + value.charAt(i);
-        }
-        return Math.abs(hash);
-    }
 
     private Map<Integer, String> mipmapPaths() {
         Map<Integer, String> map = new HashMap<Integer, String>();

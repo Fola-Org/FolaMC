@@ -79,6 +79,17 @@ public abstract class Activity extends Context {
         // assertion that the flow reached the hand-off)
     }
 
+    private boolean finishing;
+
+    /** Harness shim: the real finish flag, false until finish() runs. */
+    public boolean isFinishing() {
+        return finishing;
+    }
+
+    public void finish() {
+        finishing = true;
+    }
+
     protected void onDestroy() {
     }
 

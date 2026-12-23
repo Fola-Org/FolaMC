@@ -9,11 +9,18 @@ public final class BitmapFactory {
     private BitmapFactory() {
     }
 
-    /** Harness shim: resources are not bundled — returns null (callers
-     * fall back to their placeholder art), matching the platform's
-     * contract for a missing bitmap. */
+    /** Harness shim: the platform contract — decode the raw resource
+     * stream (res/raw PNGs via ImageIO); null only when the resource is
+     * genuinely missing, so callers keep their fallback paths. */
     public static Bitmap decodeResource(android.content.res.Resources res, int id) {
-        return null;
+        if (res == null) {
+            return null;
+        }
+        try {
+            return decodeStream(res.openRawResource(id));
+        } catch (IOException e) {
+            return null;
+        }
     }
 
     public static Bitmap decodeStream(InputStream input) {

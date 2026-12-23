@@ -359,6 +359,26 @@ public final class Launcher {
         return "{\"ok\":true,\"surface\":" + handle + "}";
     }
 
+    /** Harness shim: the object form of the surface hand-off (a live
+     * {@link android.view.Surface} parks as handle 1, null forgets). */
+    public static String gameSetSurfaceObject(android.view.Surface surface) {
+        return "{\"ok\":true,\"surface\":" + (surface != null ? 1 : 0) + "}";
+    }
+
+    /** Harness shim: Discord presence is optional sugar — always ok. */
+    public static String discordSetScreen(String screen, String detail) {
+        return "{\"ok\":true}";
+    }
+
+    public static String discordShutdown() {
+        return "{\"ok\":true}";
+    }
+
+    /** Harness shim: the engine pick's launcher.conf write always lands. */
+    public static String confSetEnginepageSelected(boolean java) {
+        return "{\"ok\":true}";
+    }
+
     public static String engineBundles() {
         return "{\"bundles\":["
                 + "{\"id\":\"jre-8\",\"version\":\"1.8.0_482\",\"installed\":false,"
