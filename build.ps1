@@ -19,16 +19,24 @@
 #                                      (+ Build/windows/folamc.zip — the
 #                                      release archive: exactly that bin/
 #                                      folder, exe + dlls side by side;
-#                                      Build/windows/folamc-installer.exe
-#                                      — the setup wizard — beside the
-#                                      archive)
+#                                      Build/windows/folamc-installer-win-
+#                                      <arch>.exe — the setup wizard —
+#                                      beside the archive)
 #   Build/linux/bin/folamc + updater  (+ Build/linux/folamc.zip + the
 #                                      FolaMC-<arch>.AppImage + the
-#                                      installer wizard beside them)
+#                                      folamc-installer-linux-<arch>
+#                                      wizard beside them)
 #   Build/macos/bin/folamc + updater  (+ the FolaMC.app / folamc.dmg the
-#                                      bash flow assembles + the installer
+#                                      bash flow assembles + the
+#                                      folamc-installer-macos-arm64
 #                                      wizard beside them)
 #   Build/android/<abi>/libdayzmc_mobile_java.{a,so,rlib}
+#
+# Arch tags: 'amd64' is the universal x86-64 baseline (every 64-bit
+# AMD/Intel PC), 'intel64' the x86-64-v3 tuning (AVX2-era CPUs — Intel
+# 2013+ / AMD Zen+), 'arm64' Apple Silicon. The tag names the installer
+# wizard and the AppImage; CI sets it (plus the matching
+# RUSTFLAGS=-C target-cpu=…) per matrix leg — see -ArchTag below.
 #
 # Flag manager / flag chooser:
 #
@@ -50,6 +58,7 @@
 param(
     [string]$Targets,
     [string]$AndroidAbi,
+    [string]$ArchTag,
     [switch]$LibOnly,
     [switch]$NoAppImage,
     [switch]$Clean,
@@ -70,12 +79,22 @@ function Show-Usage {
 FolaMC build — flag manager
 
 Usage:
-  .\build.ps1 [-Targets "0 1 3"] [-AndroidAbi "abi..."] [-LibOnly]
-              [-NoAppImage] [-Clean] [-ChooseFlags] [-Help]
+  .\build.ps1 [-Targets "0 1 3"] [-AndroidAbi "abi..."] [-ArchTag amd64]
+              [-LibOnly] [-NoAppImage] [-Clean] [-ChooseFlags] [-Help]
 
 Options:
   -Targets "0 1 3"        Targets to build (0 Windows, 1 Linux, 2 MacOS, 3 Android)
   -AndroidAbi "abi..."    Android rust target triples (space-separated)
+  -ArchTag amd64|intel64|arm64
+                          CPU flavor this build targets — names the
+                          installer wizard (folamc-installer-<os>-<tag>)
+                          and the AppImage (FolaMC-<tag>.AppImage).
+                          amd64 = universal x86-64 baseline (default on
+                          Linux/Windows hosts), intel64 = x86-64-v3
+                          tuning (set $env:RUSTFLAGS='-C
+                          target-cpu=x86-64-v3' yourself for the tuned
+                          codegen), arm64 = Apple Silicon (default on
+                          macOS hosts)
   -LibOnly                Android: build only the Rust library artifacts (no APK)
   -NoAppImage             Linux: skip the AppImage step
   -Clean                  Remove Build output directories before building
@@ -84,6 +103,7 @@ Options:
 
 Environment variables (still supported):
   FOLAMC_TARGETS              Same as -Targets
+  FOLAMC_ARCH_TAG             Same as -ArchTag
   FOLAMC_ANDROID_ABIS         Same as -AndroidAbi
   FOLAMC_ANDROID_LIB_ONLY=1   Same as -LibOnly
   FOLAMC_ANDROID_NDK          Existing NDK directory (optional; auto-detects /opt/android-ndk*)
@@ -94,7 +114,14 @@ if ($Help) { Show-Usage; exit 0 }
 
 if ($Targets)    { $env:FOLAMC_TARGETS = $Targets }
 if ($AndroidAbi) { $env:FOLAMC_ANDROID_ABIS = $AndroidAbi }
+if ($ArchTag)    { $env:FOLAMC_ARCH_TAG = $ArchTag }
 if ($LibOnly)    { $env:FOLAMC_ANDROID_LIB_ONLY = '1' }
+
+# Reject a bad tag up front, before anything else can fail.
+if ($ArchTag -and $ArchTag -notin @('amd64', 'intel64', 'arm64')) {
+    Write-Host "error: -ArchTag / FOLAMC_ARCH_TAG must be amd64, intel64 or arm64 (got '$ArchTag')"
+    exit 1
+}
 
 $AndroidAbis = if ($env:FOLAMC_ANDROID_ABIS) {
     $env:FOLAMC_ANDROID_ABIS -split '[,\s]+' | Where-Object { $_ }
@@ -128,6 +155,27 @@ switch ($PSVersionTable.Platform) {
     default {
         if ("$env:OS" -eq 'Windows_NT') { $HostOs = 'windows' }
     }
+}
+
+# ---------------------------------------------------------------------------
+# Arch tag
+# ---------------------------------------------------------------------------
+
+# The release arch tag: the CPU flavor this build targets. 'amd64' is
+# the universal x86-64 baseline (every 64-bit AMD/Intel PC — default
+# everywhere except Apple Silicon), 'intel64' the x86-64-v3 tuning
+# (AVX2-era CPUs: Intel 2013+ / AMD Zen+; CI sets it together with
+# RUSTFLAGS='-C target-cpu=x86-64-v3'), 'arm64' Apple Silicon. The tag
+# names the installer wizard (folamc-installer-<os>-<tag>) and the
+# AppImage; the binaries inside cargo's target dir keep their plain
+# names — the flavor rides the file names users pick from.
+$ArchTag = $env:FOLAMC_ARCH_TAG
+if ($ArchTag -and $ArchTag -notin @('amd64', 'intel64', 'arm64')) {
+    Write-Host "error: -ArchTag / FOLAMC_ARCH_TAG must be amd64, intel64 or arm64 (got '$ArchTag')"
+    exit 1
+}
+if (-not $ArchTag) {
+    if ($HostOs -eq 'macos') { $ArchTag = 'arm64' } else { $ArchTag = 'amd64' }
 }
 
 # ---------------------------------------------------------------------------
@@ -281,9 +329,11 @@ function Build-Launcher([string]$Os) {
     # The updater helper ships beside the launcher: the launcher writes
     # its update.info hand-off file next to it and starts it right before
     # quitting. The installer wizard lands one folder up, beside the
-    # release archives — it is the app users run first, not part of the
-    # payload it later downloads. cargo built both with --workspace
-    # above; copy whatever exists without failing a partial build.
+    # release archives — folamc-installer-<os>-<arch>: the file users
+    # pick for their PC's CPU (win/linux: amd64 or intel64, macos:
+    # arm64). cargo built both with --workspace above; copy whatever
+    # exists without failing a partial build.
+    $osTag = @{ windows = 'win'; linux = 'linux'; macos = 'macos' }[$Os]
     $builtDir = Split-Path $built -Parent
     foreach ($sidekick in @('updater', 'folamc-installer')) {
         $sidekickBin = Join-Path $builtDir "$sidekick$ext"
@@ -293,8 +343,9 @@ function Build-Launcher([string]$Os) {
                 Say "    -> Build/$Os/bin/$sidekick$ext"
             }
             else {
-                Copy-Item $sidekickBin (Join-Path $Root "Build/$Os/$sidekick$ext") -Force
-                Say "    -> Build/$Os/$sidekick$ext (the installer wizard)"
+                $wizard = "folamc-installer-$osTag-$ArchTag$ext"
+                Copy-Item $sidekickBin (Join-Path $Root "Build/$Os/$wizard") -Force
+                Say "    -> Build/$Os/$wizard (the installer wizard)"
             }
         }
         else {
@@ -401,12 +452,17 @@ function Build-AppImage {
         Note 'appimage: bash not found (use WSL / Git Bash) — skipped'
         return $false
     }
-    $arch = 'unknown'
+    # Two different names on purpose: appimagetool is fetched per real
+    # machine arch (x86_64 on both legs), while the AppImage carries the
+    # release arch tag (amd64 / intel64) — the CPU flavor its binary
+    # inside was tuned for.
+    $toolArch = 'unknown'
     switch ("$(uname -m 2>$null)") {
-        'x86_64'  { $arch = 'x86_64' }
-        'aarch64' { $arch = 'aarch64' }
-        default  { $arch = "$(uname -m)" }
+        'x86_64'  { $toolArch = 'x86_64' }
+        'aarch64' { $toolArch = 'aarch64' }
+        default  { $toolArch = "$(uname -m)" }
     }
+    $arch = $ArchTag
 
     $appdir = Join-Path $Root 'Build/.appimage/FolaMC.AppDir'
     if (Test-Path $appdir) { Remove-Item -Recurse -Force $appdir }
@@ -437,13 +493,13 @@ Categories=Game;
     Set-Content -Path (Join-Path $appdir 'AppRun') -Value $appRun
     & chmod +x (Join-Path $appdir 'AppRun')
 
-    $cache = Join-Path $Root "Build/.cache/appimagetool-$arch"
+    $cache = Join-Path $Root "Build/.cache/appimagetool-$toolArch"
     $tool = Join-Path $cache 'tool.AppImage'
     $extracted = Join-Path $cache 'squashfs-root/AppRun'
     if (-not (Test-Path $extracted)) {
-        Say "==> appimagetool: fetching (one-time, into Build/.cache/appimagetool-$arch)"
+        Say "==> appimagetool: fetching (one-time, into Build/.cache/appimagetool-$toolArch)"
         New-Item -ItemType Directory -Force -Path $cache | Out-Null
-        $url = "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-$arch.AppImage"
+        $url = "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-$toolArch.AppImage"
         & curl -sSfL $url -o $tool
         if ($LASTEXITCODE -ne 0) {
             Note 'appimage: could not download appimagetool — skipped'

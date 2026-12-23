@@ -16,19 +16,28 @@
 #                                      release archive: exe + updater.exe +
 #                                      the .dlls it needs, NOT one
 #                                      compacted .exe; Build/windows/
-#                                      folamc-installer.exe — the setup
-#                                      wizard — beside the archive)
+#                                      folamc-installer-win-<arch>.exe —
+#                                      the setup wizard — beside the
+#                                      archive)
 #   Build/linux/bin/folamc + updater  (+ Build/linux/folamc.zip — the
 #                                      installer/update payload FolaAssets'
 #                                      Binary/LINUX entry points at;
 #                                      FolaMC-<arch>.AppImage; the
-#                                      folamc-installer wizard beside them)
+#                                      folamc-installer-linux-<arch>
+#                                      wizard beside them)
 #   Build/macos/bin/folamc + updater  (+ Build/macos/FolaMC.app and the
 #                                      folamc.dmg FolaAssets' Binary/MACOS
-#                                      entry points at; the installer
+#                                      entry points points at; the
+#                                      folamc-installer-macos-arm64
 #                                      wizard beside them)
 #   Build/android/FolaMC-<version>-<abi>.apk   <- installable (org.fola.folamc)
 #   Build/android/<abi>/libdayzmc_mobile_java.{a,so,rlib}
+#
+# Arch tags: 'amd64' is the universal x86-64 baseline (every 64-bit
+# AMD/Intel PC), 'intel64' is the x86-64-v3 tuning (AVX2-era CPUs —
+# Intel 2013+ / AMD Zen+), 'arm64' is Apple Silicon. The tag names the
+# installer wizard and the AppImage; CI sets it (plus the matching
+# RUSTFLAGS=-C target-cpu=…) per matrix leg — see --arch-tag below.
 #
 # Flag manager / flag chooser:
 #
@@ -101,6 +110,15 @@ Usage:
 Options:
   -t, --targets "0 1 3"       Targets to build (0 Windows, 1 Linux, 2 MacOS, 3 Android)
   -a, --android-abi "abi..."  Android rust target triples (space-separated)
+      --arch-tag amd64|intel64|arm64
+                               CPU flavor this build targets — names the
+                               installer wizard (folamc-installer-<os>-<tag>)
+                               and the AppImage (FolaMC-<tag>.AppImage).
+                               amd64 = universal x86-64 baseline (default on
+                               Linux/Windows hosts), intel64 = x86-64-v3
+                               tuning (set RUSTFLAGS='-C target-cpu=x86-64-v3'
+                               yourself for the optimized codegen), arm64 =
+                               Apple Silicon (default on macOS hosts)
       --lib-only              Android: build only the Rust library artifacts (no APK)
       --no-appimage           Linux: skip the AppImage step
       --clean                 Remove Build output directories before building
@@ -109,6 +127,7 @@ Options:
 
 Environment variables (still supported):
   FOLAMC_TARGETS              Same as --targets
+  FOLAMC_ARCH_TAG             Same as --arch-tag
   FOLAMC_ANDROID_ABIS         Same as --android-abi
   FOLAMC_ANDROID_LIB_ONLY=1   Same as --lib-only
   FOLAMC_ANDROID_SDK          Reuse an existing SDK (must be writable for installs)
@@ -120,6 +139,7 @@ EOF
 
 TARGETS_ARG=""
 ANDROID_ABIS_ARG=""
+ARCH_TAG_ARG=""
 LIB_ONLY_FLAG=0
 NO_APPIMAGE_FLAG=0
 CLEAN_FLAG=0
@@ -133,6 +153,10 @@ while [[ $# -gt 0 ]]; do
         -a|--android-abi)
             [ $# -ge 2 ] || fail "--android-abi requires a value"
             ANDROID_ABIS_ARG="$2"; shift 2 ;;
+        --arch-tag)
+            [ $# -ge 2 ] || fail "--arch-tag requires a value (amd64 | intel64 | arm64)"
+            case "$2" in amd64|intel64|arm64) ;; *) fail "--arch-tag must be amd64, intel64 or arm64" ;; esac
+            ARCH_TAG_ARG="$2"; shift 2 ;;
         --lib-only)
             LIB_ONLY_FLAG=1; shift ;;
         --no-appimage)
@@ -150,7 +174,22 @@ done
 
 if [ -n "$TARGETS_ARG" ]; then export FOLAMC_TARGETS="$TARGETS_ARG"; fi
 if [ -n "$ANDROID_ABIS_ARG" ]; then export FOLAMC_ANDROID_ABIS="$ANDROID_ABIS_ARG"; fi
+if [ -n "$ARCH_TAG_ARG" ]; then export FOLAMC_ARCH_TAG="$ARCH_TAG_ARG"; fi
 if [ "$LIB_ONLY_FLAG" = 1 ]; then export FOLAMC_ANDROID_LIB_ONLY=1; fi
+
+# The release arch tag: the CPU flavor this build targets. 'amd64' is
+# the universal x86-64 baseline (default everywhere except Apple
+# Silicon), 'intel64' the x86-64-v3 tuning (set by CI together with
+# RUSTFLAGS='-C target-cpu=x86-64-v3'), 'arm64' Apple Silicon. The tag
+# names the installer wizard + AppImage; the binaries themselves stay
+# folamc / updater / folamc-installer inside cargo's target dir.
+ARCH_TAG="${FOLAMC_ARCH_TAG:-}"
+if [ -z "$ARCH_TAG" ]; then
+    case "$HOST" in
+        macos) ARCH_TAG=arm64 ;;
+        *)     ARCH_TAG=amd64 ;;
+    esac
+fi
 
 if [ -n "${FOLAMC_ANDROID_ABIS:-}" ]; then
     ANDROID_ABIS="$FOLAMC_ANDROID_ABIS"
@@ -277,19 +316,25 @@ build_launcher() {
     # The updater helper ships beside the launcher: the launcher writes
     # its update.info hand-off file next to it and starts it right before
     # quitting. The installer wizard lands one folder up, beside the
-    # release archives — it is the app users run first, not part of the
-    # payload it later downloads. cargo built both with --workspace
-    # above; copy whatever exists without failing a partial build.
-    local bin_dir sidekick
+    # release archives — folamc-installer-<os>-<arch>: the file users
+    # pick for their PC's CPU (win/linux: amd64 or intel64, macos:
+    # arm64). cargo built both with --workspace above; copy whatever
+    # exists without failing a partial build.
+    local bin_dir sidekick os_tag
     bin_dir="$(dirname "$bin")"
+    case "$os" in
+        windows) os_tag=win ;;
+        linux)   os_tag=linux ;;
+        macos)   os_tag=macos ;;
+    esac
     for sidekick in updater folamc-installer; do
         if [ -f "$bin_dir/$sidekick$ext" ]; then
             if [ "$sidekick" = updater ]; then
                 cp "$bin_dir/$sidekick$ext" "$outdir/$sidekick$ext"
                 say "    -> $outdir/$sidekick$ext"
             else
-                cp "$bin_dir/$sidekick$ext" "Build/$os/$sidekick$ext"
-                say "    -> Build/$os/$sidekick$ext (the installer wizard)"
+                cp "$bin_dir/$sidekick$ext" "Build/$os/folamc-installer-$os_tag-$ARCH_TAG$ext"
+                say "    -> Build/$os/folamc-installer-$os_tag-$ARCH_TAG$ext (the installer wizard)"
             fi
         else
             note "$os: $sidekick$ext was not built — the release family is incomplete"
@@ -443,8 +488,13 @@ build_appimage() {
         return 0
     fi
 
-    local arch
-    arch="$(uname -m)"
+    # Two different names on purpose: appimagetool is fetched per real
+    # machine arch (x86_64 on both legs), while the AppImage carries the
+    # release arch tag (amd64 / intel64) — the CPU flavor its binary
+    # inside was tuned for.
+    local tool_arch arch
+    tool_arch="$(uname -m)"
+    arch="$ARCH_TAG"
 
     local appdir="Build/.appimage/FolaMC.AppDir"
     rm -rf "$appdir"
