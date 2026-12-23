@@ -15,6 +15,7 @@ mod assets;
 mod detect;
 mod install;
 mod installer;
+mod launch;
 mod pages;
 mod releases;
 mod theme;
@@ -59,7 +60,7 @@ fn main() -> Result<()> {
                     ..Default::default()
                 },
                 cx,
-                |_window, cx| cx.new(|cx| installer::InstallerView::new(cx)),
+                |_window, cx| cx.new(installer::InstallerView::new),
             )
             .expect("failed to open the installer window");
         });

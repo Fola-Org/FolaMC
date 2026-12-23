@@ -8,12 +8,12 @@
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use gpui_kit_material::prelude::*;
-use folamc_ui_kit::gui::role_icon;
 use folamc_ui_kit::gui::widgets::m3_type;
 
 use crate::assets::Page;
 use crate::installer::InstallerView;
 
+pub mod final_page;
 pub mod install_type;
 pub mod progress;
 pub mod version;
@@ -23,14 +23,16 @@ pub mod welcome;
 /// 600 ms slide-up + fade whose curve (`0.34,1.56,0.28,1.00`) overshoots
 /// past its rest point and settles — the jelly landing the M3E spec calls
 /// "bouncy spatial". Keyed per surface, so it plays on mount only.
-pub fn page_enter(id: &'static str, child: impl IntoElement) -> AnyElement {
+pub fn page_enter(id: impl Into<SharedString>, child: impl IntoElement) -> AnyElement {
+    let id: SharedString = id.into();
+    let anim_id: SharedString = format!("{id}-anim").into();
     let token = folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL;
     let anim = Animation::new(std::time::Duration::from_millis(token.duration_ms))
         .with_easing(folamc_ui_kit::xml::motion::easing(token));
     div()
         .id(id)
         .w_full()
-        .with_animation(id, anim, move |el, delta| {
+        .with_animation(anim_id, anim, move |el, delta| {
             el.opacity(delta.clamp(0.0, 1.0)).mt(px(16.0 * (1.0 - delta)))
         })
         .child(child)
@@ -70,45 +72,6 @@ pub fn page_header(title: &str, supporting: &str) -> Div {
         )
 }
 
-/// Placeholder card for pages that land in a later commit.
-fn placeholder(label: &str, icon: &str) -> AnyElement {
-    div()
-        .flex_1()
-        .w_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            MaterialCard::new("installer-placeholder", CardVariant::Filled)
-                .rounded(px(20.0))
-                .w_full()
-                .child(
-                    div()
-                        .p(px(24.0))
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(px(10.0))
-                        .child(
-                            div()
-                                .size(px(52.0))
-                                .rounded(px(18.0))
-                                .bg(color(ColorRole::SECONDARY_CONTAINER))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(role_icon(icon, 26.0, ColorRole::ON_SECONDARY_CONTAINER)),
-                        )
-                        .child(
-                            m3_type(div(), TypeRole::TitleMedium)
-                                .text_color(color(ColorRole::ON_SURFACE))
-                                .child(label.to_string()),
-                        ),
-                ),
-        )
-        .into_any_element()
-}
-
 /// Dispatch the shell's page to its module.
 pub fn render(
     page: Page,
@@ -121,7 +84,7 @@ pub fn render(
         Page::InstallType => install_type::render(view, window, cx),
         Page::Version => version::render(view, cx),
         Page::Progress => progress::render(view, cx),
-        Page::Final => placeholder("Setup complete", "check_circle"),
+        Page::Final => final_page::render(view, cx),
     }
 }
 

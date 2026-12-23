@@ -219,11 +219,14 @@ fn picker_screen(view: &mut InstallerView, cx: &mut Context<InstallerView>) -> A
         .child(table_cell_date("Date", true))
         .child(table_cell_version("Version", true))
         .child(table_cell_size("Size", true))
-        .child(table_cell_select("", true));
+        .child(cell("", px(70.0), true, false));
 
     let mut rows = div().w_full().flex().flex_col().gap(px(6.0)).child(header);
 
     match &view.version_rows {
+        None if view.version_error.is_some() => rows = rows.child(error_row(
+            view.version_error.clone().unwrap_or_default(),
+        )),
         None => rows = rows.child(loading_row()),
         Some(list) if list.is_empty() => rows = rows.child(empty_row()),
         Some(list) => {
@@ -337,10 +340,6 @@ fn table_cell_size(text: &str, header: bool) -> AnyElement {
     cell(text, px(110.0), header, false)
 }
 
-fn table_cell_select(text: &str, header: bool) -> AnyElement {
-    cell(text, px(70.0), header, false)
-}
-
 fn cell(text: &str, width: Pixels, header: bool, grow: bool) -> AnyElement {
     let mut el = m3_type(
         div(),
@@ -389,6 +388,20 @@ fn empty_row() -> AnyElement {
             m3_type(div(), TypeRole::BodyMedium)
                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                 .child("The release index lists no versions right now."),
+        )
+        .into_any_element()
+}
+
+fn error_row(message: String) -> AnyElement {
+    div()
+        .w_full()
+        .rounded(px(12.0))
+        .bg(color(ColorRole::ERROR_CONTAINER))
+        .p(px(12.0))
+        .child(
+            m3_type(div(), TypeRole::BodySmall)
+                .text_color(color(ColorRole::ON_ERROR_CONTAINER))
+                .child(message),
         )
         .into_any_element()
 }

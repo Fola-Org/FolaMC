@@ -88,6 +88,8 @@ pub struct InstallerView {
     pub(crate) version_error: Option<String>,
     /// What page 4 installs, resolved at Next.
     pub(crate) pending_install: Option<PendingInstall>,
+    /// The Final page's "Launch FolaMC" checkbox (ticked by default).
+    pub(crate) launch_after: bool,
     /// When the wizard opened — the source of every page's now_ms.
     start_time: Instant,
     /// The live install pipeline's shared state (page 4 polls it).
@@ -114,6 +116,7 @@ impl InstallerView {
             custom_verid: None,
             version_error: None,
             pending_install: None,
+            launch_after: true,
             start_time: Instant::now(),
             install_state: None,
             install_done_ms: None,
@@ -527,13 +530,59 @@ impl InstallerView {
                             this.pending_install = Some(pending);
                             this.go(Page::Progress, cx);
                         }
-                        None => cx.notify(),
+                        None => {
+                            if this.version_error.is_none() {
+                                this.version_error = Some(
+                                    "Still loading the version list — try again in a moment."
+                                        .to_string(),
+                                );
+                            }
+                            cx.notify();
+                        }
                     },
-                    Page::Final => this.cancel(cx),
+                    // Done: launch FolaMC when the checkbox asked for it,
+                    // then end the wizard.
+                    Page::Final => {
+                        if this.launch_after {
+                            let dir = this
+                                .pending_install
+                                .as_ref()
+                                .map(|pending| pending.install_dir.clone())
+                                .or_else(|| {
+                                    this.installed
+                                        .manifest
+                                        .as_ref()
+                                        .map(|manifest| manifest.install_dir.clone())
+                                })
+                                .unwrap_or_else(crate::detect::default_complete_dir);
+                            match crate::launch::launch(&dir) {
+                                Ok(message) => tracing::info!("{message}"),
+                                Err(error) => {
+                                    tracing::warn!("launching FolaMC: {error:#}")
+                                }
+                            }
+                        }
+                        this.cancel(cx);
+                    }
                     Page::Progress => {}
                 })),
         );
 
-        pages::page_enter("installer-nav-enter", row)
+        // The nav bar re-enters on the bouncy spring with every page change
+        // (the page is baked into the animation key, so a page swap remounts
+        // it and the entrance replays).
+        let nav_id: SharedString = format!("installer-nav-{}", nav_key(self.page)).into();
+        pages::page_enter(&nav_id, row)
+    }
+}
+
+/// A stable per-page key for the nav bar's re-entering animation.
+fn nav_key(page: Page) -> &'static str {
+    match page {
+        Page::Welcome => "welcome",
+        Page::InstallType => "type",
+        Page::Version => "version",
+        Page::Progress => "progress",
+        Page::Final => "final",
     }
 }
