@@ -32,13 +32,13 @@
 #                                      wizard beside them)
 #   Build/android/<abi>/libdayzmc_mobile_java.{a,so,rlib}
 #
-# Arch tags: 'amd64' is the universal x86-64 baseline (every 64-bit
-# AMD/Intel PC), 'intel64' the x86-64-v3 tuning (AVX2-era CPUs — Intel
-# 2013+ / AMD Zen+), 'arm64' every 64-bit ARM machine (Apple Silicon,
-# Windows on ARM, Linux aarch64). The tag names the installer
-# wizard and the AppImage; CI sets it (plus the matching
-# RUSTFLAGS=-C target-cpu=…, where the flavor has one) per leg — see
-# -ArchTag below.
+# Arch tags: 'universal' is the universal x86-64 baseline (every
+# 64-bit AMD/Intel PC — the one and only x86-64 flavor now), 'arm64'
+# every 64-bit ARM machine (Apple Silicon, Windows on ARM, Linux
+# aarch64). 'amd64'/'intel64' still parse as legacy aliases of the
+# baseline. The tag names the installer wizard and the AppImage; CI
+# sets it (plus the matching RUSTFLAGS=-C target-cpu=…, where the
+# flavor has one) per leg — see -ArchTag below.
 #
 # Flag manager / flag chooser:
 #
@@ -81,21 +81,20 @@ function Show-Usage {
 FolaMC build — flag manager
 
 Usage:
-  .\build.ps1 [-Targets "0 1 3"] [-AndroidAbi "abi..."] [-ArchTag amd64]
+  .\build.ps1 [-Targets "0 1 3"] [-AndroidAbi "abi..."] [-ArchTag universal]
               [-LibOnly] [-NoAppImage] [-Clean] [-ChooseFlags] [-Help]
 
 Options:
   -Targets "0 1 3"        Targets to build (0 Windows, 1 Linux, 2 MacOS, 3 Android)
   -AndroidAbi "abi..."    Android rust target triples (space-separated)
-  -ArchTag amd64|intel64|arm64
+  -ArchTag universal|arm64
                           CPU flavor this build targets — names the
                           installer wizard (folamc-installer-<os>-<tag>)
-                          and the AppImage (FolaMC-<tag>.AppImage).
-                          amd64 = universal x86-64 baseline (default on
-                          Linux/Windows hosts), intel64 = x86-64-v3
-                          tuning (set $env:RUSTFLAGS='-C
-                          target-cpu=x86-64-v3' yourself for the tuned
-                          codegen), arm64 = every 64-bit ARM machine
+                          and the AppImage.
+                          universal = the x86-64 baseline (default on
+                          Linux/Windows hosts; 'amd64'/'intel64' still
+                          parse as legacy aliases of it), arm64 =
+                          every 64-bit ARM machine
                           (default on macOS hosts; CI also uses it for
                           the Windows-on-ARM and Linux aarch64 legs)
   -LibOnly                Android: build only the Rust library artifacts (no APK)
@@ -121,8 +120,8 @@ if ($ArchTag)    { $env:FOLAMC_ARCH_TAG = $ArchTag }
 if ($LibOnly)    { $env:FOLAMC_ANDROID_LIB_ONLY = '1' }
 
 # Reject a bad tag up front, before anything else can fail.
-if ($ArchTag -and $ArchTag -notin @('amd64', 'intel64', 'arm64')) {
-    Write-Host "error: -ArchTag / FOLAMC_ARCH_TAG must be amd64, intel64 or arm64 (got '$ArchTag')"
+if ($ArchTag -and $ArchTag -notin @('universal', 'amd64', 'intel64', 'arm64')) {
+    Write-Host "error: -ArchTag / FOLAMC_ARCH_TAG must be universal or arm64 (amd64/intel64 are legacy aliases) (got '$ArchTag')"
     exit 1
 }
 
@@ -174,12 +173,12 @@ switch ($PSVersionTable.Platform) {
 # AppImage; the binaries inside cargo's target dir keep their plain
 # names — the flavor rides the file names users pick from.
 $ArchTag = $env:FOLAMC_ARCH_TAG
-if ($ArchTag -and $ArchTag -notin @('amd64', 'intel64', 'arm64')) {
-    Write-Host "error: -ArchTag / FOLAMC_ARCH_TAG must be amd64, intel64 or arm64 (got '$ArchTag')"
+if ($ArchTag -and $ArchTag -notin @('universal', 'amd64', 'intel64', 'arm64')) {
+    Write-Host "error: -ArchTag / FOLAMC_ARCH_TAG must be universal or arm64 (amd64/intel64 are legacy aliases) (got '$ArchTag')"
     exit 1
 }
 if (-not $ArchTag) {
-    if ($HostOs -eq 'macos') { $ArchTag = 'arm64' } else { $ArchTag = 'amd64' }
+    if ($HostOs -eq 'macos') { $ArchTag = 'arm64' } else { $ArchTag = 'universal' }
 }
 
 # ---------------------------------------------------------------------------
