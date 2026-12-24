@@ -22,10 +22,19 @@
 #                                      Build/windows/folamc-installer-win-
 #                                      <arch>.exe — the setup wizard —
 #                                      beside the archive)
-#   Build/linux/bin/folamc + updater  (+ Build/linux/folamc.zip + the
-#                                      FolaMC-<arch>.AppImage + the
-#                                      folamc-installer-linux-<arch>
-#                                      wizard beside them)
+#   Build/linux/bin/folamc + updater  (raw cargo output — intermediate
+#                                      staging, never shipped as-is)
+#                                      (+ Build/linux/folamc.appimage —
+#                                      the launcher as an AppImage —
+#                                      updater.appimage — the updater
+#                                      helper as an AppImage, same
+#                                      shape — and the
+#                                      folamc-installer-linux-<tag>
+#                                      wizard beside them; the
+#                                      folamc.zip that packs the two
+#                                      .appimage files flat is
+#                                      build.sh's step on a Linux
+#                                      host)
 #   Build/macos/bin/folamc + updater  (+ the FolaMC.app / folamc.dmg the
 #                                      bash flow assembles + the
 #                                      folamc-installer-macos-arm64
@@ -462,46 +471,18 @@ function Build-AppImage {
         Note 'appimage: bash not found (use WSL / Git Bash) — skipped'
         return $false
     }
-    # Two different names on purpose: appimagetool is fetched per real
-    # machine arch (x86_64 on both legs), while the AppImage carries the
-    # release arch tag (amd64 / intel64) — the CPU flavor its binary
-    # inside was tuned for.
+    # appimagetool is fetched per real machine arch (x86_64 on the
+    # universal runners, aarch64 on the ARM64 runner). The AppImage
+    # files themselves carry plain names — folamc.appimage /
+    # updater.appimage — because the release path
+    # (Binary/LINUX_UNIVERSAL|LINUX_ARM/<VERSIONID>/folamc.zip) is what
+    # tells the CPU family apart, not the file name inside the zip.
     $toolArch = 'unknown'
     switch ("$(uname -m 2>$null)") {
         'x86_64'  { $toolArch = 'x86_64' }
         'aarch64' { $toolArch = 'aarch64' }
         default  { $toolArch = "$(uname -m)" }
     }
-    $arch = $ArchTag
-
-    $appdir = Join-Path $Root 'Build/.appimage/FolaMC.AppDir'
-    if (Test-Path $appdir) { Remove-Item -Recurse -Force $appdir }
-    $dirs = @(
-        (Join-Path $appdir 'usr/bin'),
-        (Join-Path $appdir 'usr/share/icons/hicolor/512x512/apps')
-    )
-    foreach ($d in $dirs) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
-
-    Copy-Item (Join-Path $Root "Build/linux/bin/$BinName") (Join-Path $appdir "usr/bin/$BinName")
-    $icon = Join-Path $Root 'src/lib/assets/512/Try2hardx/launcher.png'
-    Copy-Item $icon (Join-Path $appdir "usr/share/icons/hicolor/512x512/apps/$BinName.png")
-    Copy-Item $icon (Join-Path $appdir "$BinName.png")
-
-    $desktop = @"
-[Desktop Entry]
-Type=Application
-Name=FolaMC
-Comment=A modern, high-performance Rust and Java Minecraft Launcher crafted with Material You (Material UI 3) design.
-Exec=folamc
-Icon=folamc
-Terminal=false
-Categories=Game;
-"@
-    Set-Content -Path (Join-Path $appdir "$BinName.desktop") -Value $desktop
-
-    $appRun = '#!/bin/sh' + "`n" + 'exec "$(dirname "$0")/usr/bin/folamc" "$@"' + "`n"
-    Set-Content -Path (Join-Path $appdir 'AppRun') -Value $appRun
-    & chmod +x (Join-Path $appdir 'AppRun')
 
     $cache = Join-Path $Root "Build/.cache/appimagetool-$toolArch"
     $tool = Join-Path $cache 'tool.AppImage'
@@ -525,13 +506,91 @@ Categories=Game;
         }
     }
 
-    $out = Join-Path $Root "Build/linux/bin/FolaMC-$arch.AppImage"
+    $icon = Join-Path $Root 'src/lib/ui-kit/src/assets/512/Try2hardx/launcher.png'
+
+    # --- the launcher: folamc.appimage ---
+    $appdir = Join-Path $Root 'Build/.appimage/FolaMC.AppDir'
+    if (Test-Path $appdir) { Remove-Item -Recurse -Force $appdir }
+    $dirs = @(
+        (Join-Path $appdir 'usr/bin'),
+        (Join-Path $appdir 'usr/share/icons/hicolor/512x512/apps')
+    )
+    foreach ($d in $dirs) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
+
+    Copy-Item (Join-Path $Root "Build/linux/bin/$BinName") (Join-Path $appdir "usr/bin/$BinName")
+    if (Test-Path $icon) {
+        Copy-Item $icon (Join-Path $appdir "usr/share/icons/hicolor/512x512/apps/$BinName.png")
+        Copy-Item $icon (Join-Path $appdir "$BinName.png")
+    }
+
+    $desktop = @"
+[Desktop Entry]
+Type=Application
+Name=FolaMC
+Comment=A modern, high-performance Rust and Java Minecraft Launcher crafted with Material You (Material UI 3) design.
+Exec=folamc
+Icon=folamc
+Terminal=false
+Categories=Game;
+"@
+    Set-Content -Path (Join-Path $appdir "$BinName.desktop") -Value $desktop
+
+    $appRun = '#!/bin/sh' + "`n" + 'exec "$(dirname "$0")/usr/bin/folamc" "$@"' + "`n"
+    Set-Content -Path (Join-Path $appdir 'AppRun') -Value $appRun
+    & chmod +x (Join-Path $appdir 'AppRun')
+
+    $out = Join-Path $Root 'Build/linux/folamc.appimage'
     & $extracted $appdir $out
     if ($LASTEXITCODE -ne 0) {
-        Note 'appimage: appimagetool failed — skipped'
+        Note 'appimage: building folamc.appimage failed — skipped'
         return $false
     }
-    Say "    -> Build/linux/bin/FolaMC-$arch.AppImage"
+    Say '    -> Build/linux/folamc.appimage'
+
+    # --- the updater: updater.appimage (the same shape, one binary
+    # deeper — the updater helper gets the AppImage treatment too, so
+    # the install folder holds the same file type for both) ---
+    $updaterBin = Join-Path $Root 'Build/linux/bin/updater'
+    if (-not (Test-Path $updaterBin)) {
+        Note 'appimage: the updater binary was not built — no updater.appimage, the .zip would be incomplete'
+        return $false
+    }
+    $updir = Join-Path $Root 'Build/.appimage/FolaMC-Updater.AppDir'
+    if (Test-Path $updir) { Remove-Item -Recurse -Force $updir }
+    New-Item -ItemType Directory -Force -Path (Join-Path $updir 'usr/bin') | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $updir 'usr/share/icons/hicolor/512x512/apps') | Out-Null
+
+    Copy-Item $updaterBin (Join-Path $updir 'usr/bin/updater')
+    if (Test-Path $icon) {
+        # The updater has no icon of its own; it rides the launcher's
+        # 512px icon under the updater's id.
+        Copy-Item $icon (Join-Path $updir 'usr/share/icons/hicolor/512x512/apps/updater.png')
+        Copy-Item $icon (Join-Path $updir 'updater.png')
+    }
+
+    $updaterDesktop = @"
+[Desktop Entry]
+Type=Application
+Name=FolaMC Updater
+Comment=The FolaMC updater helper, packed as an AppImage.
+Exec=updater
+Icon=updater
+Terminal=false
+Categories=Utility;
+"@
+    Set-Content -Path (Join-Path $updir 'updater.desktop') -Value $updaterDesktop
+
+    $updaterAppRun = '#!/bin/sh' + "`n" + 'exec "$(dirname "$0")/usr/bin/updater" "$@"' + "`n"
+    Set-Content -Path (Join-Path $updir 'AppRun') -Value $updaterAppRun
+    & chmod +x (Join-Path $updir 'AppRun')
+
+    $upOut = Join-Path $Root 'Build/linux/updater.appimage'
+    & $extracted $updir $upOut
+    if ($LASTEXITCODE -ne 0) {
+        Note 'appimage: building updater.appimage failed — skipped'
+        return $false
+    }
+    Say '    -> Build/linux/updater.appimage'
     return $true
 }
 
@@ -712,12 +771,13 @@ foreach ($target in $Targets) {
         Say "  ${target}: SKIPPED/FAILED"
     }
     if ($target -eq 'linux') {
-        $images = Get-ChildItem (Join-Path $Root 'Build/linux/bin') -Filter 'FolaMC-*.AppImage' -ErrorAction SilentlyContinue
-        if ($images) {
-            foreach ($i in $images) { Say "  appimage: $($i.Name)" }
+        $launcherImage = Join-Path $Root 'Build/linux/folamc.appimage'
+        $updaterImage  = Join-Path $Root 'Build/linux/updater.appimage'
+        if ((Test-Path $launcherImage) -and (Test-Path $updaterImage)) {
+            Say '  appimages: Build/linux/folamc.appimage + updater.appimage'
         }
         else {
-            Say '  appimage: SKIPPED/FAILED'
+            Say '  appimages: SKIPPED/FAILED'
         }
     }
     if ($target -eq 'android') {

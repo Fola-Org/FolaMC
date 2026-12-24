@@ -19,12 +19,18 @@
 #                                      folamc-installer-win-<arch>.exe —
 #                                      the setup wizard — beside the
 #                                      archive)
-#   Build/linux/bin/folamc + updater  (+ Build/linux/folamc.zip — the
-#                                      installer/update payload FolaAssets'
-#                                      Binary/LINUX entry points at;
-#                                      FolaMC-<arch>.AppImage; the
-#                                      folamc-installer-linux-<arch>
-#                                      wizard beside them)
+#   Build/linux/bin/folamc + updater  (raw cargo output — intermediate
+#                                      staging, never shipped as-is)
+#   Build/linux/folamc.appimage       (the launcher packed as an AppImage)
+#   Build/linux/updater.appimage      (the updater helper packed as an
+#                                      AppImage, same shape as the
+#                                      launcher's)
+#   Build/linux/folamc.zip            (the release payload FolaAssets'
+#                                      LINUX entries point at: the two
+#                                      .appimage files at the archive
+#                                      root — no bin/, no raw ELF —
+#                                      with the folamc-installer-linux-
+#                                      <tag> wizard beside it)
 #   Build/macos/bin/folamc + updater  (+ Build/macos/FolaMC.app and the
 #                                      folamc.dmg FolaAssets' Binary/MACOS
 #                                      entry points points at; the
@@ -201,7 +207,7 @@ fi
 clean_outputs() {
     say "==> clean: removing previous build outputs (keeping caches)"
     rm -rf Build/windows Build/linux Build/macos Build/android \
-           Build/.apk-work Build/.appimage
+           Build/.apk-work Build/.appimage Build/.linux-zip
 }
 
 # ---------------------------------------------------------------------------
@@ -439,35 +445,48 @@ PYEOF
     say "    -> $zippath (exe + dlls, for FolaAssets Binary/WINDOWS)"
 }
 
-# Zip the Linux payload (folamc + the updater helper) into
-# Build/linux/folamc.zip — the artifact FolaAssets publishes as
-# Binary/LINUX/1/folamc.zip. The installer wizard extracts exactly this
-# archive into the install folder on Linux, and the updater replaces the
-# install with its contents ("deletes the bin, replaces it with the new
-# one plus the new updater"). The AppImage deliberately stays out of it:
-# the AppImage is the portable, self-contained distribution — this zip is
-# the install-folder payload.
+# Zip the Linux payload into Build/linux/folamc.zip — the artifact
+# FolaAssets publishes as Binary/LINUX_UNIVERSAL|LINUX_ARM/<VERSIONID>/
+# folamc.zip. The payload is the AppImage pair — folamc.appimage +
+# updater.appimage — zipped FLAT at the archive root. Nothing from
+# Build/linux/bin/ travels inside it: bin/ is the raw-ELF staging area
+# (cargo's output), the shipped shape is the AppImages. The installer
+# wizard extracts exactly this archive into the install folder, and the
+# updater replaces the install with its contents — both operate on the
+# same two files, no bin/ layer anywhere.
 package_linux_zip() {
-    local outdir="Build/linux/bin"
     local zippath="Build/linux/folamc.zip"
-    [ -f "$outdir/$BIN_NAME" ] || { note "linux: $outdir/$BIN_NAME is missing — the .zip step was skipped"; return 1; }
+    local launcher_appimage="Build/linux/folamc.appimage"
+    local updater_appimage="Build/linux/updater.appimage"
+    [ -f "$launcher_appimage" ] || { note "linux: $launcher_appimage is missing — the .zip step was skipped"; return 1; }
+    [ -f "$updater_appimage" ]  || { note "linux: $updater_appimage is missing — the .zip step was skipped"; return 1; }
 
-    local files=("$BIN_NAME")
-    [ -f "$outdir/updater" ] && files+=("updater")
+    # Stage OUTSIDE bin/: the folder that gets packed carries exactly
+    # the two AppImages and nothing else — no bin/ directory, no raw
+    # binaries, only what the archive should contain.
+    local stage="Build/.linux-zip"
+    rm -rf "$stage"
+    mkdir -p "$stage"
+    cp "$launcher_appimage" "$stage/folamc.appimage"
+    cp "$updater_appimage"  "$stage/updater.appimage"
+    # Whatever mode the AppImage tool left on its output, the payload
+    # ships executable — an AppImage without +x is a dead file.
+    chmod 755 "$stage/folamc.appimage" "$stage/updater.appimage"
+
     rm -f "$zippath"
 
     if command -v zip >/dev/null 2>&1; then
-        (cd "$outdir" && zip -q -X "$ROOT/$zippath" "${files[@]}") \
+        (cd "$stage" && zip -q -X "$ROOT/$zippath" ./*) \
             || { note "linux: zip failed"; return 1; }
     elif command -v python3 >/dev/null 2>&1; then
         # No `zip`: python's zipfile writes the same archive — with the
-        # executable bit preserved, so folamc stays runnable after the
-        # installer unpacks it.
-        python3 - "$outdir" "$ROOT/$zippath" "${files[@]}" <<'PYEOF'
+        # executable bit preserved, so the AppImages stay runnable after
+        # the installer unpacks them.
+        python3 - "$stage" "$ROOT/$zippath" <<'PYEOF'
 import sys, zipfile, os
-src, dest, names = sys.argv[1], sys.argv[2], sys.argv[3:]
+src, dest = sys.argv[1], sys.argv[2]
 with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
-    for name in names:
+    for name in sorted(os.listdir(src)):
         info = zipfile.ZipInfo(name)
         # 0o755 regular file, so the payload stays executable.
         info.external_attr = 0o100755 << 16
@@ -478,7 +497,7 @@ PYEOF
         note "linux: no zip tool — the .zip step was skipped"
         return 1
     fi
-    say "    -> $zippath (folamc + updater, for FolaAssets Binary/LINUX)"
+    say "    -> $zippath (folamc.appimage + updater.appimage at the root — no bin/, for FolaAssets Binary/LINUX)"
 }
 
 # ---------------------------------------------------------------------------
@@ -491,23 +510,40 @@ build_appimage() {
         return 0
     fi
 
-    # Two different names on purpose: appimagetool is fetched per real
-    # machine arch (x86_64 on the amd64/intel64 runners, aarch64 on the
-    # ARM64 runner), while the AppImage carries the release arch tag
-    # (amd64 / intel64 / arm64) — the CPU flavor its binary inside was
-    # tuned for.
-    local tool_arch arch
+    # appimagetool is fetched per real machine arch (x86_64 on the
+    # universal runners, aarch64 on the ARM64 runner). The AppImage
+    # files themselves carry plain names — folamc.appimage /
+    # updater.appimage — because the release path
+    # (Binary/LINUX_UNIVERSAL|LINUX_ARM/<VERSIONID>/folamc.zip) is what
+    # tells the CPU family apart, not the file name inside the zip.
+    local tool_arch
     tool_arch="$(uname -m)"
-    arch="$ARCH_TAG"
 
+    local cache="Build/.cache/appimagetool-$tool_arch"
+    if [ ! -x "$cache/squashfs-root/AppRun" ]; then
+        say "==> appimagetool: fetching (one-time, into $cache)"
+        mkdir -p "$cache"
+        curl -sSfL \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-$tool_arch.AppImage" \
+            -o "$cache/tool.AppImage" \
+            || { note "appimage: could not download appimagetool — skipped"; return 1; }
+        chmod +x "$cache/tool.AppImage"
+        (cd "$cache" && ./tool.AppImage --appimage-extract >/dev/null) \
+            || { note "appimage: could not extract appimagetool — skipped"; return 1; }
+    fi
+
+    local icon="src/lib/ui-kit/src/assets/512/Try2hardx/launcher.png"
+
+    # --- the launcher: folamc.appimage ---
     local appdir="Build/.appimage/FolaMC.AppDir"
     rm -rf "$appdir"
     mkdir -p "$appdir/usr/bin" "$appdir/usr/share/icons/hicolor/512x512/apps"
 
     cp "Build/linux/bin/$BIN_NAME" "$appdir/usr/bin/"
-    cp src/lib/ui-kit/src/assets/512/Try2hardx/launcher.png \
-       "$appdir/usr/share/icons/hicolor/512x512/apps/$BIN_NAME.png"
-    cp src/lib/ui-kit/src/assets/512/Try2hardx/launcher.png "$appdir/$BIN_NAME.png"
+    if [ -f "$icon" ]; then
+        cp "$icon" "$appdir/usr/share/icons/hicolor/512x512/apps/$BIN_NAME.png"
+        cp "$icon" "$appdir/$BIN_NAME.png"
+    fi
 
     cat > "$appdir/$BIN_NAME.desktop" <<'DESKTOP'
 [Desktop Entry]
@@ -523,21 +559,46 @@ DESKTOP
     printf '#!/bin/sh\nexec "$(dirname "$0")/usr/bin/folamc" "$@"\n' > "$appdir/AppRun"
     chmod +x "$appdir/AppRun"
 
-    local cache="Build/.cache/appimagetool-$tool_arch"
-    if [ ! -x "$cache/squashfs-root/AppRun" ]; then
-        say "==> appimagetool: fetching (one-time, into $cache)"
-        mkdir -p "$cache"
-        curl -sSfL \
-            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-$tool_arch.AppImage" \
-            -o "$cache/tool.AppImage" \
-            || { note "appimage: could not download appimagetool — skipped"; return 1; }
-        chmod +x "$cache/tool.AppImage"
-        (cd "$cache" && ./tool.AppImage --appimage-extract >/dev/null) \
-            || { note "appimage: could not extract appimagetool — skipped"; return 1; }
+    "$cache/squashfs-root/AppRun" "$appdir" "Build/linux/folamc.appimage" \
+        || { note "appimage: building folamc.appimage failed"; return 1; }
+    say "    -> Build/linux/folamc.appimage"
+
+    # --- the updater: updater.appimage (the same shape, one binary
+    # deeper — the updater helper gets the AppImage treatment too, so
+    # the install folder holds the same file type for both) ---
+    if [ ! -f "Build/linux/bin/updater" ]; then
+        note "appimage: the updater binary was not built — no updater.appimage, the .zip would be incomplete"
+        return 1
+    fi
+    local updir="Build/.appimage/FolaMC-Updater.AppDir"
+    rm -rf "$updir"
+    mkdir -p "$updir/usr/bin" "$updir/usr/share/icons/hicolor/512x512/apps"
+
+    cp "Build/linux/bin/updater" "$updir/usr/bin/"
+    if [ -f "$icon" ]; then
+        # The updater has no icon of its own; it rides the launcher's
+        # 512px icon under the updater's id.
+        cp "$icon" "$updir/usr/share/icons/hicolor/512x512/apps/updater.png"
+        cp "$icon" "$updir/updater.png"
     fi
 
-    "$cache/squashfs-root/AppRun" "$appdir" "Build/linux/bin/FolaMC-$arch.AppImage"
-    say "    -> Build/linux/bin/FolaMC-$arch.AppImage"
+    cat > "$updir/updater.desktop" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=FolaMC Updater
+Comment=The FolaMC updater helper, packed as an AppImage.
+Exec=updater
+Icon=updater
+Terminal=false
+Categories=Utility;
+DESKTOP
+
+    printf '#!/bin/sh\nexec "$(dirname "$0")/usr/bin/updater" "$@"\n' > "$updir/AppRun"
+    chmod +x "$updir/AppRun"
+
+    "$cache/squashfs-root/AppRun" "$updir" "Build/linux/updater.appimage" \
+        || { note "appimage: building updater.appimage failed"; return 1; }
+    say "    -> Build/linux/updater.appimage"
 }
 
 # ---------------------------------------------------------------------------
@@ -1374,8 +1435,8 @@ for target in "${TARGETS[@]}"; do
             if build_launcher "$target"; then
                 case "$target" in
                     linux)
-                        package_linux_zip || SKIPPED+=("linux zip")
                         build_appimage || SKIPPED+=("linux appimage")
+                        package_linux_zip || SKIPPED+=("linux zip")
                         ;;
                     macos)
                         build_macos_dmg || SKIPPED+=("macos dmg")
@@ -1412,15 +1473,15 @@ for target in "${TARGETS[@]}"; do
             else
                 say "  linux:   SKIPPED/FAILED"
             fi
+            if [ -f "Build/linux/folamc.appimage" ] && [ -f "Build/linux/updater.appimage" ]; then
+                say "  appimages: Build/linux/folamc.appimage + updater.appimage"
+            else
+                say "  appimages: SKIPPED/FAILED"
+            fi
             if [ -f "Build/linux/folamc.zip" ]; then
-                say "  zip:     Build/linux/folamc.zip (folamc + updater)"
+                say "  zip:     Build/linux/folamc.zip (folamc.appimage + updater.appimage — no bin/)"
             else
                 say "  zip:     SKIPPED/FAILED"
-            fi
-            if ls Build/linux/bin/FolaMC-*.AppImage >/dev/null 2>&1; then
-                say "  appimage: $(ls Build/linux/bin/FolaMC-*.AppImage)"
-            else
-                say "  appimage: SKIPPED/FAILED"
             fi
             ;;
         android)
