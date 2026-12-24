@@ -53,6 +53,10 @@ pub struct LauncherIconPreset {
 }
 
 /// The four presets. `1..=4` index into this table (`launcher:1` …).
+/// The symbols must exist in the pinned Material Symbols catalog — `cube`
+/// is NOT one (it logged "Material symbol `cube` is not in the catalog"
+/// every frame and rendered the fallback glyph); `view_in_ar` is the
+/// 3D-box symbol the red preset meant.
 pub const LAUNCHER_ICON_PRESETS: [LauncherIconPreset; 4] = [
     LauncherIconPreset {
         id: "launcher:1",
@@ -61,7 +65,7 @@ pub const LAUNCHER_ICON_PRESETS: [LauncherIconPreset; 4] = [
     },
     LauncherIconPreset {
         id: "launcher:2",
-        symbol: "cube",
+        symbol: "view_in_ar",
         bg: 0xB3261E,
     },
     LauncherIconPreset {

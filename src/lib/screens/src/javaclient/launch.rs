@@ -1556,12 +1556,30 @@ impl JavaClientView {
                     )),
             );
 
+        // The editor's body is taller than most dialogs (icon row + name
+        // + four path fields + loader + footer): on a normal window the
+        // dialog's surface used to overflow past the window's bottom and
+        // the surface's overflow-hidden CLIPPED the LOG field and footer
+        // mid-row — the "menu doesn't fit the screen" bug. The body now
+        // rides in the smooth-scroll pane (the same glide every other
+        // list uses), capped to the window height less the dialog's own
+        // chrome (headline + actions + margins), so every field stays
+        // reachable by scrolling instead of being cut off.
+        let scroll_cap = (f32::from(window.bounds().size.height) - 300.0).max(320.0);
         let dialog = MaterialDialog::new("java-profile-editor")
             .size(DialogSize::Medium)
             .width(560.0)
+            // The popup enters like every other dialog (it used to pop in
+            // dead — "no animation") — rises 24dp on the expressive
+            // curve.
+            .animation(DialogAnimation::SlideUp)
             .headline("Edit instance")
             .close_button("Close")
-            .content(dialog_content(body))
+            .content(dialog_content(
+                smooth_scroll_list("java-profile-editor-scroll")
+                    .max_h(px(scroll_cap))
+                    .child(body),
+            ))
             .action(
                 material_button("java-profile-cancel", ButtonVariant::Text)
                     .child("Cancel")
