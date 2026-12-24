@@ -27,16 +27,21 @@ name: Build
 # folamc.dmg (macOS) — the file FolaAssets' config maps for the leg:
 #   Binary/WINDOWS_UNIVERSAL / WINDOWS_ARM / LINUX_UNIVERSAL /
 #   LINUX_ARM / MAC_ARM /<VERSIONID>/folamc.zip|.dmg.
-# The installer wizard still lands beside the archive on the build
-# host, named after the leg (folamc-installer-win-universal.exe,
-# folamc-installer-linux-universal, …), so a local build says which
-# machine family it was made for.
+# The installer wizard is a program in its own right and NEVER travels
+# to FolaAssets — that release family is the launcher's own update
+# channel only. Every leg builds the wizard in its native shape
+# (folamc-installer-win-<tag>.exe / folamc-installer-linux-<tag>
+# .AppImage / folamc-installer-macos-<tag>.dmg), uploads it as a SECOND
+# run artifact (installer-<leg>, always exposed in the Actions run) and
+# the release_draft dispatch drafts the whole installer family as an
+# untagged draft on THIS repo — the launcher payload draft still goes
+# to FolaAssets.
 #
-# The workflow uploads ONLY that payload: the artifact is the exact
-# file FolaAssets publishes — no loose bin/ binaries, no wizard, no
-# AppImage riding along. The wizard still builds and the verify step
-# still checks the whole release family, so a broken build never
-# passes; it just ships one clean file.
+# The workflow uploads the payload artifact — the exact file FolaAssets
+# publishes, no loose bin/ binaries riding along — plus the installer
+# artifact (the program itself, never a zip the workflow makes). The
+# verify step still checks the whole release family, so a broken build
+# never passes.
 
 on:
   workflow_dispatch:
@@ -168,6 +173,17 @@ jobs:
           path: Build/windows/folamc.zip
           if-no-files-found: error
 
+      # The installer program is its own deliverable: never inside the
+      # FolaAssets payload, always exposed in this run (and drafted on
+      # FolaMC by the installer_draft job when release_draft is
+      # ticked). On Windows the program is the .exe itself.
+      - name: Upload the installer wizard (the program, .exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-win-universal
+          path: Build/windows/folamc-installer-win-universal.exe
+          if-no-files-found: error
+
   windows_arm:
     name: Windows arm (ARM64, MSVC)
     if: ${{ inputs.windows_arm }}
@@ -256,6 +272,13 @@ jobs:
           path: Build/windows/folamc.zip
           if-no-files-found: error
 
+      - name: Upload the installer wizard (the program, .exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-win-arm
+          path: Build/windows/folamc-installer-win-arm64.exe
+          if-no-files-found: error
+
   linux_universal:
     name: Linux universal (x64)
     if: ${{ inputs.linux_universal }}
@@ -309,7 +332,7 @@ jobs:
             Build/linux/folamc.appimage \
             Build/linux/updater.appimage \
             Build/linux/folamc.zip \
-            "Build/linux/folamc-installer-linux-universal"
+            "Build/linux/folamc-installer-linux-universal.AppImage"
           do
             [ -e "$p" ] || missing+=("$p")
           done
@@ -343,6 +366,16 @@ jobs:
         with:
           name: folamc-linux-universal
           path: Build/linux/folamc.zip
+          if-no-files-found: error
+
+      # The installer program on Linux is the AppImage build.sh packs
+      # out of the wizard binary — a file users download, chmod +x and
+      # run. Never inside the FolaAssets payload.
+      - name: Upload the installer wizard (the program, .AppImage)
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-linux-universal
+          path: Build/linux/folamc-installer-linux-universal.AppImage
           if-no-files-found: error
 
   linux_arm:
@@ -405,7 +438,7 @@ jobs:
             Build/linux/folamc.appimage \
             Build/linux/updater.appimage \
             Build/linux/folamc.zip \
-            "Build/linux/folamc-installer-linux-arm64"
+            "Build/linux/folamc-installer-linux-arm64.AppImage"
           do
             [ -e "$p" ] || missing+=("$p")
           done
@@ -439,6 +472,13 @@ jobs:
         with:
           name: folamc-linux-arm
           path: Build/linux/folamc.zip
+          if-no-files-found: error
+
+      - name: Upload the installer wizard (the program, .AppImage)
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-linux-arm
+          path: Build/linux/folamc-installer-linux-arm64.AppImage
           if-no-files-found: error
 
   macos_arm64:
@@ -500,7 +540,7 @@ jobs:
             Build/macos/bin/folamc \
             Build/macos/bin/updater \
             Build/macos/folamc.dmg \
-            Build/macos/folamc-installer-macos-arm64
+            Build/macos/folamc-installer-macos-arm64.dmg
           do
             [ -e "$p" ] || missing+=("$p")
           done
@@ -515,6 +555,15 @@ jobs:
         with:
           name: folamc-macos-arm64
           path: Build/macos/folamc.dmg
+          if-no-files-found: error
+
+      # The installer program on macOS is its own dmg (FolaMC
+      # Installer.app inside), not the launcher's payload dmg.
+      - name: Upload the installer wizard (the program, .dmg)
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-macos-arm64
+          path: Build/macos/folamc-installer-macos-arm64.dmg
           if-no-files-found: error
 
   android:
@@ -610,6 +659,9 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           # One directory per leg artifact: dist/<artifact-name>/<files>.
+          # Only the payload artifacts match — the installer programs
+          # (installer-*) never reach FolaAssets: the installer_draft
+          # job below drafts them on FolaMC instead.
           pattern: 'folamc-*'
           path: dist
 
@@ -731,3 +783,128 @@ jobs:
           echo "Next (human): open Releases on FolaAssets, set the r<N>/b<N> tag, choose"
           echo "full release or pre-release, write the notes and click Publish release."
           echo "The Git tag is only created by that publish click — the workflow never tags."
+
+
+  # ── Draft the installers on FolaMC ──────────────────────────────────────
+  #
+  # The installers are programs (win .exe / linux .AppImage / mac .dmg),
+  # and they are drafted on THIS repository — never on FolaAssets,
+  # whose release family stays the launcher's own update payload. The
+  # job's GITHUB_TOKEN reaches this repo's releases (contents: write),
+  # so no extra secret is needed. Like the FolaAssets draft, this one
+  # is untagged and invisible until a human sets a tag and publishes.
+  installer_draft:
+    name: Draft installers on FolaMC (untagged — human tags + publishes)
+    needs: [windows_universal, windows_arm, linux_universal, linux_arm, macos_arm64, android]
+    # Same shape as the payload draft: runs after the legs even when
+    # some were skipped, needs at least one successful leg (an empty
+    # draft has nothing to review) and the release_draft checkbox
+    # ticked.
+    if: >-
+      ${{
+        always()
+        && inputs.release_draft
+        && (needs.windows_universal.result == 'success'
+            || needs.windows_arm.result == 'success'
+            || needs.linux_universal.result == 'success'
+            || needs.linux_arm.result == 'success'
+            || needs.macos_arm64.result == 'success'
+            || needs.android.result == 'success')
+      }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # contents: write lets GITHUB_TOKEN create the draft release on
+      # this repo (the workflow-level block only grants read).
+      contents: write
+      actions: read
+    env:
+      DRAFT_NAME: "FolaMC installer draft — build run #${{ github.run_number }}"
+    steps:
+      - name: Download the installer programs
+        uses: actions/download-artifact@v4
+        with:
+          # One directory per installer artifact: dist/<name>/<program>.
+          pattern: 'installer-*'
+          path: dist
+
+      - name: Stage the installer programs (the bins — never zips)
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          count=0
+          for f in dist/installer-*/*; do
+            [ -f "$f" ] || continue
+            cp "$f" "release/$(basename "$f")"
+            count=$((count + 1))
+            echo "installer: $(basename "$f") ($(du -h "$f" | cut -f1))"
+          done
+          if [ "$count" -eq 0 ]; then
+            echo "::error::no installer program found — no build leg produced an installer artifact"
+            exit 1
+          fi
+          echo "installers staged: $count"
+
+      - name: Create the untagged draft release and upload the installers
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          BODY=$(cat <<'NOTES'
+          **Installer draft from the FolaMC Build workflow — nothing is
+          published yet.**
+
+          These are the installer programs (bins, not zips): the Windows
+          setup wizard (`.exe`), the Linux installer (`.AppImage`) and
+          the macOS installer (its own `.dmg`). Each installs the
+          launcher from FolaAssets' published releases; updates after
+          that are the launcher's own updater's job, not the
+          installer's.
+
+          To publish: set the tag (e.g. `i<N>` for the installer line),
+          write the notes and click **Publish release**. Until then
+          this draft is invisible.
+          NOTES
+          )
+
+          JSON=$(jq -n \
+            --arg name "$DRAFT_NAME" \
+            --arg body "$BODY" \
+            --arg target "main" \
+            '{draft: true, tag_name: "", name: $name, body: $body, target_commitish: $target}')
+
+          CREATE_RESPONSE=$(curl -sS --fail-with-body -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/Fola-Org/FolaMC/releases" \
+            -d "$JSON")
+
+          RELEASE_ID=$(echo "$CREATE_RESPONSE" | jq -r '.id')
+          DRAFT_URL=$(echo "$CREATE_RESPONSE" | jq -r '.html_url')
+          if [ -z "$RELEASE_ID" ] || [ "$RELEASE_ID" = "null" ]; then
+            echo "::error::the installer draft release could not be created"
+            echo "$CREATE_RESPONSE"
+            exit 1
+          fi
+          echo "installer draft created: id=$RELEASE_ID url=$DRAFT_URL"
+
+          shopt -s nullglob
+          for f in release/*; do
+            name=$(basename "$f")
+            echo "uploading installer: $name ($(du -h "$f" | cut -f1))"
+            curl -sS --fail-with-body -X POST \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Content-Type: application/octet-stream" \
+              --data-binary "@$f" \
+              "https://uploads.github.com/repos/Fola-Org/FolaMC/releases/$RELEASE_ID/assets?name=$name" > /dev/null
+          done
+          shopt -u nullglob
+
+          echo "draft-url=$DRAFT_URL" >> "$GITHUB_OUTPUT"
+
+      - name: Show what a human does next
+        run: |
+          echo "Untagged installer draft created on Fola-Org/FolaMC with this run's installer programs."
+          echo "Next (human): open Releases on FolaMC, set the tag, write the notes and click Publish release."
