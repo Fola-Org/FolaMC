@@ -207,6 +207,11 @@ public final class ModeSelectView extends ScrollView {
         button.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         button.setTextColor(ink);
         button.setGravity(Gravity.CENTER);
+        // Keep the label off the pill's rounded ends — wrap-width pills
+        // (the login actions) otherwise read as clipped at both edges.
+        int hpad = Ui.dp(c, 20);
+        int vpad = Ui.dp(c, 12);
+        button.setPadding(hpad, vpad, hpad, vpad);
         button.setBackground(Ui.ripple(c, background, radiusDp));
         Motion.press(button);
         return button;

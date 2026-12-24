@@ -140,8 +140,12 @@ pub fn settings_apply(raw: &str) -> String {
 /// `Launcher.accountsState()` — the top-bar chip + the settings account
 /// manager in one call.
 pub fn accounts_state() -> String {
-    let username = data::active_username();
-    let kind = data::active_account_kind();
+    // username/kind serialize as plain strings, never JSON null: the
+    // org.json build on some devices hands `null` through optString as
+    // the literal text "null", which rendered as "Continue as null" on
+    // the login screen. Absent = "" (the Java side also guards).
+    let username = data::active_username().unwrap_or_default();
+    let kind = data::active_account_kind().unwrap_or("");
     let status = data::account_status();
     let saved: Vec<Value> = data::saved_accounts()
         .into_iter()
@@ -154,7 +158,7 @@ pub fn accounts_state() -> String {
         "status_dot": format!("#{:06X}", status.dot_hex()),
         "saved": saved,
         "premium": data::has_premium_account(),
-        "signed_in": kind.is_some(),
+        "signed_in": kind != "",
     })
     .to_string()
 }

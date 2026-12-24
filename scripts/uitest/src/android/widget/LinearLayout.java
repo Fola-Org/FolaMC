@@ -298,8 +298,12 @@ public class LinearLayout extends ViewGroup {
                 } else {
                     x = getPaddingLeft() + lp.leftMargin;
                 }
+                // The child's own topMargin is the space ABOVE it (real
+                // Android pushes the child itself down) — not the next
+                // child's position, which is what the old order did.
+                cursor += lp.topMargin;
                 child.layout(x, cursor, x + cw, cursor + ch);
-                cursor += ch + lp.topMargin + lp.bottomMargin;
+                cursor += ch + lp.bottomMargin;
             } else {
                 int y;
                 int childGravity = lp.gravity != 0 ? lp.gravity : gravity;
@@ -311,8 +315,11 @@ public class LinearLayout extends ViewGroup {
                 } else {
                     y = getPaddingTop() + lp.topMargin;
                 }
+                // The child's own leftMargin is the space BEFORE it (real
+                // Android pushes the child itself right).
+                cursor += lp.leftMargin;
                 child.layout(cursor, y, cursor + cw, y + ch);
-                cursor += cw + lp.leftMargin + lp.rightMargin;
+                cursor += cw + lp.rightMargin;
             }
         }
     }

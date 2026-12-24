@@ -439,7 +439,14 @@ public final class InstanceDetailsView extends FrameLayout {
                     active ? theme.onPrimary : theme.onPrimaryContainer,
                     active);
             label.setGravity(Gravity.CENTER);
-            label.setSingleLine(true);
+            if (!inline) {
+                // The folded (narrow 6-tab) anatomy wraps its label onto
+                // two lines — single-line ellipsis would read "Resourcepa…"
+                // in a ~58dp segment.
+                label.setMaxLines(2);
+            } else {
+                label.setSingleLine(true);
+            }
             label.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams labelLp = inline
                     ? new LinearLayout.LayoutParams(
@@ -729,7 +736,9 @@ public final class InstanceDetailsView extends FrameLayout {
         for (int i = 0; i < entries.length(); i++) {
             JSONObject entry = entries.optJSONObject(i);
             if (entry != null) {
-                contentArea.addView(entryRow(theme, entry, tab));
+                contentArea.addView(entryRow(theme, entry, tab),
+                        Ui.linear(ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT));
             }
         }
     }

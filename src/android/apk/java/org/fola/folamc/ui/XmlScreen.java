@@ -603,11 +603,26 @@ public final class XmlScreen {
      * root column (fixed dp sizes, grow weight, margins).
      */
     private LinearLayout.LayoutParams childLayoutParams(Activity activity, Node node) {
+        return childLayoutParams(activity, node, false);
+    }
+
+    /**
+     * Flexbox main-axis semantics: a column's children stretch across it
+     * (the desktop's div default), a ROW's children hug their content —
+     * an unweighted MATCH_PARENT child in a row would eat the whole row
+     * and shove its siblings off-screen (the login logo row's label
+     * landed past the card edge). An explicit width/size/grow always
+     * wins over either default.
+     */
+    private LinearLayout.LayoutParams childLayoutParams(Activity activity, Node node,
+                                                        boolean rowParent) {
         float width = numberF(node.width);
         float size = numberF(node.size);
         float grow = numberF(node.grow);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rowParent ? ViewGroup.LayoutParams.WRAP_CONTENT
+                        : ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
         if (!Float.isNaN(width)) {
             lp.width = Ui.dp(activity, (int) width);
         } else if (!Float.isNaN(size)) {
@@ -620,7 +635,7 @@ public final class XmlScreen {
             lp.height = Ui.dp(activity, (int) size);
         }
         if (!Float.isNaN(grow) && grow > 0) {
-            lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+            lp.width = rowParent ? 0 : ViewGroup.LayoutParams.MATCH_PARENT;
             lp.weight = grow;
         }
         float marginTop = numberF(node.marginTop);
@@ -684,6 +699,15 @@ public final class XmlScreen {
         applyItems(container, node.items, row);
         applyJustify(container, node.justify, row);
 
+        // The flex gap (the desktop's gap property) rides every child
+        // after the first: a column grows top margins, a row trailing
+        // margins. Without it the declared spacing silently collapsed —
+        // the login actions column stacked its two pills flush.
+        float gap = numberF(node.gap);
+        int gapPx = (Float.isNaN(gap) || gap <= 0)
+                ? 0 : Ui.dp(activity, (int) gap);
+        int laidOut = 0;
+
         // paint + padding + static opacity
         int tonal = tonalColor(theme, node);
         float radius = radiusValue(node.radius);
@@ -707,20 +731,38 @@ public final class XmlScreen {
 
         // children — icon first, then child nodes, then text, then slot
         if (hasIcon) {
-            container.addView(iconView(activity, node, theme), iconLayoutParams(activity, node));
+            LinearLayout.LayoutParams iconLp = iconLayoutParams(activity, node);
+            if (laidOut > 0 && gapPx > 0) {
+                applyGap(iconLp, row, gapPx);
+            }
+            container.addView(iconView(activity, node, theme), iconLp);
+            laidOut++;
         }
         for (Node child : node.children) {
             View childView = node(activity, child, theme);
-            container.addView(childView, childLayoutParams(activity, child));
+            LinearLayout.LayoutParams childLp = childLayoutParams(activity, child, row);
+            if (laidOut > 0 && gapPx > 0) {
+                applyGap(childLp, row, gapPx);
+            }
+            container.addView(childView, childLp);
+            laidOut++;
         }
         if (hasText) {
             TextView text = textView(activity, node, theme);
-            container.addView(text, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT));
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (laidOut > 0 && gapPx > 0) {
+                applyGap(textLp, row, gapPx);
+            }
+            container.addView(text, textLp);
+            laidOut++;
         }
         if (slotView != null) {
-            LinearLayout.LayoutParams slotLp = slotLayoutParams(activity, node);
+            LinearLayout.LayoutParams slotLp = slotLayoutParams(activity, node, row);
+            if (laidOut > 0 && gapPx > 0) {
+                applyGap(slotLp, row, gapPx);
+            }
             if (node.width.isEmpty() && node.height.isEmpty()
                     && slotView.getLayoutParams() instanceof LinearLayout.LayoutParams
                     && (slotLp.width == ViewGroup.LayoutParams.WRAP_CONTENT
@@ -799,9 +841,16 @@ public final class XmlScreen {
         return lp;
     }
 
-    private LinearLayout.LayoutParams slotLayoutParams(Activity activity, Node node) {
+    private LinearLayout.LayoutParams slotLayoutParams(Activity activity, Node node,
+                                                       boolean rowParent) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        // A slot in a column stretches across it like any other div (the
+        // desktop's flexbox default) — the declarative login pills fill
+        // the card's width instead of hugging their labels.
+        if (!rowParent) {
+            lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+        }
         float width = numberF(node.width);
         if (!Float.isNaN(width)) {
             lp.width = Ui.dp(activity, (int) width);
@@ -816,6 +865,15 @@ public final class XmlScreen {
             lp.weight = grow;
         }
         return lp;
+    }
+
+    /** The flex gap rides every child after the first (its leading margin). */
+    private static void applyGap(LinearLayout.LayoutParams lp, boolean row, int gapPx) {
+        if (row) {
+            lp.leftMargin += gapPx;
+        } else {
+            lp.topMargin += gapPx;
+        }
     }
 
     /** The M3 cross-axis alignment (items). */

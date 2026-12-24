@@ -120,7 +120,7 @@ public final class LoginView extends ScrollView {
             logo.setImageResource(R.drawable.ic_microsoft);
             logo.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
             logo.setContentDescription("Microsoft");
-            int logoSize = Ui.dp(activity, 32);
+            int logoSize = Ui.dp(activity, 40);
             LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(
                     logoSize, logoSize);
             logo.setLayoutParams(logoLp);
@@ -155,7 +155,8 @@ public final class LoginView extends ScrollView {
         }
 
         // Continue-as appears when a session already exists (data from the
-        // shared account store; the same gating the desktop applies).
+        // shared account store; the same gating the desktop applies). It
+        // rides under the declarative content with its own breathing room.
         continueAs = ModeSelectView.pillButton(activity, "Continue",
                 theme.surfaceHighest, theme.onBackground, Ui.R_ROW);
         continueAs.setVisibility(View.GONE);
@@ -165,8 +166,10 @@ public final class LoginView extends ScrollView {
                 listener.onSignInFinished();
             }
         });
-        welcomePage.addView(continueAs, Ui.linear(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 52)));
+        LinearLayout.LayoutParams continueLp = Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 52));
+        Ui.margins(continueLp, activity, 0, 16, 0, 0);
+        welcomePage.addView(continueAs, continueLp);
     }
 
     /** The hand-built welcome page (the XML fallback). */
@@ -229,8 +232,15 @@ public final class LoginView extends ScrollView {
             public void onUi(Boolean ok) {
                 JSONObject accounts = FolaApp.get().accounts();
                 String username = accounts.optString("username", "");
+                // A JSON null serializes to the literal string "null" on
+                // some org.json builds — that is no session, it must not
+                // read as "Continue as null".
+                if (username == null || username.trim().isEmpty()
+                        || "null".equalsIgnoreCase(username.trim())) {
+                    return;
+                }
                 TextView target = continueAs;
-                if (target == null || username == null || username.isEmpty()) {
+                if (target == null) {
                     return;
                 }
                 target.setText("Continue as " + username);

@@ -533,6 +533,15 @@ public final class Render {
             } catch (Exception ignored) {
             }
         }
+        ViewGroup.LayoutParams rawLp = view.getLayoutParams();
+        if (rawLp instanceof android.widget.LinearLayout.LayoutParams) {
+            android.widget.LinearLayout.LayoutParams mlp =
+                    (android.widget.LinearLayout.LayoutParams) rawLp;
+            out.append(" margins=[t").append(mlp.topMargin)
+                    .append(" r").append(mlp.rightMargin)
+                    .append(" b").append(mlp.bottomMargin)
+                    .append(" l").append(mlp.leftMargin).append(']');
+        }
         System.out.println(out);
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
