@@ -359,7 +359,7 @@ jobs:
               sys.exit("error: not executable inside folamc.zip: " + ", ".join(noexec))
           print("zip content OK: folamc.appimage + updater.appimage at the root, executable, no bin/")
           PYEOF
-          echo 'payload OK (linux-universal, -C target-cpu=x86-64): folamc.appimage + updater.appimage in folamc.zip + folamc-installer-linux-universal beside it'
+          echo 'payload OK (linux-universal, -C target-cpu=x86-64): folamc.appimage + updater.appimage in folamc.zip + folamc-installer-linux-universal.AppImage (the installer program)'
 
       - name: Upload the release payload (folamc.zip only — no bin/)
         uses: actions/upload-artifact@v4
@@ -465,7 +465,7 @@ jobs:
               sys.exit("error: not executable inside folamc.zip: " + ", ".join(noexec))
           print("zip content OK: folamc.appimage + updater.appimage at the root, executable, no bin/")
           PYEOF
-          echo 'payload OK (linux-arm, generic aarch64): folamc.appimage + updater.appimage in folamc.zip + folamc-installer-linux-arm64 beside it'
+          echo 'payload OK (linux-arm, generic aarch64): folamc.appimage + updater.appimage in folamc.zip + folamc-installer-linux-arm64.AppImage (the installer program)'
 
       - name: Upload the release payload (folamc.zip only — no bin/)
         uses: actions/upload-artifact@v4
@@ -548,7 +548,7 @@ jobs:
             printf 'error: the macOS arm64 release family is incomplete — missing: %s\n' "${missing[*]}"
             exit 1
           fi
-          echo 'payload OK (macos-arm64, -C target-cpu=apple-m1): folamc + updater + FolaMC.app in folamc.dmg + folamc-installer-macos-arm64'
+          echo 'payload OK (macos-arm64, -C target-cpu=apple-m1): folamc + updater + FolaMC.app in folamc.dmg + folamc-installer-macos-arm64.dmg (the installer program)'
 
       - name: Upload the release payload (folamc.dmg only)
         uses: actions/upload-artifact@v4
