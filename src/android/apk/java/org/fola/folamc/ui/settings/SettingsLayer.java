@@ -1083,41 +1083,84 @@ public final class SettingsLayer extends FrameLayout {
         updateBlock.addView(actionButton("Check for updates", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                status.setText("Checking\u2026");
-                FolaApp.get().call(new FolaApp.LauncherCall<JSONObject>() {
-                    @Override
-                    public JSONObject run() throws Exception {
-                        return new JSONObject(Launcher.launcherUpdateCheck());
-                    }
-                }, new FolaApp.Ui<JSONObject>() {
-                    @Override
-                    public void onUi(JSONObject result) {
-                        if (result == null || result.has("error")) {
-                            status.setText(result == null
-                                    ? "The check failed."
-                                    : result.optString("error"));
-                            return;
-                        }
-                        String latest = result.optString("latest", "");
-                        String date = result.optString("release_date", "");
-                        boolean outdated = result.optBoolean("outdated", false);
-                        if (latest.isEmpty()) {
-                            status.setText("The assets index publishes no versions yet.");
-                            return;
-                        }
-                        String line = "Latest: " + latest
-                                + (date.isEmpty() ? "" : " \u00B7 released " + date);
-                        if (outdated) {
-                            line += " \u2014 an update is available.";
-                            offerDownload(updateBlock, latest);
-                        } else {
-                            line += " \u2014 you are on the latest version.";
-                        }
-                        status.setText(line);
-                    }
-                });
+                runUpdateCheck(status, updateBlock);
             }
         }));
+
+        // Auto-check preference, the desktop's switch above the beta one:
+        // the launcher polls FolaAssets on start when on (the catalog's
+        // auto_update switch stays separate).
+        boolean autoCheck = updater == null || updater.optBoolean("auto_check", true);
+        updateBlock.addView(switchRow("Automatic checks",
+                "Check FolaAssets for a newer version when the launcher starts.",
+                autoCheck, new SwitchChange() {
+                    @Override
+                    public void onChange(boolean value) {
+                        saveField("updater", "auto_check", Boolean.valueOf(value));
+                    }
+                }));
+
+        // The "Get Beta Release" switch: on = every check (manual, the
+        // startup auto-check, and the download) runs through the index's
+        // beta channel instead of release. Flipping it re-runs the check
+        // through the new channel immediately, exactly the desktop's
+        // behavior, so the menu right away shows what that channel
+        // publishes.
+        boolean betaChannel = updater != null && updater.optBoolean("beta_channel", false);
+        updateBlock.addView(switchRow("Get Beta Release",
+                "Check for updates via the Beta channel instead of Release \u2014 "
+                        + "preview builds land there first.",
+                betaChannel, new SwitchChange() {
+                    @Override
+                    public void onChange(boolean value) {
+                        saveField("updater", "beta_channel", Boolean.valueOf(value));
+                        status.setText(value
+                                ? "Beta channel on \u2014 checking for beta updates\u2026"
+                                : "Back on the Release channel \u2014 checking\u2026");
+                        runUpdateCheck(status, updateBlock);
+                    }
+                }));
+    }
+
+    /** The Settings ▸ Update check call, shared by the button and the
+     * "Get Beta Release" flip (which re-runs it through the new channel,
+     * the desktop's exact behavior). */
+    private void runUpdateCheck(final TextView status, final LinearLayout updateBlock) {
+        status.setText("Checking\u2026");
+        FolaApp.get().call(new FolaApp.LauncherCall<JSONObject>() {
+            @Override
+            public JSONObject run() throws Exception {
+                return new JSONObject(Launcher.launcherUpdateCheck());
+            }
+        }, new FolaApp.Ui<JSONObject>() {
+            @Override
+            public void onUi(JSONObject result) {
+                if (result == null || result.has("error")) {
+                    status.setText(result == null
+                            ? "The check failed."
+                            : result.optString("error"));
+                    return;
+                }
+                String latest = result.optString("latest", "");
+                String date = result.optString("release_date", "");
+                boolean outdated = result.optBoolean("outdated", false);
+                String channel = result.optString("channel", "release");
+                if (latest.isEmpty()) {
+                    status.setText("The " + channel + " channel publishes no versions yet.");
+                    return;
+                }
+                String line = "Latest: " + latest
+                        + (date.isEmpty() ? "" : " \u00B7 released " + date)
+                        + ("beta".equals(channel) ? " \u00B7 Beta" : "");
+                if (outdated) {
+                    line += " \u2014 an update is available.";
+                    offerDownload(updateBlock, latest);
+                } else {
+                    line += " \u2014 you are on the latest version.";
+                }
+                status.setText(line);
+            }
+        });
     }
 
     /** The "Download update" row, offered once a check reports the build
