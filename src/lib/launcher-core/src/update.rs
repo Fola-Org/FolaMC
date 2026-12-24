@@ -49,7 +49,7 @@
 //! in the Release channel and its inline artifacts act as the fallback
 //! when `Config.json` publishes no template for this platform.
 
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 use std::path::{Path, PathBuf};
 
 use futures_util::StreamExt;
@@ -59,9 +59,22 @@ use futures_util::StreamExt;
 pub const ASSETS_INDEX_URL: &str =
     "https://raw.githubusercontent.com/Fola-Org/FolaAssets/main/index.json";
 
-/// The platform-artifact map (the repo root's `Config.json`) — the new
+/// The platform-artifact map (the repo root's `config.json`) — the new
 /// system's "maps everything" half.
+///
+/// The URL spells the file exactly as the repo has it: raw.githubusercontent
+/// is CASE-SENSITIVE, so asking for `Config.json` against a repo file named
+/// `config.json` is a 404 — which is how the installer wizard and the
+/// Settings ▸ Update menu lost the whole platform map (every install/update
+/// resolved no artifact). [`ASSETS_CONFIG_URL_ALT`] is the capital-C
+/// spelling, kept as the fallback in case the repo file is ever renamed the
+/// other way.
 pub const ASSETS_CONFIG_URL: &str =
+    "https://raw.githubusercontent.com/Fola-Org/FolaAssets/main/config.json";
+
+/// The same request against the `Config.json` spelling — the fallback
+/// [`fetch_config`] tries when the lowercase name 404s.
+pub const ASSETS_CONFIG_URL_ALT: &str =
     "https://raw.githubusercontent.com/Fola-Org/FolaAssets/main/Config.json";
 
 /// The repo base the artifact paths are relative to.
@@ -500,20 +513,42 @@ pub async fn fetch_index(channel: UpdateChannel) -> Result<UpdateIndex> {
     Ok(parse_index(&text, channel))
 }
 
-/// Fetch and parse the assets `Config.json` over HTTPS.
+/// Fetch and parse the assets `config.json` over HTTPS. The repo's file is
+/// all-lowercase `config.json`; the capital-C `Config.json` spelling is tried
+/// second so a renamed file still loads. Both spellings 404 → the error is
+/// the LAST failure (the lowercase one is logged first when it fails).
 pub async fn fetch_config() -> Result<ArtifactsConfig> {
     let client = crate::java::catalog::http_client()?;
-    let text = client
-        .get(ASSETS_CONFIG_URL)
-        .send()
-        .await
-        .context("requesting the FolaAssets config")?
-        .error_for_status()
-        .context("the FolaAssets config request failed")?
-        .text()
-        .await
-        .context("reading the FolaAssets config")?;
-    Ok(parse_config(&text))
+    let mut last_err: Option<anyhow::Error> = None;
+    for url in [ASSETS_CONFIG_URL, ASSETS_CONFIG_URL_ALT] {
+        // Send → status → body, each fallible; a failure falls through to
+        // the next candidate spelling (a 404 on `config.json` is normally
+        // terminal — the repo file is lowercase — but the alt is tried
+        // rather than assuming the repo's naming).
+        let outcome = async {
+            let response = client
+                .get(url)
+                .send()
+                .await
+                .context("requesting the FolaAssets config")?
+                .error_for_status()
+                .context("the FolaAssets config request failed")?;
+            response
+                .text()
+                .await
+                .context("reading the FolaAssets config")
+        }
+        .await;
+        match outcome {
+            Ok(text) => return Ok(parse_config(&text)),
+            Err(e) => {
+                tracing::warn!("the FolaAssets config fetch failed at {url}: {e:#}");
+                last_err = Some(e);
+            }
+        }
+    }
+    Err(last_err
+        .unwrap_or_else(|| anyhow!("the FolaAssets config could not be fetched")))
 }
 
 /// The "release date" the Update menu shows: the assets repo's last commit
