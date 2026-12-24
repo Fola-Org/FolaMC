@@ -1,5 +1,6 @@
 //! The updater's engine: resolve the target release from the FolaAssets
-//! index, download it, and replace the running install.
+//! release page (the hand-off file's channel + id), download its asset,
+//! and replace the running install.
 //!
 //! Per the spec:
 //! - **Windows** — "when it download for windows it delete and do what
@@ -58,31 +59,29 @@ pub type SharedProgress = Arc<Mutex<UpdateProgress>>;
 /// background thread.
 pub fn run(install_dir: &Path, info: &UpdateInfo, progress: SharedProgress) -> Result<()> {
     let result = (|| -> Result<()> {
-        // ── Resolve: the index's artifact for the target verid ──────────
+        // ── Resolve: the release page's asset for the target verid ─────
         {
             progress.lock().unwrap().phase = Phase::Resolving;
         }
         // The target's channel comes from the hand-off file (Release for
-        // older files); the artifact comes from the release's track
-        // number substituted into the platform's Config.json template.
+        // older files); the release page is filtered by GitHub's
+        // prerelease flag (full release = main, pre-release = beta), the
+        // tag's number finds the target, and the artifact is one of that
+        // release's own assets.
         let index = update::fetch_index_blocking(info.channel)
-            .context("fetching the FolaAssets index")?;
+            .context("fetching the FolaAssets releases")?;
         let release = index
             .find(info.update_version_id)
             .with_context(|| {
                 format!(
-                    "the {} channel publishes no track {} (FolaMC {})",
+                    "the {} channel publishes no release id {} (FolaMC {})",
                     info.channel.key(),
                     info.update_version_id, info.update_version
                 )
             })?;
-        let artifact = update::artifact_for(
-            &update::fetch_config_blocking().context("fetching the FolaAssets config")?,
-            release,
-        )
-        .with_context(|| {
+        let artifact = update::artifact_for(release).with_context(|| {
             format!(
-                "FolaMC {} publishes no artifact for this platform",
+                "the FolaMC {} release ships no asset for this platform",
                 info.update_version
             )
         })?;
