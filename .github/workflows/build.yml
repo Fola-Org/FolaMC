@@ -31,6 +31,12 @@ name: Build
 # host, named after the leg (folamc-installer-win-universal.exe,
 # folamc-installer-linux-universal, …), so a local build says which
 # machine family it was made for.
+#
+# The workflow uploads ONLY that payload: the artifact is the exact
+# file FolaAssets publishes — no loose bin/ binaries, no wizard, no
+# AppImage riding along. The wizard still builds and the verify step
+# still checks the whole release family, so a broken build never
+# passes; it just ships one clean file.
 
 on:
   workflow_dispatch:
@@ -138,9 +144,11 @@ jobs:
             $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path 'Build/windows/folamc.zip').Path)
             $zipDlls = @($archive.Entries | Where-Object { $_.FullName -like '*.dll' })
             $zipExe  = @($archive.Entries | Where-Object { $_.FullName -eq 'folamc.exe' })
+            $zipBin  = @($archive.Entries | Where-Object { $_.FullName -like 'bin/*' })
             $archive.Dispose()
             if ($zipDlls.Count -eq 0) { $missing += 'a .dll inside folamc.zip' }
             if ($zipExe.Count -eq 0)  { $missing += 'folamc.exe inside folamc.zip' }
+            if ($zipBin.Count -gt 0)  { $missing += 'bin/ entries inside folamc.zip (the archive is flat — no bin/)' }
           }
           if ($missing.Count -gt 0) {
             Write-Host "error: the Windows universal release family is incomplete — missing: $($missing -join ', ')"
@@ -148,16 +156,11 @@ jobs:
           }
           Write-Host "payload OK (win-universal, -C target-cpu=x86-64): folamc.exe + updater.exe + $($dlls.Count) .dlls deployed alongside + folamc.zip (exe + dlls) + folamc-installer-win-universal.exe"
 
-      - name: Upload the Windows release family
+      - name: Upload the release payload (folamc.zip only — no bin/)
         uses: actions/upload-artifact@v4
         with:
           name: folamc-windows-universal
-          path: |
-            Build/windows/bin/folamc.exe
-            Build/windows/bin/updater.exe
-            Build/windows/bin/*.dll
-            Build/windows/folamc.zip
-            Build/windows/folamc-installer-win-universal.exe
+          path: Build/windows/folamc.zip
           if-no-files-found: error
 
   windows_arm:
@@ -229,9 +232,11 @@ jobs:
             $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path 'Build/windows/folamc.zip').Path)
             $zipDlls = @($archive.Entries | Where-Object { $_.FullName -like '*.dll' })
             $zipExe  = @($archive.Entries | Where-Object { $_.FullName -eq 'folamc.exe' })
+            $zipBin  = @($archive.Entries | Where-Object { $_.FullName -like 'bin/*' })
             $archive.Dispose()
             if ($zipDlls.Count -eq 0) { $missing += 'a .dll inside folamc.zip' }
             if ($zipExe.Count -eq 0)  { $missing += 'folamc.exe inside folamc.zip' }
+            if ($zipBin.Count -gt 0)  { $missing += 'bin/ entries inside folamc.zip (the archive is flat — no bin/)' }
           }
           if ($missing.Count -gt 0) {
             Write-Host "error: the Windows arm release family is incomplete — missing: $($missing -join ', ')"
@@ -239,16 +244,11 @@ jobs:
           }
           Write-Host "payload OK (win-arm, generic aarch64): folamc.exe + updater.exe + $($dlls.Count) .dlls deployed alongside + folamc.zip (exe + dlls) + folamc-installer-win-arm64.exe"
 
-      - name: Upload the Windows release family
+      - name: Upload the release payload (folamc.zip only — no bin/)
         uses: actions/upload-artifact@v4
         with:
           name: folamc-windows-arm
-          path: |
-            Build/windows/bin/folamc.exe
-            Build/windows/bin/updater.exe
-            Build/windows/bin/*.dll
-            Build/windows/folamc.zip
-            Build/windows/folamc-installer-win-arm64.exe
+          path: Build/windows/folamc.zip
           if-no-files-found: error
 
   linux_universal:
@@ -301,8 +301,9 @@ jobs:
           for p in \
             Build/linux/bin/folamc \
             Build/linux/bin/updater \
+            Build/linux/folamc.appimage \
+            Build/linux/updater.appimage \
             Build/linux/folamc.zip \
-            "Build/linux/bin/FolaMC-universal.AppImage" \
             "Build/linux/folamc-installer-linux-universal"
           do
             [ -e "$p" ] || missing+=("$p")
@@ -311,18 +312,32 @@ jobs:
             printf 'error: the Linux universal release family is incomplete — missing: %s\n' "${missing[*]}"
             exit 1
           fi
-          echo 'payload OK (linux-universal, -C target-cpu=x86-64): folamc + updater + folamc.zip + FolaMC-universal.AppImage + folamc-installer-linux-universal'
+          # The zip IS the release payload: exactly folamc.appimage +
+          # updater.appimage at its root, executable, and no bin/ —
+          # the raw staging binaries never travel.
+          python3 - <<'PYEOF' || exit 1
+          import sys, zipfile
+          z = zipfile.ZipFile("Build/linux/folamc.zip")
+          names = z.namelist()
+          want = ("folamc.appimage", "updater.appimage")
+          missing = [n for n in want if n not in names]
+          if missing:
+              sys.exit("error: missing inside folamc.zip: " + ", ".join(missing))
+          stray = [n for n in names if n not in want or n.startswith("bin/")]
+          if stray:
+              sys.exit("error: unexpected entries inside folamc.zip (raw binaries or bin/): " + ", ".join(stray))
+          noexec = [n for n in want if not ((z.getinfo(n).external_attr >> 16) & 0o111)]
+          if noexec:
+              sys.exit("error: not executable inside folamc.zip: " + ", ".join(noexec))
+          print("zip content OK: folamc.appimage + updater.appimage at the root, executable, no bin/")
+          PYEOF
+          echo 'payload OK (linux-universal, -C target-cpu=x86-64): folamc.appimage + updater.appimage in folamc.zip + folamc-installer-linux-universal beside it'
 
-      - name: Upload the Linux release family
+      - name: Upload the release payload (folamc.zip only — no bin/)
         uses: actions/upload-artifact@v4
         with:
           name: folamc-linux-universal
-          path: |
-            Build/linux/bin/folamc
-            Build/linux/bin/updater
-            Build/linux/folamc.zip
-            Build/linux/bin/FolaMC-universal.AppImage
-            Build/linux/folamc-installer-linux-universal
+          path: Build/linux/folamc.zip
           if-no-files-found: error
 
   linux_arm:
@@ -382,8 +397,9 @@ jobs:
           for p in \
             Build/linux/bin/folamc \
             Build/linux/bin/updater \
+            Build/linux/folamc.appimage \
+            Build/linux/updater.appimage \
             Build/linux/folamc.zip \
-            "Build/linux/bin/FolaMC-arm64.AppImage" \
             "Build/linux/folamc-installer-linux-arm64"
           do
             [ -e "$p" ] || missing+=("$p")
@@ -392,18 +408,32 @@ jobs:
             printf 'error: the Linux arm release family is incomplete — missing: %s\n' "${missing[*]}"
             exit 1
           fi
-          echo 'payload OK (linux-arm, generic aarch64): folamc + updater + folamc.zip + FolaMC-arm64.AppImage + folamc-installer-linux-arm64'
+          # The zip IS the release payload: exactly folamc.appimage +
+          # updater.appimage at its root, executable, and no bin/ —
+          # the raw staging binaries never travel.
+          python3 - <<'PYEOF' || exit 1
+          import sys, zipfile
+          z = zipfile.ZipFile("Build/linux/folamc.zip")
+          names = z.namelist()
+          want = ("folamc.appimage", "updater.appimage")
+          missing = [n for n in want if n not in names]
+          if missing:
+              sys.exit("error: missing inside folamc.zip: " + ", ".join(missing))
+          stray = [n for n in names if n not in want or n.startswith("bin/")]
+          if stray:
+              sys.exit("error: unexpected entries inside folamc.zip (raw binaries or bin/): " + ", ".join(stray))
+          noexec = [n for n in want if not ((z.getinfo(n).external_attr >> 16) & 0o111)]
+          if noexec:
+              sys.exit("error: not executable inside folamc.zip: " + ", ".join(noexec))
+          print("zip content OK: folamc.appimage + updater.appimage at the root, executable, no bin/")
+          PYEOF
+          echo 'payload OK (linux-arm, generic aarch64): folamc.appimage + updater.appimage in folamc.zip + folamc-installer-linux-arm64 beside it'
 
-      - name: Upload the Linux release family
+      - name: Upload the release payload (folamc.zip only — no bin/)
         uses: actions/upload-artifact@v4
         with:
           name: folamc-linux-arm
-          path: |
-            Build/linux/bin/folamc
-            Build/linux/bin/updater
-            Build/linux/folamc.zip
-            Build/linux/bin/FolaMC-arm64.AppImage
-            Build/linux/folamc-installer-linux-arm64
+          path: Build/linux/folamc.zip
           if-no-files-found: error
 
   macos_arm64:
@@ -454,15 +484,11 @@ jobs:
           fi
           echo 'payload OK (macos-arm64, -C target-cpu=apple-m1): folamc + updater + FolaMC.app in folamc.dmg + folamc-installer-macos-arm64'
 
-      - name: Upload the macOS release family
+      - name: Upload the release payload (folamc.dmg only)
         uses: actions/upload-artifact@v4
         with:
           name: folamc-macos-arm64
-          path: |
-            Build/macos/bin/folamc
-            Build/macos/bin/updater
-            Build/macos/folamc.dmg
-            Build/macos/folamc-installer-macos-arm64
+          path: Build/macos/folamc.dmg
           if-no-files-found: error
 
   android:
