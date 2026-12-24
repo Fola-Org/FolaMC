@@ -1,46 +1,44 @@
-//! The FolaAssets release index, read the way the new system publishes it.
+//! The FolaAssets release page, read the way it publishes.
 //!
-//! TWO files in the assets repo's `Binary/` folder
-//! (<https://github.com/Fola-Org/FolaAssets>):
-//! `index.json` maps ONLY the versions, per channel — `release` (the stable
-//! line) and `beta` (preview builds ahead of it) — and `Config.json` maps
-//! EVERYTHING: each platform target's artifact template,
-//! `Binary/<OS>/<VERSIONID>/folamc.zip`, with `<VERSIONID>` substituted by
-//! the release's track number at resolve time. The wizard reads the
-//! channel the user picks on the version page (Release by default) and
-//! resolves every track's artifact through the SAME
+//! The versions come from GitHub's releases list
+//! (<https://github.com/Fola-Org/FolaAssets/releases>) — GitHub's own
+//! `prerelease` flag splits the channels (full release = the stable main
+//! line, pre-release = the Beta preview track) and each release's TAG is
+//! its version ID (`r1` = release id 1, `b1` = beta id 1 — a release
+//! page never loses a version). The artifacts are the release's own
+//! ASSETS; the wizard resolves every release's asset through the SAME
 //! `launcher_core::update` helpers the launcher's updater uses, so the
 //! wizard never disagrees with the launcher about what exists.
 //!
-//! The picker table wants Date | Version | Size, which the index does not
-//! fully carry, so the wizard asks GitHub for the rest, once per version:
-//! - **Date** — the index's own `DATE_ADDED` leaf wins; the fallback is the
-//!   commit that touched the track's Binary folder (`commits?path=`), as
-//!   yyyy-mm-dd;
-//! - **Size** — a HEAD request on the raw artifact URL's Content-Length.
+//! The picker table wants Date | Version | Size:
+//! - **Date** — GitHub dates the release itself (`published_at`, trimmed
+//!   to yyyy-mm-dd); it rides along with the version list.
+//! - **Size** — a HEAD request on the asset's download URL's
+//!   Content-Length (GitHub redirects asset downloads; the length rides
+//!   the redirect).
 //!
-//! Both are best-effort: an unreachable API leaves the cell as "…" and the
-//! row still installs.
+//! Size is best-effort: an unreachable API leaves the cell as "…" and
+//! the row still installs.
 
 use anyhow::{Context, Result};
 use launcher_core::update::{
-    artifact_for, binary_folder_for, fetch_config_blocking, fetch_index_blocking,
-    platform_config_key, UpdateChannel, UpdateRelease, ASSETS_BASE_URL,
+    artifact_for, fetch_index_blocking, UpdateChannel, UpdateIndex, UpdateRelease,
 };
-use serde_json::Value;
 
 /// One picker row: a published FolaMC version of the chosen channel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReleaseRow {
-    /// The index track number (the verid the launcher's updater compares).
+    /// The release's version id — the number in its tag (`r1` → 1,
+    /// `b3` → 3), what the launcher's updater compares.
     pub verid: u64,
-    /// The display version (the index's `VERSION_STR` leaf).
+    /// The display version (the release's tag, or its own name when
+    /// GitHub carries one).
     pub version: String,
-    /// This platform's resolved artifact (repo-relative path) — the
-    /// Config.json template with the track number substituted.
+    /// This platform's resolved artifact — the absolute download URL of
+    /// the release asset `launcher_core::update::artifact_for` picked.
     pub artifact: Option<String>,
-    /// The version's release date, yyyy-mm-dd (None while loading or when
-    /// the API is unreachable).
+    /// The version's release date, yyyy-mm-dd (GitHub's own
+    /// `published_at`; None while loading or when GitHub left it open).
     pub date: Option<String>,
     /// The artifact size in bytes (None while loading or unknown).
     pub size: Option<u64>,
@@ -52,31 +50,27 @@ impl ReleaseRow {
             verid: release.verid,
             version: release.version.clone(),
             artifact,
-            // The index's own DATE_ADDED (e.g. 24/12/2026) wins when it is
-            // there — the GitHub commits API is only the fallback below.
+            // GitHub dates the release itself — no commits-API fallback
+            // needed anymore.
             date: release.date_added.clone(),
             size: None,
         }
     }
 
-    /// The raw download URL of the row's artifact.
+    /// The download URL of the row's artifact — a release asset's
+    /// absolute `browser_download_url`, ready to HEAD or GET.
     pub fn artifact_url(&self) -> Option<String> {
-        self.artifact.as_ref().map(|path| {
-            format!("{ASSETS_BASE_URL}{}", path.trim_start_matches('/'))
-        })
+        self.artifact.clone()
     }
 }
 
-/// Every published version of `channel`, newest verid first, with
-/// Date/Size still unloaded (the picker fills them row by row).
-pub fn rows_from_index(
-    index: &launcher_core::update::UpdateIndex,
-    config: &launcher_core::update::ArtifactsConfig,
-) -> Vec<ReleaseRow> {
+/// Every published version of `channel`, newest id first, with Size
+/// still unloaded (the picker fills it row by row).
+pub fn rows_from_releases(index: &UpdateIndex) -> Vec<ReleaseRow> {
     let mut rows: Vec<ReleaseRow> = index
         .releases
         .iter()
-        .map(|release| ReleaseRow::from_release(release, artifact_for(config, release)))
+        .map(|release| ReleaseRow::from_release(release, artifact_for(release)))
         .collect();
     rows.sort_by_key(|row| std::cmp::Reverse(row.verid));
     rows
@@ -86,21 +80,24 @@ fn http_client() -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .user_agent("FolaMC-Installer/0.1.0 (github.com/Fola-Org/FolaMC)")
         .build()
-        .context("building the release index client")
+        .context("building the release list client")
 }
 
-/// Fetch the chosen channel's versions + the platform map and resolve the
-/// rows for THIS platform — through launcher-core's blocking twins so
-/// the wizard reads EXACTLY what the launcher's updater reads (one
-/// reactor per call, same as the Settings ▸ Update menu).
+/// Fetch the chosen channel's versions and resolve the rows for THIS
+/// platform — through launcher-core's blocking twin so the wizard reads
+/// EXACTLY what the launcher's updater reads (one reactor per call,
+/// same as the Settings ▸ Update menu).
 pub fn fetch_rows_blocking(channel: UpdateChannel) -> Result<Vec<ReleaseRow>> {
     let index = fetch_index_blocking(channel)?;
-    let config = fetch_config_blocking()?;
-    Ok(rows_from_index(&index, &config))
+    Ok(rows_from_releases(&index))
 }
 
-/// Fill one row's Date + Size, best-effort. Blocking; call per row.
+/// Fill one row's Size, best-effort (the Date comes with the release
+/// itself now). Blocking; call per row.
 pub fn load_row_meta_blocking(row: &mut ReleaseRow) {
+    let Some(url) = row.artifact_url() else {
+        return;
+    };
     let client = match http_client() {
         Ok(client) => client,
         Err(_) => return,
@@ -113,48 +110,12 @@ pub fn load_row_meta_blocking(row: &mut ReleaseRow) {
         Err(_) => return,
     };
     rt.block_on(async {
-        // Date: the index's own DATE_ADDED already filled it (from
-        // ReleaseRow::from_release); the commits API is the fallback for
-        // releases the index carries no date for — the track's Binary
-        // folder, derived from the artifact path.
-        if row.date.is_none() && row.verid > 0 {
-            let path = row
-                .artifact
-                .as_deref()
-                .and_then(|artifact| {
-                    // Binary/WINDOWS_UNIVERSAL/7/folamc.zip -> Binary/WINDOWS_UNIVERSAL/7
-                    artifact
-                        .rsplit_once('/')
-                        .map(|(folder, _)| folder.to_string())
-                })
-                .unwrap_or_else(|| {
-                    // The GitHub API path is CASE-SENSITIVE — the config
-                    // key (windows_universal) is not the folder
-                    // (WINDOWS_UNIVERSAL), so map it to the real one.
-                    format!("Binary/{}", binary_folder_for(platform_config_key()))
-                });
-            if let Ok(value) = client
-                .get("https://api.github.com/repos/Fola-Org/FolaAssets/commits")
-                .query(&[("path", path.as_str()), ("per_page", "1")])
-                .header("Accept", "application/vnd.github+json")
-                .send()
-                .await
-            {
-                if let Ok(list) = value.json::<Value>().await {
-                    row.date = list
-                        .get(0)
-                        .and_then(|commit| commit.pointer("/commit/committer/date"))
-                        .and_then(|date| date.as_str())
-                        .map(|iso| iso.chars().take(10).collect::<String>());
-                }
-            }
-        }
-        // Size: HEAD the raw artifact and read Content-Length.
-        if let Some(url) = row.artifact_url() {
-            if let Ok(response) = client.head(&url).send().await {
-                if response.status().is_success() {
-                    row.size = response.content_length();
-                }
+        // Size: HEAD the asset URL and read Content-Length — GitHub
+        // redirects to the download host and reqwest follows, so the
+        // length rides the redirect. No auth needed for a public repo.
+        if let Ok(response) = client.head(&url).send().await {
+            if response.status().is_success() {
+                row.size = response.content_length();
             }
         }
     });
