@@ -12,7 +12,7 @@
 //!   never an ordering input. The launcher's "Get Beta Release" switch
 //!   (and the installer wizard's Release/Beta target) picks the channel.
 //! - **`Config.json` maps everything else**: one key per platform target
-//!   (`windows_intel`, `windows_amd`, `linux_intel`, `linux_amd`,
+//!   (`windows_universal`, `windows_arm`, `linux_universal`, `linux_arm`,
 //!   `mac_aarch64`, `Android_ARMv7`, `Android_ARM`) whose value is that
 //!   platform's artifact template, `Binary/<OS>/<VERSIONID>/folamc.zip`
 //!   (`.dmg` on macOS ARM, `.apk` on Android). `<VERSIONID>` is
@@ -25,11 +25,11 @@
 //! launcher{                         launcher{
 //!     folamc{                           folamc{
 //!         release{                         config{
-//!             1{                               windows_intel{
-//!                 VERSION_STR=0.1.0              Binary/WINDOWS_INTEL/<VERSIONID>/folamc.zip
-//!                 DATE_ADDED=24/12/2026       }
-//!             }                               windows_amd{
-//!         }                                       Binary/WINDOWS_AMD/<VERSIONID>/folamc.zip
+//!             1{                               windows_universal{
+//!                 VERSION_STR=0.1.0            Binary/WINDOWS_UNIVERSAL/<VERSIONID>/folamc.zip
+//!                 DATE_ADDED=24/12/2026     }
+//!             }                               windows_arm{
+//!         }                                     Binary/WINDOWS_ARM/<VERSIONID>/folamc.zip
 //!         beta{                               }
 //!             2{                               …
 //!                 VERSION_STR=0.1.1            Android_ARM{
@@ -349,7 +349,7 @@ pub struct ArtifactsConfig {
 
 impl ArtifactsConfig {
     /// One platform's template, matched case-insensitively (the file
-    /// mixes `windows_amd` with `Android_ARM`).
+    /// mixes `windows_universal` with `Android_ARM`).
     pub fn template(&self, platform_key: &str) -> Option<&str> {
         self.platforms
             .iter()
@@ -364,8 +364,8 @@ impl ArtifactsConfig {
 /// platform's single bare-value line (no `=`) is its artifact template.
 ///
 /// The text is first normalized so every brace sits on its own line —
-/// that makes inline blocks (`windows_intel{ Binary/… }`) and the file's
-/// one-per-line layout parse identically.
+/// that makes inline blocks (`windows_universal{ Binary/… }`) and the
+/// file's one-per-line layout parse identically.
 pub fn parse_config(text: &str) -> ArtifactsConfig {
     let mut platforms: Vec<(String, String)> = Vec::new();
     let mut stack: Vec<String> = Vec::new();
@@ -410,12 +410,14 @@ pub fn parse_config(text: &str) -> ArtifactsConfig {
 /// The platform target key this build resolves artifacts with — one of
 /// `Config.json`'s `launcher > folamc > config` keys.
 ///
-/// The build's own flavor tag wins: `FOLAMC_ARCH_TAG` (`amd64` /
-/// `intel64` / `arm64`) is exported per CI leg by the build scripts, so
-/// an intel64 build knows it installs `windows_intel` / `linux_intel`
-/// artifacts. Local, untagged builds probe the CPU instead: the
-/// x86-64-v3 feature set (AVX2 + BMI2 + FMA together) selects the
-/// `_intel` tuning, anything else the `_amd` baseline.
+/// The build's own flavor tag wins: `FOLAMC_ARCH_TAG` (`universal` /
+/// `arm64`) is exported per CI leg by the build scripts, so a universal
+/// build knows it installs `windows_universal` / `linux_universal` and
+/// an arm64 build the `_arm` artifacts. The retired pre-universal tags
+/// (`amd64` / `intel64`) read as universal — the universal artifact IS
+/// the x86 flavor now. Local, untagged builds resolve by their own
+/// target architecture instead of probing CPU features (there is no
+/// per-tuning split to detect anymore).
 pub fn platform_config_key() -> &'static str {
     // Android: the two APK flavors — 32-bit `armeabi-v7a` and 64-bit
     // `arm64-v8a`.
@@ -433,33 +435,53 @@ pub fn platform_config_key() -> &'static str {
     }
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
-        let (intel, amd): (&'static str, &'static str) = if cfg!(target_os = "windows") {
-            ("windows_intel", "windows_amd")
+        let (universal, arm): (&'static str, &'static str) = if cfg!(target_os = "windows") {
+            ("windows_universal", "windows_arm")
         } else {
-            ("linux_intel", "linux_amd")
+            ("linux_universal", "linux_arm")
         };
         match option_env!("FOLAMC_ARCH_TAG") {
-            Some(tag) if tag.eq_ignore_ascii_case("intel64") => return intel,
-            Some(tag) if tag.eq_ignore_ascii_case("amd64") => return amd,
-            // An untagged (or arm64-tagged desktop) build probes the CPU.
+            Some(tag) if tag.eq_ignore_ascii_case("universal") => return universal,
+            Some(tag) if tag.eq_ignore_ascii_case("arm64") => return arm,
+            // The retired pre-universal tags: both x86 tunings collapsed
+            // into the one universal artifact.
+            Some(tag)
+                if tag.eq_ignore_ascii_case("amd64") || tag.eq_ignore_ascii_case("intel64") =>
+            {
+                return universal
+            }
+            // An untagged build resolves by its own target architecture.
             _ => {}
         }
-        #[cfg(target_arch = "x86_64")]
-        {
-            // x86-64-v3 proxy: AVX2 + BMI2 + FMA together.
-            if std::arch::is_x86_feature_detected!("avx2")
-                && std::arch::is_x86_feature_detected!("bmi2")
-                && std::arch::is_x86_feature_detected!("fma")
-            {
-                return intel;
-            }
+        if cfg!(target_arch = "aarch64") {
+            return arm;
         }
-        return amd;
+        return universal;
     }
     // Any other platform never ships today; the universal baseline key.
     #[allow(unreachable_code)]
     {
-        "windows_amd"
+        "windows_universal"
+    }
+}
+
+/// The `Binary/` subfolder a config key's artifacts publish into — the
+/// real, case-sensitive folder name (`windows_universal` →
+/// `WINDOWS_UNIVERSAL`). The installer's commit-date fallback needs this
+/// because the GitHub API path matches case-sensitively while the config
+/// keys match case-insensitively. An unknown key falls back to the
+/// universal folder: the query then simply misses, which is fine — the
+/// date is best-effort decoration.
+pub fn binary_folder_for(platform_key: &str) -> &'static str {
+    match platform_key.to_ascii_lowercase().as_str() {
+        "windows_universal" => "WINDOWS_UNIVERSAL",
+        "windows_arm" => "WINDOWS_ARM",
+        "linux_universal" => "LINUX_UNIVERSAL",
+        "linux_arm" => "LINUX_ARM",
+        "mac_aarch64" => "MAC_ARM",
+        "android_armv7" => "ANDROIDv7",
+        "android_arm" => "ANDROID_ARM",
+        _ => "WINDOWS_UNIVERSAL",
     }
 }
 
@@ -1125,17 +1147,17 @@ mod tests {
     launcher{
         folamc{
             config{
-                windows_intel{
-                        Binary/WINDOWS_INTEL/<VERSIONID>/folamc.zip
+                windows_universal{
+                        Binary/WINDOWS_UNIVERSAL/<VERSIONID>/folamc.zip
                 }
-                windows_amd{
-                        Binary/WINDOWS_AMD/<VERSIONID>/folamc.zip
+                windows_arm{
+                        Binary/WINDOWS_ARM/<VERSIONID>/folamc.zip
                 }
-                linux_intel{
-                        Binary/LINUX_INTEL/<VERSIONID>/folamc.zip
+                linux_universal{
+                        Binary/LINUX_UNIVERSAL/<VERSIONID>/folamc.zip
                 }
-                linux_amd{
-                        Binary/LINUX_AMD/<VERSIONID>/folamc.zip
+                linux_arm{
+                        Binary/LINUX_ARM/<VERSIONID>/folamc.zip
                 }
                 mac_aarch64{
                         Binary/MAC_ARM/<VERSIONID>/folamc.dmg
@@ -1159,6 +1181,10 @@ mod tests {
             Some("Binary/ANDROID_ARM/<VERSIONID>/folamc.apk")
         );
         assert_eq!(config.template("MAC_AARCH64").unwrap().ends_with(".dmg"), true);
+        assert_eq!(
+            config.template("WINDOWS_UNIVERSAL"),
+            Some("Binary/WINDOWS_UNIVERSAL/<VERSIONID>/folamc.zip")
+        );
         assert!(config.template("windows_phone").is_none());
     }
 
@@ -1169,7 +1195,7 @@ mod tests {
         let key = platform_config_key();
         let config_text = format!(
             "launcher{{\n folamc{{\n  config{{\n   {key}{{\n    \
-             Binary/LINUX_AMD/<VERSIONID>/folamc.zip\n   }}\n  }}\n }}\n}}\n"
+             Binary/LINUX_UNIVERSAL/<VERSIONID>/folamc.zip\n   }}\n  }}\n }}\n}}\n"
         );
         let config = parse_config(&config_text);
         let release = UpdateRelease {
@@ -1181,7 +1207,7 @@ mod tests {
         // <VERSIONID> is the release's TRACK number, not its display string.
         assert_eq!(
             artifact_for(&config, &release).as_deref(),
-            Some("Binary/LINUX_AMD/4/folamc.zip")
+            Some("Binary/LINUX_UNIVERSAL/4/folamc.zip")
         );
     }
 
@@ -1214,14 +1240,27 @@ mod tests {
         let key = platform_config_key();
         assert!(matches!(
             key,
-            "windows_intel"
-                | "windows_amd"
-                | "linux_intel"
-                | "linux_amd"
+            "windows_universal"
+                | "windows_arm"
+                | "linux_universal"
+                | "linux_arm"
                 | "mac_aarch64"
                 | "Android_ARMv7"
                 | "Android_ARM"
         ));
+    }
+
+    #[test]
+    fn binary_folder_for_maps_every_config_key_to_its_published_folder() {
+        // The commit-date fallback queries GitHub by the REAL folder name —
+        // each config key must map to the folder Binary/ actually publishes.
+        assert_eq!(binary_folder_for("windows_universal"), "WINDOWS_UNIVERSAL");
+        assert_eq!(binary_folder_for("WINDOWS_ARM"), "WINDOWS_ARM");
+        assert_eq!(binary_folder_for("linux_universal"), "LINUX_UNIVERSAL");
+        assert_eq!(binary_folder_for("LINUX_ARM"), "LINUX_ARM");
+        assert_eq!(binary_folder_for("mac_aarch64"), "MAC_ARM");
+        assert_eq!(binary_folder_for("Android_ARMv7"), "ANDROIDv7");
+        assert_eq!(binary_folder_for("Android_ARM"), "ANDROID_ARM");
     }
 
     #[test]

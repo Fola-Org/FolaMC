@@ -24,8 +24,8 @@
 
 use anyhow::{Context, Result};
 use launcher_core::update::{
-    artifact_for, fetch_config_blocking, fetch_index_blocking, platform_config_key, UpdateChannel,
-    UpdateRelease, ASSETS_BASE_URL,
+    artifact_for, binary_folder_for, fetch_config_blocking, fetch_index_blocking,
+    platform_config_key, UpdateChannel, UpdateRelease, ASSETS_BASE_URL,
 };
 use serde_json::Value;
 
@@ -122,13 +122,16 @@ pub fn load_row_meta_blocking(row: &mut ReleaseRow) {
                 .artifact
                 .as_deref()
                 .and_then(|artifact| {
-                    // Binary/WINDOWS_AMD/7/folamc.zip -> Binary/WINDOWS_AMD/7
+                    // Binary/WINDOWS_UNIVERSAL/7/folamc.zip -> Binary/WINDOWS_UNIVERSAL/7
                     artifact
                         .rsplit_once('/')
                         .map(|(folder, _)| folder.to_string())
                 })
                 .unwrap_or_else(|| {
-                    format!("Binary/{}", platform_config_key())
+                    // The GitHub API path is CASE-SENSITIVE — the config
+                    // key (windows_universal) is not the folder
+                    // (WINDOWS_UNIVERSAL), so map it to the real one.
+                    format!("Binary/{}", binary_folder_for(platform_config_key()))
                 });
             if let Ok(value) = client
                 .get("https://api.github.com/repos/Fola-Org/FolaAssets/commits")
