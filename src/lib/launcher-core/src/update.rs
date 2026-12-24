@@ -894,6 +894,64 @@ pub fn read_update_info(dir: &Path) -> Result<UpdateInfo> {
 mod tests {
     use super::*;
 
+    // ─── Live: the real FolaAssets root files ─────────────────────────────
+    //
+    // cargo test -p launcher-core --lib -- --ignored live --nocapture
+    //
+    // Fetches the repo's ACTUAL index.json + config.json over HTTPS and
+    // runs the whole resolve chain the installer wizard and the Settings >
+    // Update menu use — the contract between FolaMC and FolaAssets, checked
+    // against the real files instead of a fixture.
+    #[test]
+    #[ignore = "network: parses the live FolaAssets index.json + config.json"]
+    fn live_folaassets_index_and_config_parse() {
+        let index = fetch_index_blocking(UpdateChannel::Release)
+            .expect("the live release channel parses");
+        assert!(
+            !index.releases.is_empty(),
+            "the release channel publishes at least one track"
+        );
+        let track_1 = index
+            .find(1)
+            .expect("release track 1 is published");
+        assert_eq!(track_1.verid, 1);
+        assert!(
+            !track_1.version.is_empty(),
+            "the track carries its VERSION_STR: {track_1:?}"
+        );
+        assert!(
+            track_1.date_added.is_some(),
+            "the release carries its DATE_ADDED: {track_1:?}"
+        );
+
+        let beta = fetch_index_blocking(UpdateChannel::Beta)
+            .expect("the live beta channel parses");
+        assert!(
+            !beta.releases.is_empty(),
+            "the beta channel publishes at least one track"
+        );
+
+        let config = fetch_config_blocking().expect("the live config.json parses");
+        let key = platform_config_key();
+        assert!(
+            config.template(key).is_some(),
+            "the config maps this platform ({key}): {:?}",
+            config.platforms
+        );
+        let artifact = artifact_for(&config, track_1)
+            .expect("the newest release resolves an artifact for this platform");
+        assert!(
+            artifact.contains("Binary/") && artifact.contains("<VERSIONID>") || artifact.contains("/1/"),
+            "the artifact template substitutes or templates the track: {artifact}"
+        );
+        println!(
+            "live FolaAssets: release {}/{:?} -> artifact {artifact}",
+            track_1.version,
+            track_1.date_added
+        );
+    }
+
+
     /// The NEW two-channel root index (versions only — artifacts live in
     /// Config.json).
     const SAMPLE: &str = r#"
