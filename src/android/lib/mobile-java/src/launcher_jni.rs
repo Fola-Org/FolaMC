@@ -85,7 +85,7 @@ pub fn init(base_dir: &str) -> String {
 /// The launcher-core version — the exact rule the desktop's `version.rs`
 /// applies (`crate::version` is that file, included by path): the
 /// `FOLAMC_VERSION` environment variable when set, otherwise the
-/// in-source `DEFAULT_VERSION` ("0.1.0_1a"). No ENV needed on Android.
+/// in-source `DEFAULT_VERSION` ("0.1.0_05a"). No ENV needed on Android.
 pub fn launcher_version() -> String {
     crate::version::version()
 }
@@ -1918,13 +1918,40 @@ fn chrono_now_local() -> String {
     chrono::Local::now().format("%Y-%m-%d %H:%M").to_string()
 }
 
+/// The desktop's `update_channel()` rule: the "Get Beta Release"
+/// switch (`updater.beta_channel` in settings.json) decides which
+/// block of the FolaAssets index is read — Beta preview builds instead
+/// of the stable Release line.
+fn update_channel() -> update::UpdateChannel {
+    if data::load_settings()
+        .map(|s| s.updater.beta_channel)
+        .unwrap_or(false)
+    {
+        update::UpdateChannel::Beta
+    } else {
+        update::UpdateChannel::Release
+    }
+}
+
+/// The desktop's resolve chain (the installer wizard and the live
+/// contract test): the `Config.json` platform template with
+/// `<VERSIONID>` substituted by the release's track, the legacy inline
+/// `{OS}`/`{OS}_UPDATE` leaves as the fallback. `None` when neither
+/// side publishes one — callers decide whether that is fatal.
+fn resolve_artifact(release: &update::UpdateRelease) -> Option<String> {
+    let config = update::fetch_config_blocking().ok()?;
+    update::artifact_for(&config, release)
+}
+
 /// `Launcher.launcherUpdateCheck()` — the Settings ▸ Update check, the
-/// exact rule the desktop runs: fetch the FolaAssets index, compare the
-/// newest verid against this build's, remember the check in
-/// settings.json. On Android an update means installing the newer APK.
+/// exact rule the desktop runs: fetch the FolaAssets index of the
+/// channel the beta switch picked, compare the newest verid against
+/// this build's, remember the check in settings.json. On Android an
+/// update means installing the newer APK.
 pub fn launcher_update_check() -> String {
     ok_or(|| {
-        let index = update::fetch_index_blocking()?;
+        let channel = update_channel();
+        let index = update::fetch_index_blocking(channel)?;
         let latest = index.latest();
         let outdated = index.is_outdated(crate::version::VERID);
         let date = update::fetch_release_date_blocking().unwrap_or_default();
@@ -1937,14 +1964,19 @@ pub fn launcher_update_check() -> String {
             settings.updater.known_release_date = Some(date.clone()).filter(|d| !d.is_empty());
             let _ = data::save_settings(&settings);
         }
+        // Best-effort, like the desktop's check: the artifact is the
+        // updater's job to resolve — a Config.json that will not load
+        // just leaves the field null instead of failing the check.
+        let artifact = latest.and_then(resolve_artifact);
         Ok(json!({
             "ok": true,
             "current": launcher_version(),
             "current_verid": crate::version::VERID,
+            "channel": channel.key(),
             "latest": latest.map(|r| r.version.clone()),
             "latest_verid": latest.map(|r| r.verid),
             "outdated": outdated,
-            "artifact": latest.and_then(|r| r.update_artifact.clone()),
+            "artifact": artifact,
             "release_date": date,
         })
         .to_string())
@@ -1958,13 +1990,17 @@ pub fn launcher_update_check() -> String {
 /// side then streams it into the user-picked SAF destination.
 pub fn launcher_update_download() -> String {
     ok_or(|| {
-        let index = update::fetch_index_blocking()?;
+        // The same channel rule as the check — the desktop installs
+        // from the block the beta switch picked.
+        let channel = update_channel();
+        let index = update::fetch_index_blocking(channel)?;
         let latest = index
             .latest()
             .ok_or_else(|| anyhow::anyhow!("the index publishes no versions yet"))?;
-        let artifact = latest
-            .update_artifact
-            .clone()
+        // The desktop's resolve chain: Config.json's platform template
+        // (Android_ARM / Android_ARMv7) with the legacy inline ANDROID
+        // leaf as the fallback.
+        let artifact = resolve_artifact(latest)
             .ok_or_else(|| anyhow::anyhow!("this version publishes no Android artifact"))?;
         let dest = update::download_update_blocking(&artifact, &|_, _| {})?;
         Ok(json!({
