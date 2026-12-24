@@ -155,5 +155,18 @@ fn main() -> Result<()> {
         Err(e) => tracing::error!("Launcher layout init failed: {e}"),
     }
 
+    // launcher.info — the launcher's report card in the data folder: the
+    // app's version + track and the device profile, rewritten on every
+    // startup. The installer wizard reads it to print what is installed
+    // here and compare versions against what it offers. Best-effort —
+    // a failed write only warns.
+    let beta_channel = launcher::data::load_settings()
+        .map(|settings| settings.updater.beta_channel)
+        .unwrap_or(false);
+    match launcher::launcher_info::write(&version::version(), version::VERID, beta_channel) {
+        Ok(path) => tracing::info!("launcher.info refreshed at {}", path.display()),
+        Err(e) => tracing::warn!("launcher.info could not be written: {e:#}"),
+    }
+
     app::run()
 }
