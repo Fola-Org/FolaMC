@@ -2,6 +2,9 @@ name: Build
 
 # Manual dispatch ONLY — nothing here starts on push/PR/cron, so the
 # repo spends zero CI minutes unless a user clicks "Run workflow".
+# No leg is pre-checked either: every checkbox defaults to false, so
+# the Run-workflow form opens empty and only what a human ticks builds
+# (and bills) — pick the legs, then Run.
 #
 # The desktop family builds per CPU flavor — one explicit job per leg,
 # each gated by its own checkbox (skipped legs cost nothing, 0s):
@@ -9,7 +12,12 @@ name: Build
 #             AMD/Intel PC ever shipped (Windows + Linux).
 #   intel64 — the x86-64-v3 tuning (AVX2/FMA/BMI2), for modern CPUs:
 #             Intel Haswell (2013)+ / AMD Zen (2017)+ (Windows + Linux).
-#   arm64   — Apple Silicon, M-series (macOS; macOS is arm64 only).
+#   arm64   — every 64-bit ARM machine: Apple Silicon M-series (macOS),
+#             Windows on ARM (Surface Pro X / Snapdragon X laptops, on
+#             the windows-11-arm runner), and Linux aarch64 (Raspberry
+#             Pi 5, ARM servers, ARM cloud VMs, on ubuntu-24.04-arm).
+#             One generic-aarch64 binary per OS — the ARM herd is far
+#             too wide for one tuned baseline, so no target-cpu flag.
 # Each leg names its installer wizard after the flavor —
 # folamc-installer-win-<tag>.exe / folamc-installer-linux-<tag> /
 # folamc-installer-macos-arm64 — so users pick the right optimized
@@ -21,27 +29,35 @@ on:
       windows_amd64:
         description: 'Windows amd64 — universal x86-64 baseline: every 64-bit AMD/Intel PC (x64, MSVC)'
         type: boolean
-        default: true
+        default: false
       windows_intel64:
         description: 'Windows intel64 — x86-64-v3 (AVX2-era): Intel 2013+ / AMD Zen+ (x64, MSVC)'
         type: boolean
-        default: true
+        default: false
+      windows_arm64:
+        description: 'Windows arm64 — Windows on ARM: Surface Pro X / Snapdragon X laptops (ARM64, MSVC)'
+        type: boolean
+        default: false
       linux_amd64:
         description: 'Linux amd64 — universal x86-64 baseline: every 64-bit AMD/Intel PC'
         type: boolean
-        default: true
+        default: false
       linux_intel64:
         description: 'Linux intel64 — x86-64-v3 (AVX2-era): Intel 2013+ / AMD Zen+'
         type: boolean
-        default: true
+        default: false
+      linux_arm64:
+        description: 'Linux arm64 — aarch64: Raspberry Pi 5, ARM servers, ARM cloud VMs'
+        type: boolean
+        default: false
       macos_arm64:
         description: 'macOS arm64 — Apple Silicon (M-series)'
         type: boolean
-        default: true
+        default: false
       android:
         description: 'Android — the signed FolaMC .apk'
         type: boolean
-        default: true
+        default: false
       android_abis:
         description: 'Android ABIs (space-separated rust triples)'
         type: string
@@ -49,7 +65,8 @@ on:
 
 run-name: >-
   build — win-amd64:${{ inputs.windows_amd64 }} win-intel64:${{ inputs.windows_intel64 }}
-  linux-amd64:${{ inputs.linux_amd64 }} linux-intel64:${{ inputs.linux_intel64 }}
+  win-arm64:${{ inputs.windows_arm64 }} linux-amd64:${{ inputs.linux_amd64 }}
+  linux-intel64:${{ inputs.linux_intel64 }} linux-arm64:${{ inputs.linux_arm64 }}
   mac-arm64:${{ inputs.macos_arm64 }} android:${{ inputs.android }}
 
 permissions:
@@ -215,6 +232,97 @@ jobs:
             Build/windows/folamc-installer-win-intel64.exe
           if-no-files-found: error
 
+  windows_arm64:
+    name: Windows arm64 (ARM64, MSVC)
+    if: ${{ inputs.windows_arm64 }}
+    # GitHub's native Windows-on-ARM runner — free for public repos.
+    # The host target is aarch64-pc-windows-msvc, so cargo compiles the
+    # whole desktop family for ARM64 natively (no cross toolchain, no
+    # emulation).
+    runs-on: windows-11-arm
+    timeout-minutes: 120
+    env:
+      # Generic aarch64 — no target-cpu tuning: the Windows-on-ARM herd
+      # spans the A76-based Surface Pro X to the Oryon-based Snapdragon
+      # X, so one plain-aarch64 binary covers every ARM64 Windows PC.
+      FOLAMC_ARCH_TAG: arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Guard — Windows on ARM runner only
+        shell: pwsh
+        run: |
+          if ("$env:PROCESSOR_ARCHITECTURE" -ne 'ARM64') {
+            Write-Host "error: expected an ARM64 (Windows on Arm) runner, got '$env:PROCESSOR_ARCHITECTURE'"
+            exit 1
+          }
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-arm64
+
+      - name: Build (build.ps1, target 0 — the whole desktop family)
+        shell: pwsh
+        run: ./build.ps1 -Targets "0"
+        env:
+          FOLAMC_TARGETS: '0'
+
+      - name: Verify the release payload
+        shell: pwsh
+        run: |
+          $missing = @()
+          foreach ($p in @(
+            'Build/windows/bin/folamc.exe',
+            'Build/windows/bin/updater.exe',
+            'Build/windows/folamc.zip',
+            'Build/windows/folamc-installer-win-arm64.exe'
+          )) {
+            if (-not (Test-Path $p)) { $missing += $p }
+          }
+          # The release deploys the VC runtime .dlls ALONGSIDE the exe —
+          # on the ARM64 runner that is the ARM64 redist flavor (same
+          # file names: vcruntime140.dll & co., from the Redist tree's
+          # arm64 folder — build.ps1 picks it by machine arch).
+          $dlls = @(Get-ChildItem 'Build/windows/bin' -Filter '*.dll' -File -ErrorAction SilentlyContinue)
+          if ($dlls.Count -eq 0) {
+            $missing += 'Build/windows/bin/*.dll (the app-local VC runtime)'
+          }
+          elseif (-not (Test-Path 'Build/windows/bin/vcruntime140.dll')) {
+            $missing += 'Build/windows/bin/vcruntime140.dll'
+          }
+          if (Test-Path 'Build/windows/folamc.zip') {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path 'Build/windows/folamc.zip').Path)
+            $zipDlls = @($archive.Entries | Where-Object { $_.FullName -like '*.dll' })
+            $zipExe  = @($archive.Entries | Where-Object { $_.FullName -eq 'folamc.exe' })
+            $archive.Dispose()
+            if ($zipDlls.Count -eq 0) { $missing += 'a .dll inside folamc.zip' }
+            if ($zipExe.Count -eq 0)  { $missing += 'folamc.exe inside folamc.zip' }
+          }
+          if ($missing.Count -gt 0) {
+            Write-Host "error: the Windows arm64 release family is incomplete — missing: $($missing -join ', ')"
+            exit 1
+          }
+          Write-Host "payload OK (win-arm64, generic aarch64): folamc.exe + updater.exe + $($dlls.Count) .dlls deployed alongside + folamc.zip (exe + dlls) + folamc-installer-win-arm64.exe"
+
+      - name: Upload the Windows release family
+        uses: actions/upload-artifact@v4
+        with:
+          name: folamc-windows-arm64
+          path: |
+            Build/windows/bin/folamc.exe
+            Build/windows/bin/updater.exe
+            Build/windows/bin/*.dll
+            Build/windows/folamc.zip
+            Build/windows/folamc-installer-win-arm64.exe
+          if-no-files-found: error
+
   linux_amd64:
     name: Linux amd64 (x64)
     if: ${{ inputs.linux_amd64 }}
@@ -357,6 +465,87 @@ jobs:
             Build/linux/folamc.zip
             Build/linux/bin/FolaMC-intel64.AppImage
             Build/linux/folamc-installer-linux-intel64
+          if-no-files-found: error
+
+  linux_arm64:
+    name: Linux arm64 (aarch64)
+    if: ${{ inputs.linux_arm64 }}
+    # GitHub's native ARM64 Linux runner — free for public repos. The
+    # host target is aarch64-unknown-linux-gnu, so everything (cargo, the
+    # C deps, appimagetool — fetched by machine arch) runs natively.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    env:
+      # Generic aarch64 — no target-cpu tuning: the Linux ARM herd spans
+      # the Raspberry Pi 5 (A76), every ARM laptop/desktop SoC and the
+      # ARM cloud VMs, so one plain-aarch64 binary covers them all.
+      FOLAMC_ARCH_TAG: arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Guard — ARM64 runner only
+        run: |
+          [ "$(uname -m)" = "aarch64" ] \
+            || { echo "error: expected an aarch64 (ARM64) runner, got $(uname -m)"; exit 1; }
+
+      - name: Native build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config curl file \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libxcb-xkb-dev libxcb-randr0-dev \
+            libxcb-xinerama0-dev libxcb-shm0-dev libxcb-cursor-dev \
+            libx11-dev libxext-dev libxrender-dev libxcursor-dev \
+            libxrandr-dev libxi-dev libxinerama-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev \
+            libfontconfig1-dev libfreetype-dev \
+            libegl-dev libvulkan-dev
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-arm64
+
+      - name: Build (build.sh, target 1 — the whole desktop family)
+        run: bash build.sh
+        env:
+          FOLAMC_TARGETS: '1'
+
+      - name: Verify the release payload
+        run: |
+          missing=()
+          for p in \
+            Build/linux/bin/folamc \
+            Build/linux/bin/updater \
+            Build/linux/folamc.zip \
+            "Build/linux/bin/FolaMC-arm64.AppImage" \
+            "Build/linux/folamc-installer-linux-arm64"
+          do
+            [ -e "$p" ] || missing+=("$p")
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            printf 'error: the Linux arm64 release family is incomplete — missing: %s\n' "${missing[*]}"
+            exit 1
+          fi
+          echo 'payload OK (linux-arm64, generic aarch64): folamc + updater + folamc.zip + FolaMC-arm64.AppImage + folamc-installer-linux-arm64'
+
+      - name: Upload the Linux release family
+        uses: actions/upload-artifact@v4
+        with:
+          name: folamc-linux-arm64
+          path: |
+            Build/linux/bin/folamc
+            Build/linux/bin/updater
+            Build/linux/folamc.zip
+            Build/linux/bin/FolaMC-arm64.AppImage
+            Build/linux/folamc-installer-linux-arm64
           if-no-files-found: error
 
   macos_arm64:

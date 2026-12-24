@@ -35,9 +35,11 @@
 #
 # Arch tags: 'amd64' is the universal x86-64 baseline (every 64-bit
 # AMD/Intel PC), 'intel64' is the x86-64-v3 tuning (AVX2-era CPUs —
-# Intel 2013+ / AMD Zen+), 'arm64' is Apple Silicon. The tag names the
+# Intel 2013+ / AMD Zen+), 'arm64' is every 64-bit ARM machine (Apple
+# Silicon, Windows on ARM, Linux aarch64). The tag names the
 # installer wizard and the AppImage; CI sets it (plus the matching
-# RUSTFLAGS=-C target-cpu=…) per matrix leg — see --arch-tag below.
+# RUSTFLAGS=-C target-cpu=…, where the flavor has one) per leg — see
+# --arch-tag below.
 #
 # Flag manager / flag chooser:
 #
@@ -118,7 +120,9 @@ Options:
                                Linux/Windows hosts), intel64 = x86-64-v3
                                tuning (set RUSTFLAGS='-C target-cpu=x86-64-v3'
                                yourself for the optimized codegen), arm64 =
-                               Apple Silicon (default on macOS hosts)
+                               every 64-bit ARM machine (default on macOS
+                               hosts; CI also uses it for the Windows-on-ARM
+                               and Linux aarch64 legs)
       --lib-only              Android: build only the Rust library artifacts (no APK)
       --no-appimage           Linux: skip the AppImage step
       --clean                 Remove Build output directories before building
@@ -180,7 +184,8 @@ if [ "$LIB_ONLY_FLAG" = 1 ]; then export FOLAMC_ANDROID_LIB_ONLY=1; fi
 # The release arch tag: the CPU flavor this build targets. 'amd64' is
 # the universal x86-64 baseline (default everywhere except Apple
 # Silicon), 'intel64' the x86-64-v3 tuning (set by CI together with
-# RUSTFLAGS='-C target-cpu=x86-64-v3'), 'arm64' Apple Silicon. The tag
+# RUSTFLAGS='-C target-cpu=x86-64-v3'), 'arm64' every 64-bit ARM
+# machine (Apple Silicon, Windows on ARM, Linux aarch64). The tag
 # names the installer wizard + AppImage; the binaries themselves stay
 # folamc / updater / folamc-installer inside cargo's target dir.
 ARCH_TAG="${FOLAMC_ARCH_TAG:-}"
@@ -489,9 +494,10 @@ build_appimage() {
     fi
 
     # Two different names on purpose: appimagetool is fetched per real
-    # machine arch (x86_64 on both legs), while the AppImage carries the
-    # release arch tag (amd64 / intel64) — the CPU flavor its binary
-    # inside was tuned for.
+    # machine arch (x86_64 on the amd64/intel64 runners, aarch64 on the
+    # ARM64 runner), while the AppImage carries the release arch tag
+    # (amd64 / intel64 / arm64) — the CPU flavor its binary inside was
+    # tuned for.
     local tool_arch arch
     tool_arch="$(uname -m)"
     arch="$ARCH_TAG"

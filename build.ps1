@@ -34,9 +34,11 @@
 #
 # Arch tags: 'amd64' is the universal x86-64 baseline (every 64-bit
 # AMD/Intel PC), 'intel64' the x86-64-v3 tuning (AVX2-era CPUs — Intel
-# 2013+ / AMD Zen+), 'arm64' Apple Silicon. The tag names the installer
+# 2013+ / AMD Zen+), 'arm64' every 64-bit ARM machine (Apple Silicon,
+# Windows on ARM, Linux aarch64). The tag names the installer
 # wizard and the AppImage; CI sets it (plus the matching
-# RUSTFLAGS=-C target-cpu=…) per matrix leg — see -ArchTag below.
+# RUSTFLAGS=-C target-cpu=…, where the flavor has one) per leg — see
+# -ArchTag below.
 #
 # Flag manager / flag chooser:
 #
@@ -93,8 +95,9 @@ Options:
                           Linux/Windows hosts), intel64 = x86-64-v3
                           tuning (set $env:RUSTFLAGS='-C
                           target-cpu=x86-64-v3' yourself for the tuned
-                          codegen), arm64 = Apple Silicon (default on
-                          macOS hosts)
+                          codegen), arm64 = every 64-bit ARM machine
+                          (default on macOS hosts; CI also uses it for
+                          the Windows-on-ARM and Linux aarch64 legs)
   -LibOnly                Android: build only the Rust library artifacts (no APK)
   -NoAppImage             Linux: skip the AppImage step
   -Clean                  Remove Build output directories before building
@@ -165,7 +168,8 @@ switch ($PSVersionTable.Platform) {
 # the universal x86-64 baseline (every 64-bit AMD/Intel PC — default
 # everywhere except Apple Silicon), 'intel64' the x86-64-v3 tuning
 # (AVX2-era CPUs: Intel 2013+ / AMD Zen+; CI sets it together with
-# RUSTFLAGS='-C target-cpu=x86-64-v3'), 'arm64' Apple Silicon. The tag
+# RUSTFLAGS='-C target-cpu=x86-64-v3'), 'arm64' every 64-bit ARM
+# machine (Apple Silicon, Windows on ARM, Linux aarch64). The tag
 # names the installer wizard (folamc-installer-<os>-<tag>) and the
 # AppImage; the binaries inside cargo's target dir keep their plain
 # names — the flavor rides the file names users pick from.
@@ -387,14 +391,20 @@ function Find-VcRedistCrtDir {
     # The MSVC exes import VCRUNTIME140.dll (dynamically linked CRT), and
     # that .dll is NOT part of Windows. Visual Studio ships it precisely
     # so apps can copy it next to their own .exe — the "Redist" folder.
-    # Find <VS>\<year>\<edition>\VC\Redist\MSVC\<ver>\x64\Microsoft.VC*.CRT.
+    # Find <VS>\<year>\<edition>\VC\Redist\MSVC\<ver>\<arch>\Microsoft.VC*.CRT.
+    # The Redist tree carries one folder per architecture — x64 on the
+    # amd64/intel64 legs, arm64 on the Windows-on-ARM leg. The folder
+    # follows the MACHINE running the build (a native host compiles for
+    # itself; the cross-compiled x86_64-pc-windows-gnu path never gets
+    # here — it statically links its CRT and skips the dll step).
+    $redistArch = if ("$env:PROCESSOR_ARCHITECTURE" -eq 'ARM64') { 'arm64' } else { 'x64' }
     $roots = @()
     if ($env:ProgramFiles)       { $roots += (Join-Path $env:ProgramFiles 'Microsoft Visual Studio') }
     if (${env:ProgramFiles(x86)}) { $roots += (Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio') }
     $crtDirs = @()
     foreach ($root in $roots) {
         if (-not $root -or -not (Test-Path $root)) { continue }
-        $crtDirs += Get-Item -Path (Join-Path $root '*\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT') -ErrorAction SilentlyContinue
+        $crtDirs += Get-Item -Path (Join-Path $root "*\*\VC\Redist\MSVC\*\$redistArch\Microsoft.VC*.CRT") -ErrorAction SilentlyContinue
     }
     if ($crtDirs.Count -eq 0) { return $null }
     # Highest Redist toolkit version wins (the segment right after
@@ -406,7 +416,7 @@ function Find-VcRedistCrtDir {
 }
 
 function Redist-VersionKey([string]$Path) {
-    # .../VC/Redist/MSVC/14.40.33807/x64/Microsoft.VC143.CRT -> 14.40.33807
+    # .../VC/Redist/MSVC/14.40.33807/<arch>/Microsoft.VC143.CRT -> 14.40.33807
     $parts = $Path -split '[\\/]'
     $i = [array]::IndexOf($parts, 'MSVC')
     if ($i -ge 0 -and $i + 1 -lt $parts.Count) {
@@ -423,7 +433,8 @@ function Deploy-AppLocalCrt([string]$Dest) {
     # (empty = the release family is incomplete).
     $crt = Find-VcRedistCrtDir
     if (-not $crt) {
-        Write-Host "error: the VC Redist (Microsoft.VC*.CRT\x64) was not found — the Windows release needs the .dlls deployed alongside the .exe"
+        $redistArch = if ("$env:PROCESSOR_ARCHITECTURE" -eq 'ARM64') { 'arm64' } else { 'x64' }
+        Write-Host "error: the VC Redist (Microsoft.VC*.CRT\$redistArch) was not found — the Windows release needs the .dlls deployed alongside the .exe"
         return @()
     }
     $dlls = @(Get-ChildItem $crt -Filter '*.dll' -File)
