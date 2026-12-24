@@ -80,6 +80,10 @@ pub(super) struct LiveGame {
     pub child: Arc<Mutex<Option<std::process::Child>>>,
     /// The game's merged stdout + stderr (capped ring).
     pub lines: Arc<Mutex<Vec<String>>>,
+    /// The pre-1.6 local MinecraftResources gateway this game runs with
+    /// (`None` for every modern launch). Stopped when the game exits; the
+    /// gateway's own idle timeout is the backstop if that is ever missed.
+    pub gateway: Option<launcher_core::java::legacy_gateway::LegacyGateway>,
 }
 
 impl LiveGame {
@@ -498,6 +502,7 @@ impl JavaClientView {
         }
 
         let live_name = profile.name.clone();
+        let live_gateway = plan.legacy_gateway.clone();
         let _ = this.update(cx, |this, cx| {
             this.live_games.insert(
                 rel.clone(),
@@ -507,6 +512,7 @@ impl JavaClientView {
                     pid,
                     child: Arc::new(Mutex::new(Some(child))),
                     lines: Arc::clone(&lines),
+                    gateway: live_gateway,
                 },
             );
             this.launch.open = false;
@@ -543,6 +549,11 @@ impl JavaClientView {
                 let _ = child.kill();
             }
         }
+        // A killed game never reaches the exit poll — release its sound
+        // gateway here too.
+        if let Some(gateway) = &live.gateway {
+            gateway.stop();
+        }
         self.set_notice(format!("Stopping {}…", live.name), false, cx);
         cx.notify();
     }
@@ -567,6 +578,12 @@ impl JavaClientView {
                             .map(|c| format!("code {c}"))
                             .unwrap_or_else(|| "a signal".into());
                         push_capped(&live.lines, format!("[FolaMC] The game exited ({code})."));
+                        // The pre-1.6 sound gateway outlived its job —
+                        // the game's boot was the only phase that talked
+                        // to the bucket.
+                        if let Some(gateway) = &live.gateway {
+                            gateway.stop();
+                        }
                         *guard = None;
                         true
                     }

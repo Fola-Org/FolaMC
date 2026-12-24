@@ -398,6 +398,15 @@ pub struct LaunchPlan {
     /// The game's working directory (the instance's `minecraft/` folder —
     /// the home the jar runs in).
     pub cwd: PathBuf,
+    /// Environment overrides the game process starts with — the pre-1.6
+    /// Windows leg of the data-dir redirect (APPDATA pointed inside the
+    /// instance, where the jar reads it; modern launches and other OSes
+    /// carry none).
+    pub env: Vec<(String, String)>,
+    /// The local MinecraftResources gateway a pre-1.6 launch runs with —
+    /// `None` for every modern version. The console stops it when the
+    /// game exits; it also self-exits after a quiet window.
+    pub legacy_gateway: Option<crate::java::legacy_gateway::LegacyGateway>,
 }
 
 /// Resolve the java executable for an instance: the instance's own
@@ -687,16 +696,45 @@ pub fn build_launch_plan(
 
     let assets_dir = config::assets_dir()?;
 
-    // The pre-1.6 boot reads its sounds from `<game dir>/resources/` —
-    // without it the old sound system hits the dead MinecraftResources
-    // bucket and the game runs silent. Best-effort: the launch continues
-    // when the sync fails (offline, missing index); the game's own log
-    // says what is missing.
+    // The pre-1.6 sound fix — and the data-dir redirect that comes with
+    // it. Those versions IGNORE launchwrapper's --gameDir: the 1.0–1.5.2
+    // jar resolves its data folder itself (`Minecraft.b()` in the jar —
+    // `System.getProperty("user.home")` on Linux/macOS,
+    // `System.getenv("APPDATA")` on Windows), so the instance's
+    // `minecraft/` folder never held saves, options or the `resources/`
+    // pack the old sound system boots from, and the game ran silent
+    // against the dead MinecraftResources bucket. The plan redirects
+    // the game's own resolution into the instance (user.home / APPDATA
+    // → <instance>/mcdata), migrates any world the pre-fix launches left
+    // in the real home, syncs the sound pack into the folder the game
+    // actually reads, and starts the local bucket gateway so the
+    // hardcoded S3 listing resolves to this machine — the boot installs
+    // every sound with no exception, no stack trace.
+    let mut env: Vec<(String, String)> = Vec::new();
+    let mut legacy_gateway = None;
     if version_is_pre_1_6(&cfg.game_version) {
-        if let Err(e) = crate::java::assets::sync_legacy_resources_blocking(&cwd, &cfg.game_version)
+        let game_home = redirect_legacy_game_home(&instance_dir, &mut jvm_args, &mut env);
+        migrate_legacy_vanilla_home(&game_home);
+        if let Err(e) =
+            crate::java::assets::sync_legacy_resources_blocking(&game_home, &cfg.game_version)
         {
             tracing::warn!("legacy resources sync failed (sounds may be missing): {e:#}");
         }
+        match crate::java::legacy_gateway::LegacyGateway::start(game_home.join("resources")) {
+            Ok(gateway) => {
+                jvm_args.extend(gateway.proxy_args());
+                legacy_gateway = Some(gateway);
+            }
+            Err(e) => tracing::warn!(
+                "the legacy sound gateway could not start ({e}) \
+                 — the game falls back to the synced resources folder"
+            ),
+        }
+        // The 2026-12-23 sync wrote the pack into
+        // <instance>/minecraft/resources — the folder the game never
+        // read. Drop it so a stale ~50 MB copy isn't left beside every
+        // instance.
+        let _ = std::fs::remove_dir_all(cwd.join("resources"));
     }
 
     // The window icons VanillaTweakInjector reads at boot (see the fn).
@@ -779,7 +817,133 @@ pub fn build_launch_plan(
         main_class: resolve_main_class(loader, &cfg.game_version),
         args,
         cwd,
+        env,
+        legacy_gateway,
     })
+}
+
+// ─── The pre-1.6 data-dir redirect ──────────────────────────────────────────
+
+/// The data folder a pre-1.6 jar resolves once its home is `mcdata` —
+/// the exact rules of Minecraft's `getWorkingDirectory("minecraft")`
+/// (`Minecraft.b()` in the 1.1 jar): `.minecraft` under the home on
+/// Windows and Linux, `Library/Application Support/minecraft` on macOS.
+/// Those versions ignore launchwrapper's --gameDir, so redirecting their
+/// home is the only way instance data (saves, options, the sound pack)
+/// stays inside the instance.
+pub fn legacy_game_home_in(mcdata: &Path) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        mcdata
+            .join("Library")
+            .join("Application Support")
+            .join("minecraft")
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        mcdata.join(".minecraft")
+    }
+}
+
+/// Redirect a pre-1.6 game's own data-dir resolution into the instance
+/// and return the folder it will land in: `-Duser.home=<instance>/mcdata`
+/// on the JVM (Linux/macOS read it from `user.home`), plus
+/// `APPDATA=<instance>/mcdata` in the process environment on Windows
+/// (the jar reads the environment there — a JVM property cannot reach
+/// it). Best-effort folder creation; the jar mkdirs its own target too.
+fn redirect_legacy_game_home(
+    instance_dir: &Path,
+    jvm_args: &mut Vec<String>,
+    env: &mut Vec<(String, String)>,
+) -> PathBuf {
+    let mcdata = instance_dir.join("mcdata");
+    let _ = std::fs::create_dir_all(&mcdata);
+    jvm_args.push(format!("-Duser.home={}", mcdata.to_string_lossy()));
+    #[cfg(target_os = "windows")]
+    env.push(("APPDATA".to_string(), mcdata.to_string_lossy().to_string()));
+    #[cfg(not(target_os = "windows"))]
+    let _ = env;
+    legacy_game_home_in(&mcdata)
+}
+
+/// The real, OS-standard vanilla data folder on this machine — where
+/// pre-1.6 games saved their worlds before instances redirected their
+/// data (and still would, unredirected).
+fn real_vanilla_home() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .map(|appdata| appdata.join(".minecraft"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let home = dirs::home_dir()?;
+        #[cfg(target_os = "macos")]
+        {
+            Some(
+                home.join("Library")
+                    .join("Application Support")
+                    .join("minecraft"),
+            )
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Some(home.join(".minecraft"))
+        }
+    }
+}
+
+/// One-time continuity for the redirect: worlds a pre-1.6 game saved
+/// under the real home before its instance redirected data follow into
+/// the instance — copied, never moved, and only while the instance's own
+/// folder is still fresh (no `saves/`, no `options.txt`). Best-effort:
+/// every failure is silent (a fresh instance stays fresh).
+fn migrate_legacy_vanilla_home(game_home: &Path) {
+    let Some(source) = real_vanilla_home() else {
+        return;
+    };
+    migrate_vanilla_home(&source, game_home);
+}
+
+/// The migration itself, parameterized for tests: copy `saves/`,
+/// `screenshots/` and `options.txt` from `source` into `target` while
+/// `target` carries none of its own. Files are copied, the source is
+/// never touched.
+fn migrate_vanilla_home(source: &Path, target: &Path) {
+    let target_has_data = target.join("saves").is_dir() || target.join("options.txt").is_file();
+    if target_has_data {
+        return;
+    }
+    let source_has_data = source.join("saves").is_dir() || source.join("options.txt").is_file();
+    if !source_has_data {
+        return;
+    }
+    let _ = std::fs::create_dir_all(target);
+    let mut copied = 0usize;
+    for dir_name in ["saves", "screenshots"] {
+        let from = source.join(dir_name);
+        if from.is_dir() {
+            let to = target.join(dir_name);
+            if !to.exists() && crate::data::copy_tree(&from, &to).is_ok() {
+                copied += 1;
+            }
+        }
+    }
+    let options_from = source.join("options.txt");
+    if options_from.is_file() && !target.join("options.txt").is_file() {
+        if std::fs::copy(&options_from, target.join("options.txt")).is_ok() {
+            copied += 1;
+        }
+    }
+    if copied > 0 {
+        tracing::info!(
+            "Migrated {} vanilla data item(s) from {} into the instance's redirected folder {}",
+            copied,
+            source.display(),
+            target.display()
+        );
+    }
 }
 
 /// Extract the version's natives into `<instance>/natives/<version>` and
@@ -953,6 +1117,11 @@ pub fn spawn_game(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .stdin(std::process::Stdio::null());
+    // The pre-1.6 Windows data-dir redirect rides the environment
+    // (APPDATA pointed inside the instance — see redirect_legacy_game_home).
+    for (key, value) in &plan.env {
+        cmd.env(key, value);
+    }
     cmd.spawn()
 }
 
@@ -1119,6 +1288,80 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    // ─── The pre-1.6 data-dir redirect ─────────────────────────────────
+
+    #[test]
+    fn legacy_game_home_mirrors_the_jar_rules() {
+        // `Minecraft.b()` in the jar: `.minecraft` under the home on
+        // Windows and Linux, `Library/Application Support/minecraft` on
+        // macOS — the folder the game actually reads is derived from
+        // the home, never from --gameDir.
+        let home = legacy_game_home_in(Path::new("/instance/mcdata"));
+        #[cfg(target_os = "macos")]
+        assert!(home.ends_with("Library/Application Support/minecraft"));
+        #[cfg(not(target_os = "macos"))]
+        assert!(home.ends_with(".minecraft"));
+        #[cfg(target_os = "macos")]
+        assert!(home.starts_with("/instance/mcdata"));
+        #[cfg(not(target_os = "macos"))]
+        assert!(home.starts_with("/instance/mcdata"));
+    }
+
+    #[test]
+    fn redirect_pushes_the_jvm_and_env_overrides() {
+        let dir = std::env::temp_dir().join(format!("folamc-redirect-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut jvm = vec!["-Xmx1024M".to_string()];
+        let mut env: Vec<(String, String)> = Vec::new();
+        let home = redirect_legacy_game_home(&dir, &mut jvm, &mut env);
+
+        assert_eq!(home, legacy_game_home_in(&dir.join("mcdata")));
+        let expected = format!("-Duser.home={}", dir.join("mcdata").to_string_lossy());
+        assert!(jvm.contains(&expected), "{jvm:?}");
+        // Windows resolves the game dir through the APPDATA environment
+        // — a JVM property cannot reach getenv — so it rides the env.
+        #[cfg(target_os = "windows")]
+        assert!(
+            env.iter().any(|(k, v)| k == "APPDATA" && v == &dir.join("mcdata").to_string_lossy().to_string()),
+            "{env:?}"
+        );
+        #[cfg(not(target_os = "windows"))]
+        assert!(env.is_empty(), "{env:?}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn vanilla_home_migration_copies_once_and_never_overwrites() {
+        let tag = format!("folamc-migrate-{}", std::process::id());
+        let source = std::env::temp_dir().join(&tag).join("source");
+        let target = std::env::temp_dir().join(&tag).join("target");
+        std::fs::create_dir_all(source.join("saves/World1")).unwrap();
+        std::fs::write(source.join("saves/World1/level.dat"), b"level").unwrap();
+        std::fs::write(source.join("options.txt"), b"options").unwrap();
+
+        // Fresh target → saves + options follow, source untouched.
+        migrate_vanilla_home(&source, &target);
+        assert!(target.join("saves/World1/level.dat").is_file());
+        assert!(target.join("options.txt").is_file());
+        assert!(source.join("saves/World1/level.dat").is_file());
+
+        // A second pass never overwrites the instance's own data.
+        std::fs::write(target.join("saves/World1/level.dat"), b"changed").unwrap();
+        migrate_vanilla_home(&source, &target);
+        assert_eq!(std::fs::read(target.join("saves/World1/level.dat")).unwrap(), b"changed");
+
+        // A target that already owns data is left alone entirely.
+        let other = std::env::temp_dir().join(&tag).join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("options.txt"), b"own").unwrap();
+        migrate_vanilla_home(&source, &other);
+        assert_eq!(std::fs::read(other.join("options.txt")).unwrap(), b"own");
+        assert!(!other.join("saves").exists());
+
+        std::fs::remove_dir_all(std::env::temp_dir().join(&tag)).ok();
+    }
+
     // ─── End-to-end (network): the real Mojang pipeline for 1.0 ─────────
     //
     // cargo test -p launcher-core --lib -- --ignored launch_1_0 --nocapture
@@ -1167,8 +1410,9 @@ mod tests {
         )
         .unwrap();
 
-        // The vanilla prepare (objects off — this test is about the launch
-        // path, not 50MB of sounds).
+        // The vanilla prepare (objects off — the plan's own pre-1.6 sync
+        // below pulls the sound pack, which is part of what this test
+        // verifies).
         let report = crate::java::assets::prepare_vanilla_blocking(
             "1.0",
             false,
@@ -1236,6 +1480,44 @@ mod tests {
             .collect();
         assert!(!so_files.is_empty(), "lwjgl/jinput .so files extracted");
         println!("extracted natives: {so_files:?}");
+
+        // The pre-1.6 data-dir redirect: the game's own resolution is
+        // pointed inside the instance, the sound pack synced into the
+        // folder the jar actually reads, and the local bucket gateway
+        // rides the plan (the game's HTTP proxied to it).
+        assert!(plan
+            .jvm_args
+            .iter()
+            .any(|a| a.starts_with("-Duser.home=")),
+            "the pre-1.6 home redirect is on the JVM args");
+        assert!(
+            plan.jvm_args.iter().any(|a| a == "-Dhttp.proxyHost=127.0.0.1"),
+            "the gateway proxy host is set: {:?}",
+            plan.jvm_args
+        );
+        assert!(
+            plan.jvm_args.iter().any(|a| a.starts_with("-Dhttp.proxyPort=")),
+            "the gateway proxy port is set"
+        );
+        let gateway = plan
+            .legacy_gateway
+            .as_ref()
+            .expect("the pre-1.6 launch carries the sound gateway");
+        let game_home = legacy_game_home_in(&instance.join("mcdata"));
+        assert_eq!(
+            gateway.resources_dir,
+            game_home.join("resources"),
+            "the gateway serves the folder the game reads"
+        );
+        // The plan's own sync (build_launch_plan) materialized the pack —
+        // this asserts it landed where the jar reads, the fix's core
+        // claim. (The migration never fires here: the e2e temp home has
+        // no real ~/.minecraft behind it.)
+        assert!(
+            game_home.join("resources/newsound/step/grass1.ogg").is_file(),
+            "the pre-1.6 sound pack synced into the redirected game home"
+        );
+        gateway.stop();
 
         std::env::remove_var("FOLAMC_HOME");
         let _ = std::fs::remove_dir_all(&home);

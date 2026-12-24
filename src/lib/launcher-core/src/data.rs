@@ -115,8 +115,9 @@ fn migrate_legacy_data_dir(base: &std::path::Path) {
 }
 
 /// Recursively copy `from` to `to`, creating `to` (the fallback when the
-/// legacy folder cannot simply be renamed, e.g. across devices).
-fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+/// legacy folder cannot simply be renamed, e.g. across devices; also the
+/// pre-1.6 vanilla-home migration's copier — see java/launch.rs).
+pub(crate) fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for entry in std::fs::read_dir(from)? {
         let entry = entry?;

@@ -8,6 +8,7 @@ pub mod instances;
 pub mod javamanager;
 pub mod launch;
 pub mod layout;
+pub mod legacy_gateway;
 pub mod modinstall;
 pub mod modpack;
 pub mod loaders;
