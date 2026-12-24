@@ -28,17 +28,19 @@
 #                                      the launcher as an AppImage —
 #                                      updater.appimage — the updater
 #                                      helper as an AppImage, same
-#                                      shape — and the
+#                                      shape — and
 #                                      folamc-installer-linux-<tag>
-#                                      wizard beside them; the
+#                                      .AppImage, the installer wizard
+#                                      as its own program (never inside
+#                                      the FolaAssets payload); the
 #                                      folamc.zip that packs the two
 #                                      .appimage files flat is
 #                                      build.sh's step on a Linux
 #                                      host)
-#   Build/macos/bin/folamc + updater  (+ the FolaMC.app / folamc.dmg the
-#                                      bash flow assembles + the
-#                                      folamc-installer-macos-arm64
-#                                      wizard beside them)
+#   Build/macos/bin/folamc + updater  (+ the FolaMC.app / folamc.dmg —
+#                                      and the wizard's own
+#                                      folamc-installer-macos-arm64.dmg —
+#                                      the bash flow assembles)
 #   Build/android/<abi>/libdayzmc_mobile_java.{a,so,rlib}
 #
 # Arch tags: 'universal' is the universal x86-64 baseline (every
@@ -340,11 +342,13 @@ function Build-Launcher([string]$Os) {
 
     # The updater helper ships beside the launcher: the launcher writes
     # its update.info hand-off file next to it and starts it right before
-    # quitting. The installer wizard lands one folder up, beside the
-    # release archives — folamc-installer-<os>-<arch>: the file users
-    # pick for their PC's CPU (win/linux: amd64 or intel64, macos:
-    # arm64). cargo built both with --workspace above; copy whatever
-    # exists without failing a partial build.
+    # quitting. The installer wizard is the standalone program a user
+    # runs to install the launcher: on Windows the program IS the .exe
+    # (folamc-installer-win-<arch>.exe, one folder up beside the
+    # archives); on Linux/macOS the program is the platform package
+    # (.AppImage / .dmg) a later step builds, so only the raw binary is
+    # staged into bin/ here. cargo built everything with --workspace
+    # above; copy whatever exists without failing a partial build.
     $osTag = @{ windows = 'win'; linux = 'linux'; macos = 'macos' }[$Os]
     $builtDir = Split-Path $built -Parent
     foreach ($sidekick in @('updater', 'folamc-installer')) {
@@ -354,10 +358,14 @@ function Build-Launcher([string]$Os) {
                 Copy-Item $sidekickBin (Join-Path $outdir "$sidekick$ext") -Force
                 Say "    -> Build/$Os/bin/$sidekick$ext"
             }
-            else {
+            elseif ($Os -eq 'windows') {
                 $wizard = "folamc-installer-$osTag-$ArchTag$ext"
                 Copy-Item $sidekickBin (Join-Path $Root "Build/$Os/$wizard") -Force
                 Say "    -> Build/$Os/$wizard (the installer wizard)"
+            }
+            else {
+                Copy-Item $sidekickBin (Join-Path $outdir "$sidekick$ext") -Force
+                Say "    -> Build/$Os/bin/$sidekick$ext (raw — packed into the installer program below)"
             }
         }
         else {
@@ -591,6 +599,51 @@ Categories=Utility;
         return $false
     }
     Say '    -> Build/linux/updater.appimage'
+
+    # --- the installer wizard: folamc-installer-linux-<tag>.AppImage ---
+    # A program users download and run (drafted on the FolaMC repo,
+    # never inside the FolaAssets payload family) — the same AppImage
+    # treatment: one self-contained file with its own icon and desktop
+    # id, named after the leg's CPU family.
+    $wizardBin = Join-Path $Root 'Build/linux/bin/folamc-installer'
+    if (-not (Test-Path $wizardBin)) {
+        Note 'appimage: the installer wizard binary was not built — no installer AppImage'
+        return $false
+    }
+    $wdir = Join-Path $Root 'Build/.appimage/FolaMC-Installer.AppDir'
+    if (Test-Path $wdir) { Remove-Item -Recurse -Force $wdir }
+    New-Item -ItemType Directory -Force -Path (Join-Path $wdir 'usr/bin') | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $wdir 'usr/share/icons/hicolor/512x512/apps') | Out-Null
+
+    Copy-Item $wizardBin (Join-Path $wdir 'usr/bin/folamc-installer')
+    if (Test-Path $icon) {
+        Copy-Item $icon (Join-Path $wdir 'usr/share/icons/hicolor/512x512/apps/folamc-installer.png')
+        Copy-Item $icon (Join-Path $wdir 'folamc-installer.png')
+    }
+
+    $wizardDesktop = @"
+[Desktop Entry]
+Type=Application
+Name=FolaMC Installer
+Comment=The FolaMC installer wizard — installs the launcher from FolaAssets.
+Exec=folamc-installer
+Icon=folamc-installer
+Terminal=false
+Categories=Utility;
+"@
+    Set-Content -Path (Join-Path $wdir 'folamc-installer.desktop') -Value $wizardDesktop
+
+    $wizardAppRun = '#!/bin/sh' + "`n" + 'exec "$(dirname "$0")/usr/bin/folamc-installer" "$@"' + "`n"
+    Set-Content -Path (Join-Path $wdir 'AppRun') -Value $wizardAppRun
+    & chmod +x (Join-Path $wdir 'AppRun')
+
+    $wizardOut = Join-Path $Root "Build/linux/folamc-installer-linux-$ArchTag.AppImage"
+    & $extracted $wdir $wizardOut
+    if ($LASTEXITCODE -ne 0) {
+        Note 'appimage: building the installer AppImage failed — skipped'
+        return $false
+    }
+    Say "    -> Build/linux/folamc-installer-linux-$ArchTag.AppImage (the installer wizard — a program, not a zip)"
     return $true
 }
 
@@ -778,6 +831,19 @@ foreach ($target in $Targets) {
         }
         else {
             Say '  appimages: SKIPPED/FAILED'
+        }
+        $installerImage = Join-Path $Root "Build/linux/folamc-installer-linux-$ArchTag.AppImage"
+        if (Test-Path $installerImage) {
+            Say "  installer: Build/linux/folamc-installer-linux-$ArchTag.AppImage"
+        }
+        else {
+            Say '  installer: SKIPPED/FAILED'
+        }
+    }
+    if ($target -eq 'windows') {
+        $installerExe = Join-Path $Root "Build/windows/folamc-installer-win-$ArchTag.exe"
+        if (Test-Path $installerExe) {
+            Say "  installer: Build/windows/folamc-installer-win-$ArchTag.exe"
         }
     }
     if ($target -eq 'android') {

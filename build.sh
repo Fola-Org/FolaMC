@@ -28,14 +28,18 @@
 #   Build/linux/folamc.zip            (the release payload FolaAssets'
 #                                      LINUX entries point at: the two
 #                                      .appimage files at the archive
-#                                      root — no bin/, no raw ELF —
-#                                      with the folamc-installer-linux-
-#                                      <tag> wizard beside it)
+#                                      root — no bin/, no raw ELF)
+#   Build/linux/folamc-installer-
+#              linux-<tag>.AppImage   (the installer wizard as its own
+#                                      program — never inside the
+#                                      FolaAssets payload; CI drafts
+#                                      it on the FolaMC repo)
 #   Build/macos/bin/folamc + updater  (+ Build/macos/FolaMC.app and the
 #                                      folamc.dmg FolaAssets' Binary/MACOS
-#                                      entry points points at; the
-#                                      folamc-installer-macos-arm64
-#                                      wizard beside them)
+#                                      entry points points at)
+#   Build/macos/folamc-installer-
+#              macos-arm64.dmg        (the installer wizard as its own
+#                                      program, not inside the payload)
 #   Build/android/FolaMC-<version>-<abi>.apk   <- installable (org.fola.folamc)
 #   Build/android/<abi>/libdayzmc_mobile_java.{a,so,rlib}
 #
@@ -324,11 +328,13 @@ build_launcher() {
 
     # The updater helper ships beside the launcher: the launcher writes
     # its update.info hand-off file next to it and starts it right before
-    # quitting. The installer wizard lands one folder up, beside the
-    # release archives — folamc-installer-<os>-<arch>: the file users
-    # pick for their PC's CPU (win/linux: amd64 or intel64, macos:
-    # arm64). cargo built both with --workspace above; copy whatever
-    # exists without failing a partial build.
+    # quitting. The installer wizard is the standalone program a user
+    # runs to install the launcher: on Windows the program IS the .exe
+    # (folamc-installer-win-<arch>.exe, one folder up beside the
+    # archives); on Linux/macOS the program is the platform package
+    # (.AppImage / .dmg) the later steps build, so only the raw binary
+    # is staged into bin/ here. cargo built everything with --workspace
+    # above; copy whatever exists without failing a partial build.
     local bin_dir sidekick os_tag
     bin_dir="$(dirname "$bin")"
     case "$os" in
@@ -341,7 +347,12 @@ build_launcher() {
             if [ "$sidekick" = updater ]; then
                 cp "$bin_dir/$sidekick$ext" "$outdir/$sidekick$ext"
                 say "    -> $outdir/$sidekick$ext"
+            elif [ "$os" = windows ]; then
+                cp "$bin_dir/$sidekick$ext" "Build/$os/folamc-installer-$os_tag-$ARCH_TAG$ext"
+                say "    -> Build/$os/folamc-installer-$os_tag-$ARCH_TAG$ext (the installer wizard)"
             else
+                cp "$bin_dir/$sidekick$ext" "$outdir/$sidekick$ext"
+                say "    -> $outdir/$sidekick$ext (raw — packed below into the installer program)"
                 cp "$bin_dir/$sidekick$ext" "Build/$os/folamc-installer-$os_tag-$ARCH_TAG$ext"
                 say "    -> Build/$os/folamc-installer-$os_tag-$ARCH_TAG$ext (the installer wizard)"
             fi
@@ -599,11 +610,85 @@ DESKTOP
     "$cache/squashfs-root/AppRun" "$updir" "Build/linux/updater.appimage" \
         || { note "appimage: building updater.appimage failed"; return 1; }
     say "    -> Build/linux/updater.appimage"
+
+    # --- the installer wizard: folamc-installer-linux-<tag>.AppImage ---
+    # The installer is a program users download and run (drafted on the
+    # FolaMC repo, never inside the FolaAssets payload family), so it
+    # gets the same AppImage treatment: one self-contained file with
+    # its own icon and desktop id, named after the leg's CPU family.
+    if [ ! -f "Build/linux/bin/folamc-installer" ]; then
+        note "appimage: the installer wizard binary was not built — no installer AppImage"
+        return 1
+    fi
+    local wdir="Build/.appimage/FolaMC-Installer.AppDir"
+    rm -rf "$wdir"
+    mkdir -p "$wdir/usr/bin" "$wdir/usr/share/icons/hicolor/512x512/apps"
+
+    cp "Build/linux/bin/folamc-installer" "$wdir/usr/bin/"
+    if [ -f "$icon" ]; then
+        cp "$icon" "$wdir/usr/share/icons/hicolor/512x512/apps/folamc-installer.png"
+        cp "$icon" "$wdir/folamc-installer.png"
+    fi
+
+    cat > "$wdir/folamc-installer.desktop" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=FolaMC Installer
+Comment=The FolaMC installer wizard — installs the launcher from FolaAssets.
+Exec=folamc-installer
+Icon=folamc-installer
+Terminal=false
+Categories=Utility;
+DESKTOP
+
+    printf '#!/bin/sh\nexec "$(dirname "$0")/usr/bin/folamc-installer" "$@"\n' > "$wdir/AppRun"
+    chmod +x "$wdir/AppRun"
+
+    "$cache/squashfs-root/AppRun" "$wdir" "Build/linux/folamc-installer-linux-$ARCH_TAG.AppImage" \
+        || { note "appimage: building the installer AppImage failed"; return 1; }
+    say "    -> Build/linux/folamc-installer-linux-$ARCH_TAG.AppImage (the installer wizard — a program, not a zip)"
 }
 
 # ---------------------------------------------------------------------------
 # macOS .app bundle + .dmg
 # ---------------------------------------------------------------------------
+
+# Grow a full .icns out of the launcher's 512px icon. sips + iconutil
+# only exist on macOS; best-effort — a missing icon never fails the
+# release, callers just note the failure.
+macos_make_icns() { # $1 = the .icns file to write
+    local out="$1" icon_src="src/lib/ui-kit/src/assets/512/Try2hardx/launcher.png"
+    [ -f "$icon_src" ] || return 1
+    command -v iconutil >/dev/null 2>&1 || return 1
+    local iconset="Build/.dmg-icon.iconset" size png
+    rm -rf "$iconset"
+    mkdir -p "$iconset"
+    for size in 16 32 128 256 512; do
+        png="$iconset/icon_${size}x${size}.png"
+        sips -z "$size" "$size" "$icon_src" --out "$png" >/dev/null 2>&1 || true
+        png="$iconset/icon_${size}x${size}@2x.png"
+        sips -z $((size * 2)) $((size * 2)) "$icon_src" --out "$png" >/dev/null 2>&1 || true
+    done
+    iconutil -c icns "$iconset" -o "$out" >/dev/null 2>&1 || { rm -rf "$iconset"; return 1; }
+    rm -rf "$iconset"
+}
+
+# Wrap a folder into a UDZO .dmg, with the free-and-retry fallback:
+# hdiutil sizes the image from the folder and needs temp room to write
+# it, and a full system volume is the one thing it cannot work around.
+# The cargo build intermediates are dead weight once the binaries are
+# staged — drop them for headroom and try the image once more.
+macos_write_dmg() { # $1 = volume name, $2 = source folder, $3 = out .dmg
+    local volname="$1" src="$2" out="$3"
+    rm -f "$out"
+    if hdiutil create -volname "$volname" -srcfolder "$src" -ov -format UDZO "$out" >/dev/null; then
+        return 0
+    fi
+    note "dmg: hdiutil failed for $out — freeing cargo build intermediates and retrying"
+    df -h . 2>/dev/null | sed 's/^/    /' || true
+    rm -rf target/release/build target/release/incremental 2>/dev/null || true
+    hdiutil create -volname "$volname" -srcfolder "$src" -ov -format UDZO "$out" >/dev/null
+}
 
 # Assemble Build/macos/FolaMC.app (launcher + updater inside
 # Contents/MacOS, the icon converted to a real .icns) and wrap it into
@@ -631,28 +716,10 @@ build_macos_dmg() {
     ver="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)"
     [ -n "$ver" ] || ver="0.1.0"
 
-    # The .icns: grow a full iconset out of the launcher's 512px icon.
-    # sips + iconutil only exist on macOS; every step is best-effort so a
-    # missing icon never fails the release.
-    local icon_src="src/lib/ui-kit/src/assets/512/Try2hardx/launcher.png"
-    if [ -f "$icon_src" ] && command -v iconutil >/dev/null 2>&1; then
-        local iconset="Build/.dmg-icon.iconset" size png
-        rm -rf "$iconset"
-        mkdir -p "$iconset"
-        for size in 16 32 128 256 512; do
-            png="$iconset/icon_${size}x${size}.png"
-            sips -z "$size" "$size" "$icon_src" --out "$png" >/dev/null 2>&1 || true
-            png="$iconset/icon_${size}x${size}@2x.png"
-            sips -z $((size * 2)) $((size * 2)) "$icon_src" --out "$png" >/dev/null 2>&1 || true
-        done
-        if iconutil -c icns "$iconset" -o "$appdir/Contents/Resources/AppIcon.icns" >/dev/null 2>&1; then
-            say "    -> FolaMC.app/Contents/Resources/AppIcon.icns"
-        else
-            note "macos dmg: the .icns conversion failed — the .app ships without an icon"
-        fi
-        rm -rf "$iconset"
+    if macos_make_icns "$appdir/Contents/Resources/AppIcon.icns"; then
+        say "    -> FolaMC.app/Contents/Resources/AppIcon.icns"
     else
-        note "macos dmg: sips/iconutil unavailable — the .app ships without an icon"
+        note "macos dmg: the .icns conversion failed — the .app ships without an icon"
     fi
 
     cat > "$appdir/Contents/Info.plist" <<PLIST
@@ -693,24 +760,78 @@ PLIST
         note "macos dmg: hdiutil not found — the .dmg step was skipped"
         return 1
     fi
-    rm -f "Build/macos/folamc.dmg"
-    if ! hdiutil create -volname "FolaMC" -srcfolder "$appdir" -ov -format UDZO "Build/macos/folamc.dmg" >/dev/null; then
-        # A full system volume is the one thing hdiutil cannot work
-        # around: it sizes the image from the folder, then needs temp
-        # room to write it. The binaries are already staged in
-        # Build/macos/bin and the .app is assembled, so the cargo build
-        # intermediates are dead weight — drop them for headroom and try
-        # the image once more before giving up.
-        note "macos dmg: hdiutil failed — freeing cargo build intermediates and retrying"
-        df -h . 2>/dev/null | sed 's/^/    /' || true
-        rm -rf target/release/build target/release/incremental 2>/dev/null || true
-        if ! hdiutil create -volname "FolaMC" -srcfolder "$appdir" -ov -format UDZO "Build/macos/folamc.dmg" >/dev/null; then
-            note "macos dmg: hdiutil failed"
-            return 1
-        fi
-        say "    -> Build/macos/folamc.dmg (written after freeing intermediates)"
+    if ! macos_write_dmg "FolaMC" "$appdir" "Build/macos/folamc.dmg"; then
+        note "macos dmg: hdiutil failed"
+        return 1
     fi
     say "    -> Build/macos/folamc.dmg (FolaMC.app, for FolaAssets Binary/MACOS)"
+}
+
+# The installer wizard as its own program: a FolaMC Installer.app
+# (wizard + icon, ad-hoc signed) wrapped into its own dmg — the file a
+# user mounts and runs to install the launcher. It never rides the
+# FolaAssets payload family; CI drafts it on the FolaMC repo instead.
+build_macos_installer_dmg() {
+    [ "$HOST" = macos ] || { note "macos installer dmg: needs a macOS host (hdiutil) — skipped"; return 1; }
+    [ -f "Build/macos/bin/folamc-installer" ] \
+        || { note "macos installer dmg: the wizard binary was not built"; return 1; }
+
+    local appdir="Build/macos/FolaMC Installer.app"
+    rm -rf "$appdir"
+    mkdir -p "$appdir/Contents/MacOS" "$appdir/Contents/Resources"
+
+    cp "Build/macos/bin/folamc-installer" "$appdir/Contents/MacOS/folamc-installer"
+
+    local ver
+    ver="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)"
+    [ -n "$ver" ] || ver="0.1.0"
+
+    if macos_make_icns "$appdir/Contents/Resources/AppIcon.icns"; then
+        say "    -> FolaMC Installer.app/Contents/Resources/AppIcon.icns"
+    else
+        note "macos installer dmg: the .icns conversion failed — the installer ships without an icon"
+    fi
+
+    cat > "$appdir/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>FolaMC Installer</string>
+    <key>CFBundleDisplayName</key><string>FolaMC Installer</string>
+    <key>CFBundleIdentifier</key><string>org.fola.folamc.installer</string>
+    <key>CFBundleVersion</key><string>$ver</string>
+    <key>CFBundleShortVersionString</key><string>$ver</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleExecutable</key><string>folamc-installer</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>LSMinimumSystemVersion</key><string>11.0</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+</dict>
+</plist>
+PLIST
+
+    if command -v codesign >/dev/null 2>&1; then
+        if codesign --force --sign - "$appdir" >/dev/null 2>&1; then
+            say "    -> FolaMC Installer.app ad-hoc signed"
+        else
+            note "macos installer dmg: the ad-hoc codesign failed — the installer stays unsigned"
+        fi
+    fi
+
+    say "    -> Build/macos/FolaMC Installer.app"
+
+    if ! command -v hdiutil >/dev/null 2>&1; then
+        note "macos installer dmg: hdiutil not found — the .dmg step was skipped"
+        return 1
+    fi
+    if ! macos_write_dmg "FolaMC Installer" "$appdir" "Build/macos/folamc-installer-macos-$ARCH_TAG.dmg"; then
+        note "macos installer dmg: hdiutil failed"
+        return 1
+    fi
+    say "    -> Build/macos/folamc-installer-macos-$ARCH_TAG.dmg (the installer wizard — a program, not a zip)"
 }
 
 # ---------------------------------------------------------------------------
@@ -1452,6 +1573,7 @@ for target in "${TARGETS[@]}"; do
                         ;;
                     macos)
                         build_macos_dmg || SKIPPED+=("macos dmg")
+                        build_macos_installer_dmg || SKIPPED+=("macos installer dmg")
                         ;;
                 esac
             else
@@ -1477,6 +1599,14 @@ for target in "${TARGETS[@]}"; do
                 else
                     say "  dmg:     SKIPPED/FAILED"
                 fi
+                if [ -f "Build/macos/folamc-installer-macos-$ARCH_TAG.dmg" ]; then
+                    say "  installer: Build/macos/folamc-installer-macos-$ARCH_TAG.dmg"
+                else
+                    say "  installer: SKIPPED/FAILED"
+                fi
+            fi
+            if [ "$target" = windows ] && [ -f "Build/windows/folamc-installer-win-$ARCH_TAG.exe" ]; then
+                say "  installer: Build/windows/folamc-installer-win-$ARCH_TAG.exe"
             fi
             ;;
         linux)
@@ -1494,6 +1624,11 @@ for target in "${TARGETS[@]}"; do
                 say "  zip:     Build/linux/folamc.zip (folamc.appimage + updater.appimage — no bin/)"
             else
                 say "  zip:     SKIPPED/FAILED"
+            fi
+            if [ -f "Build/linux/folamc-installer-linux-$ARCH_TAG.AppImage" ]; then
+                say "  installer: Build/linux/folamc-installer-linux-$ARCH_TAG.AppImage"
+            else
+                say "  installer: SKIPPED/FAILED"
             fi
             ;;
         android)
