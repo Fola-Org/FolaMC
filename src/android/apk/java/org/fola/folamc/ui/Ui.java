@@ -282,6 +282,22 @@ public final class Ui {
         return String.format("%.1fM", value / 1_000_000.0);
     }
 
+    /**
+     * optString that never hands back the literal text "null" — some
+     * org.json builds produce it for JSON null values, and it leaked into
+     * the UI as "Continue as null" (login) and a group heading named
+     * "null" (instances). The JNI now serializes absent strings as "",
+     * but the Java side keeps the guard for anything older.
+     */
+    public static String textOrEmpty(org.json.JSONObject object, String key,
+                                     String fallback) {
+        if (object == null || !object.has(key) || object.isNull(key)) {
+            return fallback;
+        }
+        String value = object.optString(key, fallback);
+        return (value == null || "null".equals(value)) ? fallback : value;
+    }
+
     /** Relative time for instance cards + Discover ("2 d ago"). */
     public static String relativeTime(String isoTimestamp) {
         if (isoTimestamp == null || isoTimestamp.length() < 10) {

@@ -77,6 +77,52 @@ public final class Motion {
      */
     public static boolean seen = false;
 
+    /** Per-view entrance generations — only the latest watchdog may snap. */
+    private static final java.util.Map<View, long[]> GENERATIONS =
+            new java.util.WeakHashMap<View, long[]>();
+
+    /**
+     * Start an entrance's animator only once the view is actually in a
+     * window — a ViewPropertyAnimator started on a detached view (a tab's
+     * reload() runs while the tab is still outside contentFrame) is
+     * dropped when the view is attached and laid out a moment later, and
+     * the view stays stuck at the alpha(0) the caller just wrote: ghost
+     * pages, rows invisible yet reserving their space, dimmed lists
+     * (recorded on device 2026-12-24). Defer the start to the view's own
+     * queue and keep a watchdog: if the entrance still hasn't settled a
+     * beat after its token duration, snap the view to rest — a page that
+     * never finishes its entrance is worse than skipping the entrance.
+     */
+    private static void startWhenReady(final View view, final long totalMs,
+            final Runnable animation, final Runnable rest) {
+        final long[] gen = GENERATIONS.get(view);
+        final long next = (gen == null ? 0 : gen[0]) + 1;
+        GENERATIONS.put(view, new long[]{next});
+        final Runnable start = new Runnable() {
+            @Override
+            public void run() {
+                animation.run();
+            }
+        };
+        if (view.isAttachedToWindow() && view.getWidth() > 0) {
+            start.run();
+        } else {
+            view.post(start);
+        }
+        view.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                long[] current = GENERATIONS.get(view);
+                if (current == null || current[0] != next) {
+                    return; // a newer entrance owns this view now
+                }
+                if (rest != null) {
+                    rest.run();
+                }
+            }
+        }, totalMs + 600);
+    }
+
     private static Interpolator path(float x1, float y1, float x2, float y2) {
         try {
             return new PathInterpolator(x1, y1, x2, y2);
@@ -111,11 +157,24 @@ public final class Motion {
             incoming.setAlpha(1f);
             return;
         }
-        incoming.animate()
-                .translationX(0f).alpha(1f)
-                .setDuration(T_SPATIAL_FAST)
-                .setInterpolator(EXPRESSIVE_SPATIAL_FAST)
-                .start();
+        startWhenReady(incoming, T_SPATIAL_FAST,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        incoming.animate()
+                                .translationX(0f).alpha(1f)
+                                .setDuration(T_SPATIAL_FAST)
+                                .setInterpolator(EXPRESSIVE_SPATIAL_FAST)
+                                .start();
+                    }
+                },
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        incoming.setTranslationX(0f);
+                        incoming.setAlpha(1f);
+                    }
+                });
     }
 
     /** Exit-side slide for a screen being replaced (before removal). */
@@ -147,11 +206,24 @@ public final class Motion {
             incoming.setAlpha(1f);
             return;
         }
-        incoming.animate()
-                .translationX(0f).alpha(1f)
-                .setDuration(T_SPATIAL_FAST)
-                .setInterpolator(EXPRESSIVE_SPATIAL_FAST)
-                .start();
+        startWhenReady(incoming, T_SPATIAL_FAST,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        incoming.animate()
+                                .translationX(0f).alpha(1f)
+                                .setDuration(T_SPATIAL_FAST)
+                                .setInterpolator(EXPRESSIVE_SPATIAL_FAST)
+                                .start();
+                    }
+                },
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        incoming.setTranslationX(0f);
+                        incoming.setAlpha(1f);
+                    }
+                });
     }
 
     // ------------------------------------------------------------- stagger
@@ -165,7 +237,7 @@ public final class Motion {
         stagger(parent, 40);
     }
 
-    public static void stagger(ViewGroup parent, long stepMs) {
+    public static void stagger(final ViewGroup parent, long stepMs) {
         if (parent == null) {
             return;
         }
@@ -184,6 +256,7 @@ public final class Motion {
             });
             return;
         }
+        final long step = stepMs;
         long base = 0;
         for (int i = 0; i < parent.getChildCount(); i++) {
             View child = parent.getChildAt(i);
@@ -205,12 +278,42 @@ public final class Motion {
                     .setDuration(T_SPATIAL)
                     .setInterpolator(EXPRESSIVE_SPATIAL)
                     .start();
-            base += stepMs;
+            base += step;
         }
+        if (seen) {
+            return;
+        }
+        // Watchdog: a tab removed mid-stagger (rapid switching) leaves its
+        // cached rows at alpha(0); when the tab is re-attached the rows
+        // would still be invisible yet reserving their space. One token
+        // past the last child's finish, snap every straggler to rest.
+        final int childCount = parent.getChildCount();
+        final long totalMs = base + T_SPATIAL + 600;
+        final long[] gen = GENERATIONS.get(parent);
+        final long next = (gen == null ? 0 : gen[0]) + 1;
+        GENERATIONS.put(parent, new long[]{next});
+        parent.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                long[] current = GENERATIONS.get(parent);
+                if (current == null || current[0] != next) {
+                    return; // a newer stagger owns this container
+                }
+                for (int i = 0; i < childCount; i++) {
+                    View child = parent.getChildAt(i);
+                    if (child == null || child.getAlpha() >= 1f) {
+                        continue;
+                    }
+                    child.animate().cancel();
+                    child.setAlpha(1f);
+                    child.setTranslationY(0f);
+                }
+            }
+        }, totalMs);
     }
 
     /** A single-view rise+fade entrance (hero blocks, cards). */
-    public static void riseIn(View view, long delayMs) {
+    public static void riseIn(final View view, final long delayMs) {
         if (view == null) {
             return;
         }
@@ -222,12 +325,25 @@ public final class Motion {
             view.setTranslationY(0f);
             return;
         }
-        view.animate()
-                .alpha(1f).translationY(0f)
-                .setStartDelay(delayMs)
-                .setDuration(T_SPATIAL)
-                .setInterpolator(EXPRESSIVE_SPATIAL)
-                .start();
+        startWhenReady(view, T_SPATIAL + delayMs,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        view.animate()
+                                .alpha(1f).translationY(0f)
+                                .setStartDelay(delayMs)
+                                .setDuration(T_SPATIAL)
+                                .setInterpolator(EXPRESSIVE_SPATIAL)
+                                .start();
+                    }
+                },
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        view.setAlpha(1f);
+                        view.setTranslationY(0f);
+                    }
+                });
     }
 
     // ------------------------------------------------------------ bouncy
@@ -239,7 +355,7 @@ public final class Motion {
      * static pop. `delayMs` staggers rows 90 ms apart like the prepare
      * menu's cadence.
      */
-    public static void bouncyIn(View view, long delayMs) {
+    public static void bouncyIn(final View view, final long delayMs) {
         if (view == null) {
             return;
         }
@@ -251,12 +367,25 @@ public final class Motion {
             view.setTranslationY(0f);
             return;
         }
-        view.animate()
-                .alpha(1f).translationY(0f)
-                .setStartDelay(delayMs)
-                .setDuration(T_BOUNCY)
-                .setInterpolator(EXPRESSIVE_BOUNCY)
-                .start();
+        startWhenReady(view, T_BOUNCY + delayMs,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        view.animate()
+                                .alpha(1f).translationY(0f)
+                                .setStartDelay(delayMs)
+                                .setDuration(T_BOUNCY)
+                                .setInterpolator(EXPRESSIVE_BOUNCY)
+                                .start();
+                    }
+                },
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        view.setAlpha(1f);
+                        view.setTranslationY(0f);
+                    }
+                });
     }
 
     // ------------------------------------------------------------- pressing
@@ -303,7 +432,7 @@ public final class Motion {
      * overshoot, plus the fade. Attach to the dialog's content root right
      * after show().
      */
-    public static void popIn(View content) {
+    public static void popIn(final View content) {
         if (content == null) {
             return;
         }
@@ -316,11 +445,25 @@ public final class Motion {
             content.setAlpha(1f);
             return;
         }
-        content.animate()
-                .scaleX(1f).scaleY(1f).alpha(1f)
-                .setDuration(T_SPATIAL_FAST)
-                .setInterpolator(EXPRESSIVE_SPATIAL_FAST)
-                .start();
+        startWhenReady(content, T_SPATIAL_FAST,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        content.animate()
+                                .scaleX(1f).scaleY(1f).alpha(1f)
+                                .setDuration(T_SPATIAL_FAST)
+                                .setInterpolator(EXPRESSIVE_SPATIAL_FAST)
+                                .start();
+                    }
+                },
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        content.setScaleX(1f);
+                        content.setScaleY(1f);
+                        content.setAlpha(1f);
+                    }
+                });
     }
 
     /** Dialog exit: reverse of {@link #popIn}, then run the dismissal. */
@@ -331,6 +474,9 @@ public final class Motion {
             }
             return;
         }
+        final long[] gen = GENERATIONS.get(content);
+        final long next = (gen == null ? 0 : gen[0]) + 1;
+        GENERATIONS.put(content, new long[]{next});
         content.animate()
                 .scaleX(0.9f).scaleY(0.9f).alpha(0f)
                 .setDuration(T_EFFECTS)
@@ -344,10 +490,25 @@ public final class Motion {
                     }
                 })
                 .start();
+        content.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                long[] current = GENERATIONS.get(content);
+                if (current == null || current[0] != next) {
+                    return;
+                }
+                if (content.getAlpha() > 0.05f) {
+                    content.animate().cancel();
+                    if (after != null) {
+                        after.run();
+                    }
+                }
+            }
+        }, T_EFFECTS + 500);
     }
 
     /** A small springy pop for FABs, badges and nav pills. */
-    public static void springIn(View view) {
+    public static void springIn(final View view) {
         if (view == null) {
             return;
         }
@@ -360,11 +521,25 @@ public final class Motion {
             view.setAlpha(1f);
             return;
         }
-        view.animate()
-                .scaleX(1f).scaleY(1f).alpha(1f)
-                .setDuration(T_SPATIAL)
-                .setInterpolator(EXPRESSIVE_SPATIAL_FAST)
-                .start();
+        startWhenReady(view, T_SPATIAL,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        view.animate()
+                                .scaleX(1f).scaleY(1f).alpha(1f)
+                                .setDuration(T_SPATIAL)
+                                .setInterpolator(EXPRESSIVE_SPATIAL_FAST)
+                                .start();
+                    }
+                },
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        view.setScaleX(1f);
+                        view.setScaleY(1f);
+                        view.setAlpha(1f);
+                    }
+                });
     }
 
     // ---------------------------------------------------------------- misc
@@ -373,6 +548,12 @@ public final class Motion {
      * Cross-fade a fullscreen layer out (scale up + fade, slow spatial),
      * then run the callback. The callback owns the removal so callers can
      * guard against a re-open racing the fade-out.
+     *
+     * The exit carries its own watchdog: a dropped animator would never
+     * fire the end action and the layer would strand on screen (the
+     * recorded ghost pages). If the fade hasn't settled a beat after the
+     * token duration, run the callback anyway — it is the removal's
+     * single owner, so a forced run is always safe.
      */
     public static void fadeOut(final View layer, final Runnable after) {
         if (layer == null) {
@@ -384,6 +565,9 @@ public final class Motion {
             }
             return;
         }
+        final long[] gen = GENERATIONS.get(layer);
+        final long next = (gen == null ? 0 : gen[0]) + 1;
+        GENERATIONS.put(layer, new long[]{next});
         layer.animate()
                 .alpha(0f).scaleX(1.04f).scaleY(1.04f)
                 .setDuration(T_SPATIAL_SLOW)
@@ -397,6 +581,21 @@ public final class Motion {
                     }
                 })
                 .start();
+        layer.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                long[] current = GENERATIONS.get(layer);
+                if (current == null || current[0] != next) {
+                    return; // a newer transition owns this layer
+                }
+                if (layer.getAlpha() > 0.05f) {
+                    layer.animate().cancel();
+                    if (after != null) {
+                        after.run();
+                    }
+                }
+            }
+        }, T_SPATIAL_SLOW + 600);
     }
 
     /** Undo a fade-out in place (re-open while the exit was running). */

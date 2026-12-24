@@ -3,7 +3,6 @@ package org.fola.folamc.ui;
 import android.app.Activity;
 import android.view.Gravity;
 import android.view.ViewGroup;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -40,7 +39,29 @@ public final class PlaceholderTab extends ScrollView {
         Ui.margins(subLp, activity, 0, 4, 0, 0);
         content.addView(sub, subLp);
 
-        // The centered placeholder card (desktop: MaterialCard rounded 28).
+        // The heading stays at the top of the page (like every other tab);
+        // centering heading + card together read as broken layout on a
+        // phone — a tall empty band above the title (recorded on device).
+        LinearLayout center = new LinearLayout(activity);
+        center.setOrientation(LinearLayout.VERTICAL);
+        center.addView(content, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // The placeholder card (desktop: MaterialCard rounded 28), centered
+        // in the space under the heading.
+        LinearLayout cardHolder = new LinearLayout(activity);
+        cardHolder.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams holderLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        center.addView(cardHolder, holderLp);
+
+        addView(center, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // The card is built last so it can sit in the holder (the holder's
+        // height resolves once the page is measured).
         LinearLayout card = Ui.column(activity, 0);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
         card.setBackground(Ui.rounded(activity, theme.surface, 28));
@@ -78,18 +99,10 @@ public final class PlaceholderTab extends ScrollView {
         card.addView(hint, hintLp);
 
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cardLp.topMargin = Ui.dp(activity, 24);
-        content.addView(card, cardLp);
-
-        // Center the title + card block vertically when the page is short.
-        FrameLayout center = new FrameLayout(activity);
-        center.addView(content, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER_VERTICAL));
-        addView(center, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                Ui.dp(activity, 300), ViewGroup.LayoutParams.WRAP_CONTENT);
+        cardHolder.addView(card, cardLp);
 
         Motion.stagger(content, 56);
+        Motion.stagger(cardHolder, 120);
     }
 }

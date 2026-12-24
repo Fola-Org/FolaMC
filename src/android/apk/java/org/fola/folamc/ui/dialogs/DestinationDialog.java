@@ -209,7 +209,7 @@ public final class DestinationDialog extends Dialog implements Dialogs.Now {
                 if (tile == null) {
                     continue;
                 }
-                String group = tile.optString("group", "");
+                String group = Ui.textOrEmpty(tile, "group", "");
                 if (group.isEmpty()) {
                     continue;
                 }

@@ -630,9 +630,12 @@ public final class MainView extends FrameLayout {
 
             // The indicator pill morphs between items: active = full pill,
             // inactive = collapsed to a 4dp dot (invisible), spring-eased.
+            // A nav painted during construction is still detached — its
+            // animator would be dropped and the pills left mid-morph — so
+            // paint the end state directly until the bar is in a window.
             if (pill != null) {
                 final View target = pill;
-                if (Motion.seen) {
+                if (Motion.seen || !target.isAttachedToWindow()) {
                     target.setScaleX(active ? 1f : 0.06f);
                     target.setScaleY(active ? 1f : 0.12f);
                     target.setAlpha(active ? 1f : 0f);

@@ -582,7 +582,7 @@ public final class ModPageView extends FrameLayout {
         title.setEllipsize(TextUtils.TruncateAt.END);
         texts.addView(title, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        String group = tile.optString("group", "");
+        String group = Ui.textOrEmpty(tile, "group", "");
         String meta = cfg.optString("loader", "") + " \u00B7 "
                 + cfg.optString("game_version", "")
                 + (group.isEmpty() || "null".equals(group) ? "" : " \u00B7 in " + group);

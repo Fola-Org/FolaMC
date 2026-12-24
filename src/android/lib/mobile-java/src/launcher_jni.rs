@@ -613,11 +613,14 @@ fn instances_base() -> anyhow::Result<std::path::PathBuf> {
 }
 
 /// One instance tile: the folder address (`rel`), the group folder it sits
-/// in (None = the bottom "No group" section) and the instance config.
+/// in (None = the bottom "No group" section, serialized as "" — some
+/// org.json builds hand a JSON null through optString as the literal text
+/// "null", which painted a group heading literally named "null") and the
+/// instance config.
 fn tile_json(rel: &str, group: Option<&str>, cfg: &InstanceConfig) -> Value {
     json!({
         "rel": rel,
-        "group": group,
+        "group": group.unwrap_or(""),
         "cfg": serde_json::to_value(cfg).unwrap_or(Value::Null),
     })
 }
@@ -2559,7 +2562,10 @@ mod tests {
                 by_rel.insert(tile["rel"].as_str().unwrap_or("").to_string(), tile.clone());
             }
             assert_eq!(by_rel["Packs/beta"]["group"], "Packs");
-            assert_eq!(by_rel["alpha"]["group"], Value::Null);
+            // Ungrouped serializes as "" (never JSON null — the Android
+            // side reads group with optString and a literal null string
+            // would paint a group heading named "null").
+            assert_eq!(by_rel["alpha"]["group"], "");
         });
     }
 

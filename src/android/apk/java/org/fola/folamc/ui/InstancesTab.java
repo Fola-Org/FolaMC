@@ -168,7 +168,7 @@ public final class InstancesTab extends FrameLayout {
             String slug = rel.contains("/")
                     ? rel.substring(rel.lastIndexOf('/') + 1) : rel;
             bySlug.put(slug, tile);
-            String group = tile.optString("group", "");
+            String group = Ui.textOrEmpty(tile, "group", "");
             if (!group.isEmpty()) {
                 groupCounts.put(group, groupCounts.containsKey(group)
                         ? groupCounts.get(group) + 1 : 1);
@@ -270,7 +270,7 @@ public final class InstancesTab extends FrameLayout {
             if (tile == null) {
                 continue;
             }
-            String tileGroup = tile.optString("group", "");
+            String tileGroup = Ui.textOrEmpty(tile, "group", "");
             if (group.isEmpty() ? tileGroup.isEmpty() : group.equals(tileGroup)) {
                 out.add(slug);
             }
@@ -501,7 +501,7 @@ public final class InstancesTab extends FrameLayout {
             if (other == null) {
                 continue;
             }
-            String group = other.optString("group", "");
+            String group = Ui.textOrEmpty(other, "group", "");
             if (!group.isEmpty() && !groups.contains(group)) {
                 groups.add(group);
                 labels.add(group);
@@ -552,7 +552,7 @@ public final class InstancesTab extends FrameLayout {
                     String s = rel.contains("/")
                             ? rel.substring(rel.lastIndexOf('/') + 1) : rel;
                     if (s.equals(slug)) {
-                        group = t.optString("group", "");
+                        group = Ui.textOrEmpty(t, "group", "");
                         break;
                     }
                 }
@@ -580,7 +580,7 @@ public final class InstancesTab extends FrameLayout {
                         String rel = t == null ? "" : t.optString("rel", "");
                         String s = rel.contains("/")
                                 ? rel.substring(rel.lastIndexOf('/') + 1) : rel;
-                        String g = t == null ? "" : t.optString("group", "");
+                        String g = t == null ? "" : Ui.textOrEmpty(t, "group", "");
                         if (s.equals(candidate) && g.equals(group)) {
                             section.add(candidate);
                             break;
