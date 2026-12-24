@@ -440,7 +440,7 @@ public final class Launcher {
                 + "\"[21:12:03] [Render thread/INFO]: Opened the save Survival\","
                 + "\"[21:12:04] [Server thread/INFO]: Preparing start region for level minecraft:overworld\","
                 + "\"[21:12:05] [Render thread/INFO]: Loaded 1294 advancements\","
-                + "\"[21:12:06] [main/INFO]: java -cp /storage/emulated/0/folamcdata/assets/maven/org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3.jar:/storage/emulated/0/folamcdata/assets/maven/com/google/guava/guava/32.1.2-jre/guava-32.1.2-jre.jar:/storage/emulated/0/folamcdata/assets/versions/client-1.20.4.jar net.minecraft.client.main.Main\","
+                + "\"[21:12:06] [main/INFO]: java -cp /storage/emulated/0/FolaMCData/assets/maven/org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3.jar:/storage/emulated/0/FolaMCData/assets/maven/com/google/guava/guava/32.1.2-jre/guava-32.1.2-jre.jar:/storage/emulated/0/FolaMCData/assets/versions/client-1.20.4.jar net.minecraft.client.main.Main\","
                 + "\"[FolaMC] Session ended with code 0\""
                 + "]}}";
     }

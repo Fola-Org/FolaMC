@@ -13,7 +13,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 
 /**
- * The launcher's PUBLIC data home: {@code /storage/emulated/0/folamcdata}.
+ * The launcher's PUBLIC data home: {@code /storage/emulated/0/FolaMCData}.
  *
  * The data folder lives OUTSIDE Android/data (and outside the app-private
  * /data partition) on purpose: users must be able to drop mods, resource
@@ -23,6 +23,12 @@ import java.io.IOException;
  * instances/, assets/, catalog cache, settings.json, launcher.conf) is
  * rooted here, exactly one root the core pins via
  * {@code Launcher.init(baseDir)}.
+ *
+ * The folder was named {@code folamcdata} through 0.1.0_05; the rename to
+ * {@code FolaMCData} migrates an old folder's content in on the next
+ * start (see {@link #migrateInto(File, Context)}) — a case-insensitive
+ * emulated volume resolves both names to the same folder, where the
+ * migration is a natural no-op, and the old folder is never deleted.
  *
  * Access model (the PojavLauncher-proven one):
  * - Android 11+ (API 30+): "All files access" —
@@ -40,15 +46,27 @@ import java.io.IOException;
 public final class DataHome {
 
     /** The public data folder name on the shared-storage root. */
-    public static final String FOLDER = "folamcdata";
+    public static final String FOLDER = "FolaMCData";
+
+    /** The pre-rename folder name (through 0.1.0_05) — its content
+     * migrates into {@link #FOLDER} on the next start and the folder
+     * itself is kept as a backup, never deleted. */
+    public static final String LEGACY_FOLDER = "folamcdata";
 
     private DataHome() {
     }
 
-    /** The public data root: /storage/emulated/0/folamcdata. */
+    /** The public data root: /storage/emulated/0/FolaMCData. */
     public static File publicDir() {
         File external = Environment.getExternalStorageDirectory();
         return new File(external, FOLDER);
+    }
+
+    /** The pre-rename public root: /storage/emulated/0/folamcdata — the
+     *  migration source, kept untouched after the copy. */
+    private static File legacyPublicDir() {
+        File external = Environment.getExternalStorageDirectory();
+        return new File(external, LEGACY_FOLDER);
     }
 
     /**
@@ -133,15 +151,24 @@ public final class DataHome {
     /**
      * One-time migrations into {@code target}, best effort, never
      * deleting the source:
+     * - the old public folder (/storage/emulated/0/folamcdata — the
+     *   pre-rename name) moves in first when the new folder only holds
+     *   launcher defaults (a case-insensitive volume resolves both names
+     *   to the same folder, where the content checks alone skip the
+     *   copy);
      * - the old app-private tree (/data/data/&lt;pkg&gt;/files — builds
-     *   before the public home) moves in first;
+     *   before the public home) moves in next;
      * - then a previous fallback tree (Android/data/.../files) moves in
-     *   when the public folder only holds launcher defaults.
+     *   last.
      * A target that already has real launcher content wins; sources stay
      * untouched as a backup.
      */
     public static void migrateInto(File target, Context context) {
         try {
+            File oldPublic = legacyPublicDir();
+            if (hasLauncherContent(oldPublic) && !hasLauncherContent(target)) {
+                copyTree(oldPublic, target);
+            }
             File legacyPrivate = new File(context.getFilesDir(), "");
             if (hasLauncherContent(legacyPrivate) && !hasLauncherContent(target)) {
                 copyTree(legacyPrivate, target);

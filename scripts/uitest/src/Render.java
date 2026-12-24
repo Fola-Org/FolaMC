@@ -224,7 +224,7 @@ public final class Render {
         DeviceProfile deviceProfile = profile(size);
         FolaTheme.Spec theme = FolaApp.get().theme();
 
-        // 00 — the storage gate (the public folamcdata permission card)
+        // 00 — the storage gate (the public FolaMCData permission card)
         FrameLayout gateRoot = root(size);
         org.fola.folamc.ui.StorageGateView gate =
                 org.fola.folamc.ui.StorageGateView.create(activity, 44,

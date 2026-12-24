@@ -74,7 +74,7 @@ public final class MainActivity extends Activity {
         root.addView(splash, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // The data folder is the PUBLIC /storage/emulated/0/folamcdata —
+        // The data folder is the PUBLIC /storage/emulated/0/FolaMCData —
         // users must be able to drop mods, packs and worlds in with any
         // file manager, which Android/data forbids. Launcher.init pins
         // exactly one root per process, so the pin only happens once the
@@ -123,7 +123,7 @@ public final class MainActivity extends Activity {
     // Storage gate
 
     /**
-     * The storage gate over the splash: the public folamcdata card
+     * The storage gate over the splash: the public FolaMCData card
      * (StorageGateView) until the permission resolves.
      */
     private void showStorageGate() {

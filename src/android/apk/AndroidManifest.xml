@@ -13,7 +13,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- The launcher data folder is PUBLIC shared storage
-         (/storage/emulated/0/folamcdata) so users can drop mods,
+         (/storage/emulated/0/FolaMCData) so users can drop mods,
          resource packs and worlds in with any file manager:
          read/write on Android 10 and below (legacy storage on 10),
          All-files-access on Android 11+. -->

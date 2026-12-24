@@ -15,7 +15,7 @@ import org.fola.folamc.R;
 
 /**
  * The storage-permission gate: a full-screen card that explains the
- * public folamcdata data folder (where mods, packs and worlds must be
+ * public FolaMCData data folder (where mods, packs and worlds must be
  * reachable by any file manager), offers the OS grant, and a
  * "continue anyway" that pins the app-storage fallback root instead.
  * MainActivity covers the splash with it until the permission resolves
@@ -55,7 +55,7 @@ public final class StorageGateView extends ScrollView {
 
         TextView body = Ui.text(activity, "FolaMC keeps everything it manages \u2014 accounts, "
                 + "Java runtimes, instances, mods, worlds \u2014 in the folder "
-                + "folamcdata at the top of your storage, so you can drop mods, "
+                + "FolaMCData at the top of your storage, so you can drop mods, "
                 + "resource packs and worlds in with any file manager. "
                 + "Android hides that folder from you without this permission.",
                 14, theme.onSurfaceVariant, false);

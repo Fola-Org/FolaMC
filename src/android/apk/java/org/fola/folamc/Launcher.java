@@ -12,7 +12,7 @@ package org.fola.folamc;
  * inline, exactly like the desktop's dialog status lines.
  *
      * Call {@link #init(String)} once from the main thread before anything
-     * else, with the PUBLIC data root (/storage/emulated/0/folamcdata —
+     * else, with the PUBLIC data root (/storage/emulated/0/FolaMCData —
      * DataHome resolves it; an app-storage fallback is used when the
      * user declines the permission) — it pins the launcher's data
      * folder there (a legacy dayz-mc/ folder migrates on first start).

@@ -9,14 +9,14 @@ All persistent launcher data lives in a single cross-platform folder.
 | Windows | `%APPDATA%\folamc\` |
 | Linux | `$XDG_DATA_HOME/folamc/` (fallback `~/.local/share/folamc/`) |
 | macOS | `~/Library/Application Support/folamc/` |
-| Android | `/storage/emulated/0/folamcdata/` (public shared storage — see below) |
+| Android | `/storage/emulated/0/FolaMCData/` (public shared storage — see below) |
 
 Override with `FOLAMC_HOME=/custom/path` (or the legacy `DAYZ_MC_HOME`,
 both accepted, `FOLAMC_HOME` wins) if needed (for testing).
 
-## Android: the public `folamcdata` root
+## Android: the public `FolaMCData` root
 
-The Android app pins its data root to **`/storage/emulated/0/folamcdata`**
+The Android app pins its data root to **`/storage/emulated/0/FolaMCData`**
 — deliberately OUTSIDE `Android/data` and outside the app-private
 partition, so users can drop mods, resource packs, shader packs and
 worlds into their instances with any file manager (scoped storage
@@ -28,6 +28,11 @@ root (one root per process); a declined grant falls back to the
 app's own external files dir with a notice, and a later grant migrates
 the tree into the public folder on the next start (sources are kept as
 backup, never deleted).
+
+The folder was named `folamcdata` through 0.1.0_05; the rename to
+`FolaMCData` migrates an old folder's content in on the next start
+(sources kept as backup). On a case-insensitive emulated volume both
+names resolve to the same folder, so the migration is a no-op there.
 
 ## Directory tree
 
