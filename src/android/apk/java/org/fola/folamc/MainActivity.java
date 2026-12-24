@@ -17,6 +17,8 @@ import org.fola.folamc.ui.Motion;
 import org.fola.folamc.ui.SplashView;
 import org.fola.folamc.ui.StorageGateView;
 
+import org.json.JSONObject;
+
 /**
  * The FolaMC Android launcher — the RootView equivalent of the desktop
  * app. One activity hosts the whole screen machine (Splash -> Login ->
@@ -113,7 +115,15 @@ public final class MainActivity extends Activity {
                 // still run on the shared worker pool (never the UI thread)
                 // and deliver their results through FolaApp's callbacks.
                 app.loadSettings(null);
-                app.loadAccounts(null);
+                app.loadAccounts(new FolaApp.Ui<Boolean>() {
+                    @Override
+                    public void onUi(Boolean ok) {
+                        // Once accounts + settings have landed, the
+                        // returning-Microsoft user jumps straight into the
+                        // launcher (the desktop's RootView does the same).
+                        maybeSkipLoginForMicrosoft();
+                    }
+                });
                 app.loadVersionInfo();
             }
         });
@@ -262,6 +272,44 @@ public final class MainActivity extends Activity {
             }
         });
         transition(previous, login, false);
+    }
+
+    /**
+     * The returning-Microsoft jump (mirrors the desktop's RootView::new):
+     * a signed-in Microsoft account skips the login screen entirely —
+     * straight into the launcher (Main when the Java engine was chosen
+     * before, the engine select otherwise). Runs once after accounts +
+     * settings have loaded; the silent account refresh rides along so the
+     * user walks in on a live session instead of a stale one.
+     */
+    private void maybeSkipLoginForMicrosoft() {
+        if (login == null || storageGate != null) {
+            // Already past the login screen (or still gated) — nothing to
+            // skip; the normal navigation owns the flow from here.
+            return;
+        }
+        JSONObject accounts = FolaApp.get().accounts();
+        if (accounts == null || !accounts.optBoolean("microsoft", false)) {
+            return; // no signed-in Microsoft account — the login screen stands
+        }
+        String engine = "";
+        JSONObject settings = FolaApp.get().settings();
+        if (settings != null) {
+            engine = settings.optString("engine", "");
+        }
+        // Refresh the account on the way in (fire-and-forget, errors only
+        // log — the session still works until its token dies).
+        FolaApp.get().call(new FolaApp.LauncherCall<String>() {
+            @Override
+            public String run() throws Exception {
+                return Launcher.sessionRefresh();
+            }
+        }, null);
+        if ("java".equals(engine)) {
+            showMain();
+        } else {
+            showModeSelect();
+        }
     }
 
     /** Enter the engine mode select (Java vs Rust cards). */

@@ -78,18 +78,89 @@ impl RootView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let this = cx.entity().downgrade();
         let nav = Self::nav_handle(&this);
-        let login = cx.new(|cx| LoginView::new(nav.clone(), cx));
+
+        // The returning-Microsoft jump: a signed-in Microsoft account skips
+        // the login screen entirely — the launcher opens straight onto its
+        // destination (JavaClient when the Java engine was chosen before,
+        // ModeSelect otherwise), exactly where the login screen's own
+        // buttons lead. The login screen stays for the first sign-in, the
+        // "Not now" path and signed-out returns.
+        let returning_microsoft = crate::launcher::data::has_microsoft_account();
+        let java_engine_chosen = crate::launcher::data::load_settings()
+            .map(|s| s.engine.as_deref() == Some("java"))
+            .unwrap_or(false);
+
+        let (screen, login, mode_select, java_client) = if returning_microsoft {
+            if java_engine_chosen {
+                // Straight into the launcher: the Java client on its Home
+                // tab, Discord presence included.
+                let jc = cx.new(|cx| JavaClientView::new(nav.clone(), cx));
+                jc.update(cx, |view, _cx| view.sync_discord_presence());
+                (RootScreen::JavaClient, None, None, Some(jc))
+            } else {
+                crate::launcher::discord::set_activity(crate::launcher::discord::Activity::mode_select());
+                let ms = cx.new(|cx| ModeSelectView::new(nav.clone(), cx));
+                (RootScreen::ModeSelect, None, Some(ms), None)
+            }
+        } else {
+            let login = cx.new(|cx| LoginView::new(nav.clone(), cx));
+            (RootScreen::Login, Some(login), None, None)
+        };
+
+        // Refresh the returning user's account on the way in: the stored
+        // session is silently refreshed in the background (the whole
+        // Microsoft chain re-signed and persisted, the same walk as the
+        // account manager's "Update profile"), so the launcher greets a
+        // live account instead of a stale one. Best-effort — a failure
+        // only logs (the sign-in itself still works until the token dies).
+        if returning_microsoft {
+            let refresh_token = crate::launcher::auth::load_session()
+                .ok()
+                .filter(|s| !s.ms_refresh_token.is_empty())
+                .map(|s| s.ms_refresh_token);
+            if let Some(refresh_token) = refresh_token {
+                cx.spawn(async move |_this, _cx| {
+                    let result = _cx
+                        .background_executor()
+                        .spawn(async move {
+                            crate::launcher::auth::refresh_session_blocking(&refresh_token)
+                        })
+                        .await;
+                    match result {
+                        Ok(fresh) => {
+                            let name = fresh.username.clone();
+                            if let Err(e) = crate::launcher::auth::save_session(&fresh) {
+                                tracing::warn!("Startup session save failed: {e}");
+                            } else {
+                                let _ = crate::launcher::data::save_microsoft_session(
+                                    &fresh.username,
+                                    &fresh.mc_access_token,
+                                    &fresh.ms_refresh_token,
+                                    &fresh.uuid,
+                                );
+                            }
+                            tracing::info!("Account refreshed on login for {name}");
+                        }
+                        Err(e) => {
+                            tracing::warn!("Startup account refresh failed: {e}");
+                        }
+                    }
+                })
+                .detach();
+            }
+        }
+
         Self {
-            screen: RootScreen::Login,
-            prev_screen: RootScreen::Login,
+            screen,
+            prev_screen: screen,
             transitioning: false,
             transition_timer: 0.0,
             transition_gen: 0,
             morph_id: None,
             morph_initialized: false,
-            login: Some(login),
-            mode_select: None,
-            java_client: None,
+            login,
+            mode_select,
+            java_client,
             splash_active: true,
             splash_started: std::time::Instant::now(),
             splash_icon_primed: false,
