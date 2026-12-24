@@ -1,6 +1,7 @@
 //! The FolaAssets release index, read the way the new system publishes it.
 //!
-//! TWO files at the assets repo root (<https://github.com/Fola-Org/FolaAssets>):
+//! TWO files in the assets repo's `Binary/` folder
+//! (<https://github.com/Fola-Org/FolaAssets>):
 //! `index.json` maps ONLY the versions, per channel — `release` (the stable
 //! line) and `beta` (preview builds ahead of it) — and `Config.json` maps
 //! EVERYTHING: each platform target's artifact template,

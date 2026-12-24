@@ -5238,8 +5238,8 @@ impl JavaClientView {
     // ── Section: Update — the FolaAssets updater (pictures 7-8) ────────────
     //
     // The menu lives at the BOTTOM of the settings nav. It reads the new
-    // FolaAssets system — index.json (the chosen channel's versions) +
-    // Config.json (the platform artifacts) from the repo root — shows the
+    // FolaAssets system — Binary/index.json (the chosen channel's versions) +
+    // Binary/Config.json (the platform artifacts) — shows the
     // launcher's version, the latest published version with its release
     // date and the last time a check ran, and hands the install to the
     // bundled updater.

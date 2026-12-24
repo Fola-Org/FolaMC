@@ -1,8 +1,7 @@
 //! The FolaAssets updater — the Settings ▸ Update menu's engine.
 //!
-//! The new assets system is TWO files at the repo root
-//! (<https://github.com/Fola-Org/FolaAssets>), outside the `Binary/`
-//! folder:
+//! The new assets system is TWO files inside the `Binary/` folder
+//! (<https://github.com/Fola-Org/FolaAssets>):
 //!
 //! - **`index.json` maps only the versions.** Under `launcher > folamc` sit
 //!   two channel blocks — `release` and `beta` — and inside each, numbered
@@ -44,7 +43,7 @@
 //! Both files are authored by hand and are NOT strict JSON (bare keys,
 //! `KEY=VALUE` leaves, brace blocks), so [`parse_index`] and
 //! [`parse_config`] read them with a small brace-stack parser instead of
-//! serde_json. The OLD single-file `Binary/index.json` shape (track keys
+//! serde_json. The OLD single-file shape (track keys
 //! directly under `folamc`, inline artifact leaves) still parses — it lands
 //! in the Release channel and its inline artifacts act as the fallback
 //! when `Config.json` publishes no template for this platform.
@@ -55,12 +54,12 @@ use std::path::{Path, PathBuf};
 use futures_util::StreamExt;
 
 /// The index file the Update menu polls (the repo's default branch) —
-/// **outside `Binary/`**, per the new system.
+/// **inside `Binary/`**, per the new system.
 pub const ASSETS_INDEX_URL: &str =
-    "https://raw.githubusercontent.com/Fola-Org/FolaAssets/main/index.json";
+    "https://raw.githubusercontent.com/Fola-Org/FolaAssets/main/Binary/index.json";
 
-/// The platform-artifact map (the repo root's `config.json`) — the new
-/// system's "maps everything" half.
+/// The platform-artifact map (the `Binary/` folder's `config.json`) — the
+/// new system's "maps everything" half.
 ///
 /// The URL spells the file exactly as the repo has it: raw.githubusercontent
 /// is CASE-SENSITIVE, so asking for `Config.json` against a repo file named
@@ -70,12 +69,12 @@ pub const ASSETS_INDEX_URL: &str =
 /// spelling, kept as the fallback in case the repo file is ever renamed the
 /// other way.
 pub const ASSETS_CONFIG_URL: &str =
-    "https://raw.githubusercontent.com/Fola-Org/FolaAssets/main/config.json";
+    "https://raw.githubusercontent.com/Fola-Org/FolaAssets/main/Binary/config.json";
 
 /// The same request against the `Config.json` spelling — the fallback
 /// [`fetch_config`] tries when the lowercase name 404s.
 pub const ASSETS_CONFIG_URL_ALT: &str =
-    "https://raw.githubusercontent.com/Fola-Org/FolaAssets/main/Config.json";
+    "https://raw.githubusercontent.com/Fola-Org/FolaAssets/main/Binary/Config.json";
 
 /// The repo base the artifact paths are relative to.
 pub const ASSETS_BASE_URL: &str = "https://raw.githubusercontent.com/Fola-Org/FolaAssets/main/";
@@ -83,7 +82,7 @@ pub const ASSETS_BASE_URL: &str = "https://raw.githubusercontent.com/Fola-Org/Fo
 /// The last commit touching the index — the "release date" the menu shows
 /// (the index format carries no dates of its own).
 const ASSETS_COMMIT_DATE_URL: &str =
-    "https://api.github.com/repos/Fola-Org/FolaAssets/commits?path=index.json&per_page=1";
+    "https://api.github.com/repos/Fola-Org/FolaAssets/commits?path=Binary/index.json&per_page=1";
 
 /// Which channel of the assets index a caller reads.
 ///
@@ -552,7 +551,7 @@ pub async fn fetch_config() -> Result<ArtifactsConfig> {
 }
 
 /// The "release date" the Update menu shows: the assets repo's last commit
-/// touching the root `index.json`, as the GitHub API reports it (ISO 8601).
+/// touching `Binary/index.json`, as the GitHub API reports it (ISO 8601).
 /// `None` when the API is unreachable or rate-limited — the menu just
 /// leaves the line out.
 pub async fn fetch_release_date() -> Option<String> {
@@ -591,8 +590,8 @@ pub async fn fetch_release_date() -> Option<String> {
 // pulls `net`/`time`) supplies the IO + timer drivers.
 
 /// Blocking wrapper of [`fetch_index`] for GPUI's background executor —
-/// the channel to read (`Release` or `Beta`) decides which block of the
-/// root `index.json` is collected.
+/// the channel to read (`Release` or `Beta`) decides which block of
+/// `Binary/index.json` is collected.
 pub fn fetch_index_blocking(channel: UpdateChannel) -> Result<UpdateIndex> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
