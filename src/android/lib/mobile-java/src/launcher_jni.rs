@@ -72,6 +72,19 @@ pub fn init(base_dir: &str) -> String {
             &stored.advanced.discord_client_id,
         );
         discord::set_activity(discord::Activity::login());
+        // launcher.info — the desktop's report card, rewritten on every
+        // startup (main.rs does the same right after ensure_layout): the
+        // version + track + the device profile (the Android branch reads
+        // the model out of /system/build.prop), so anything reading the
+        // data folder — the installer wizard's installed-app report, the
+        // Tests contract — sees the same file on both platforms.
+        // Best-effort: a failed write skips the report, never the launch.
+        let beta_channel = stored.updater.beta_channel;
+        let _ = launcher_core::launcher_info::write(
+            &launcher_version(),
+            crate::version::VERID,
+            beta_channel,
+        );
         Ok(json!({
             "ok": true,
             "launcher": launcher_version(),
