@@ -1,4 +1,4 @@
-pub const DEFAULT_VERSION: &str = "0.1.0";
+pub const DEFAULT_VERSION: &str = "0.1.0_05a";
 pub const VERID: u64 = 1;
 
 /// The launcher's user-facing version.
