@@ -2297,6 +2297,14 @@ impl JavaClientView {
             );
 
         // ── Saved accounts (click to switch) ──────────────────────────────
+        // The account-switcher rows wear the account's real skin head (the
+        // 2D base-face + hat composite) when it has been fetched — the
+        // fetch runs once per Java-client lifetime, kicked either by the
+        // Skins tab or right here.
+        if !self.skin_state.account_fetch_started {
+            self.skin_state.account_fetch_started = true;
+            self.fetch_account_skin(cx);
+        }
         let accounts = crate::launcher::data::saved_accounts();
         let active = crate::launcher::data::active_username();
         // The M3 lists-spec column: own-container rows + the 4px sliver.
@@ -2312,6 +2320,23 @@ impl JavaClientView {
                 let is_active = active.as_deref() == Some(name.as_str());
                 let row_view = cx.entity().downgrade();
                 let row_name = name.clone();
+                // The active Microsoft account wears its fetched skin head
+                // (the 2D base-face + hat composite from the Skins tab's
+                // fetch); everything else keeps the letter avatar.
+                let avatar_el: AnyElement = if *kind == "microsoft" {
+                    self.skin_state
+                        .account_avatar
+                        .clone()
+                        .map(|frame| {
+                            img(ImageSource::Render(frame))
+                                .size(px(30.0))
+                                .rounded(px(8.0))
+                                .into_any_element()
+                        })
+                        .unwrap_or_else(|| avatar_initial(name, kind).into_any_element())
+                } else {
+                    avatar_initial(name, kind).into_any_element()
+                };
                 accounts_list = accounts_list.child(
                     MaterialCard::new(format!("java-set-account-row-{idx}"), CardVariant::Filled)
                         .rounded(radius(R_LIST))
@@ -2333,7 +2358,7 @@ impl JavaClientView {
                                 .flex_row()
                                 .items_center()
                                 .gap(sp(SP_4))
-                                .child(avatar_initial(name, kind))
+                                .child(avatar_el)
                                 .child(
                                     m3_type(div(), TypeRole::BodyMedium)
                                         .text_color(color(ColorRole::ON_SURFACE))

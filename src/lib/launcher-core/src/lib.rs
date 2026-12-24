@@ -23,5 +23,6 @@ pub mod elyby;
 pub mod java;
 pub mod launcher_info;
 pub mod palette;
+pub mod skins;
 pub mod update;
 pub mod versions;

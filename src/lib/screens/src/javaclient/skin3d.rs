@@ -191,6 +191,20 @@ impl SkinTexture {
             None => Self::blank_64(),
         }
     }
+
+    /// Detect the slim (Alex) model from the atlas alone — saved PNGs
+    /// carry no variant flag. A classic arm paints its full 4px strip
+    /// (back face x 52..56, rows 20..32); the slim back face is 3px, so
+    /// the last column of that strip stays empty on slim skins.
+    pub fn is_slim_texture(&self) -> bool {
+        let s = self.scale as u32;
+        let empty_at = |x: u32, y: u32| {
+            let tx = ((x * s) as usize).min(self.width as usize - 1);
+            let ty = ((y * s) as usize).min(self.height as usize - 1);
+            self.pixels[ty * self.width as usize + tx][3] < 8
+        };
+        empty_at(54, 20) && empty_at(55, 20) && empty_at(55, 26)
+    }
 }
 
 // ─── Player model ───────────────────────────────────────────────────────────
@@ -501,6 +515,82 @@ struct ScreenFace {
     shade: f32,
 }
 
+/// One box's animation swing: a rotation around the X axis through a
+/// joint `pivot` (world/player units, Y up) — the walk cycle's arms and
+/// legs pivot at their shoulders/hips, the head at the neck.
+#[derive(Clone, Copy)]
+struct BoxSwing {
+    pivot: [f32; 3],
+    angle_deg: f32,
+}
+
+/// The walk cycle at phase `t` (radians): limbs alternate — right arm and
+/// left leg swing together against the left arm and right leg — the head
+/// nods on the double step, and the whole model bobs twice per stride.
+/// The per-box swings come back in PLAYER_BOXES order (base + overlay of
+/// head, torso, right arm, left arm, right leg, left leg).
+fn walk_pose(t: f32, slim: bool) -> ([BoxSwing; 12], f32) {
+    let s = t.sin();
+    let arm_deg = 38.0;
+    let leg_deg = 32.0;
+    // Arm pivots sit at the shoulder joints — the arm's own centre line
+    // (classic 4px-wide arms center at ±6, slim 3px at ±5.5).
+    let arm_x = if slim { 5.5 } else { 6.0 };
+    let still = BoxSwing {
+        pivot: [0.0, 12.0, 0.0],
+        angle_deg: 0.0,
+    };
+    let head = BoxSwing {
+        pivot: [0.0, 24.0, 0.0],
+        angle_deg: (2.0 * t).sin() * 3.5,
+    };
+    let right_arm = BoxSwing {
+        pivot: [-arm_x, 22.0, 0.0],
+        angle_deg: s * arm_deg,
+    };
+    let left_arm = BoxSwing {
+        pivot: [arm_x, 22.0, 0.0],
+        angle_deg: -s * arm_deg,
+    };
+    let right_leg = BoxSwing {
+        pivot: [-2.0, 12.0, 0.0],
+        angle_deg: -s * leg_deg,
+    };
+    let left_leg = BoxSwing {
+        pivot: [2.0, 12.0, 0.0],
+        angle_deg: s * leg_deg,
+    };
+    let bob = (2.0 * t).sin().abs() * 0.5;
+    (
+        [
+            head, head, // head + hat nod together
+            still, still, // torso + jacket stay put
+            right_arm, right_arm, // right arm + sleeve
+            left_arm, left_arm, // left arm + sleeve
+            right_leg, right_leg, // right leg + pants
+            left_leg, left_leg, // left leg + pants
+        ],
+        bob,
+    )
+}
+
+/// Rotate one point around a joint pivot on the X axis and add the
+/// whole-model bob (positive = up).
+fn apply_swing(p: [f32; 3], pivot: [f32; 3], angle_deg: f32, bob: f32) -> [f32; 3] {
+    if angle_deg == 0.0 && bob == 0.0 {
+        return p;
+    }
+    let a = angle_deg.to_radians();
+    let (sa, ca) = a.sin_cos();
+    let dy = p[1] - pivot[1];
+    let dz = p[2] - pivot[2];
+    [
+        p[0],
+        pivot[1] + dy * ca - dz * sa + bob,
+        pivot[2] + dy * sa + dz * ca,
+    ]
+}
+
 /// Render the player model with `skin` applied at the given view angles.
 ///
 /// * `yaw_deg` — turntable rotation around the model's Y axis.
@@ -513,6 +603,32 @@ pub(super) fn render_player(
     zoom: f32,
 ) -> Arc<RenderImage> {
     render_player_sized(skin, yaw_deg, pitch_deg, zoom, RENDER_W, RENDER_H)
+}
+
+/// The big Skins-tab preview, walking: the full player model animated at
+/// walk-cycle phase `walk_t` (radians) on top of the usual view angles —
+/// arms and legs swing on their joints, the head nods, the model bobs.
+pub(super) fn render_player_posed(
+    skin: &SkinTexture,
+    yaw_deg: f32,
+    pitch_deg: f32,
+    zoom: f32,
+    walk_t: f32,
+) -> Arc<RenderImage> {
+    let boxes = player_boxes(skin.slim);
+    let (swings, bob) = walk_pose(walk_t, skin.slim);
+    let unit_px = zoom * (RENDER_H as f32) / 40.0;
+    render_boxes_posed(
+        skin,
+        &boxes,
+        yaw_deg,
+        pitch_deg,
+        unit_px,
+        16.0,
+        RENDER_W,
+        RENDER_H,
+        Some((&swings, bob)),
+    )
 }
 
 /// Same renderer at an arbitrary output size — used for the small 3D
@@ -565,6 +681,33 @@ fn render_boxes(
     center_y: f32,
     out_w: u32,
     out_h: u32,
+) -> Arc<RenderImage> {
+    render_boxes_posed(
+        skin,
+        boxes,
+        yaw_deg,
+        pitch_deg,
+        unit_px,
+        center_y,
+        out_w,
+        out_h,
+        None,
+    )
+}
+
+/// The renderer proper. `pose` carries the per-box joint swings and the
+/// whole-model bob of an animation frame (`None` renders the model still —
+/// the card thumbnails and the head renders pass that).
+fn render_boxes_posed(
+    skin: &SkinTexture,
+    boxes: &[BoxDef],
+    yaw_deg: f32,
+    pitch_deg: f32,
+    unit_px: f32,
+    center_y: f32,
+    out_w: u32,
+    out_h: u32,
+    pose: Option<(&[BoxSwing], f32)>,
 ) -> Arc<RenderImage> {
     let yaw = yaw_deg.to_radians();
     let pitch = pitch_deg.to_radians();
@@ -632,7 +775,19 @@ fn render_boxes(
 
     let mut faces: Vec<ScreenFace> = Vec::with_capacity(boxes.len() * 6);
 
-    for b in boxes.iter() {
+    for (bi, b) in boxes.iter().enumerate() {
+        // The animation frame's swing for this box (indexed in
+        // PLAYER_BOXES order — the head-only render slices keep indices 0/1
+        // aligned), plus the model-wide bob.
+        let (swing, bob) = match pose {
+            Some((swings, bob)) => (swings.get(bi).copied(), *bob),
+            None => (None, 0.0),
+        };
+        let (pivot, angle_deg) = match swing {
+            Some(s) => (s.pivot, s.angle_deg),
+            None => ([0.0, 12.0, 0.0], 0.0),
+        };
+        let posed = |p: [f32; 3]| apply_swing(p, pivot, angle_deg, bob);
         let inf = b.inflate;
         let (x0, y0, z0) = (b.origin[0] - inf, b.origin[1] - inf, b.origin[2] - inf);
         let (x1, y1, z1) = (
@@ -641,20 +796,20 @@ fn render_boxes(
             b.origin[2] + b.size[2] + inf,
         );
         let c = [
-            to_camera([x0, y0, z0]),
-            to_camera([x1, y0, z0]),
-            to_camera([x1, y1, z0]),
-            to_camera([x0, y1, z0]),
-            to_camera([x0, y0, z1]),
-            to_camera([x1, y0, z1]),
-            to_camera([x1, y1, z1]),
-            to_camera([x0, y1, z1]),
+            to_camera(posed([x0, y0, z0])),
+            to_camera(posed([x1, y0, z0])),
+            to_camera(posed([x1, y1, z0])),
+            to_camera(posed([x0, y1, z0])),
+            to_camera(posed([x0, y0, z1])),
+            to_camera(posed([x1, y0, z1])),
+            to_camera(posed([x1, y1, z1])),
+            to_camera(posed([x0, y1, z1])),
         ];
-        let center = to_camera([
+        let center = to_camera(posed([
             b.origin[0] + b.size[0] / 2.0,
             b.origin[1] + b.size[1] / 2.0,
             b.origin[2] + b.size[2] / 2.0,
-        ]);
+        ]));
 
         for (fi, face) in FACES.iter().enumerate() {
             let fuv = &b.uv[fi];
@@ -777,7 +932,7 @@ fn raster_triangle(
 mod tests {
     // NOTE: no `use super::*` here — it would import gpui-kit's custom
     // `test` attribute macro, which then shadows the built-in #[test].
-    use super::{render_head, render_player, SkinTexture, RENDER_H, RENDER_W};
+    use super::{render_head, render_player, render_player_posed, SkinTexture, RENDER_H, RENDER_W};
     use crate::javaclient::skins::SKIN_PRESETS;
 
     #[test]
@@ -863,6 +1018,30 @@ mod tests {
                 preset.name
             );
         }
+    }
+
+    #[test]
+    fn walk_pose_visibly_moves_the_model() {
+        let preset = SKIN_PRESETS[0];
+        let tex = SkinTexture::from_preset(&preset);
+        let still = render_player(&tex, 18.0, 6.0, 1.0);
+        let posed = render_player_posed(&tex, 18.0, 6.0, 1.0, std::f32::consts::FRAC_PI_2);
+        let a = still.as_bytes(0).expect("still frame data");
+        let b = posed.as_bytes(0).expect("posed frame data");
+        let differing = a
+            .chunks(4)
+            .zip(b.chunks(4))
+            .filter(|(x, y)| x != y)
+            .count();
+        assert!(
+            differing > 200,
+            "the walk pose must visibly move the model: {differing}"
+        );
+        // The posed render still covers a comparable share of the canvas —
+        // limbs swing out, nothing flies off-frame.
+        let opaque = b.chunks(4).filter(|c| c[3] > 200).count();
+        let ratio = opaque as f32 / (RENDER_W * RENDER_H) as f32;
+        assert!(ratio > 0.2 && ratio < 0.9, "unexpected coverage {ratio}");
     }
 
     #[test]

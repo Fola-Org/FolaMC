@@ -75,10 +75,21 @@ pub(super) struct SavedSkin {
     pub path: PathBuf,
 }
 
+/// The signed-in account's skin, fetched from Mojang (the profile API's
+/// ACTIVE entry, cached on disk by launcher-core's skins module).
+#[derive(Clone)]
+pub(super) struct AccountSkinInfo {
+    pub name: String,
+    pub path: PathBuf,
+    pub slim: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SkinSelection {
     Preset(usize),
     Saved(usize),
+    /// The signed-in account's ACTIVE skin (fetched + cached on disk).
+    Account,
 }
 
 pub(super) struct SkinState {
@@ -95,12 +106,32 @@ pub(super) struct SkinState {
     pub drag_last: Option<(f32, f32)>,
     /// Idle spin resumes a few seconds after the last interaction.
     pub last_interaction_ms: f64,
+    /// The walk cycle: on/off (the preview walks by default) and its phase
+    /// in radians — one stride is 2π, advanced per animation frame.
+    pub walking: bool,
+    pub walk_phase: f32,
+    /// The signed-in account's skin, fetched from Mojang on first visit
+    /// of the Skins tab (and on Refresh), cached on disk.
+    pub account: Option<AccountSkinInfo>,
+    /// The account's 2D head avatar (base face + hat overlay,
+    /// nearest-neighbor upscale — the account-switcher chip).
+    pub account_avatar: Option<Arc<RenderImage>>,
+    /// The account's still 3D figure for the Your-skin card.
+    pub account_figure: Option<Arc<RenderImage>>,
+    /// Fetch lifecycle guards + the surfaced fetch error.
+    pub account_fetch_started: bool,
+    pub account_fetching: bool,
+    pub account_error: Option<String>,
+    /// The skin-upload status line (uploads + busy flag).
+    pub upload_busy: bool,
+    pub upload_status: Option<String>,
+    pub upload_error: bool,
     /// Decoded texture of the current selection (cache keyed by selection).
     pub texture: Option<SkinTexture>,
     pub texture_key: Option<(SkinSelection, u64)>,
     /// Rendered frame cache; re-rendered only when the view bucket changes.
     pub frame: Option<Arc<RenderImage>>,
-    pub frame_key: (u64, i32, i32, i32),
+    pub frame_key: (u64, i32, i32, i32, i32),
     pub generation: u64,
     /// Small static 3D renders for the default-skins cards, one per
     /// preset, rasterized once on first use (the cards are 3D like the
@@ -121,10 +152,21 @@ impl SkinState {
             preview_zoom: 1.0,
             drag_last: None,
             last_interaction_ms: 0.0,
+            walking: true,
+            walk_phase: 0.0,
+            account: None,
+            account_avatar: None,
+            account_figure: None,
+            account_fetch_started: false,
+            account_fetching: false,
+            account_error: None,
+            upload_busy: false,
+            upload_status: None,
+            upload_error: false,
             texture: None,
             texture_key: None,
             frame: None,
-            frame_key: (u64::MAX, 0, 0, 0),
+            frame_key: (u64::MAX, 0, 0, 0, 0),
             generation: 0,
             preset_frames: vec![None; SKIN_PRESETS.len()],
             saved_frames: Vec::new(),
@@ -140,16 +182,22 @@ impl SkinState {
         }
     }
 
-    /// Advance the idle turntable spin. Returns true while animating.
+    /// Advance the animation: the walk cycle's phase and the idle
+    /// turntable. Returns true while anything animates (so the caller
+    /// keeps requesting animation frames).
     pub fn is_animating(&mut self, now_ms: f64) -> bool {
         let _ = self.preview_t.sample(now_ms);
+        if self.walking {
+            // ~0.9s per stride at 60fps — a brisk Minecraft walk.
+            self.walk_phase = (self.walk_phase + 0.11) % (std::f32::consts::PI * 2.0);
+        }
         if self.drag_last.is_none() && now_ms - self.last_interaction_ms > 4000.0 {
             // Gentle idle spin: ~16 deg/s. The frame cache re-renders at
             // ~6 fps worth of angle change, so this stays cheap.
             self.preview_yaw = (self.preview_yaw + 0.27) % 360.0;
             return true;
         }
-        self.preview_t.unsettled || self.drag_last.is_some()
+        self.walking || self.preview_t.unsettled || self.drag_last.is_some()
     }
 
     /// Resolve the texture for the current selection (cached by selection).
@@ -163,7 +211,21 @@ impl SkinState {
                 SkinSelection::Saved(i) => self
                     .saved
                     .get(i)
-                    .and_then(|s| SkinTexture::from_png(&s.path)),
+                    .and_then(|s| SkinTexture::from_png(&s.path))
+                    .map(|mut tex| {
+                        // Saved PNGs carry no variant flag — detect the arm
+                        // width from the atlas (classic paints the 4px arm
+                        // strip, slim leaves its last column empty).
+                        tex.slim = tex.is_slim_texture();
+                        tex
+                    }),
+                SkinSelection::Account => {
+                    let info = self.account.as_ref()?;
+                    let mut tex = SkinTexture::from_png(&info.path)?;
+                    // Mojang's own variant word for the ACTIVE skin wins.
+                    tex.slim = info.slim;
+                    Some(tex)
+                }
             };
             self.texture = tex;
             self.texture_key = Some(key);
@@ -171,22 +233,40 @@ impl SkinState {
         self.texture.as_ref()
     }
 
-    /// Render (or reuse) the 3D frame for the current view angles. Angles are
-    /// bucketed so tiny changes do not re-rasterize.
+    /// Render (or reuse) the 3D frame for the current view angles and
+    /// animation phase. Angles are bucketed so tiny changes do not
+    /// re-rasterize; the walk phase buckets at ~5 degrees of stride.
     pub fn frame_for_view(&mut self) -> Option<Arc<RenderImage>> {
         let yaw_bucket = (self.preview_yaw / 2.5).round() as i32;
         let pitch_bucket = (self.preview_pitch / 2.5).round() as i32;
         let zoom_bucket = (self.preview_zoom * 8.0).round() as i32;
-        let key = (self.generation, yaw_bucket, pitch_bucket, zoom_bucket);
+        let phase_bucket = if self.walking {
+            (self.walk_phase * 180.0 / std::f32::consts::PI / 5.0).round() as i32
+        } else {
+            0
+        };
+        let key = (
+            self.generation,
+            yaw_bucket,
+            pitch_bucket,
+            zoom_bucket,
+            phase_bucket,
+        );
         if self.frame_key != key || self.frame.is_none() {
             // Make sure the texture cache is populated (ends the &mut borrow).
             self.texture_for_selection()?;
             let yaw = self.preview_yaw;
             let pitch = self.preview_pitch;
             let zoom = self.preview_zoom;
+            let walking = self.walking;
+            let phase = self.walk_phase;
             let frame = {
                 let tex = self.texture.as_ref()?;
-                skin3d::render_player(tex, yaw, pitch, zoom)
+                if walking {
+                    skin3d::render_player_posed(tex, yaw, pitch, zoom, phase)
+                } else {
+                    skin3d::render_player(tex, yaw, pitch, zoom)
+                }
             };
             self.frame = Some(frame);
             self.frame_key = key;
@@ -288,6 +368,20 @@ fn saved_skin_card(
         .into_any_element()
 }
 
+/// Wrap an RGBA avatar image into a GPUI `RenderImage`. GPUI stores
+/// processed pixels BGRA (the same swap the 3D renderer applies at
+/// raster time), so the RGBA rows are swapped on the way in.
+fn avatar_image(rgba: image::RgbaImage) -> Arc<RenderImage> {
+    let (w, h) = rgba.dimensions();
+    let raw = rgba.into_raw();
+    let bgra: Vec<u8> = raw
+        .chunks(4)
+        .flat_map(|p| [p[2], p[1], p[0], p[3]])
+        .collect();
+    let img = image::RgbaImage::from_raw(w, h, bgra).expect("the swap keeps the exact size");
+    Arc::new(RenderImage::new(vec![image::Frame::new(img)]))
+}
+
 impl JavaClientView {
     fn pick_skin_file(&mut self, cx: &mut Context<Self>) {
         let receiver = cx.prompt_for_paths(PathPromptOptions {
@@ -318,6 +412,260 @@ impl JavaClientView {
             }
         })
         .detach();
+    }
+
+    /// Fetch the signed-in account's ACTIVE skin in the background: the
+    /// launcher-core walk refreshes a stale Microsoft session first, then
+    /// hits the profile API (session-server UUID fallback), downloads the
+    /// texture into the on-disk cache and answers `(path, variant, name)`.
+    /// The Your-skin card's avatar + figure are rasterized once on arrival.
+    pub(super) fn fetch_account_skin(&mut self, cx: &mut Context<Self>) {
+        self.skin_state.account_fetching = true;
+        self.skin_state.account_error = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { crate::launcher::skins::fetch_account_skin_blocking() })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.skin_state.account_fetching = false;
+                match result {
+                    Ok((path, variant, player)) => {
+                        let slim = variant == crate::launcher::skins::SkinVariant::Slim;
+                        view.skin_state.account = Some(AccountSkinInfo {
+                            name: player,
+                            path: path.clone(),
+                            slim,
+                        });
+                        // The 2D head avatar (the account-switcher chip) and
+                        // the still 3D figure for the Your-skin card — one
+                        // rasterization each, cached in the state.
+                        if let Ok(bytes) = std::fs::read(&path) {
+                            if let Some(rgba) = crate::launcher::skins::head_avatar(&bytes, 8) {
+                                view.skin_state.account_avatar = Some(avatar_image(rgba));
+                            }
+                        }
+                        if let Some(mut tex) = skin3d::SkinTexture::from_png(&path) {
+                            tex.slim = slim;
+                            view.skin_state.account_figure =
+                                Some(skin3d::render_player_sized(&tex, 18.0, 6.0, 1.0, 96, 192));
+                        }
+                        view.skin_state.account_error = None;
+                        tracing::info!(
+                            "Fetched the account skin ({} model) into the Your-skin card",
+                            if slim { "slim" } else { "classic" }
+                        );
+                    }
+                    Err(e) => {
+                        view.skin_state.account_error = Some(format!("{e}"));
+                        tracing::warn!("Account skin fetch failed: {e}");
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Upload the currently selected skin to the signed-in Microsoft
+    /// account — the multipart POST carries the PNG plus its variant
+    /// (classic 4px arms / slim 3px arms), straight to Mojang's services
+    /// API. On success the account skin is re-fetched so the Your-skin
+    /// card reflects what the account now wears.
+    pub(super) fn upload_selected_skin(&mut self, cx: &mut Context<Self>) {
+        if self.skin_state.upload_busy {
+            return;
+        }
+        if crate::launcher::data::active_account_kind() != Some("microsoft") {
+            self.skin_state.upload_status = Some(
+                "Uploading needs your Microsoft account active — switch to it in the account menu first.".into(),
+            );
+            self.skin_state.upload_error = true;
+            cx.notify();
+            return;
+        }
+        let payload: Option<(Vec<u8>, bool)> = match self.skin_state.selection {
+            SkinSelection::Preset(i) => {
+                let preset = &SKIN_PRESETS[i.min(SKIN_PRESETS.len() - 1)];
+                folamc_ui_kit::assets::EmbeddedAssets::get(preset.asset)
+                    .map(|file| (file.data.to_vec(), preset.slim))
+            }
+            SkinSelection::Saved(i) => self.skin_state.saved.get(i).and_then(|s| {
+                std::fs::read(&s.path).ok().map(|bytes| {
+                    let slim = skin3d::SkinTexture::from_png(&s.path)
+                        .map(|tex| tex.is_slim_texture())
+                        .unwrap_or(false);
+                    (bytes, slim)
+                })
+            }),
+            SkinSelection::Account => {
+                self.skin_state.upload_status = Some(
+                    "This is already the account's active skin — pick a preset or a saved PNG first.".into(),
+                );
+                self.skin_state.upload_error = false;
+                cx.notify();
+                return;
+            }
+        };
+        let Some((bytes, slim)) = payload else {
+            self.skin_state.upload_status =
+                Some("The selected skin's PNG could not be read.".into());
+            self.skin_state.upload_error = true;
+            cx.notify();
+            return;
+        };
+        self.skin_state.upload_busy = true;
+        self.skin_state.upload_error = false;
+        self.skin_state.upload_status = Some("Uploading your skin…".into());
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { crate::launcher::skins::upload_skin_blocking(&bytes, slim) })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.skin_state.upload_busy = false;
+                match result {
+                    Ok(()) => {
+                        view.skin_state.upload_status = Some(
+                            "Skin uploaded — Mojang activates it on your account within a minute.".into(),
+                        );
+                        view.skin_state.upload_error = false;
+                        // Pull the freshly ACTIVE skin into the Your-skin card.
+                        view.fetch_account_skin(cx);
+                    }
+                    Err(e) => {
+                        view.skin_state.upload_status = Some(format!("Upload failed: {e}"));
+                        view.skin_state.upload_error = true;
+                        tracing::warn!("Skin upload failed: {e}");
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The "Your skin" card at the top of the right column: the signed-in
+    /// account's ACTIVE skin — the 2D head avatar (base face + hat overlay,
+    /// nearest-neighbor upscale), the model figure and a refresh button.
+    /// Clicking it wears the account's skin in the 3D preview.
+    fn render_account_skin_section(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        // No saved Microsoft account and nothing fetched → no card (the
+        // demo-account banner below carries the sign-in path).
+        let has_ms = crate::launcher::data::has_microsoft_account();
+        if !has_ms && self.skin_state.account.is_none() {
+            return div().into_any_element();
+        }
+
+        let selected = self.skin_state.selection == SkinSelection::Account;
+        let fetching = self.skin_state.account_fetching;
+        let error = self.skin_state.account_error.clone();
+        let account = self.skin_state.account.clone();
+        let avatar = self.skin_state.account_avatar.clone();
+        let figure = self.skin_state.account_figure.clone();
+        let view = cx.entity().downgrade();
+
+        let avatar_el: AnyElement = match avatar {
+            Some(frame) => img(ImageSource::Render(frame))
+                .size(px(56.0))
+                .rounded(px(12.0))
+                .into_any_element(),
+            None => div()
+                .size(px(56.0))
+                .rounded(px(12.0))
+                .bg(color(ColorRole::SURFACE_CONTAINER_HIGH))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(role_icon("person", 26.0, ColorRole::ON_SURFACE_VARIANT))
+                .into_any_element(),
+        };
+
+        let status_el: AnyElement = if fetching {
+            m3_type(div(), TypeRole::BodySmall)
+                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                .child("Fetching your skin from Mojang…")
+                .into_any_element()
+        } else if let Some(err) = error {
+            m3_type(div(), TypeRole::BodySmall)
+                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                .child(format!("Couldn't fetch: {err}"))
+                .into_any_element()
+        } else if let Some(a) = account.as_ref() {
+            let model = if a.slim { "slim" } else { "classic" };
+            m3_type(div(), TypeRole::BodySmall)
+                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                .child(format!(
+                    "{} · {} model · straight from your account",
+                    a.name, model
+                ))
+                .into_any_element()
+        } else {
+            m3_type(div(), TypeRole::BodySmall)
+                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                .child("The ACTIVE skin on your account")
+                .into_any_element()
+        };
+
+        let figure_el: AnyElement = match figure {
+            Some(frame) => img(ImageSource::Render(frame))
+                .w(px(48.0))
+                .h(px(96.0))
+                .into_any_element(),
+            None => div().into_any_element(),
+        };
+
+        MaterialCard::new("java-skin-account", CardVariant::Filled)
+            .selected(selected)
+            .rounded(px(22.0))
+            .w_full()
+            .accessibility_label("Your skin")
+            .on_click(move |_, _, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    if this.skin_state.account.is_some() {
+                        let now = this.now_ms();
+                        this.skin_state.select(SkinSelection::Account, now);
+                        cx.notify();
+                    }
+                });
+            })
+            .child(
+                div()
+                    .w_full()
+                    .p(rem(14.0))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(rem(14.0))
+                    .child(avatar_el)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(rem(2.0))
+                            .child(
+                                m3_type(div(), TypeRole::TitleSmall)
+                                    .text_color(color(ColorRole::ON_SURFACE))
+                                    .child("Your skin"),
+                            )
+                            .child(status_el),
+                    )
+                    .child(figure_el)
+                    .child(
+                        material_button("java-skin-account-refresh", ButtonVariant::Tonal)
+                            .button_size(ButtonSize::Small)
+                            .icon(button_icon("refresh"))
+                            .child("Refresh")
+                            .on_click(cx.listener(|this, _ev, _window, cx| {
+                                this.fetch_account_skin(cx);
+                            })),
+                    ),
+            )
+            .into_any_element()
     }
 
     pub(super) fn render_skins_tab(
@@ -360,6 +708,12 @@ impl JavaClientView {
                 .get(i)
                 .map(|s| s.name.clone())
                 .unwrap_or_else(|| "Custom skin".into()),
+            SkinSelection::Account => self
+                .skin_state
+                .account
+                .as_ref()
+                .map(|a| a.name.clone())
+                .unwrap_or_else(|| "Your skin".into()),
         };
 
         let preview_panel = div()
@@ -476,6 +830,49 @@ impl JavaClientView {
                             .child("Drag to rotate · scroll to zoom"),
                     )
                     .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(rem(8.0))
+                            .child(
+                                // The walk cycle runs by default — the button
+                                // parks the model for a still look.
+                                material_button("java-skin-walk", ButtonVariant::Tonal)
+                                    .button_size(ButtonSize::Medium)
+                                    .icon(button_icon(if self.skin_state.walking {
+                                        "stop"
+                                    } else {
+                                        "play_arrow"
+                                    }))
+                                    .child(if self.skin_state.walking {
+                                        "Stop walking"
+                                    } else {
+                                        "Walk"
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.skin_state.walking = !this.skin_state.walking;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                material_button("java-skin-upload", ButtonVariant::Filled)
+                                    .button_size(ButtonSize::Medium)
+                                    .icon(button_icon("upload_file"))
+                                    .child("Upload to account")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.upload_selected_skin(cx);
+                                    })),
+                            ),
+                    )
+                    .when_some(
+                        super::dialogs::status_line(
+                            self.skin_state.upload_status.clone(),
+                            self.skin_state.upload_error,
+                        ),
+                        |el, s| el.child(s),
+                    )
+                    .child(
                         material_button("java-skin-edit", ButtonVariant::Tonal)
                             .button_size(ButtonSize::Medium)
                             .icon(button_icon("edit"))
@@ -493,7 +890,7 @@ impl JavaClientView {
                     ),
             );
 
-        // Right: Saved skins + Default skins.
+        // Right: Your skin + Saved skins + Default skins.
         let mut right = div()
             .flex_1()
             .min_w_0()
@@ -504,6 +901,16 @@ impl JavaClientView {
             .pt(rem(24.0))
             .pr(rem(24.0))
             .pb(rem(8.0));
+
+        // The account skin fetch runs once per Java-client lifetime — the
+        // first visit of the Skins tab kicks it off (the Settings ▸ Account
+        // section re-triggers it for its avatars). The card renders the
+        // fetching state until the background walk answers.
+        if !self.skin_state.account_fetch_started {
+            self.skin_state.account_fetch_started = true;
+            self.fetch_account_skin(cx);
+        }
+        right = right.child(self.render_account_skin_section(cx));
 
         // Saved skins section.
         let mut saved_row = div().flex().flex_row().flex_wrap().gap(rem(10.0));

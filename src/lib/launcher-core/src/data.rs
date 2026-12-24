@@ -549,6 +549,19 @@ pub fn switch_active_account(name: &str) -> Result<()> {
     }
 }
 
+/// The saved UUID of the account named `name` (any kind) — the session
+/// server's skin lookup needs it when no bearer token is usable.
+pub fn uuid_of_saved_account(name: &str) -> Option<String> {
+    let file = LoginSessionFile::load_or_init().ok()?;
+    file.login_session
+        .user_microsoft
+        .get(name)
+        .or_else(|| file.login_session.user_elyby.get(name))
+        .or_else(|| file.login_session.user_offline.get(name))
+        .map(|entry| entry.uuid.clone())
+        .filter(|uuid| !uuid.is_empty())
+}
+
 /// Sign out: clear the active session files (saved accounts are kept).
 pub fn clear_active_session() -> Result<()> {
     let _ = std::fs::remove_file(crate::auth::data_dir()?.join("session.json"));
