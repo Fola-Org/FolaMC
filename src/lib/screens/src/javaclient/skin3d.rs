@@ -780,7 +780,7 @@ fn render_boxes_posed(
         // PLAYER_BOXES order — the head-only render slices keep indices 0/1
         // aligned), plus the model-wide bob.
         let (swing, bob) = match pose {
-            Some((swings, bob)) => (swings.get(bi).copied(), *bob),
+            Some((swings, bob)) => (swings.get(bi).copied(), bob),
             None => (None, 0.0),
         };
         let (pivot, angle_deg) = match swing {
