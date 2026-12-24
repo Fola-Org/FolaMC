@@ -454,6 +454,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The macOS image carries the iOS/tvOS/watchOS simulator runtimes
+      # and every Android SDK/NDK — tens of GB that a desktop Rust build
+      # never touches — on a runner whose disk the release build and the
+      # restored cargo cache already fill. When the volume runs dry,
+      # hdiutil cannot write the .dmg and the leg dies with
+      # "No space left on device" (a known runner-image failure mode).
+      # Dropping the simulators and the Android kit buys the dmg step its
+      # headroom; df before/after keeps the numbers visible in the log.
+      - name: Free disk space (the macOS image is a tight fit)
+        run: |
+          set -eu
+          echo "disk before:"
+          df -h / | sed 's/^/  /'
+          sudo rm -rf \
+            /Library/Developer/CoreSimulator \
+            "$HOME/Library/Developer/CoreSimulator" \
+            "$HOME/Library/Caches/Homebrew" \
+            "$HOME/Library/Android/sdk" 2>/dev/null || true
+          echo "disk after:"
+          df -h / | sed 's/^/  /'
+
       - name: Guard — Apple Silicon runner only
         run: |
           [ "$(uname -m)" = "arm64" ] \

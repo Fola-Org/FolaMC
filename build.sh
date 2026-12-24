@@ -695,8 +695,20 @@ PLIST
     fi
     rm -f "Build/macos/folamc.dmg"
     if ! hdiutil create -volname "FolaMC" -srcfolder "$appdir" -ov -format UDZO "Build/macos/folamc.dmg" >/dev/null; then
-        note "macos dmg: hdiutil failed"
-        return 1
+        # A full system volume is the one thing hdiutil cannot work
+        # around: it sizes the image from the folder, then needs temp
+        # room to write it. The binaries are already staged in
+        # Build/macos/bin and the .app is assembled, so the cargo build
+        # intermediates are dead weight — drop them for headroom and try
+        # the image once more before giving up.
+        note "macos dmg: hdiutil failed — freeing cargo build intermediates and retrying"
+        df -h . 2>/dev/null | sed 's/^/    /' || true
+        rm -rf target/release/build target/release/incremental 2>/dev/null || true
+        if ! hdiutil create -volname "FolaMC" -srcfolder "$appdir" -ov -format UDZO "Build/macos/folamc.dmg" >/dev/null; then
+            note "macos dmg: hdiutil failed"
+            return 1
+        fi
+        say "    -> Build/macos/folamc.dmg (written after freeing intermediates)"
     fi
     say "    -> Build/macos/folamc.dmg (FolaMC.app, for FolaAssets Binary/MACOS)"
 }
