@@ -5235,14 +5235,14 @@ impl JavaClientView {
             .into_any_element()
     }
 
-    // ── Section: Update — the FolaAssets updater (pictures 7-8) ────────────
+    // ── Section: Update — the FolaAssets updater (pictures 7-8) ────────
     //
-    // The menu lives at the BOTTOM of the settings nav. It reads the new
-    // FolaAssets system — Binary/index.json (the chosen channel's versions) +
-    // Binary/Config.json (the platform artifacts) — shows the
-    // launcher's version, the latest published version with its release
-    // date and the last time a check ran, and hands the install to the
-    // bundled updater.
+    // The menu lives at the BOTTOM of the settings nav. It reads the
+    // FolaAssets release page — GitHub's releases list, where
+    // Pre-Release = Beta and a full Release = the main channel and each
+    // tag (r1 / b1) is a version id — shows the launcher's version, the
+    // latest published version with its release date and the last time
+    // a check ran, and hands the install to the bundled updater.
 
     /// Which channel this build checks: the "Get Beta Release" switch
     /// reads/writes `updater.beta_channel` — Beta preview builds instead
@@ -5255,9 +5255,10 @@ impl JavaClientView {
         }
     }
 
-    /// Check FolaAssets' `index.json` for a newer release of the current
-    /// channel. Runs in the background and stores the result in the menu
-    /// state + the persisted updater memory (last check / known latest).
+    /// Check the FolaAssets release page for a newer release of the
+    /// current channel. Runs in the background and stores the result in
+    /// the menu state + the persisted updater memory (last check / known
+    /// latest).
     pub(super) fn check_for_updates(&mut self, cx: &mut Context<Self>) {
         if self.settings.update.checking {
             return;
@@ -5278,10 +5279,6 @@ impl JavaClientView {
                     crate::launcher::update::fetch_index_blocking(channel)
                 })
                 .await;
-            let date = cx
-                .background_executor()
-                .spawn(async move { crate::launcher::update::fetch_release_date_blocking() })
-                .await;
             let _ = this.update(cx, |this, cx| {
                 this.settings.update.checking = false;
                 match index {
@@ -5289,6 +5286,9 @@ impl JavaClientView {
                         let latest = index.latest();
                         let version = latest.map(|r| r.version.clone());
                         let verid = latest.map(|r| r.verid);
+                        // GitHub dates the release itself — no second
+                        // request for the date line.
+                        let date = latest.and_then(|r| r.date_added.clone());
                         this.settings.update.latest = version.clone();
                         this.settings.update.latest_verid = verid;
                         this.settings.update.release_date = date.clone();

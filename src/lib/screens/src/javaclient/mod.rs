@@ -1073,9 +1073,9 @@ impl JavaClientView {
             view.start_fetch(cx);
         }
         // Pictures 7-8: the launcher's own auto-update check — one silent
-        // FolaAssets index poll on startup (the updater's own switch, not
-        // the catalog one). The Settings ▸ Update menu shows the result.
-        // The "Get Beta Release" switch picks the channel.
+        // FolaAssets release-page poll on startup (the updater's own
+        // switch, not the catalog one). The Settings ▸ Update menu shows
+        // the result. The "Get Beta Release" switch picks the channel.
         if view.settings.data.updater.auto_check {
             let channel = if view.settings.data.updater.beta_channel {
                 crate::launcher::update::UpdateChannel::Beta
@@ -1101,9 +1101,9 @@ impl JavaClientView {
                         this.settings.update.latest_verid = verid;
                         this.settings.data.updater.known_latest = version.clone();
                         this.settings.data.updater.known_latest_verid = verid;
-                        // The outdated check compares verids — the index's
-                        // numeric keys vs the build's `VERID` — never the
-                        // display strings.
+                        // The outdated check compares ids — the release
+                        // tags' numbers (r1 / b1) vs the build's
+                        // `VERID` — never the display strings.
                         if index.is_outdated(crate::version::VERID) {
                             if let Some(v) = &version {
                                 this.set_notice(
