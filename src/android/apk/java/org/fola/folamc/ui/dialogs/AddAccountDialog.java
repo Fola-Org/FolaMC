@@ -210,6 +210,27 @@ public final class AddAccountDialog extends Dialog implements Dialogs.Now {
     }
 
     private void buildElyBy(final FolaTheme.Spec theme) {
+        // The Microsoft gate, same rule as the desktop's locked notice:
+        // Ely.By behaves like an offline profile (no online login) until a
+        // Microsoft account is signed in.
+        final boolean microsoft = FolaApp.get().accounts().optBoolean("microsoft", false);
+        if (!microsoft) {
+            LinearLayout lockCard = Ui.column(activity, 0);
+            lockCard.setBackground(Ui.rounded(activity, theme.errorContainer, 16));
+            int pad = Ui.dp(activity, 16);
+            lockCard.setPadding(pad, pad, pad, pad);
+            lockCard.addView(Ui.text(activity, "Ely.By sign-in is locked",
+                    15, theme.onErrorContainer, true), Ui.linear(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            lockCard.addView(Ui.text(activity,
+                    "Ely.By behaves like an offline profile until a Microsoft account "
+                            + "is signed in — add one first, then Ely.By unlocks here.",
+                    12, theme.onErrorContainer, false), Ui.linear(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            body.addView(lockCard, Ui.linear(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            return;
+        }
         body.addView(fieldLabel("Ely.By username or email", theme));
         elyUser = field(theme);
         body.addView(elyUser, Ui.linear(

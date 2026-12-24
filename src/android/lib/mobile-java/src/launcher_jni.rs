@@ -158,6 +158,10 @@ pub fn accounts_state() -> String {
         "status_dot": format!("#{:06X}", status.dot_hex()),
         "saved": saved,
         "premium": data::has_premium_account(),
+        // The Ely.By gate: the Microsoft-gated sign-in locks read this
+        // flag (Ely.By behaves like offline until a Microsoft account
+        // is signed in).
+        "microsoft": data::has_microsoft_account(),
         "signed_in": kind != "",
     })
     .to_string()
@@ -235,9 +239,17 @@ pub fn auth_poll_device_code(device_code: &str) -> String {
 }
 
 /// `Launcher.elybyLogin(user, pass, otp)` — authenticate against Ely.By
-/// and save + activate the account.
+/// and save + activate the account. Microsoft-gated, like the desktop:
+/// without a saved Microsoft account Ely.By behaves like offline (no
+/// online login) — the desktop and Android dialogs lock the form behind
+/// this same rule, and this is the enforcement behind those locks.
 pub fn elyby_login(user: &str, pass: &str, otp: &str) -> String {
     ok_or(|| {
+        if !data::has_microsoft_account() {
+            anyhow::bail!(
+                "Ely.By sign-in is locked — sign in with a Microsoft account first."
+            );
+        }
         let session = launcher_core::elyby::authenticate_blocking(user, pass, otp)?;
         data::save_elyby_session(
             &session.name,
