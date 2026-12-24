@@ -35,6 +35,10 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 # Standard user folders for the install-location defaults.
 dirs = "5.0"
 tracing.workspace = true
+# The console subscriber: the wizard's detection lines (launcher.info,
+# manifest warnings) print through tracing — without a subscriber every
+# tracing call in the installer vanished.
+tracing-subscriber.workspace = true
 # RFC 3339 timestamps in the install manifest.
 chrono.workspace = true
 # Linux artifacts are .zip archives; Windows/macOS stay as their native

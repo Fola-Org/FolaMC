@@ -12,6 +12,7 @@ use folamc_ui_kit::gui::role_icon;
 use folamc_ui_kit::gui::widgets::m3_type;
 
 use crate::installer::{InstallerView, VersionChoice};
+use crate::detect::InstalledVsTarget;
 use crate::pages::{page_body, page_enter, page_header};
 use crate::releases::ReleaseRow;
 use folamc_ui_kit::gui::button_icon;
@@ -255,8 +256,14 @@ pub fn render(view: &mut InstallerView, cx: &mut Context<InstallerView>) -> AnyE
         ))
         // The Release/Beta target selector rides right under the header —
         // it re-fetches the list, so every choice below it follows.
-        .child(page_enter("version-channel-enter", channel_row))
-        .child(page_enter("version-rows-enter", column));
+        .child(page_enter("version-channel-enter", channel_row));
+    // What the launcher's launcher.info reported, and its verdict against
+    // the channel's newest track once the index lands — the comparison
+    // the wizard's decision runs on (Update vs fresh install).
+    if let Some(report) = installed_report_card(&installed, view) {
+        body = body.child(page_enter("version-installed-enter", report));
+    }
+    body = body.child(page_enter("version-rows-enter", column));
     if let Some(error) = error_line {
         body = body.child(page_enter("version-error-enter", error));
     }
@@ -282,6 +289,84 @@ fn picked_custom(view: &InstallerView) -> Option<ReleaseRow> {
         .iter()
         .find(|row| row.verid == verid)
         .cloned()
+}
+
+/// The installed-device card: the launcher's launcher.info summary + the
+/// device profile line, and — once the channel's rows land — the verdict
+/// of the installed track against the track the wizard would install.
+/// `None` when the launcher never ran here (no card; the page reads as a
+/// fresh-install page).
+fn installed_report_card(
+    installed: &crate::detect::InstalledInfo,
+    view: &InstallerView,
+) -> Option<AnyElement> {
+    let summary = installed.installed_summary()?;
+    let device = installed
+        .installed_device()
+        .unwrap_or_else(|| "No device profile recorded yet.".to_string());
+
+    // The comparison needs the channel's newest installable track.
+    let newest = view.version_rows.as_ref().and_then(|rows| {
+        rows.iter()
+            .filter(|row| row.artifact.is_some())
+            .max_by_key(|row| row.verid)
+    });
+    let verdict_line = match (installed.launcher_info.as_ref().map(|info| info.verid), newest) {
+        (Some(installed_verid), Some(newest)) => match installed.vs_verid(newest.verid) {
+            Some(InstalledVsTarget::Older) => format!(
+                "Update available: track {installed_verid} → track {} ({}).",
+                newest.verid,
+                newest.version
+            ),
+            Some(InstalledVsTarget::Same) => format!(
+                "Already the newest {} build — track {} ({}). Installing it again replaces the same files.",
+                view.channel.label().to_lowercase(),
+                newest.verid,
+                newest.version
+            ),
+            Some(InstalledVsTarget::Newer) => format!(
+                "The installed build (track {installed_verid}) is NEWER than the newest {} track ({}). Installing this would downgrade.",
+                view.channel.label().to_lowercase(),
+                newest.verid
+            ),
+            None => "The installed launcher.info carries no track number.".to_string(),
+        },
+        // Rows still loading (or the index unreachable) — the card still
+        // shows what is installed; the verdict follows once they land.
+        _ => "The version list is still loading — the comparison follows it.".to_string(),
+    };
+
+    Some(
+        div()
+            .w_full()
+            .rounded(px(16.0))
+            .bg(color(ColorRole::SURFACE_CONTAINER_LOW))
+            .p(px(12.0))
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(
+                m3_type(div(), TypeRole::LabelLarge)
+                    .text_color(color(ColorRole::ON_SURFACE))
+                    .child("Installed on this device"),
+            )
+            .child(
+                m3_type(div(), TypeRole::BodyMedium)
+                    .text_color(color(ColorRole::ON_SURFACE))
+                    .child(summary),
+            )
+            .child(
+                m3_type(div(), TypeRole::BodySmall)
+                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                    .child(device),
+            )
+            .child(
+                m3_type(div(), TypeRole::BodySmall)
+                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                    .child(verdict_line),
+            )
+            .into_any_element(),
+    )
 }
 
 // ─── The whole-screen version picker ─────────────────────────────────────────

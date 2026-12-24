@@ -21,6 +21,12 @@ mod releases;
 mod theme;
 
 fn main() -> Result<()> {
+    // The wizard's console: without a subscriber every tracing call in the
+    // installer (the launcher.info detection line, manifest warnings)
+    // vanished. Quiet default, no ANSI — the plain informative line the
+    // wizard opens with is what matters.
+    tracing_subscriber::fmt().with_ansi(false).init();
+
     gpui_kit::application()
         .with_assets(assets::InstallerAssets::new())
         .run(|cx| {

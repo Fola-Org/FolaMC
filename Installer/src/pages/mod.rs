@@ -80,7 +80,7 @@ pub fn render(
     cx: &mut Context<InstallerView>,
 ) -> AnyElement {
     match page {
-        Page::Welcome => welcome::render(cx),
+        Page::Welcome => welcome::render(view, cx),
         Page::InstallType => install_type::render(view, window, cx),
         Page::Version => version::render(view, cx),
         Page::Progress => progress::render(view, cx),

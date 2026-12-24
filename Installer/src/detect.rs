@@ -3,9 +3,12 @@
 //! The wizard shows "Reinstall" (page 2) and "Update" (page 3) only when a
 //! FolaMC is already on the device. Detection reads the installer's own
 //! manifest (`folamc-install.json`, written by the Install step) from the
-//! well-known install folders, and falls back to the launcher's data folder
-//! (`launcher-core::data`) — a launcher installed by other means still
-//! counts as installed, it just has no recorded version.
+//! well-known install folders, falls back to the launcher's data folder
+//! (`launcher-core::data`) — and reads `launcher.info`, the report card the
+//! LAUNCHER writes into folamc/ on every startup (its version + the user's
+//! device), which covers a FolaMC installed by any means, not just this
+//! wizard. That file is also what the version page prints and compares
+//! against the selected release.
 
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
@@ -49,6 +52,20 @@ pub struct InstallManifest {
     pub installed_at: String,
 }
 
+/// The verdict of the installed build's track against the track the
+/// wizard is about to install — the comparison the version page prints
+/// from the launcher.info the launcher wrote.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InstalledVsTarget {
+    /// The device's build is AHEAD of the target — installing would
+    /// downgrade it.
+    Newer,
+    /// Same track — the install is a reinstall of the same build.
+    Same,
+    /// The target is ahead — a real update.
+    Older,
+}
+
 /// The result of looking for an existing FolaMC.
 #[derive(Clone, Debug, Default)]
 pub struct InstalledInfo {
@@ -57,13 +74,76 @@ pub struct InstalledInfo {
     /// Whether the launcher's own data folder exists (the launcher has run
     /// here before, even if this installer did not place it).
     pub data_dir_present: bool,
+    /// The launcher's `launcher.info` (app version + device profile) —
+    /// written by the launcher on every startup, so present whenever
+    /// FolaMC ever ran on this machine, however it got installed.
+    pub launcher_info: Option<launcher_core::launcher_info::LauncherInfo>,
 }
 
 impl InstalledInfo {
     /// Whether the device has a FolaMC the wizard should offer Reinstall /
     /// Update for.
     pub fn is_installed(&self) -> bool {
-        self.manifest.is_some() || self.data_dir_present
+        self.manifest.is_some() || self.data_dir_present || self.launcher_info.is_some()
+    }
+
+    /// The installed build's verdict against the track the wizard targets
+    /// — `None` when the launcher never wrote a launcher.info.
+    pub fn vs_verid(&self, target_verid: u64) -> Option<InstalledVsTarget> {
+        let verid = self.launcher_info.as_ref()?.verid;
+        Some(if verid > target_verid {
+            InstalledVsTarget::Newer
+        } else if verid == target_verid {
+            InstalledVsTarget::Same
+        } else {
+            InstalledVsTarget::Older
+        })
+    }
+
+    /// One readable line of the installed build — "FolaMC 0.1.0 (track 1,
+    /// release channel)" — from the launcher's own launcher.info.
+    pub fn installed_summary(&self) -> Option<String> {
+        let info = self.launcher_info.as_ref()?;
+        let channel = if info.channel.is_empty() {
+            "release"
+        } else {
+            info.channel.as_str()
+        };
+        Some(format!(
+            "FolaMC {} (track {}, {} channel)",
+            info.version, info.verid, channel
+        ))
+    }
+
+    /// The device profile line the launcher recorded —
+    /// "daisy · Debian GNU/Linux 13 · x86_64 · 8 cores · 16012 MB".
+    pub fn installed_device(&self) -> Option<String> {
+        let info = self.launcher_info.as_ref()?;
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(host) = info.hostname.as_deref().filter(|h| !h.is_empty()) {
+            parts.push(host.to_string());
+        }
+        if let Some(os) = info.os_name.as_deref().filter(|o| !o.is_empty()) {
+            parts.push(os.to_string());
+        }
+        if !info.arch.is_empty() {
+            parts.push(info.arch.clone());
+        }
+        if let Some(cores) = info.cpu_cores {
+            parts.push(format!("{cores} cores"));
+        }
+        if let Some(mb) = info.memory_mb {
+            parts.push(format!("{mb} MB"));
+        }
+        if parts.is_empty() {
+            // The launcher.info predates the probes — the raw os/arch
+            // pair is still something.
+            if info.os.is_empty() && info.arch.is_empty() {
+                return None;
+            }
+            parts.push(format!("{} · {}", info.os, info.arch));
+        }
+        Some(parts.join(" · "))
     }
 }
 
@@ -161,6 +241,20 @@ pub fn detect_installed() -> InstalledInfo {
     info.data_dir_present = launcher_core::data::data_dir()
         .map(|dir| dir.join("launcher.conf").is_file())
         .unwrap_or(false);
+    // The launcher's own report card — written on every launcher startup,
+    // so this is how a FolaMC installed outside this wizard still tells
+    // the wizard what it is and what it runs on.
+    info.launcher_info = launcher_core::launcher_info::read();
+    if info.launcher_info.is_some() {
+        // The user's ask: on read, print the app version and the device
+        // info the launcher recorded — the console line the wizard opens
+        // with.
+        tracing::info!(
+            "launcher.info: {} on {}",
+            info.installed_summary().unwrap_or_default(),
+            info.installed_device().unwrap_or_default()
+        );
+    }
     info
 }
 
@@ -169,4 +263,82 @@ pub fn write_manifest(dir: &std::path::Path, manifest: &InstallManifest) -> anyh
     let text = serde_json::to_string_pretty(manifest)?;
     std::fs::write(dir.join(MANIFEST_NAME), text)
         .context("writing the folamc-install.json manifest")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An InstalledInfo whose launcher.info reported `verid`.
+    fn info_with_verid(verid: u64) -> InstalledInfo {
+        let mut info = InstalledInfo::default();
+        info.launcher_info = Some(launcher_core::launcher_info::LauncherInfo {
+            verid,
+            version: format!("0.{verid}.0"),
+            channel: "release".to_string(),
+            ..Default::default()
+        });
+        info
+    }
+
+    #[test]
+    fn launcher_info_counts_as_installed() {
+        // A launcher that ran but this wizard never installed — still a
+        // FolaMC the wizard should offer Reinstall/Update for.
+        assert!(info_with_verid(1).is_installed());
+        // And nothing at all is not.
+        assert!(!InstalledInfo::default().is_installed());
+    }
+
+    #[test]
+    fn the_verdict_covers_all_three_sides() {
+        assert_eq!(
+            info_with_verid(1).vs_verid(2),
+            Some(InstalledVsTarget::Older)
+        );
+        assert_eq!(
+            info_with_verid(2).vs_verid(2),
+            Some(InstalledVsTarget::Same)
+        );
+        assert_eq!(
+            info_with_verid(3).vs_verid(2),
+            Some(InstalledVsTarget::Newer)
+        );
+        // No launcher.info → no verdict, the page just skips the card.
+        assert_eq!(InstalledInfo::default().vs_verid(2), None);
+    }
+
+    #[test]
+    fn summary_and_device_lines_format_from_the_report() {
+        let mut info = InstalledInfo::default();
+        info.launcher_info = Some(launcher_core::launcher_info::LauncherInfo {
+            verid: 1,
+            version: "0.1.0".to_string(),
+            channel: "beta".to_string(),
+            os: "linux".to_string(),
+            arch: "x86_64".to_string(),
+            hostname: Some("daisy".to_string()),
+            os_name: Some("Debian GNU/Linux 13".to_string()),
+            kernel: None,
+            cpu_cores: Some(8),
+            memory_mb: Some(16012),
+            data_dir: String::new(),
+            written_at: String::new(),
+        });
+        assert_eq!(
+            info.installed_summary().as_deref(),
+            Some("FolaMC 0.1.0 (track 1, beta channel)")
+        );
+        assert_eq!(
+            info.installed_device().as_deref(),
+            Some("daisy · Debian GNU/Linux 13 · x86_64 · 8 cores · 16012 MB")
+        );
+
+        // A channel-less report falls back to "release" (the channel
+        // key is as old as the file's format).
+        info.launcher_info.as_mut().unwrap().channel = String::new();
+        assert!(info
+            .installed_summary()
+            .is_some_and(|s| s.contains("release channel")));
+    }
 }
