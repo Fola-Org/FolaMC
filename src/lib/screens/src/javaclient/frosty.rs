@@ -2,6 +2,13 @@
 //! (source.android.com/docs/core/display/window-blurs) as the launcher's
 //! frosted PANEL background.
 //!
+//! The look follows the material-3-frosted reference
+//! (https://github.com/marodriguezd/material-3-frosted): the baked
+//! frost runs AOSP's 80px frosted blur fully on, tinted with the
+//! GlassStyle.regular white @ 16% and 15% grain, on 28dp corners — and
+//! the pane carries the reference's EDGES (a specular top rim, a dark
+//! bottom edge shadow), painted in [`FrostBackground::render`].
+//!
 //! The frosted wallpaper is BAKED off the UI thread by launcher-core
 //! (`launcher_core::frosty::generate` — blur radius, strength, saturation
 //! and grain all live in that pass), cached as one PNG in the data folder.
@@ -85,7 +92,8 @@ impl FrostBackground {
     /// alpha is `tint_opacity`. Falls back to a plain tint while the very
     /// first bake runs, so the pane is never blank.
     pub(super) fn render(&self, settings: &FrostyGlassSettings) -> Div {
-        let radius = px(settings.corner_radius.min(64) as f32);
+        let radius_f = settings.corner_radius.min(64) as f32;
+        let radius = px(radius_f);
         let tint = rgba(settings.tint_argb());
 
         let mut pane = div().size_full().relative().overflow_hidden().rounded(radius);
@@ -129,8 +137,53 @@ impl FrostBackground {
                 .size_full(),
             );
         }
-        // The colour veil over the frost — Android's "dim layer" tint.
+        // The colour veil over the frost — the reference's tint
+        // (GlassStyle: white @ 16% by default; the knob decides).
         pane = pane.child(div().size_full().bg(tint));
+        // The GlassStyle.regular EDGES (material-3-frosted): a specular
+        // rim along the top (white at ~0.48 specularIntensity) and the
+        // edge shadow along the bottom (black at 14%) — together they
+        // are what makes a frosted rectangle read as a pane of glass
+        // instead of a blur with a border. Drawn inset by the corner
+        // radius so the rims stay inside the rounding.
+        pane = pane.child(
+            canvas(
+                move |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let w = f32::from(bounds.size.width);
+                    let h = f32::from(bounds.size.height);
+                    if w <= 4.0 || h <= 4.0 {
+                        return;
+                    }
+                    let ox = f32::from(bounds.origin.x);
+                    let oy = f32::from(bounds.origin.y);
+                    let inset = radius_f.min(w / 3.0).min(h / 3.0);
+
+                    let mut rim = |x0: f32, x1: f32, y: f32, argb: u32| {
+                        let mut path = PathBuilder::default().with_style(PathStyle::Stroke(
+                            StrokeOptions {
+                                line_width: 1.0,
+                                line_cap: LineCap::Round,
+                                line_join: LineJoin::Round,
+                                ..Default::default()
+                            },
+                        ));
+                        path.move_to(point(px(ox + x0), px(oy + y)));
+                        path.line_to(point(px(ox + x1), px(oy + y)));
+                        if let Ok(path) = path.build() {
+                            window.paint_path(path, rgba(argb));
+                        }
+                    };
+                    // Top: the specular highlight (0.48 ≈ 122/255).
+                    rim(inset, w - inset, 0.5, 0x7AFFFFFF);
+                    // Bottom: the edge shadow (14% ≈ 36/255).
+                    rim(inset, w - inset, h - 0.5, 0x24000000);
+                },
+            )
+            .absolute()
+            .inset_0()
+            .size_full(),
+        );
         pane
     }
 }
