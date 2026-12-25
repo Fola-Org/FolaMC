@@ -16,6 +16,11 @@ pub mod modeselect;
 /// Settings helpers the shell uses at startup (theme scheme resolution).
 pub use javaclient::settings::theme_scheme_of;
 
+/// Whether this build was compiled with the opt-in `offline-login` feature.
+pub const fn is_offline_login_enabled() -> bool {
+    cfg!(feature = "offline-login")
+}
+
 /// `crate::launcher` inside the screens = launcher-core (compat shim).
 #[path = "launcher.rs"]
 pub mod launcher;

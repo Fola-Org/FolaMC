@@ -1963,6 +1963,7 @@ impl JavaClientView {
                         let kind_label = match crate::launcher::data::active_account_kind() {
                             Some("microsoft") => "Microsoft account",
                             Some("elyby") => "Ely.By account",
+                            #[cfg(feature = "offline-login")]
                             Some("offline") => "Offline profile",
                             _ => "No active session",
                         };

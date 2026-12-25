@@ -8,6 +8,12 @@ authors.workspace = true
 repository.workspace = true
 description = "FolaMC launcher logic — shared by the desktop app and the Android engine"
 
+[features]
+default = []
+# Opt-in offline profile login: offline account storage, the offline
+# account kind/status, and `launch::offline_account_named`.
+offline-login = []
+
 [dependencies]
 anyhow.workspace = true
 serde.workspace = true

@@ -99,6 +99,7 @@ impl LoaderKind {
 pub(super) enum AddAccountMethod {
     Microsoft,
     ElyBy,
+    #[cfg(feature = "offline-login")]
     Offline,
 }
 
@@ -107,6 +108,7 @@ impl AddAccountMethod {
         match self {
             Self::Microsoft => "Microsoft account",
             Self::ElyBy => "Ely.By account",
+            #[cfg(feature = "offline-login")]
             Self::Offline => "Offline profile",
         }
     }
@@ -116,6 +118,7 @@ impl AddAccountMethod {
         match self {
             Self::Microsoft => "login",
             Self::ElyBy => "key",
+            #[cfg(feature = "offline-login")]
             Self::Offline => "cloud_off",
         }
     }
@@ -137,6 +140,7 @@ pub(super) struct JavaDialogs {
     pub ely_pass_input: Option<Entity<InputState>>,
     pub ely_otp_input: Option<Entity<InputState>>,
     pub ely_busy: bool,
+    #[cfg(feature = "offline-login")]
     pub offline_name_input: Option<Entity<InputState>>,
 
     /// In-flight add-account device flow (shared with the login screen's
@@ -220,6 +224,7 @@ impl JavaDialogs {
             ely_pass_input: None,
             ely_otp_input: None,
             ely_busy: false,
+            #[cfg(feature = "offline-login")]
             offline_name_input: None,
             add_account_gen: 0,
             add_account_code: None,
@@ -658,6 +663,7 @@ impl JavaClientView {
         self.dialogs.ely_otp_input.clone().unwrap()
     }
 
+    #[cfg(feature = "offline-login")]
     fn ensure_offline_name_input(
         &mut self,
         window: &mut Window,
@@ -768,6 +774,7 @@ impl JavaClientView {
 
     /// Add an offline profile from the dialog (unlocked by any premium
     /// account, enforced by the offline body it is entered from).
+    #[cfg(feature = "offline-login")]
     pub(super) fn submit_offline_profile(&mut self, cx: &mut Context<Self>) {
         let name = self
             .dialogs
@@ -817,6 +824,7 @@ impl JavaClientView {
         let body = match method {
             AddAccountMethod::Microsoft => self.render_add_account_microsoft(cx),
             AddAccountMethod::ElyBy => self.render_add_account_elyby(window, cx),
+            #[cfg(feature = "offline-login")]
             AddAccountMethod::Offline => self.render_add_account_offline(window, cx),
         };
         // Method identity line — the chosen entry, always visible above
@@ -1024,6 +1032,7 @@ impl JavaClientView {
         body.into_any_element()
     }
 
+    #[cfg(feature = "offline-login")]
     fn render_add_account_offline(
         &mut self,
         window: &mut Window,

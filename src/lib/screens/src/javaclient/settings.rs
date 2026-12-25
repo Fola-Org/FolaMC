@@ -2347,6 +2347,7 @@ impl JavaClientView {
         let kind_label = match crate::launcher::data::active_account_kind() {
             Some("microsoft") => "Microsoft account",
             Some("elyby") => "Ely.By account",
+            #[cfg(feature = "offline-login")]
             Some("offline") => "Offline profile",
             _ => "No active session",
         };
@@ -2477,7 +2478,10 @@ impl JavaClientView {
                                         .child(match *kind {
                                             "microsoft" => "Microsoft",
                                             "elyby" => "Ely.By",
+                                            #[cfg(feature = "offline-login")]
                                             _ => "Offline",
+                                            #[cfg(not(feature = "offline-login"))]
+                                            _ => "Account",
                                         }),
                                 )
                                 .when(is_active, |el| {
@@ -2497,7 +2501,7 @@ impl JavaClientView {
 
         // ── Add an account — ONE menu, one entry per sign-in method ───────
         let view = cx.entity().downgrade();
-        let add_menu = MaterialMenu::new("java-set-add-account-menu").items([
+        let add_items = vec![
             menu_item(
                 "Microsoft account",
                 "login",
@@ -2516,7 +2520,11 @@ impl JavaClientView {
                     this.open_add_account_dialog(AddAccountMethod::ElyBy, cx);
                 },
             ),
-            menu_item(
+        ];
+        #[cfg(feature = "offline-login")]
+        let add_items = {
+            let mut add_items = add_items;
+            add_items.push(menu_item(
                 "Offline profile",
                 "cloud_off",
                 false,
@@ -2524,8 +2532,10 @@ impl JavaClientView {
                 |this, _window, cx| {
                     this.open_add_account_dialog(AddAccountMethod::Offline, cx);
                 },
-            ),
-        ]);
+            ));
+            add_items
+        };
+        let add_menu = MaterialMenu::new("java-set-add-account-menu").items(add_items);
         let add_body = div().w_full().flex().flex_row().child(
             MenuPopup::new(
                 "java-set-add-account-popup",

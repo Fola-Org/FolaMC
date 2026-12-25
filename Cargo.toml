@@ -53,6 +53,14 @@ readme = "README.md"
 name = "dayz-horizon-m3"
 path = "src/main.rs"
 
+[features]
+default = []
+# Opt-in offline profile login: the Settings ▸ Account "Offline profile"
+# entry, the offline launch prompt, and the offline account backend.
+# Off by default, so standard builds ship without offline login UI,
+# actions, or account storage.
+offline-login = ["folamc-screens/offline-login", "launcher-core/offline-login"]
+
 [dependencies]
 folamc-ui-kit.workspace = true
 folamc-screens.workspace = true

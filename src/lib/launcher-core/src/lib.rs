@@ -13,6 +13,12 @@
 //! Desktop uses the platform data dir (or `DAYZ_MC_HOME`); a mobile host
 //! pins its private storage first via [`data::set_base_dir`].
 
+/// Whether this build was compiled with the opt-in `offline-login` feature.
+/// Standard builds keep offline profile login out of the UI and backend.
+pub const fn is_offline_login_enabled() -> bool {
+    cfg!(feature = "offline-login")
+}
+
 pub mod auth;
 pub mod config;
 pub mod data;
