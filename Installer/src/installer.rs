@@ -295,6 +295,7 @@ impl InstallerView {
             done: 0,
             total: 0,
             error: None,
+            shortcut: None,
         }));
         self.install_state = Some(progress.clone());
         self.install_done_ms = None;

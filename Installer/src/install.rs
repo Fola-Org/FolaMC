@@ -20,7 +20,7 @@ use crate::installer::PendingInstall;
 pub struct InstallProgress {
     /// Downloading → Installing → Done / Failed.
     pub phase: Phase,
-    /// The display version being installed ("0.1.0").
+    /// The display version being installed ("0.1.1").
     pub version: String,
     /// Bytes transferred in the current phase.
     pub done: u64,
@@ -28,6 +28,9 @@ pub struct InstallProgress {
     pub total: u64,
     /// The failure message when `phase == Failed`.
     pub error: Option<String>,
+    /// How the desktop / menu shortcut step ended — one line for the Final
+    /// page ("2 shortcuts created", or why none could be written).
+    pub shortcut: Option<String>,
 }
 
 /// The pipeline's phases — page 4 shows one row per phase.
@@ -118,6 +121,26 @@ pub fn run(pending: PendingInstall, progress: SharedProgress) -> Result<PathBuf>
         };
         detect::write_manifest(&install_dir, &manifest)
             .context("recording the install manifest")?;
+
+        // ── The shortcuts: desktop + applications menu ───────────────────
+        // "When the user is done installing, it creates an app shortcut on
+        // the desktop" — plus the menu entry every launcher reads
+        // (openbox, Hyprland, GNOME/KDE, the Windows Start Menu, the macOS
+        // Applications folder). Shortcut trouble must never fail an
+        // install: the launcher is already in place, the Final page says
+        // what happened to the shortcut.
+        let report = crate::shortcut::create(&install_dir, &pending.version);
+        {
+            let mut state = progress.lock().unwrap();
+            state.shortcut = Some(if report.created.is_empty() {
+                report.skipped.join("; ")
+            } else {
+                report.summary()
+            });
+        }
+        if !report.skipped.is_empty() {
+            tracing::warn!("FolaMC shortcut notes: {}", report.skipped.join("; "));
+        }
 
         {
             let mut state = progress.lock().unwrap();

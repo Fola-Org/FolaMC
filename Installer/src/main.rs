@@ -18,6 +18,7 @@ mod installer;
 mod launch;
 mod pages;
 mod releases;
+mod shortcut;
 mod theme;
 
 fn main() -> Result<()> {

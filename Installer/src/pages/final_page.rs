@@ -55,6 +55,16 @@ pub fn render(view: &mut InstallerView, cx: &mut Context<InstallerView>) -> AnyE
                 .text_align(TextAlign::Center)
                 .child(format!("FolaMC {version} is ready at {}", dir.display())),
         )
+        // The shortcut step's verdict — "2 shortcuts created — FolaMC is in
+        // your applications menu", or the reason none could be written.
+        .when_some(shortcut_line(view), |hero, line| {
+            hero.child(
+                m3_type(div(), TypeRole::BodySmall)
+                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                    .text_align(TextAlign::Center)
+                    .child(line),
+            )
+        })
         // "+ Launch FolaMC" — the spec's checkbox row, default ticked.
         .child(
             div()
@@ -87,6 +97,14 @@ pub fn render(view: &mut InstallerView, cx: &mut Context<InstallerView>) -> AnyE
     .into_any_element()
 }
 
+/// What the shortcut step reported (nothing until the pipeline ran).
+fn shortcut_line(view: &InstallerView) -> Option<String> {
+    view.install_state
+        .as_ref()
+        .and_then(|state| state.lock().ok())
+        .and_then(|state| state.shortcut.clone())
+}
+
 /// The version + folder the final line reports.
 fn install_summary(view: &InstallerView) -> (String, std::path::PathBuf) {
     if let Some(pending) = &view.pending_install {
@@ -96,5 +114,5 @@ fn install_summary(view: &InstallerView) -> (String, std::path::PathBuf) {
         return (manifest.version.clone(), manifest.install_dir.clone());
     }
     // Nothing this wizard installed and no manifest: report the default.
-    ("0.1.0".to_string(), crate::detect::default_complete_dir())
+    ("0.1.1".to_string(), crate::detect::default_complete_dir())
 }

@@ -40,7 +40,7 @@ impl InstallKind {
 /// What the Install step records about a completed installation.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct InstallManifest {
-    /// The display version installed ("0.1.0" — the index's VERSION_STR).
+    /// The display version installed ("0.1.1" — the index's VERSION_STR).
     pub version: String,
     /// The index track number the version came from.
     pub verid: u64,
@@ -313,7 +313,7 @@ mod tests {
         let mut info = InstalledInfo::default();
         info.launcher_info = Some(launcher_core::launcher_info::LauncherInfo {
             verid: 1,
-            version: "0.1.0".to_string(),
+            version: "0.1.1".to_string(),
             channel: "beta".to_string(),
             os: "linux".to_string(),
             arch: "x86_64".to_string(),
