@@ -268,8 +268,16 @@ fn replace_windows(install_dir: &Path, downloaded: &Path) -> Result<()> {
 /// archive carries it). An AppImage install swaps the same way — its
 /// binaries are `folamc.appimage` / `updater.appimage` — and removing a
 /// RUNNING AppImage file is fine: the process keeps its squashfs mount.
+///
+/// The staging folder lives INSIDE the install folder, never in /tmp:
+/// the swap's move must stay on the destination's OWN filesystem — /tmp
+/// is usually tmpfs, and moving tmpfs → ~/.local dies with
+/// EXDEV ("Invalid cross-device link", os error 18). A hidden folder
+/// next to the binaries is writable, same-device, and swept on the way
+/// out (stale ones from crashed runs too).
 fn replace_linux(install_dir: &Path, downloaded: &Path) -> Result<()> {
-    let staging = std::env::temp_dir().join(format!("folamc-update-{}", std::process::id()));
+    sweep_stale_staging(install_dir);
+    let staging = install_dir.join(format!(".folamc-update-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging).context("creating the update staging folder")?;
     extract_zip(downloaded, &staging)?;
@@ -285,8 +293,9 @@ fn replace_linux(install_dir: &Path, downloaded: &Path) -> Result<()> {
             // Linux; the process keeps its inode.
             std::fs::remove_file(&dest).with_context(|| format!("removing the old {name}"))?;
         }
-        // "replace it with new one".
-        std::fs::rename(&new_file, &dest)
+        // "replace it with new one" — same-filesystem here, and the
+        // cross-device fallback catches exotic mounts anyway.
+        update::move_into_place(&new_file, &dest)
             .with_context(|| format!("moving the new {name} into place"))?;
         make_executable(&dest);
         Ok(())
@@ -305,6 +314,22 @@ fn replace_linux(install_dir: &Path, downloaded: &Path) -> Result<()> {
     }
     let _ = std::fs::remove_dir_all(&staging);
     Ok(())
+}
+
+/// Remove `.folamc-update-*` folders previous updater runs left behind —
+/// a crash or a kill between staging and the sweep should not leave the
+/// next update to work around a stale half-unpacked tree.
+fn sweep_stale_staging(install_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(install_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if name.starts_with(".folamc-update-") {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 /// macOS: "do what you know" — a `.dmg` artifact is mounted at a private

@@ -864,6 +864,29 @@ pub fn read_update_info(dir: &Path) -> Result<UpdateInfo> {
     UpdateInfo::parse(&text).context("parsing update.info")
 }
 
+/// Move `from` onto `to`, surviving a filesystem boundary. `rename` is
+/// the atomic fast path but it never crosses devices — staging on tmpfs
+/// (a /tmp default) and installing into `~/.local` dies with EXDEV
+/// ("Invalid cross-device link", os error 18), which is exactly where
+/// the updater's swap tripped. The fallback is the standard cross-device
+/// dance: copy byte-for-byte, then drop the source.
+pub fn move_into_place(from: &Path, to: &Path) -> Result<()> {
+    if let Err(error) = std::fs::rename(from, to) {
+        // Any refusal (EXDEV, a mount flag, a locked target on Windows)
+        // falls back to the copy — the move still lands.
+        tracing::warn!(
+            "renaming {} onto {} refused ({error}) — copying across the boundary instead",
+            from.display(),
+            to.display()
+        );
+        std::fs::copy(from, to)
+            .with_context(|| format!("copying {} onto {}", from.display(), to.display()))?;
+        std::fs::remove_file(from)
+            .with_context(|| format!("removing the moved-away source {}", from.display()))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1270,6 +1293,43 @@ mod tests {
     fn update_info_missing_fields_do_not_parse() {
         assert!(UpdateInfo::parse("").is_none());
         assert!(UpdateInfo::parse("# UPDATE INFO\nCURR_VERSION_ID = 1\n").is_none());
+    }
+
+    // ─── move_into_place — the cross-device swap primitive ───────────────
+
+    #[test]
+    fn move_into_place_moves_the_file_and_leaves_no_source() {
+        let dir = std::env::temp_dir().join(format!("folamc-move-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let from = dir.join("from.appimage");
+        let to = dir.join("to.appimage");
+        std::fs::write(&from, b"the new launcher").unwrap();
+
+        move_into_place(&from, &to).expect("the same-filesystem move succeeds");
+
+        assert!(to.is_file(), "the destination exists");
+        assert!(!from.exists(), "the source is gone after the move");
+        assert_eq!(std::fs::read(&to).unwrap(), b"the new launcher");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn move_into_place_overwrites_what_already_sits_at_the_destination() {
+        // The updater deletes the old binary first, but the move must
+        // also survive a leftover destination (a stale swap target).
+        let dir = std::env::temp_dir().join(format!("folamc-move-over-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let from = dir.join("from.appimage");
+        let to = dir.join("to.appimage");
+        std::fs::write(&from, b"new").unwrap();
+        std::fs::write(&to, b"old").unwrap();
+
+        move_into_place(&from, &to).expect("the move over the old file succeeds");
+
+        assert_eq!(std::fs::read(&to).unwrap(), b"new");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // ─── The artifact download survives a stalled connection ───────────────
