@@ -1,5 +1,5 @@
-pub const DEFAULT_VERSION: &str = "0.1.0";
-pub const VERID: u64 = 2;
+pub const DEFAULT_VERSION: &str = "0.1.1";
+pub const VERID: u64 = 3;
 
 /// The launcher's user-facing version.
 ///
