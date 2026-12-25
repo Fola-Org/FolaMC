@@ -20,6 +20,7 @@ pub mod deps;
 pub mod discord;
 pub mod downloads;
 pub mod elyby;
+pub mod frosty;
 pub mod java;
 pub mod launcher_info;
 pub mod palette;

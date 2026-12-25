@@ -28,6 +28,7 @@ use std::ops::Range;
 
 mod details;
 mod dialogs;
+mod frosty;
 mod home_bg;
 pub(super) mod launch;
 mod modpack;
@@ -576,6 +577,12 @@ pub struct JavaClientView {
     settings_section_dir: f32,
     // M3E rotating shape background, animated on the Home tab only.
     home_bg: home_bg::HomeBackground,
+    /// Frosty Glass (Android 17 window blurs): the baked frosted wallpaper
+    /// behind a translucent client, with its tint painted over.
+    frost_bg: frosty::FrostBackground,
+    /// Whether the window-level background appearance was last applied ON
+    /// for Frosty Glass (None = never). Only transitions touch the window.
+    frosty_applied: Option<bool>,
     entrance_hero: M3Motion,
     entrance_footer: M3Motion,
 }
@@ -1025,6 +1032,8 @@ impl JavaClientView {
             settings_section_t: M3Motion::spatial(1.0, now),
             settings_section_dir: 1.0,
             home_bg: home_bg::HomeBackground::new(0x2A10_F3C1 & 0xFFFF, now),
+            frost_bg: frosty::FrostBackground::new(),
+            frosty_applied: None,
             // The Home hero + footer land bouncy (M3E expressive damping
             // 0.65): a visible overshoot, not just a settle.
             entrance_hero: M3Motion::bouncy(0.0, now),
@@ -3312,6 +3321,32 @@ impl JavaClientView {
 impl Render for JavaClientView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now_ms = self.now_ms();
+
+        // Frosty Glass (Android 17's window blurs): the WINDOW itself goes
+        // translucent-blurred where the platform supports it (macOS
+        // vibrancy, Windows 11's DWM backdrop, Wayland's
+        // ext-background-effects / kde-blur), and the baked frosted
+        // wallpaper behind the client re-bakes whenever a knob moves.
+        // The appearance call only runs on a real on/off transition.
+        let frosty_on = self.settings.data.appearance.frosty_glass;
+        if self.frosty_applied != Some(frosty_on) {
+            window.set_background_appearance(if frosty_on {
+                WindowBackgroundAppearance::Blurred
+            } else {
+                WindowBackgroundAppearance::Opaque
+            });
+            self.frosty_applied = Some(frosty_on);
+            if frosty_on {
+                tracing::info!("Frosty Glass on — the window is frosted");
+            } else {
+                tracing::info!("Frosty Glass off");
+            }
+        }
+        if frosty_on {
+            self.frost_bg
+                .tick(&self.settings.data.appearance.frosty, cx);
+        }
+
         let animating = self.tick_motions(now_ms);
         // A running game keeps requesting frames — that is what makes the
         // Console tab stream (tick_live_games polls the child + shows new
@@ -3393,9 +3428,25 @@ impl Render for JavaClientView {
                 div().into_any_element(),
             )
         } else {
+            // Frosty Glass ▸ Windows & Blurs ▸ "frost the top bar and
+            // rail": the chrome paints at 85% so the frost behind it
+            // shows through — without touching the shared components.
+            let frosty_chrome = frosty_on
+                && self.settings.data.appearance.frosty.blur_chrome;
+            let chrome_veil = |el: Div| {
+                if frosty_chrome {
+                    el.opacity(0.85).rounded(px(14.0))
+                } else {
+                    el
+                }
+            };
             (
-                self.render_topbar(cx).into_any_element(),
-                self.render_rail(cx).into_any_element(),
+                chrome_veil(div())
+                    .child(self.render_topbar(cx))
+                    .into_any_element(),
+                chrome_veil(div())
+                    .child(self.render_rail(cx))
+                    .into_any_element(),
                 match self.selected_nav {
                     0 => self.render_home(now_ms, cx),
                     1 => {
@@ -3576,7 +3627,19 @@ impl Render for JavaClientView {
             .size_full()
             .relative()
             .overflow_hidden()
-            .bg(color(ColorRole::SURFACE))
+            // Frosty Glass: the frosted wallpaper + the user's tint paint
+            // under everything, and the pane corners follow the user's
+            // radius (outside them the window stays transparent, so the
+            // compositor's blur of the desktop is the only thing there).
+            .when(frosty_on, |el| {
+                el.rounded(px(
+                    self.settings.data.appearance.frosty.corner_radius.min(64) as f32,
+                ))
+                .child(self.frost_bg.render(&self.settings.data.appearance.frosty))
+            })
+            // Off (or while the very first bake runs, before the pane
+            // exists): the plain opaque Material surface.
+            .when(!frosty_on, |el| el.bg(color(ColorRole::SURFACE)))
             // QoL: keyboard surface for the Java client — hosts the `n`
             // quick-create binding (see `CreateInstanceQuick`).
             .track_focus(&self.focus_handle)

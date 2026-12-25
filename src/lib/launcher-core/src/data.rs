@@ -722,6 +722,110 @@ pub struct AppearanceSettings {
     /// a saved palette is a plain string.
     #[serde(default)]
     pub background_seed: String,
+    /// "Frosty Glass": Android 17's window blurs (source.android.com/docs/
+    /// core/display/window-blurs) — the desktop behind the launcher is
+    /// blurred and tinted through a translucent window. Off by default.
+    #[serde(default)]
+    pub frosty_glass: bool,
+    /// Every knob of the frosty glass look. Kept even while the feature is
+    /// off, so turning it back on restores the exact look.
+    #[serde(default)]
+    pub frosty: FrostyGlassSettings,
+}
+
+/// The Frosty Glass look (Appearance ▸ Windows & Blurs): what gets blurred,
+/// how strong, and which tint rides on top. Everything lives in settings.json
+/// under `appearance.frosty`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct FrostyGlassSettings {
+    /// The blur radius in dp — the "blur_radius" of Android's window blur,
+    /// how far the desktop behind the window smears out.
+    #[serde(default = "default_frosty_radius")]
+    pub blur_radius: u32,
+    /// How strong the window-level blur is, 0-100% — below 100 the blur is
+    /// mixed with a clear view of the desktop.
+    #[serde(default = "default_frosty_strength")]
+    pub blur_strength: u32,
+    /// The tint colour painted over the blur, `#rrggbb`.
+    #[serde(default = "default_frosty_tint")]
+    pub tint: String,
+    /// How opaque that tint is, 0-100%.
+    #[serde(default = "default_frosty_tint_opacity")]
+    pub tint_opacity: u32,
+    /// Colour saturation of the blurred content behind, 0-200% (Android's
+    /// blur "saturation" knob; >100% makes the frost pop).
+    #[serde(default = "default_frosty_saturation")]
+    pub saturation: u32,
+    /// Film grain over the frost, 0-100% — 0 is plain glass.
+    #[serde(default)]
+    pub noise: u32,
+    /// The corner radius of the launcher's frosted pane, in px.
+    #[serde(default = "default_frosty_corner_radius")]
+    pub corner_radius: u32,
+    /// Whether the side rail + top bar share the frost.
+    #[serde(default = "default_frosty_chrome")]
+    pub blur_chrome: bool,
+    /// Whether the fullscreen Settings page shares the frost.
+    #[serde(default = "default_frosty_chrome")]
+    pub blur_settings_page: bool,
+}
+
+fn default_frosty_radius() -> u32 {
+    24
+}
+fn default_frosty_strength() -> u32 {
+    60
+}
+fn default_frosty_tint() -> String {
+    "#1B1B1F".to_string()
+}
+fn default_frosty_tint_opacity() -> u32 {
+    55
+}
+fn default_frosty_saturation() -> u32 {
+    110
+}
+fn default_frosty_corner_radius() -> u32 {
+    18
+}
+fn default_frosty_chrome() -> bool {
+    true
+}
+
+impl Default for FrostyGlassSettings {
+    fn default() -> Self {
+        Self {
+            blur_radius: default_frosty_radius(),
+            blur_strength: default_frosty_strength(),
+            tint: default_frosty_tint(),
+            tint_opacity: default_frosty_tint_opacity(),
+            saturation: default_frosty_saturation(),
+            noise: 0,
+            corner_radius: default_frosty_corner_radius(),
+            blur_chrome: default_frosty_chrome(),
+            blur_settings_page: default_frosty_chrome(),
+        }
+    }
+}
+
+impl FrostyGlassSettings {
+    /// The tint colour as a `#rrggbb` u32 (0xRRGGBB); the default tint when
+    /// the stored string does not parse.
+    pub fn tint_rgb(&self) -> u32 {
+        let hex = self.tint.trim().trim_start_matches('#');
+        if hex.len() == 6 {
+            if let Ok(value) = u32::from_str_radix(&hex.to_ascii_lowercase(), 16) {
+                return value;
+            }
+        }
+        0x1B1B1F
+    }
+
+    /// The tint colour as GPUI's 0xRRGGBBAA (alpha from `tint_opacity`).
+    pub fn tint_argb(&self) -> u32 {
+        let alpha = (self.tint_opacity.clamp(0, 100) as f32 / 100.0 * 255.0).round() as u32;
+        (self.tint_rgb() << 8) | (alpha & 0xFF)
+    }
 }
 
 fn default_background_source() -> String {
@@ -743,6 +847,8 @@ impl Default for AppearanceSettings {
             background_source: default_background_source(),
             background_picture: String::new(),
             background_seed: String::new(),
+            frosty_glass: false,
+            frosty: FrostyGlassSettings::default(),
         }
     }
 }
@@ -1095,6 +1201,45 @@ mod tests {
         assert_eq!(back.appearance.background_seed, "#1a2b3c");
         assert_eq!(back.custom_palettes.len(), 1);
         assert_eq!(back.custom_palettes[0].name, "Dusk");
+    }
+
+    #[test]
+    fn frosty_glass_is_off_by_default_and_fully_round_trips() {
+        // A settings.json written before Frosty Glass existed: no
+        // frosty_glass / frosty keys at all — the feature must load OFF,
+        // not crash, and carry its own defaults.
+        let old = r#"{"engine":null,"version":null,"game_args":"","auto_update":true,
+            "appearance":{"theme":"sage_ivory","mode":"dark","contrast":"standard"}}"#;
+        let settings: LauncherSettings = serde_json::from_str(old).unwrap();
+        assert!(!settings.appearance.frosty_glass);
+        assert_eq!(settings.appearance.frosty.blur_radius, 24);
+        assert_eq!(settings.appearance.frosty.tint_rgb(), 0x1B1B1F);
+
+        // The user's exact look survives a save/load round trip, and the
+        // tint alpha rides tint_opacity into the 0xAARRGGBB-free form the
+        // renderer paints (0xRRGGBBAA: alpha last).
+        let mut settings = settings;
+        settings.appearance.frosty_glass = true;
+        settings.appearance.frosty.blur_radius = 80;
+        settings.appearance.frosty.blur_strength = 45;
+        settings.appearance.frosty.tint = "#4F2E8C".into();
+        settings.appearance.frosty.tint_opacity = 100;
+        settings.appearance.frosty.saturation = 200;
+        settings.appearance.frosty.noise = 12;
+        settings.appearance.frosty.corner_radius = 0;
+        settings.appearance.frosty.blur_chrome = false;
+        let json = serde_json::to_string(&settings).unwrap();
+        let mut back: LauncherSettings = serde_json::from_str(&json).unwrap();
+        assert!(back.appearance.frosty_glass);
+        assert_eq!(back.appearance.frosty.blur_radius, 80);
+        assert_eq!(back.appearance.frosty.tint, "#4F2E8C");
+        assert_eq!(back.appearance.frosty.tint_rgb(), 0x4F2E8C);
+        assert_eq!(back.appearance.frosty.tint_argb(), 0x4F2E8CFF);
+        assert!(!back.appearance.frosty.blur_chrome);
+
+        // A malformed tint falls back to the default instead of panicking.
+        back.appearance.frosty.tint = "not a colour".into();
+        assert_eq!(back.appearance.frosty.tint_rgb(), 0x1B1B1F);
     }
 
     #[test]
