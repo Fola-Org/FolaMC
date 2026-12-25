@@ -119,17 +119,29 @@ pub(crate) const WINDOW_H: f32 = 600.0;
 
 impl InstallerView {
     pub fn new(_cx: &mut Context<Self>) -> Self {
+        // Installed detection runs once up front: page 2's Reinstall row
+        // and page 3's Update row both read it.
+        let installed = detect::detect_installed();
+        // The wizard's channel TARGET starts on the channel the installed
+        // build actually runs (launcher.info's CHANNEL — "beta" when a
+        // Beta build ever ran here): updating a Beta install means
+        // fetching the Beta channel's list, not Release's — the same
+        // floor the launcher's own update check runs. No install (or a
+        // pre-channel launcher.info) keeps the Release default.
+        let channel = installed
+            .launcher_info
+            .as_ref()
+            .map(|info| UpdateChannel::parse(&info.channel))
+            .unwrap_or_default();
         Self {
             page: Page::Welcome,
-            // Installed detection runs once up front: page 2's Reinstall row
-            // and page 3's Update row both read it.
-            installed: detect::detect_installed(),
+            installed,
             selected_kind: InstallKind::Complete,
             complete_input: None,
             portable_input: None,
             browse: None,
             version_choice: VersionChoice::Latest,
-            channel: UpdateChannel::Release,
+            channel,
             version_rows: None,
             version_fetch: None,
             picker_open: false,
