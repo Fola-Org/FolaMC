@@ -1,13 +1,16 @@
 //! Frosty Glass for the Java client: the Android 17 window-blur look
-//! (source.android.com/docs/core/display/window-blurs) painted as the
-//! launcher's own frosted background.
+//! (source.android.com/docs/core/display/window-blurs) as the launcher's
+//! frosted PANEL background.
 //!
 //! The frosted wallpaper is BAKED off the UI thread by launcher-core
 //! (`launcher_core::frosty::generate` — blur radius, strength, saturation
 //! and grain all live in that pass), cached as one PNG in the data folder.
-//! This element watches the settings, re-bakes when a knob moves, and
-//! paints the cached image under a colour tint whose hue and opacity are
-//! the user's too — nothing about the frost is hard-coded.
+//! The client mounts the pane INSIDE its panels — under the content panel
+//! (and behind the top bar / rail when their knob is on) — so the frost
+//! REPLACES the panels' background instead of taking the whole window
+//! over. This element watches the settings, re-bakes when a knob moves,
+//! and paints the cached image under a colour tint whose hue and opacity
+//! are the user's too — nothing about the frost is hard-coded.
 //!
 //! Perf rules (same SUPER CHECK as home_bg): the bake never touches the UI
 //! thread, the image is re-decoded only when the cache file changes, and

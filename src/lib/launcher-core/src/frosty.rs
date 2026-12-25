@@ -5,17 +5,21 @@
 //! Android blurs the content *behind* a window and dims/tints the result;
 //! the desktop translation here has two halves:
 //!
-//! 1. **The window itself goes translucent-blurred** where the platform
-//!    supports it (`WindowBackgroundAppearance::Blurred` — macOS vibrancy,
-//!    Windows 11's DWM backdrop, Wayland's ext-background-effects /
-//!    kde-blur, e.g. KDE Plasma and Hyprland's compositors).
-//! 2. **A frosted copy of the user's desktop wallpaper is baked inside the
-//!    app** so every knob really does something on every machine,
-//!    including compositors without a blur protocol: the wallpaper is
-//!    loaded, downscaled, Gaussian-blurred by the user's radius, mixed
-//!    with the sharp original by the user's strength, saturation-shifted,
-//!    grain-speckled and cached as one PNG in the data folder. The UI
-//!    paints it under a configurable colour tint and corner radius.
+//! 1. **A frosted copy of the user's desktop wallpaper is baked inside the
+//!    app** so every knob really does something on every machine: the
+//!    wallpaper is loaded, downscaled, Gaussian-blurred by the user's
+//!    radius, mixed with the sharp original by the user's strength,
+//!    saturation-shifted, grain-speckled and cached as one PNG in the data
+//!    folder. The UI mounts that pane INSIDE the launcher's panels (under
+//!    the content panel, behind the top bar / rail when their knob is on),
+//!    under a configurable colour tint and corner radius — the frost
+//!    replaces the PANELS' background; the window itself keeps a plain
+//!    opaque Material surface.
+//! 2. The pane imitates the compositor's own blur of the desktop behind a
+//!    translucent window (macOS vibrancy, Windows 11's DWM backdrop,
+//!    Wayland's ext-background-effects / kde-blur) — the bake carries the
+//!    same look onto every machine, compositors without a blur protocol
+//!    included.
 //!
 //! Everything persists through `appearance.frosty`
 //! ([`crate::data::FrostyGlassSettings`]).

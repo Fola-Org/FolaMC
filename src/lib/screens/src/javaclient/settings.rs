@@ -698,8 +698,8 @@ impl JavaClientView {
     }
 
     /// Toggle Frosty Glass — the master switch (Appearance ▸ Frosty Glass).
-    /// The client's render applies the window-level blur on its next
-    /// frame and starts the frost bake; this only flips the flag.
+    /// The client's panels pick the frosted background up on their next
+    /// frame and the frost bake starts; this only flips the flag.
     fn set_frosty_glass(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.settings.data.appearance.frosty_glass == on {
             return;
@@ -707,7 +707,7 @@ impl JavaClientView {
         self.settings.data.appearance.frosty_glass = on;
         self.save_settings_status(
             if on {
-                "Frosty Glass on — the frosted window is baking."
+                "Frosty Glass on — the frosted panels are baking."
             } else {
                 "Frosty Glass off."
             },
@@ -2080,8 +2080,10 @@ impl JavaClientView {
         let content = self.render_settings_section(section, window, cx);
 
         // Frosty Glass ▸ Windows & Blurs ▸ "frost the Settings page": the
-        // fullscreen page paints translucent, so the frosted client
-        // behind it still breathes through the Settings menu.
+        // page paints its OWN frosted pane under a translucent surface —
+        // the frost replaces the page's background (the window behind the
+        // page stays a plain Material surface; the frost never covers the
+        // whole launcher).
         let frosty_page = self.settings.data.appearance.frosty_glass
             && self.settings.data.appearance.frosty.blur_settings_page;
         let page_bg = if frosty_page {
@@ -2090,29 +2092,62 @@ impl JavaClientView {
             color(ColorRole::SURFACE)
         };
 
-        div()
-            .size_full()
+        let page_body = if frosty_page {
+            // The frosted pane is the page's background layer (absolute,
+            // first child = painted under); the translucent surface rides
+            // over it.
+            div()
+                .size_full()
+                .relative()
+                .child(div().absolute().inset_0().child(
+                    self.frost_bg
+                        .render(&self.settings.data.appearance.frosty),
+                ))
+                .child(
+                    div()
+                        .size_full()
+                        .bg(page_bg)
+                        .flex()
+                        .flex_col()
+                        .child(top)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .w_full()
+                                .flex()
+                                .flex_row()
+                                .child(nav)
+                                .child(content),
+                        ),
+                )
+        } else {
+            div()
+                .size_full()
+                .bg(page_bg)
+                .flex()
+                .flex_col()
+                .child(top)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .child(nav)
+                        .child(content),
+                )
+        };
+
+        page_body
             .absolute()
             .inset_0()
-            .bg(page_bg)
             // Shared axis: the page slides in from the right and fades up
             // as it opens, and slides back out to the right as it closes
             // (the same spring drives panel_p both ways).
             .opacity(panel_p.clamp(0.0, 1.0))
             .ml(px(40.0 * (1.0 - panel_p)))
-            .flex()
-            .flex_col()
-            .child(top)
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .flex()
-                    .flex_row()
-                    .child(nav)
-                    .child(content),
-            )
             .into_any_element()
     }
 
@@ -2971,7 +3006,7 @@ impl JavaClientView {
                 cx,
                 "java-set-frosty-glass",
                 "Frosty Glass",
-                "Android 17 window blurs — the desktop behind FolaMC is blurred and tinted through a translucent window. Off by default.",
+                "Android 17 window blurs — the launcher's panels turn into frosted glass: the desktop wallpaper, blurred and tinted, replaces the panels' background. Off by default.",
                 frosty_on,
                 |this, on, _window, cx| {
                     this.set_frosty_glass(*on, cx);

@@ -1134,7 +1134,12 @@ impl JavaClientView {
             .h_full()
             .flex()
             .flex_col()
-            .bg(color(ColorRole::SURFACE))
+            // Frosty Glass: no surface of the page's own — the frosted
+            // panel host behind it shows through.
+            .when(
+                !self.settings.data.appearance.frosty_glass,
+                |el| el.bg(color(ColorRole::SURFACE)),
+            )
             .opacity((0.35 + 0.65 * page_p).clamp(0.0, 1.0))
             .pt(px(8.0 * (1.0 - page_p)))
             .child(

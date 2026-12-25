@@ -582,11 +582,8 @@ pub struct JavaClientView {
     // the two pages never look like copies).
     instances_bg: home_bg::HomeBackground,
     /// Frosty Glass (Android 17 window blurs): the baked frosted wallpaper
-    /// behind a translucent client, with its tint painted over.
+    /// that backs the launcher's frosted PANELS, with its tint painted over.
     frost_bg: frosty::FrostBackground,
-    /// Whether the window-level background appearance was last applied ON
-    /// for Frosty Glass (None = never). Only transitions touch the window.
-    frosty_applied: Option<bool>,
     entrance_hero: M3Motion,
     entrance_footer: M3Motion,
 }
@@ -1038,7 +1035,6 @@ impl JavaClientView {
             home_bg: home_bg::HomeBackground::new(0x2A10_F3C1 & 0xFFFF, now),
             instances_bg: home_bg::HomeBackground::new(0x5EED_BEEF & 0xFFFF, now),
             frost_bg: frosty::FrostBackground::new(),
-            frosty_applied: None,
             // The Home hero + footer land bouncy (M3E expressive damping
             // 0.65): a visible overshoot, not just a settle.
             entrance_hero: M3Motion::bouncy(0.0, now),
@@ -2468,7 +2464,12 @@ impl JavaClientView {
             .h_full()
             .relative()
             .overflow_hidden()
-            .bg(color(ColorRole::SURFACE))
+            // Frosty Glass: no surface of the page's own — the frosted
+            // panel host behind it IS the background.
+            .when(
+                !self.settings.data.appearance.frosty_glass,
+                |el| el.bg(color(ColorRole::SURFACE)),
+            )
             // M3 Expressive rotating shape background, painted behind the
             // content (see home_bg).
             .child(self.home_bg.render())
@@ -3078,7 +3079,12 @@ impl JavaClientView {
             .h_full()
             .relative()
             .overflow_hidden()
-            .bg(color(ColorRole::SURFACE))
+            // Frosty Glass: the page paints no surface of its own — the
+            // frosted panel host behind it shows through.
+            .when(
+                !self.settings.data.appearance.frosty_glass,
+                |el| el.bg(color(ColorRole::SURFACE)),
+            )
             .child(
                 div()
                     .size_full()
@@ -3144,7 +3150,12 @@ impl JavaClientView {
             .h_full()
             .flex()
             .flex_col()
-            .bg(color(ColorRole::SURFACE))
+            // Frosty Glass: no surface of the page's own — the frosted
+            // panel host behind it shows through.
+            .when(
+                !self.settings.data.appearance.frosty_glass,
+                |el| el.bg(color(ColorRole::SURFACE)),
+            )
             // Same page padding as Discover/Skins.
             .px(rem(24.0))
             .pt(rem(20.0))
@@ -3339,26 +3350,13 @@ impl Render for JavaClientView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now_ms = self.now_ms();
 
-        // Frosty Glass (Android 17's window blurs): the WINDOW itself goes
-        // translucent-blurred where the platform supports it (macOS
-        // vibrancy, Windows 11's DWM backdrop, Wayland's
-        // ext-background-effects / kde-blur), and the baked frosted
-        // wallpaper behind the client re-bakes whenever a knob moves.
-        // The appearance call only runs on a real on/off transition.
+        // Frosty Glass (Android 17's window blurs): the frost replaces the
+        // PANELS' backgrounds — the frosted-wallpaper pane lives inside the
+        // content panel (and behind the top bar / rail when their knob is
+        // on), not over the whole window. The window itself stays a plain
+        // opaque Material surface; the frost pane re-bakes whenever a knob
+        // moves.
         let frosty_on = self.settings.data.appearance.frosty_glass;
-        if self.frosty_applied != Some(frosty_on) {
-            window.set_background_appearance(if frosty_on {
-                WindowBackgroundAppearance::Blurred
-            } else {
-                WindowBackgroundAppearance::Opaque
-            });
-            self.frosty_applied = Some(frosty_on);
-            if frosty_on {
-                tracing::info!("Frosty Glass on — the window is frosted");
-            } else {
-                tracing::info!("Frosty Glass off");
-            }
-        }
         if frosty_on {
             self.frost_bg
                 .tick(&self.settings.data.appearance.frosty, cx);
@@ -3446,24 +3444,50 @@ impl Render for JavaClientView {
             )
         } else {
             // Frosty Glass ▸ Windows & Blurs ▸ "frost the top bar and
-            // rail": the chrome paints at 85% so the frost behind it
-            // shows through — without touching the shared components.
+            // rail": the chrome's own frosted pane (bounded to its rounded
+            // rect) sits UNDER the component, which paints at 85% so the
+            // frost shows through — without touching the shared components
+            // and without frosting the whole window.
             let frosty_chrome = frosty_on
                 && self.settings.data.appearance.frosty.blur_chrome;
-            let chrome_veil = |el: Div| {
-                if frosty_chrome {
-                    el.opacity(0.85).rounded(px(14.0))
-                } else {
-                    el
-                }
+            let frosty_settings = self.settings.data.appearance.frosty.clone();
+            let topbar_el = if frosty_chrome {
+                div()
+                    .relative()
+                    .overflow_hidden()
+                    .rounded(px(14.0))
+                    .child(div().absolute().inset_0().child(
+                        self.frost_bg.render(&frosty_settings),
+                    ))
+                    .child(
+                        div()
+                            .size_full()
+                            .opacity(0.85)
+                            .child(self.render_topbar(cx)),
+                    )
+            } else {
+                div().child(self.render_topbar(cx))
+            };
+            let rail_el = if frosty_chrome {
+                div()
+                    .relative()
+                    .overflow_hidden()
+                    .rounded(px(14.0))
+                    .child(div().absolute().inset_0().child(
+                        self.frost_bg.render(&frosty_settings),
+                    ))
+                    .child(
+                        div()
+                            .size_full()
+                            .opacity(0.85)
+                            .child(self.render_rail(cx)),
+                    )
+            } else {
+                div().child(self.render_rail(cx))
             };
             (
-                chrome_veil(div())
-                    .child(self.render_topbar(cx))
-                    .into_any_element(),
-                chrome_veil(div())
-                    .child(self.render_rail(cx))
-                    .into_any_element(),
+                topbar_el.into_any_element(),
+                rail_el.into_any_element(),
                 match self.selected_nav {
                     0 => self.render_home(now_ms, cx),
                     1 => {
@@ -3653,19 +3677,11 @@ impl Render for JavaClientView {
             .size_full()
             .relative()
             .overflow_hidden()
-            // Frosty Glass: the frosted wallpaper + the user's tint paint
-            // under everything, and the pane corners follow the user's
-            // radius (outside them the window stays transparent, so the
-            // compositor's blur of the desktop is the only thing there).
-            .when(frosty_on, |el| {
-                el.rounded(px(
-                    self.settings.data.appearance.frosty.corner_radius.min(64) as f32,
-                ))
-                .child(self.frost_bg.render(&self.settings.data.appearance.frosty))
-            })
-            // Off (or while the very first bake runs, before the pane
-            // exists): the plain opaque Material surface.
-            .when(!frosty_on, |el| el.bg(color(ColorRole::SURFACE)))
+            // The window itself keeps the plain opaque Material surface —
+            // Frosty Glass frosts the PANELS (the content host + the
+            // chrome veil above), it no longer takes the whole window
+            // over with a frosted background layer.
+            .bg(color(ColorRole::SURFACE))
             // QoL: keyboard surface for the Java client — hosts the `n`
             // quick-create binding (see `CreateInstanceQuick`).
             .track_focus(&self.focus_handle)
@@ -3710,14 +3726,53 @@ impl Render for JavaClientView {
                 }
             }))
             .child(
+                // The client column: top bar over the rail + content row.
+                // Frosty Glass: the CONTENT panel is the frosted one — its
+                // host carries the frosted-wallpaper pane under the tab
+                // (the tab pages drop their own surface background while
+                // frosty is on), so the frost replaces the panel's
+                // background instead of covering the whole window.
                 div().size_full().flex().flex_col().child(topbar).child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .flex_row()
-                        .child(rail)
-                        .child(center),
+                    if frosty_on {
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .flex_row()
+                            .child(rail)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .flex()
+                                    .flex_row()
+                                    .relative()
+                                    .overflow_hidden()
+                                    .rounded(px(
+                                        self.settings
+                                            .data
+                                            .appearance
+                                            .frosty
+                                            .corner_radius
+                                            .min(64) as f32,
+                                    ))
+                                    .child(
+                                        div().absolute().inset_0().child(
+                                            self.frost_bg
+                                                .render(&self.settings.data.appearance.frosty),
+                                        ),
+                                    )
+                                    .child(center),
+                            ),
+                    } else {
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .flex_row()
+                            .child(rail)
+                            .child(center)
+                    },
                 ),
             )
             .child(settings_page)
