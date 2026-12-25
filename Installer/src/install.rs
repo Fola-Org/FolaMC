@@ -280,12 +280,18 @@ fn extract_zip(
                 let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(mode));
             }
         }
-        // Remember the launcher binary-ish marker for the Launch step.
+        // Remember the launcher binary-ish marker for the Launch step —
+        // every name the artifact ships it under, AppImage included
+        // (the Linux zip's launcher is folamc.appimage).
         let name = relative
             .file_name()
             .map(|name| name.to_string_lossy().to_lowercase())
             .unwrap_or_default();
-        if marker.is_none() && (name == "folamc" || name == "folamc.exe") {
+        if marker.is_none()
+            && (name == "folamc"
+                || name == "folamc.exe"
+                || name == "folamc.appimage")
+        {
             marker = Some(dest);
         }
 

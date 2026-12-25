@@ -11,9 +11,15 @@ use std::path::{Path, PathBuf};
 
 /// Find the FolaMC launcher inside the install folder, or the installer
 /// package when the artifact shipped as `.msi`/`.dmg`.
+///
+/// The launcher's own name per layout: `folamc.exe` / `folamc` (the
+/// platform zip's plain binary), and `folamc.appimage` — the Linux
+/// AppImage artifact, which is what the workflow actually ships (the
+/// shortcut and Launch steps both went "no launcher binary found" over
+/// it). A `bin/` and a `FolaMC/` subfolder layout are covered too.
 pub fn find_launcher(dir: &Path) -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
-    for name in ["folamc.exe", "folamc"] {
+    for name in ["folamc.exe", "folamc", "folamc.appimage"] {
         candidates.push(dir.join(name));
         candidates.push(dir.join("bin").join(name));
         candidates.push(dir.join("FolaMC").join(name));
@@ -35,6 +41,42 @@ pub fn find_launcher(dir: &Path) -> Option<PathBuf> {
         candidates.append(&mut packages);
     }
     candidates.into_iter().find(|path| path.is_file())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_appimage_layout_is_a_launcher_the_finder_picks() {
+        // The Linux artifact ships folamc.appimage — the name both the
+        // shortcut step and the Final page's Launch went "no launcher
+        // binary found" over (the user's run log).
+        let dir = std::env::temp_dir().join(format!("folamc-launch-find-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let appimage = dir.join("folamc.appimage");
+        std::fs::write(&appimage, b"#!appimage").unwrap();
+
+        let found = find_launcher(&dir).expect("the AppImage is the launcher");
+        assert_eq!(found, appimage);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_plain_binary_names_still_win_first() {
+        let dir = std::env::temp_dir().join(format!("folamc-launch-plain-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        std::fs::write(dir.join("bin").join("folamc"), b"bin").unwrap();
+        std::fs::write(dir.join("folamc.appimage"), b"img").unwrap();
+
+        let found = find_launcher(&dir).expect("a launcher is found");
+        assert_eq!(found, dir.join("bin").join("folamc"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// Start FolaMC (or its installer package) detached from the wizard — the
