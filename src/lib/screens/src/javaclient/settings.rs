@@ -382,6 +382,12 @@ pub(super) struct SettingsState {
     /// flipping it OFF installs the latest Release right away without
     /// asking (a downgrade to the stable line is always what "off" means).
     pub beta_confirm_open: bool,
+    /// A BETA build's "Get Beta Release" switch was just flipped OFF —
+    /// the leave-Beta confirm dialog is asking whether to install the
+    /// latest Release over this Beta build. (A Release build's "off"
+    /// installs right away; a Beta build's channel is the BUILD itself,
+    /// so leaving it swaps the binary — that deserves a confirm.)
+    pub leave_beta_confirm_open: bool,
 }
 
 /// Live state of the Settings ▸ Update menu: the FolaAssets check and the
@@ -466,6 +472,7 @@ impl SettingsState {
             frosty_corner_slider: None,
             update: UpdateUi::default(),
             beta_confirm_open: false,
+            leave_beta_confirm_open: false,
         }
     }
 
@@ -508,6 +515,7 @@ impl SettingsState {
         self.frosty_noise_slider = None;
         self.frosty_corner_slider = None;
         self.beta_confirm_open = false;
+        self.leave_beta_confirm_open = false;
     }
 }
 
@@ -5681,11 +5689,17 @@ impl JavaClientView {
     // latest published version with its release date and the last time
     // a check ran, and hands the install to the bundled updater.
 
-    /// Which channel this build checks: the "Get Beta Release" switch
-    /// reads/writes `updater.beta_channel` — Beta preview builds instead
-    /// of the stable Release line.
+    /// Which channel this build checks: the BUILD's own channel is the
+    /// floor — a Beta build checks (and hands the updater) the Beta
+    /// channel no matter what the switch says, because its verid only
+    /// means anything on the beta line (a Beta build comparing against
+    /// Release ids is exactly how "0.1.1 beta -> 0.1.0 release" got
+    /// offered as an update). On top of the floor, the "Get Beta
+    /// Release" switch opts a RELEASE build into Beta; the reverse —
+    /// a Beta build going back to Release — is the switch's own
+    /// leave-Beta flow (a confirm dialog, then the Release install).
     fn update_channel(&self) -> crate::launcher::update::UpdateChannel {
-        if self.settings.data.updater.beta_channel {
+        if crate::version::is_beta() || self.settings.data.updater.beta_channel {
             crate::launcher::update::UpdateChannel::Beta
         } else {
             crate::launcher::update::UpdateChannel::Release
@@ -5900,14 +5914,20 @@ impl JavaClientView {
 
     /// Install the newest release `channel` publishes, whatever it is —
     /// the shared engine under [`Self::install_update`] (the newest known
-    /// version) and the beta toggle's two flows (the latest Beta when the
-    /// switch flips on and is confirmed; the latest Release when it flips
-    /// off — leaving Beta is a downgrade to the stable line, so "newer
-    /// than the running build" must NOT gate it). Fetches the channel's
-    /// index in the background, then hands off to the bundled updater
-    /// exactly like `install_update`.
-    pub(super) fn install_channel_release(&mut self, cx: &mut Context<Self>) {
-        let channel = self.update_channel();
+    /// version) and the channel flows: the latest Beta when a Release
+    /// build joins Beta (and confirms), and the latest Release when any
+    /// build leaves Beta — "newer than the running build" must NOT gate
+    /// a channel switch (leaving Beta is a downgrade by design). The
+    /// target is passed EXPLICITLY, never read off [`Self::update_channel`]:
+    /// a Beta build's effective channel is Beta (the floor), so the
+    /// leave-Beta flow could never resolve Release through it. Fetches
+    /// the channel's index in the background, then hands off to the
+    /// bundled updater exactly like `install_update`.
+    pub(super) fn install_channel_release(
+        &mut self,
+        channel: crate::launcher::update::UpdateChannel,
+        cx: &mut Context<Self>,
+    ) {
         if self.settings.update.checking {
             return;
         }
@@ -5962,11 +5982,18 @@ impl JavaClientView {
     }
 
     /// The beta-confirm dialog's "No": the switch flips back off — no
-    /// install, no channel change the user didn't accept.
+    /// install, no channel change the user didn't accept. On a Beta
+    /// build the switch stays ON (the build's own channel is the
+    /// floor); on a Release build it returns to the Release line.
     pub(super) fn cancel_beta_confirm(&mut self, cx: &mut Context<Self>) {
         self.settings.data.updater.beta_channel = false;
         self.settings.beta_confirm_open = false;
-        self.save_settings_status("Beta declined — staying on the Release channel.", cx);
+        let stay = if crate::version::is_beta() {
+            "Beta declined — this Beta build stays on the Beta channel."
+        } else {
+            "Beta declined — staying on the Release channel."
+        };
+        self.save_settings_status(stay, cx);
     }
 
     /// The beta-confirm dialog's "Yes": install the latest Beta now (the
@@ -5976,7 +6003,26 @@ impl JavaClientView {
     pub(super) fn accept_beta_confirm(&mut self, cx: &mut Context<Self>) {
         self.settings.beta_confirm_open = false;
         self.save_settings_status("Installing the latest Beta — the launcher will restart…", cx);
-        self.install_channel_release(cx);
+        self.install_channel_release(crate::launcher::update::UpdateChannel::Beta, cx);
+    }
+
+    /// The leave-beta dialog's "No": stay on Beta — no install, no
+    /// channel change.
+    pub(super) fn cancel_leave_beta_confirm(&mut self, cx: &mut Context<Self>) {
+        self.settings.data.updater.beta_channel = true;
+        self.settings.leave_beta_confirm_open = false;
+        self.save_settings_status("Staying on the Beta channel.", cx);
+    }
+
+    /// The leave-beta dialog's "Yes": install the latest Release over
+    /// this Beta build — the hand-off re-resolves the Release channel's
+    /// newest, the updater swaps the install, and the relaunch lands on
+    /// the Release line.
+    pub(super) fn accept_leave_beta_confirm(&mut self, cx: &mut Context<Self>) {
+        self.settings.data.updater.beta_channel = false;
+        self.settings.leave_beta_confirm_open = false;
+        self.save_settings_status("Leaving Beta — installing the latest Release…", cx);
+        self.install_channel_release(crate::launcher::update::UpdateChannel::Release, cx);
     }
 
     /// The "Install Beta?" confirm dialog (Settings ▸ Update — flipped the
@@ -6065,6 +6111,76 @@ impl JavaClientView {
                         // the same way the No button does.
                         if this.settings.beta_confirm_open {
                             this.cancel_beta_confirm(cx);
+                        }
+                    });
+                }
+            })
+    }
+
+    /// The "Leave the Beta channel?" confirm dialog (a BETA build's Get
+    /// Beta Release switch flipped off). Yes installs the latest Release
+    /// over this Beta build; No (or a dismissed dialog) stays on Beta.
+    pub(super) fn render_leave_beta_confirm_dialog(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        let current = crate::version::version();
+        let current_verid = crate::version::verid();
+
+        let mut no_btn =
+            material_button("java-set-leave-beta-no", ButtonVariant::Text).child("No");
+        no_btn = no_btn.on_click(cx.listener(|this, _, _, cx| {
+            this.cancel_leave_beta_confirm(cx);
+        }));
+        let mut yes_btn =
+            material_button("java-set-leave-beta-yes", ButtonVariant::Filled)
+                .icon(button_icon("system_update_alt"))
+                .child("Yes — install Release");
+        yes_btn = yes_btn.on_click(cx.listener(|this, _, _, cx| {
+            this.accept_leave_beta_confirm(cx);
+        }));
+
+        let target_line =
+            "Leave the Beta channel — install the latest Release build?".to_string();
+        let note_line = format!(
+            "FolaMC {current} (Beta track {current_verid}) is replaced by the newest \
+             Release build: the launcher restarts on the stable line and checks the \
+             Release channel from then on."
+        );
+
+        MaterialDialog::new("java-set-leave-beta-dialog")
+            .size(DialogSize::Small)
+            .width(460.0)
+            .headline("Leave the Beta channel?")
+            .action(no_btn)
+            .action(yes_btn)
+            .animation(DialogAnimation::SlideUp)
+            .modal(self.settings.leave_beta_confirm_open)
+            .content(dialog_content(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(rem(12.0))
+                    .child(
+                        m3_type(div(), TypeRole::TitleMedium)
+                            .text_color(color(ColorRole::ON_SURFACE))
+                            .child(target_line),
+                    )
+                    .child(
+                        m3_type(div(), TypeRole::BodyMedium)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .child(note_line),
+                    ),
+            ))
+            .on_dismiss({
+                let view = view.clone();
+                move |_window, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        // Dismissed = stay on Beta.
+                        if this.settings.leave_beta_confirm_open {
+                            this.cancel_leave_beta_confirm(cx);
                         }
                     });
                 }
@@ -6176,42 +6292,67 @@ impl JavaClientView {
             },
         ));
 
-        // The "Get Beta Release" switch: on = every check (manual, the
-        // startup auto-check, and the Install hand-off) runs through the
-        // index's beta channel instead of release.
+        // The "Get Beta Release" switch — its CHECKED state is the
+        // EFFECTIVE channel ([`Self::update_channel`]: the build's own
+        // channel floored in), so a Beta build shows the switch ON the
+        // way it actually behaves — it checks Beta, install hand-off
+        // included.
         //
-        // ON asks first (the dialog below): "yes" installs the latest Beta
-        // right away — the launcher becomes a Beta build (title "FolaMC
-        // (Beta)", beta comparisons) after the updater's swap+restart.
-        // "No" (or dismissing the dialog) toggles the switch back off —
-        // no channel change happens the user didn't ask for.
-        // OFF installs the latest RELEASE right away, no dialog: leaving
-        // Beta always means "downgrade me to the stable line", which is
-        // what the Release channel's newest (r<N>) is. The updater's swap
-        // takes over; the relaunch lands back on Release.
+        // ON on a RELEASE build asks first (the dialog below): "yes"
+        // installs the latest Beta right away — the launcher becomes a
+        // Beta build (title "FolaMC (Beta)", beta comparisons) after the
+        // updater's swap+restart; "No" (or dismissing the dialog) toggles
+        // the switch back off. ON on a BETA build is a no-op — the build
+        // already sits on the Beta channel.
+        //
+        // OFF on a RELEASE build installs the latest Release right away,
+        // no dialog: leaving the beta opt-in always means "back to the
+        // stable line". OFF on a BETA build cannot just flip a
+        // preference — the BUILD itself is beta — so it opens the
+        // leave-Beta dialog, and only its Yes installs the latest
+        // Release.
         body = body.child(switch_row(
             cx,
             "java-set-update-beta",
             "Get Beta Release",
             "Check for updates via the Beta channel instead of Release — preview builds land there first.",
-            self.settings.data.updater.beta_channel,
+            self.update_channel().is_beta(),
             |this, on, _window, cx| {
                 if *on {
-                    // Flip on optimistically, then ask. "No" flips it back
-                    // off; the check in the dialog runs on the beta channel
-                    // either way so it names the real, latest Beta.
-                    this.settings.data.updater.beta_channel = true;
-                    this.save_settings_now(cx);
-                    this.check_for_updates(cx);
-                    this.settings.beta_confirm_open = true;
+                    if crate::version::is_beta() {
+                        // The floor already puts this build on Beta —
+                        // nothing to install. Keep the setting in sync
+                        // so a later Release build inherits the choice.
+                        this.settings.data.updater.beta_channel = true;
+                        this.save_settings_status(
+                            "This build already runs the Beta channel.",
+                            cx,
+                        );
+                    } else {
+                        // Flip on optimistically, then ask. "No" flips it
+                        // back off; the check in the dialog runs on the
+                        // beta channel either way so it names the real,
+                        // latest Beta.
+                        this.settings.data.updater.beta_channel = true;
+                        this.save_settings_now(cx);
+                        this.check_for_updates(cx);
+                        this.settings.beta_confirm_open = true;
+                        cx.notify();
+                    }
+                } else if crate::version::is_beta() {
+                    // Leaving Beta swaps the running build for a Release
+                    // one — a decision, not a preference flip.
+                    this.settings.leave_beta_confirm_open = true;
                     cx.notify();
                 } else {
                     this.settings.data.updater.beta_channel = false;
                     this.save_settings_status("Leaving Beta — installing the latest Release…", cx);
                     // Off means "back to Release NOW": install the stable
-                    // channel's newest build (a downgrade when the running
-                    // build is a Beta — exactly what leaving Beta means).
-                    this.install_channel_release(cx);
+                    // channel's newest build.
+                    this.install_channel_release(
+                        crate::launcher::update::UpdateChannel::Release,
+                        cx,
+                    );
                 }
             },
         ));

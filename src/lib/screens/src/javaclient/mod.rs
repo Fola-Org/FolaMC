@@ -1085,9 +1085,15 @@ impl JavaClientView {
         // Pictures 7-8: the launcher's own auto-update check — one silent
         // FolaAssets release-page poll on startup (the updater's own
         // switch, not the catalog one). The Settings ▸ Update menu shows
-        // the result. The "Get Beta Release" switch picks the channel.
+        // the result. The channel is the EFFECTIVE one — the build's own
+        // channel is the floor (a Beta build checks Beta; its verid means
+        // nothing on the Release line), the "Get Beta Release" switch
+        // opts a Release build into Beta — the same rule
+        // `update_channel` (settings.rs) runs everywhere else.
         if view.settings.data.updater.auto_check {
-            let channel = if view.settings.data.updater.beta_channel {
+            let channel = if crate::version::is_beta()
+                || view.settings.data.updater.beta_channel
+            {
                 crate::launcher::update::UpdateChannel::Beta
             } else {
                 crate::launcher::update::UpdateChannel::Release
@@ -3672,6 +3678,16 @@ impl Render for JavaClientView {
         } else {
             div().into_any_element()
         };
+        // The "Leave the Beta channel?" confirm (a Beta build's Get Beta
+        // Release switch flipped off — installing the latest Release
+        // over this Beta build is a decision, so it asks). Same layer
+        // rule as the join dialog above.
+        let leave_beta_confirm_dialog = if self.settings.leave_beta_confirm_open {
+            self.render_leave_beta_confirm_dialog(window, cx)
+                .into_any_element()
+        } else {
+            div().into_any_element()
+        };
 
         div()
             .size_full()
@@ -3779,6 +3795,7 @@ impl Render for JavaClientView {
             .child(console_fullscreen)
             .child(java_remove_dialog)
             .child(beta_confirm_dialog)
+            .child(leave_beta_confirm_dialog)
             .child(add_account_dialog)
             .child(destination_dialog)
             .child(create_dialog)
