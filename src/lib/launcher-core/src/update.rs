@@ -390,33 +390,63 @@ pub fn artifact_for(release: &UpdateRelease) -> Option<String> {
 /// endpoint, filtered to `channel`'s prerelease flag. The API's error
 /// body (rate limits) surfaces as the error rather than an empty list —
 /// "no versions yet" and "GitHub refused us" must not look alike.
+///
+/// The user's network drops whole batches of connections mid-flight
+/// (the same flakiness `get_json`'s retry loop absorbs for the
+/// catalogs), and a transient drop must not read as "the check failed":
+/// the fetch tries three times with linear backoff before giving up.
 pub async fn fetch_index(channel: UpdateChannel) -> Result<UpdateIndex> {
     let client = crate::java::catalog::http_client()?;
-    let value: Value = client
+    let mut last_error: Option<anyhow::Error> = None;
+    for attempt in 0..3u32 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(400 * u64::from(attempt))).await;
+        }
+        match fetch_index_once(&client).await {
+            Ok(value) => {
+                return match &value {
+                    Value::Array(list) => Ok(collect_releases(list, channel)),
+                    Value::Object(map) => {
+                        let message = map
+                            .get("message")
+                            .and_then(Value::as_str)
+                            .unwrap_or("unknown API error");
+                        Err(anyhow!("the FolaAssets releases API answered: {message}"))
+                    }
+                    _ => Err(anyhow!(
+                        "the FolaAssets releases API answered an unexpected shape"
+                    )),
+                };
+            }
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(last_error
+        .unwrap_or_else(|| anyhow!("the FolaAssets releases request failed")))
+}
+
+/// One attempt of [`fetch_index`]'s releases GET.
+async fn fetch_index_once(client: &reqwest::Client) -> Result<Value> {
+    let response = client
         .get(RELEASES_API_URL)
         .query(&[("per_page", "100")])
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
-        .context("requesting the FolaAssets releases")?
-        .error_for_status()
-        .context("the FolaAssets releases request failed")?
-        .json()
+        .context("requesting the FolaAssets releases")?;
+    let status = response.status();
+    let body = response
+        .bytes()
         .await
         .context("reading the FolaAssets releases")?;
-    match &value {
-        Value::Array(list) => Ok(collect_releases(list, channel)),
-        Value::Object(map) => {
-            let message = map
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("unknown API error");
-            Err(anyhow!("the FolaAssets releases API answered: {message}"))
-        }
-        _ => Err(anyhow!(
-            "the FolaAssets releases API answered an unexpected shape"
-        )),
+    if !status.is_success() {
+        return Err(anyhow!(
+            "the FolaAssets releases request failed: HTTP {status}"
+        ));
     }
+    // Parse locally off the buffered bytes so a truncated stream
+    // surfaces as this attempt's error — the retry loop absorbs it.
+    serde_json::from_slice(&body).context("reading the FolaAssets releases")
 }
 
 /// Blocking wrapper of [`fetch_index`] for GPUI's background executor —
