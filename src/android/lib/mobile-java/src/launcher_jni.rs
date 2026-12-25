@@ -101,6 +101,7 @@ pub fn init(base_dir: &str) -> String {
 
 /// The launcher-core version — the exact rule the desktop's `version.rs`
 /// applies (`crate::version` is that file, included by path): the
+/// compile-time bake of the workflow's Version String first, then the
 /// `FOLAMC_VERSION` environment variable when set, otherwise the
 /// in-source `DEFAULT_VERSION` ("0.1.0_05a"). No ENV needed on Android.
 pub fn launcher_version() -> String {
@@ -2492,13 +2493,21 @@ mod tests {
     }
 
     #[test]
-    fn launcher_version_is_the_shared_version_rs_default() {
-        // The bridge must show the desktop's number: ENV when set (release
-        // builds), the shared src/version.rs DEFAULT_VERSION otherwise.
-        let expected = std::env::var("FOLAMC_VERSION")
-            .ok()
-            .map(|v| v.trim().to_string())
+    fn launcher_version_is_the_shared_version_rs_chain() {
+        // The bridge must show the desktop's number: the compile-time
+        // bake first (release builds bake the workflow's Version String),
+        // then the runtime override, then the shared src/version.rs
+        // DEFAULT_VERSION.
+        let expected = crate::version::BAKED_VERSION_RAW
+            .map(str::trim)
             .filter(|v| !v.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                std::env::var("FOLAMC_VERSION")
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty())
+            })
             .unwrap_or_else(|| crate::version::DEFAULT_VERSION.to_string());
         assert_eq!(launcher_version(), expected);
     }

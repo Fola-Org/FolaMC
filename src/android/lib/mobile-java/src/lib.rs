@@ -41,8 +41,9 @@ pub mod runtime;
 
 /// The launcher's own version, from the **exact file** the desktop crate
 /// compiles (`src/version.rs`), included by path so the two can never
-/// drift: `version::version()` is ENV-when-set, `DEFAULT_VERSION`
-/// otherwise — identical rule to the desktop.
+/// drift: `version::version()` resolves the compile-time bake first (the
+/// workflow's Version String), then the runtime override, then
+/// `DEFAULT_VERSION` — identical chain to the desktop.
 #[path = "../../../../version.rs"]
 pub mod version;
 
