@@ -89,6 +89,10 @@ impl InstalledInfo {
 
     /// The installed build's verdict against the track the wizard targets
     /// — `None` when the launcher never wrote a launcher.info.
+    ///
+    /// Only meaningful when the installed build sits on the SAME channel
+    /// as the target — see [`Self::build_channel`]: Release ids and Beta
+    /// ids are separate sequences (`r20` and `b21` are not comparable).
     pub fn vs_verid(&self, target_verid: u64) -> Option<InstalledVsTarget> {
         let verid = self.launcher_info.as_ref()?.verid;
         Some(if verid > target_verid {
@@ -98,6 +102,20 @@ impl InstalledInfo {
         } else {
             InstalledVsTarget::Older
         })
+    }
+
+    /// The channel the INSTALLED BUILD was compiled on — the
+    /// launcher.info `CHANNEL` leaf the launcher writes at startup
+    /// (Beta build vs Release build, not which channel it checks).
+    /// `None` when the launcher never wrote a launcher.info.
+    pub fn build_channel(&self) -> Option<launcher_core::update::UpdateChannel> {
+        let channel = self.launcher_info.as_ref()?.channel.as_str();
+        if channel.is_empty() {
+            // A launcher.info from before the CHANNEL leaf existed —
+            // every build of that age was a Release.
+            return Some(launcher_core::update::UpdateChannel::Release);
+        }
+        Some(launcher_core::update::UpdateChannel::parse(channel))
     }
 
     /// One readable line of the installed build — "FolaMC 0.1.0 (track 1,

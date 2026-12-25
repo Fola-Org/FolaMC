@@ -311,26 +311,50 @@ fn installed_report_card(
             .filter(|row| row.artifact.is_some())
             .max_by_key(|row| row.verid)
     });
-    let verdict_line = match (installed.launcher_info.as_ref().map(|info| info.verid), newest) {
-        (Some(installed_verid), Some(newest)) => match installed.vs_verid(newest.verid) {
-            Some(InstalledVsTarget::Older) => format!(
-                "Update available: track {installed_verid} → track {} ({}).",
-                newest.verid,
-                newest.version
-            ),
-            Some(InstalledVsTarget::Same) => format!(
-                "Already the newest {} build — track {} ({}). Installing it again replaces the same files.",
-                view.channel.label().to_lowercase(),
-                newest.verid,
-                newest.version
-            ),
-            Some(InstalledVsTarget::Newer) => format!(
-                "The installed build (track {installed_verid}) is NEWER than the newest {} track ({}). Installing this would downgrade.",
-                view.channel.label().to_lowercase(),
-                newest.verid
-            ),
-            None => "The installed launcher.info carries no track number.".to_string(),
-        },
+    // Release ids and Beta ids are SEPARATE sequences — `r21` and `b20`
+    // do not compare. The verdict only runs when the installed build sits
+    // on the SAME channel the wizard targets (launcher.info's CHANNEL
+    // leaf names the channel the launcher was BUILT on): picking Beta
+    // with a Release build installed (or the reverse) is a channel
+    // switch, not an update or a downgrade — the card just says what
+    // installing means instead of comparing numbers across channels.
+    let verdict_line = match (
+        installed.launcher_info.as_ref().map(|info| info.verid),
+        installed.build_channel(),
+        newest,
+    ) {
+        (Some(installed_verid), Some(installed_channel), Some(newest))
+            if installed_channel == view.channel =>
+        {
+            match installed.vs_verid(newest.verid) {
+                Some(InstalledVsTarget::Older) => format!(
+                    "Update available: track {installed_verid} → track {} ({}).",
+                    newest.verid,
+                    newest.version
+                ),
+                Some(InstalledVsTarget::Same) => format!(
+                    "Already the newest {} build — track {} ({}). Installing it again replaces the same files.",
+                    view.channel.label().to_lowercase(),
+                    newest.verid,
+                    newest.version
+                ),
+                Some(InstalledVsTarget::Newer) => format!(
+                    "The installed build (track {installed_verid}) is NEWER than the newest {} track ({}). Installing this would downgrade.",
+                    view.channel.label().to_lowercase(),
+                    newest.verid
+                ),
+                None => "The installed launcher.info carries no track number.".to_string(),
+            }
+        }
+        // Cross-channel target: no comparison — a Release build's track
+        // number means nothing on the Beta line and vice versa, so the
+        // card only names what the install does.
+        (Some(_), Some(_), Some(newest)) => format!(
+            "Install the latest {} version — {} (track {}).",
+            view.channel.label(),
+            newest.version,
+            newest.verid
+        ),
         // Rows still loading (or the index unreachable) — the card still
         // shows what is installed; the verdict follows once they land.
         _ => "The version list is still loading — the comparison follows it.".to_string(),

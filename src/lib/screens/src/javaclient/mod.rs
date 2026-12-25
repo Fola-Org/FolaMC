@@ -1117,8 +1117,14 @@ impl JavaClientView {
                         this.settings.data.updater.known_latest_verid = verid;
                         // The outdated check compares ids — the release
                         // tags' numbers (r1 / b1) vs the build's
-                        // `verid()` — never the display strings.
-                        if index.is_outdated(crate::version::verid()) {
+                        // `verid()` — never the display strings. Only a
+                        // SAME-channel check can say outdated (a Release
+                        // build's ids mean nothing on the Beta line and
+                        // vice versa — that is the switch's flow, not an
+                        // update banner).
+                        if crate::version::is_beta() == channel.is_beta()
+                            && index.is_outdated(crate::version::verid())
+                        {
                             if let Some(v) = &version {
                                 this.set_notice(
                                     format!(

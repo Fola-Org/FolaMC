@@ -1989,7 +1989,12 @@ pub fn launcher_update_check() -> String {
         let channel = update_channel();
         let index = update::fetch_index_blocking(channel)?;
         let latest = index.latest();
-        let outdated = index.is_outdated(crate::version::verid());
+        // Same-channel only: Release ids and Beta ids are separate
+        // sequences, so a check across channels (a Release build asking
+        // the Beta line) never reports outdated — installing across
+        // channels is the beta switch's flow, not an update.
+        let outdated = crate::version::is_beta() == channel.is_beta()
+            && index.is_outdated(crate::version::verid());
         // GitHub dates the release itself — the check needs no second
         // request for the date.
         let date = latest

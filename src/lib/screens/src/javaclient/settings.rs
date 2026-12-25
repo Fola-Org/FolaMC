@@ -5705,18 +5705,33 @@ impl JavaClientView {
                         this.settings.data.updater.known_release_date = date;
                         let _ = crate::launcher::data::save_settings(&this.settings.data);
                         if let Some(v) = &version {
-                            if index.is_outdated(crate::version::verid()) {
-                                this.set_notice(
-                                    format!(
-                                        "Update available: FolaMC {v}{}",
-                                        if channel.is_beta() { " (Beta)" } else { "" }
-                                    ),
-                                    false,
-                                    cx,
-                                );
+                            // Channels are separate id sequences (`r21` and
+                            // `b20` never compare) — the outdated verdict
+                            // only runs when the BUILD's channel is the
+                            // checked one (a Release build checking Beta,
+                            // or a Beta build checking Release, is a
+                            // channel switch, not an update or "latest").
+                            if crate::version::is_beta() == channel.is_beta() {
+                                if index.is_outdated(crate::version::verid()) {
+                                    this.set_notice(
+                                        format!(
+                                            "Update available: FolaMC {v}{}",
+                                            if channel.is_beta() { " (Beta)" } else { "" }
+                                        ),
+                                        false,
+                                        cx,
+                                    );
+                                } else {
+                                    this.settings.update.status =
+                                        Some(("You are on the latest version.".into(), false));
+                                }
                             } else {
-                                this.settings.update.status =
-                                    Some(("You are on the latest version.".into(), false));
+                                // Cross-channel: no comparison — the page
+                                // just offers the switch's install.
+                                this.settings.update.status = Some((
+                                    format!("Install the latest {} version.", channel.label()),
+                                    false,
+                                ));
                             }
                         } else {
                             this.settings.update.status = Some((
@@ -6042,9 +6057,13 @@ impl JavaClientView {
             .clone()
             .or_else(|| self.settings.data.updater.known_release_date.clone());
         // The outdated check runs on verids (the index's numeric keys vs
-        // the build's `verid()`), never on the display strings.
-        let newer = latest_verid
-            .is_some_and(|verid| verid > crate::version::verid());
+        // the build's `verid()`), never on the display strings — and only
+        // when the build sits on the CHECKED channel: Release ids and
+        // Beta ids are separate sequences, so a cross-channel check
+        // (the Get Beta Release switch) never offers "Install update";
+        // the switch's own flow installs the channel's newest instead.
+        let newer = latest_verid.is_some_and(|verid| verid > crate::version::verid())
+            && crate::version::is_beta() == channel.is_beta();
 
         // The facts block: version / release date / last check.
         let mut facts = div().flex().flex_col().gap(rem(10.0)).child(
