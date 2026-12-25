@@ -699,6 +699,27 @@ fn client() -> Result<reqwest::Client> {
         .context("building HTTP client")
 }
 
+/// The DOWNLOAD client — no whole-request timeout at all. The 22 s cap
+/// on [`client`] is right for small interactive JSON, but reqwest's
+/// `.timeout()` also covers the whole BODY read, and a body error
+/// through `bytes_stream()`/`.bytes()` surfaces as the opaque "error
+/// decoding response body". A client jar or a loader installer (tens of
+/// MiB) cannot finish inside 22 s on a link slower than ~28 Mbit/s, so
+/// every attempt died the same way ("client jar download failed …
+/// error decoding response body", attempts spaced ~23 s apart — the
+/// timeout firing). Instead: a connect timeout plus a per-read stall
+/// timeout — a slow link keeps downloading, a dead one is abandoned —
+/// the same rule the updater's artifact client and the Java runtime
+/// downloads already run.
+fn download_client() -> Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(45))
+        .user_agent("FolaMC/0.1 (Material 3 launcher)")
+        .build()
+        .context("building the download client")
+}
+
 /// The cached Mojang version manifest as raw JSON — the full manifest,
 /// including every version's package URL — when a fetch or a previous run
 /// has provided one. The Minecraft-installation settings page reads it to
@@ -711,6 +732,14 @@ pub fn cached_manifest_value() -> Option<Value> {
 /// that download on their own (e.g. `launcher::downloads`).
 pub(crate) fn http_client() -> Result<reqwest::Client> {
     client()
+}
+
+/// The shared DOWNLOAD client for bodies that can be big or land on slow
+/// links — client jars, libraries, loader installers, mods, the
+/// manifests, the Forge metadata — see [`download_client`] for why it is
+/// not the 22 s JSON client.
+pub(crate) fn http_download_client() -> Result<reqwest::Client> {
+    download_client()
 }
 
 /// perf/3: the icons directory is created once per process instead of on
@@ -945,7 +974,9 @@ fn run_minecraft() -> Result<FetchOutcome, String> {
         .build()
         .map_err(|e| e.to_string())?;
     let value = rt.block_on(async {
-        let client = client().map_err(|e| e.to_string())?;
+        // The manifest is ~800 KB — on a slow link that alone outlives the
+        // 22 s JSON client, so it rides the download client.
+        let client = download_client().map_err(|e| e.to_string())?;
         get_json(
             &client,
             "https://launchermeta.mojang.com/mc/game/version_manifest_v2.json",
@@ -1163,7 +1194,9 @@ fn run_loader_versions() -> Result<FetchOutcome, String> {
         .build()
         .map_err(|e| e.to_string())?;
     rt.block_on(async {
-        let client = client().map_err(|e| e.to_string())?;
+        // The Forge metadata is a multi-MB XML — the download client, not
+        // the 22 s JSON one (see download_client).
+        let client = download_client().map_err(|e| e.to_string())?;
         let mut loaders = LoaderVersions::default();
         let mut errors: Vec<String> = Vec::new();
 

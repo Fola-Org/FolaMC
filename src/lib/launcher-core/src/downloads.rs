@@ -151,12 +151,14 @@ pub async fn download_client_jar_progress(
     }
 
     // The jar is the biggest single fetch of the prepare flow and the user's
-    // connection cuts it mid-stream ("error decoding response body" straight
-    // from reqwest's decompression layer, one bad chunk killing the whole
-    // prepare). Three full attempts with backoff; the progress bar stays
-    // monotonic by only reporting bytes beyond what earlier attempts
-    // already pushed through.
-    let client = catalog::http_client().map_err(|e| e.to_string())?;
+    // connection can be slower than a whole-request cap tolerates. The
+    // download client (connect + stall timeouts, no 22 s whole-request
+    // cap) is the one that fits: a body slower than 22 s used to die on
+    // every attempt as an opaque "error decoding response body" — the
+    // JSON client's total timeout firing mid-stream. Three full attempts
+    // with backoff; the progress bar stays monotonic by only reporting
+    // bytes beyond what earlier attempts already pushed through.
+    let client = catalog::http_download_client().map_err(|e| e.to_string())?;
     let mut bytes: Vec<u8> = Vec::new();
     let mut last_err = String::new();
     let mut notified: u64 = 0;
@@ -266,7 +268,9 @@ pub async fn ensure_version_json(version: &str) -> Result<Value, String> {
         .ok_or("the manifest entry has no package URL")?
         .to_string();
 
-    let client = catalog::http_client().map_err(|e| e.to_string())?;
+    // The version package JSON can be hundreds of KB — the download
+    // client, so a slow link cannot trip the 22 s whole-request cap.
+    let client = catalog::http_download_client().map_err(|e| e.to_string())?;
     // Fetch the body as raw bytes and parse locally, with retries. Mojang's
     // CDN occasionally lies about Content-Length or drops the connection
     // mid-body; `.json()` then surfaces as "error decoding response body"
@@ -549,7 +553,9 @@ pub async fn download_libraries(version: &str) -> Result<LibrariesReport, String
     let Some(libs) = detail.get("libraries").and_then(|l| l.as_array()) else {
         return Ok(report);
     };
-    let client = catalog::http_client().map_err(|e| e.to_string())?;
+    // Library jars are real downloads — the download client, not the
+    // 22 s JSON one (a slow link must not trip a whole-request cap).
+    let client = catalog::http_download_client().map_err(|e| e.to_string())?;
     let download_root = config::assets_download_dir().map_err(|e| e.to_string())?;
     let natives_root = config::natives_cache_dir().map_err(|e| e.to_string())?;
 

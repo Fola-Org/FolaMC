@@ -366,7 +366,10 @@ fn download_to_tmp_then_rename(url: &str, dest: &Path) -> Result<()> {
         .build()
         .context("building download runtime")?;
     rt.block_on(async {
-        let client = crate::java::catalog::http_client().map_err(|e| anyhow!(e))?;
+        // Modpack payloads are tens of MiB — the download client (connect
+        // + stall timeouts), so a slow link keeps downloading instead of
+        // tripping a whole-request cap.
+        let client = crate::java::catalog::http_download_client().map_err(|e| anyhow!(e))?;
         let response = client
             .get(url)
             .timeout(std::time::Duration::from_secs(300))

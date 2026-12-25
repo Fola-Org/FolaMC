@@ -1386,8 +1386,11 @@ mod tests {
             );
         }
 
-        // The manifest cache the launcher ships after a Discover fetch.
-        let client = crate::java::catalog::http_client().unwrap();
+        // The manifest cache the launcher ships after a Discover fetch —
+        // the download client (the ~800 KB body must survive a slow link;
+        // the JSON client's 22 s whole-request cap used to kill it as an
+        // opaque decode error).
+        let client = crate::java::catalog::http_download_client().unwrap();
         let manifest: serde_json::Value = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

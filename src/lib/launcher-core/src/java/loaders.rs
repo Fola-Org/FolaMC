@@ -243,7 +243,9 @@ async fn loader_libraries(
     loader_version: &str,
     mc_version: &str,
 ) -> Result<Vec<LoaderLibrary>> {
-    let client = catalog::http_client().map_err(|e| anyhow!(e))?;
+    // Loader profiles can be hundreds of KB — the download client, so a
+    // slow link cannot trip the 22 s whole-request cap.
+    let client = catalog::http_download_client().map_err(|e| anyhow!(e))?;
     let (url, wrap) = match loader {
         LoaderKind::Fabric => (
             format!("https://meta.fabricmc.net/v2/versions/loader/{mc_version}/{loader_version}/profile/json"),
@@ -395,7 +397,9 @@ async fn install_loader_async(
     if loader == LoaderKind::Vanilla {
         bail!("Vanilla has no loader jar — use assets::ensure_vanilla_parts");
     }
-    let client = catalog::http_client().map_err(|e| anyhow!(e))?;
+    // The installer jar is a multi-MB download — the download client,
+    // so a slow link cannot trip the 22 s whole-request cap.
+    let client = catalog::http_download_client().map_err(|e| anyhow!(e))?;
 
     let mut total: u64 = 1;
     let libs = loader_libraries(loader, loader_version, mc_version).await?;

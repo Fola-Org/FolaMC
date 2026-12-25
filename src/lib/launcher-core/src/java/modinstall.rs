@@ -9,7 +9,7 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 use crate::config;
-use crate::java::catalog::{http_client, CatalogKind, CatalogSource};
+use crate::java::catalog::{http_download_client, CatalogKind, CatalogSource};
 use crate::java::instances::InstanceConfig;
 use serde::{Deserialize, Serialize};
 
@@ -103,7 +103,9 @@ pub fn fetch_mod_files_blocking(
         .build()
         .map_err(|e| e.to_string())?;
     rt.block_on(async {
-        let client = http_client().map_err(|e| e.to_string())?;
+        // A mod's file list can be hundreds of KB — the download client,
+        // so a slow link cannot trip the 22 s whole-request cap.
+        let client = http_download_client().map_err(|e| e.to_string())?;
         match source {
             CatalogSource::Modrinth => {
                 let url =
@@ -310,7 +312,10 @@ pub fn download_to_blocking(url: &str, dest: &Path) -> Result<()> {
         .build()
         .context("building download runtime")?;
     rt.block_on(async {
-        let client = http_client().map_err(|e| anyhow!(e))?;
+        // Mod files are multi-MB downloads — the download client (connect
+        // + stall timeouts), so a slow link keeps downloading instead of
+        // tripping a whole-request cap.
+        let client = http_download_client().map_err(|e| anyhow!(e))?;
         let response = client
             .get(url)
             .timeout(std::time::Duration::from_secs(180))

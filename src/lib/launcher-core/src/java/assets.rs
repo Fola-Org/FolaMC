@@ -339,7 +339,9 @@ pub async fn download_index(version: &str) -> Result<(String, Value)> {
         }
     }
 
-    let client = catalog::http_client().map_err(|e| anyhow!(e))?;
+    // The asset index is hundreds of KB — the download client, so a slow
+    // link cannot trip the 22 s whole-request cap.
+    let client = catalog::http_download_client().map_err(|e| anyhow!(e))?;
     let res = client
         .get(&url)
         .send()
@@ -457,7 +459,8 @@ pub fn download_objects_blocking(index: &Value, progress: &ProgressHandle) -> Re
                 else {
                     return;
                 };
-                let Ok(client) = catalog::http_client() else {
+                // Object downloads too — same stall-detection rule.
+                let Ok(client) = catalog::http_download_client() else {
                     return;
                 };
                 rt.block_on(async {
