@@ -3762,8 +3762,8 @@ impl Render for JavaClientView {
                                                 .render(&self.settings.data.appearance.frosty),
                                         ),
                                     )
-                                    .child(center),
-                            ),
+                                    .child(center)
+                            )
                     } else {
                         div()
                             .flex_1()
