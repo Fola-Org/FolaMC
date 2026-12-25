@@ -300,13 +300,20 @@ jobs:
         # INSTALLER_NAME is the job-level env: this shell's
         # $env:INSTALLER_NAME and the upload step's with: below read the
         # one definition (a step-level env never reaches a with:).
+        # NOTE: the installer path below is parenthesized — inside an
+        # array literal the comma binds tighter than '+', so a bare
+        # 'dir/' + $var parses as (this array) + $var, APPENDING a
+        # phantom element (a bare filename at the repo root) instead of
+        # concatenating the last path. That phantom check is what failed
+        # run #39's Windows legs with "missing: <bare name>" even
+        # though the wizard sat right there in Build/windows/.
         run: |
           $missing = @()
           foreach ($p in @(
             'Build/windows/bin/folamc.exe',
             'Build/windows/bin/updater.exe',
             'Build/windows/folamc.zip',
-            'Build/windows/' + $env:INSTALLER_NAME
+            ('Build/windows/' + $env:INSTALLER_NAME)
           )) {
             if (-not (Test-Path $p)) { $missing += $p }
           }
@@ -418,13 +425,20 @@ jobs:
         # INSTALLER_NAME is the job-level env: this shell's
         # $env:INSTALLER_NAME and the upload step's with: below read the
         # one definition (a step-level env never reaches a with:).
+        # NOTE: the installer path below is parenthesized — inside an
+        # array literal the comma binds tighter than '+', so a bare
+        # 'dir/' + $var parses as (this array) + $var, APPENDING a
+        # phantom element (a bare filename at the repo root) instead of
+        # concatenating the last path. That phantom check is what failed
+        # run #39's Windows legs with "missing: <bare name>" even
+        # though the wizard sat right there in Build/windows/.
         run: |
           $missing = @()
           foreach ($p in @(
             'Build/windows/bin/folamc.exe',
             'Build/windows/bin/updater.exe',
             'Build/windows/folamc.zip',
-            'Build/windows/' + $env:INSTALLER_NAME
+            ('Build/windows/' + $env:INSTALLER_NAME)
           )) {
             if (-not (Test-Path $p)) { $missing += $p }
           }
