@@ -1253,11 +1253,16 @@ impl JavaClientView {
         div()
             .w_full()
             .h_full()
+            .relative()
+            .overflow_hidden()
             .flex()
             .flex_col()
             .gap(rem(14.0))
             .px(rem(28.0))
             .pt(rem(20.0))
+            // The Main menu's rotating-shape background animation, on the
+            // Instance menu too (painted behind the groups + tiles).
+            .child(self.instances_bg.render())
             .child(header)
             .child(
                 // The smooth-scroll pane (gliding wheel) replaces the old

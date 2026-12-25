@@ -575,8 +575,12 @@ pub struct JavaClientView {
     /// Sampled only while the page is open and the spring is unsettled.
     settings_section_t: M3Motion,
     settings_section_dir: f32,
-    // M3E rotating shape background, animated on the Home tab only.
+    // M3E rotating shape background, animated on the Home tab…
     home_bg: home_bg::HomeBackground,
+    // …and the same field for the Instances tab (the "Main menu background
+    // animation" now lives on the Instance menu too, with its own seed so
+    // the two pages never look like copies).
+    instances_bg: home_bg::HomeBackground,
     /// Frosty Glass (Android 17 window blurs): the baked frosted wallpaper
     /// behind a translucent client, with its tint painted over.
     frost_bg: frosty::FrostBackground,
@@ -1032,6 +1036,7 @@ impl JavaClientView {
             settings_section_t: M3Motion::spatial(1.0, now),
             settings_section_dir: 1.0,
             home_bg: home_bg::HomeBackground::new(0x2A10_F3C1 & 0xFFFF, now),
+            instances_bg: home_bg::HomeBackground::new(0x5EED_BEEF & 0xFFFF, now),
             frost_bg: frosty::FrostBackground::new(),
             frosty_applied: None,
             // The Home hero + footer land bouncy (M3E expressive damping
@@ -1809,6 +1814,12 @@ impl JavaClientView {
         // The Home background shape field animates while Home is visible.
         if self.selected_nav == 0 {
             self.home_bg.tick(now_ms);
+            animating = true;
+        }
+        // …and the same rotating-shape field runs on the Instances tab
+        // (the Instance menu carries the Main menu's background animation).
+        if self.selected_nav == 1 {
+            self.instances_bg.tick(now_ms);
             animating = true;
         }
         // The details view's subtle tab-switch fade (a short one-shot —
