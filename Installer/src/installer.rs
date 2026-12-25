@@ -513,7 +513,13 @@ impl Render for InstallerView {
             .flex_col()
             .overflow_hidden()
             .bg(color(ColorRole::SURFACE))
-            // The 1024x512 page banner, edge to edge at the top.
+            // The 1024x512 page banner — FIXED at the window's own
+            // 400x200 (the exact 2:1 aspect the PNGs carry), so no
+            // compositor's idea of the window's size can stretch or
+            // crop it: the image gets explicit pixel bounds with its
+            // aspect pinned (gpui's img injects the intrinsic ratio
+            // otherwise, which fights fluid sizing) and centres inside
+            // the band. Anything past the fixed box clips away.
             .child(
                 div()
                     .w_full()
@@ -521,10 +527,13 @@ impl Render for InstallerView {
                     .flex_shrink_0()
                     .overflow_hidden()
                     .bg(color(ColorRole::SURFACE_CONTAINER))
+                    .flex()
+                    .justify_center()
                     .child(
                         img(assets::banner_uri(self.page))
-                            .w_full()
-                            .h_full()
+                            .w(px(WINDOW_W))
+                            .h(px(BANNER_H))
+                            .aspect_ratio(2.0)
                             .object_fit(ObjectFit::Cover),
                     ),
             )
