@@ -2534,9 +2534,10 @@ pub(super) fn m3_circular_download(size: f32, now_ms: f64, fraction: f32) -> imp
 }
 
 /// The M3 Expressive linear indicator delegates to the GUI kit's spec
-/// implementation — wavy variant (4dp stroke, 3dp amplitude, 40dp
-/// wavelength) over a straight secondaryContainer track; indeterminate
-/// (travelling wave) when `fraction` is ~0.
+/// implementation — the real token numbers (4dp stroke, 3dp amplitude,
+/// 40dp wavelength, the 4dp track gap and the stop dot): flat to 10%
+/// of progress, waving through the middle, straight again from 95%;
+/// indeterminate (travelling wave) when `fraction` is ~0.
 pub(super) fn m3_linear_indicator(fraction: f32, now_ms: f64) -> AnyElement {
     folamc_ui_kit::gui::progress::m3e_linear_indicator(now_ms, fraction, true)
 }

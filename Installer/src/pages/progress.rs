@@ -9,9 +9,10 @@
 //! Both indicators are FolaMC's own: `folamc_ui_kit::gui::progress` — the
 //! M3E circular indicator (the launcher's Loading Circle) and the M3E
 //! linear indicator (the launcher's Progressbar), whose wavy variant
-//! already starts waving at 5% progress ("progressbar always start wavy
-//! when there's 5% loading progress"). When both phases succeed the page
-//! auto-advances to Final after a short linger.
+//! follows the M3 spec's amplitude profile: flat to 10% of progress,
+//! waving through the middle, straight again from 95%, with the 4dp
+//! track gap and the stop-indicator dot. When both phases succeed the
+//! page auto-advances to Final after a short linger.
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -135,7 +136,7 @@ pub fn render(view: &mut InstallerView, cx: &mut Context<InstallerView>) -> AnyE
 }
 
 /// One phase block: the M3E circular Loading Circle + title + byte/percent
-/// line, over the M3E linear Progressbar (wavy from 5%).
+/// line, over the M3E linear Progressbar (the spec's wave profile).
 fn phase_row(
     title: String,
     sublabel: String,

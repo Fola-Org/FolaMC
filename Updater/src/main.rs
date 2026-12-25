@@ -270,7 +270,8 @@ impl Render for UpdaterView {
                             .child(format!("{from} -> {to}")),
                     ),
             )
-            // The wavy M3E progressbar (waves from 5%, per the spec).
+            // The wavy M3E progressbar (the spec's amplitude profile:
+            // flat to 10%, waving mid-progress, straight from 95%).
             .child(m3e_linear_indicator(now_ms, fraction, true))
             .child(
                 m3_type(div(), TypeRole::LabelMedium)

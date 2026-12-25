@@ -1,35 +1,94 @@
-//! Material 3 Expressive progress indicators, painted to the spec.
+//! Material 3 Expressive progress indicators, painted to the REAL spec
+//! numbers.
 //!
-//! The reference sheet (design example images) pins the numbers:
-//! - Circular indicator sizes **40 / 44 / 48 / 52dp** with active stroke
-//!   **4dp** on the small sizes and **8dp** on 52;
-//! - a **1.6dp gap** between the active indicator and the track — marked
-//!   on the sheet only for the **wavy** 48/52 pair;
-//! - the **wavy** variants oscillate with amplitude = **15% of the
-//!   wavelength**, the wave travelling along the arc as it rotates;
-//! - the track is always visible behind the active indicator
-//!   (`secondaryContainer`), the active arc wears `primary`;
-//! - indeterminate rotation runs one calm lap per **1400ms** — the M3
-//!   cadence, not a flicker-whirl.
+//! The tokens are pulled from the spec's own implementation — AndroidX
+//! Compose Material 3's `WavyProgressIndicatorDefaults` →
+//! `LinearProgressIndicatorTokens` / `CircularProgressIndicatorTokens`
+//! (the numbers behind m3.material.io/components/progress-indicators):
 //!
-//! Linear wavy follows the same vocabulary: 4dp stroke, 3dp amplitude,
-//! 40dp wavelength (≈10dp total wave height).
+//! **Linear** — thickness 4dp (active AND track), wave amplitude 3dp,
+//! wavelength 40dp determinate / 20dp indeterminate, container height
+//! 4dp straight / 10dp wavy (LargeHeight), a **4dp gap**
+//! (TrackActiveSpace) between the active indicator and the track, a
+//! **4dp stop indicator** dot at the end of the track
+//! (StopSize, StopTrailingSpace 0), and a wave speed of one wavelength
+//! per second.
 //!
-//! Correctness notes (the first cut of this module had two visible bugs,
-//! caught on video):
-//! - the wave's spatial frequency is **arc-length in px**, not degrees —
-//!   mixing the two made a 22px ring draw ~45 crests (aliased fuzz);
-//! - the wave phase is anchored to the **segment**, never to absolute
-//!   window x, so a travelling segment carries its wave instead of the
-//!   wave crawling sideways under it;
+//! **Circular** — thickness 4dp at every size, wave amplitude **1.6dp**,
+//! wavelength **15dp**, the same 4dp track-active gap, sizes 40dp / 48dp
+//! (LargeSize); below 40dp there is no room for track + gap + wave, so
+//! compact indicators draw the straight variant on one shared radius.
+//!
+//! **The determinate amplitude profile** — the spec's `indicatorAmplitude`
+//! lambda: the bar sits FLAT up to 10% of progress, waves at full
+//! amplitude through the middle, and flattens back out at 95% (eased
+//! over a 3% window here so the wave grows in instead of popping).
+//!
+//! Correctness notes (the numbers the first cut got wrong, caught on
+//! video and fixed):
+//! - the wave's spatial frequency is **arc-length in px**, not degrees;
+//! - the wave phase advances at **one wavelength per second**
+//!   (waveSpeed), never faster — the "travelling" feel at unchanged
+//!   pacing;
 //! - strokes use **round joins and round caps** — the miter default
 //!   spiked every sine crest;
-//! - below 48px there is no room for track + gap + wave clearance, so
-//!   compact sizes render the straight variant on a single shared radius
-//!   (the arc rides over its track), exactly like the M3 compact spec.
+//! - **the track never runs under the active wave**: it starts after
+//!   the 4dp gap (the full-width track straight through the wave's band
+//!   read as the bar overlapping itself with blank segments — the
+//!   single most visible wrong note in the old paint).
 
 use gpui_kit::*;
 use gpui_kit_material::prelude::*;
+
+// ─── The M3 expressive tokens (dp values from the spec's implementation) ────
+
+/// Linear: ActiveThickness = TrackThickness = 4dp.
+const LINEAR_THICKNESS: f32 = 4.0;
+/// Linear: ActiveWaveAmplitude = 3dp.
+const WAVE_AMPLITUDE: f32 = 3.0;
+/// Linear: ActiveWaveWavelength = 40dp (the determinate wave).
+const WAVE_LENGTH: f32 = 40.0;
+/// Linear: IndeterminateActiveWaveWavelength = 20dp.
+const WAVE_LENGTH_INDETERMINATE: f32 = 20.0;
+/// Linear: Height = 4dp (the straight variant's container).
+const LINEAR_HEIGHT: f32 = 4.0;
+/// Linear: LargeHeight = 10dp (the wavy variant's container).
+const LINEAR_LARGE_HEIGHT: f32 = 10.0;
+/// Linear: TrackActiveSpace = 4dp — the gap between the active
+/// indicator and the track.
+const TRACK_ACTIVE_GAP: f32 = 4.0;
+/// Linear: StopSize = 4dp — the stop indicator dot at the track's end.
+const STOP_SIZE: f32 = 4.0;
+/// Circular: ActiveWaveAmplitude = 1.6dp.
+const CIRC_WAVE_AMPLITUDE: f32 = 1.6;
+/// Circular: ActiveWaveWavelength = 15dp.
+const CIRC_WAVE_LENGTH: f32 = 15.0;
+
+/// waveSpeed: the default equals the wavelength — one full wave per
+/// second. The phase is kept inside one turn so long-running clocks do
+/// not lose precision.
+fn wave_phase(now_ms: f64) -> f32 {
+    (((now_ms % 1000.0) / 1000.0) * std::f64::consts::TAU) as f32
+}
+
+/// The wave's vertical offset at `x` — a sine of period exactly
+/// `lambda`, phase-shifted by `phase` radians.
+fn wave_y(x: f32, lambda: f32, phase: f32) -> f32 {
+    ((x / lambda) * std::f32::consts::TAU + phase).sin()
+}
+
+/// The determinate amplitude profile — the spec's `indicatorAmplitude`:
+/// 0 up to 10% progress, full through the middle, 0 from 95%, eased
+/// over a 3% window each side so the wave grows in and out instead of
+/// popping.
+fn wave_amplitude_fraction(progress: f32) -> f32 {
+    if progress <= 0.10 || progress >= 0.95 {
+        return 0.0;
+    }
+    let ramp_in = ((progress - 0.10) / 0.03).clamp(0.0, 1.0);
+    let ramp_out = ((0.95 - progress) / 0.03).clamp(0.0, 1.0);
+    ramp_in.min(ramp_out)
+}
 
 /// A stroked-path builder with the M3E caps/joins: round ends, round
 /// corners — no miter spikes on wave crests, rounded arc ends per spec.
@@ -42,29 +101,30 @@ fn stroked(width: f32) -> PathBuilder {
     }))
 }
 
-/// The spec sizes: stroke 4dp at 40/44/48, 8dp at 52.
+/// The spec sizes: stroke 4dp at 40/44/48 (and the 52 the installer
+/// asks for); compact sizes below 40 keep the kit's size/10 stroke so a
+/// 22dp step-row indicator stays readable.
 fn spec_stroke(size: f32) -> f32 {
-    if size >= 50.0 {
-        8.0
-    } else if size >= 40.0 {
-        4.0
+    if size >= 40.0 {
+        LINEAR_THICKNESS
     } else {
-        // Below the spec sizes (compact in-dialog use): keep the kit's
-        // size/10 stroke ratio so a 22dp step-row indicator stays readable.
         (size * 0.1).max(2.5)
     }
 }
 
+// ─── Circular ───────────────────────────────────────────────────────────────
+
 /// The circular M3E indicator: a stroked track ring plus the active arc.
 ///
 /// `fraction`:
-/// - `None` — indeterminate: a 90° arc rotating one lap per 1400ms;
-/// - `Some(f)` — determinate: the sweep grows from 90° to 330° with the
-///   fraction, while the whole arc keeps its slow rotation.
+/// - `None` — indeterminate: a ~270° arc rotating one calm lap per
+///   1400ms;
+/// - `Some(f)` — determinate: the sweep grows with the fraction from
+///   12 o'clock.
 ///
-/// `wavy` selects the M3E wavy variant — honoured only at the spec wavy
-/// sizes (≥48dp, the sheet's 48/52 pair); smaller sizes fall back to the
-/// straight arc because track + gap + wave clearance does not fit.
+/// `wavy` selects the M3E wavy variant — honoured only at the spec's
+/// wavy size (≥48dp, the LargeSize pair); smaller rings fall back to
+/// the straight arc because track + 4dp gap + wave does not fit.
 pub fn m3e_circular_indicator(
     size: f32,
     now_ms: f64,
@@ -72,35 +132,29 @@ pub fn m3e_circular_indicator(
     wavy: bool,
 ) -> AnyElement {
     let stroke = spec_stroke(size);
-    let track_stroke = if size >= 40.0 { 4.0 } else { stroke * 0.8 };
-    // Indeterminate: the MUI "circular with track" look from the user's
-    // reference — a ~270° arc with round caps riding the visible track,
-    // one calm lap per 1400ms. Determinate: the arc is value × 360°,
-    // parked at 12 o'clock on the same track (no rotation), so the ring
-    // reads as a real progress gauge.
+    let track_stroke = if size >= 40.0 { LINEAR_THICKNESS } else { stroke * 0.8 };
+    // Indeterminate: the MUI "circular with track" look — a ~270° arc
+    // with round caps riding the visible track, one calm lap per
+    // 1400ms. Determinate: the arc is value × 360°, parked at 12
+    // o'clock on the same track (no rotation), so the ring reads as a
+    // real progress gauge.
     let (rotation_deg, sweep_deg) = match fraction {
         None => ((((now_ms % 1400.0) / 1400.0) * 360.0) as f32, 270.0_f32),
         Some(f) => (-90.0, (360.0 * f.clamp(0.0, 1.0)).max(2.0)),
     };
-    // The sheet marks wavy + gap only on the 48/52 pair.
+    // The wave is a LargeSize feature (48dp on the spec sheet).
     let wavy = wavy && size >= 48.0;
-    // Wavy geometry (spec: amplitude 15% of wavelength, λ = 36% of size).
-    let lambda = size * 0.36;
-    // A gentle amplitude breath (±18%) keeps the indeterminate wave alive
-    // without adding speed.
+    // A gentle amplitude breath (±18%) keeps the indeterminate wave
+    // alive without adding speed.
     let breath = if wavy && fraction.is_none() {
         1.0 + 0.18 * (((now_ms % 2100.0) / 2100.0) * std::f64::consts::TAU).sin() as f32
     } else {
         1.0
     };
-    let amplitude = if wavy { lambda * 0.15 * breath } else { 0.0 };
-    // The wave crawls slowly along the arc (one wavelength per 1.6s) —
-    // the M3E wavy "travelling" feel without touching the spin pace.
-    let wave_drift = if wavy {
-        (((now_ms % 1600.0) / 1600.0) * std::f64::consts::TAU) as f32
-    } else {
-        0.0
-    };
+    let amplitude = if wavy { CIRC_WAVE_AMPLITUDE * breath } else { 0.0 };
+    // The wave crawls along the arc at one wavelength per second — the
+    // M3E wavy "travelling" feel without touching the spin pace.
+    let wave_drift = if wavy { wave_phase(now_ms) } else { 0.0 };
 
     div()
         .size(px(size))
@@ -113,13 +167,17 @@ pub fn m3e_circular_indicator(
                     let cy_f = f32::from(bounds.center().y);
 
                     // Radii. At spec sizes the active arc clears the
-                    // track's inner edge by the 1.6dp gap plus wave
-                    // crests; compact sizes share ONE radius (the arc
-                    // rides over the track — no gap, no wave).
+                    // track's inner edge by the 4dp TrackActiveSpace
+                    // plus the wave's amplitude; compact sizes share
+                    // ONE radius (the arc rides over its track — no
+                    // gap, no wave).
                     let (r_track, r_active) = if size >= 40.0 {
                         let r_track = side / 2.0 - track_stroke / 2.0 - 1.0;
-                        let r_active =
-                            r_track - track_stroke / 2.0 - 1.6 - stroke / 2.0 - amplitude.max(0.0);
+                        let r_active = r_track
+                            - track_stroke / 2.0
+                            - TRACK_ACTIVE_GAP
+                            - stroke / 2.0
+                            - amplitude.max(0.0);
                         (r_track, r_active)
                     } else {
                         let r = side / 2.0 - stroke.max(track_stroke) / 2.0 - 1.0;
@@ -152,9 +210,10 @@ pub fn m3e_circular_indicator(
                         let r = r_active
                             + if wavy {
                                 // Phase in radians: arc-length px → cycles
-                                // (÷λ) → radians (×TAU), plus the slow drift.
+                                // (÷λ) → radians (×TAU), plus the drift.
                                 amplitude
-                                    * (((deg - start).to_radians() * r_active / lambda.max(1.0)
+                                    * (((deg - start).to_radians() * r_active
+                                        / CIRC_WAVE_LENGTH.max(1.0)
                                         * std::f32::consts::TAU
                                         + wave_drift)
                                         .sin())
@@ -186,157 +245,100 @@ pub fn m3e_circular_indicator(
         .into_any_element()
 }
 
-/// The M3E linear indicator (design review, video 1: "the download jar
-/// bar runs like that — make it flat from start, then from 10% make it
-/// wavy with animations"):
+// ─── Linear ─────────────────────────────────────────────────────────────────
+
+/// The M3E linear indicator (the launcher's Progressbar):
 ///
-/// - **indeterminate** (`fraction <= 0.02`, a "run bar") renders the FLAT
-///   straight variant — a travelling segment, never a crawling wave;
-/// - a **determinate fill stays flat below 10%** progress;
-/// - from **10% the wave eases in** — its amplitude ramps 0→full between
-///   10% and 20% on the slow drift, so the wave visibly "starts".
+/// - **determinate** paints the spec's composition: the ACTIVE
+///   indicator (straight below 10% progress, waving through the middle,
+///   straight again from 95% — the amplitude profile above), then the
+///   **4dp gap**, then the TRACK, then the **4dp stop-indicator dot** at
+///   the end. The track never runs under the active wave.
+/// - **indeterminate** (`fraction <= 0.02`) is a traveller on a
+///   full-width track: the wavy variant rides a wave segment
+///   (20dp wavelength, full amplitude) that sweeps across with the
+///   MUI pacing; the flat variant keeps MUI's two-keyframe Linear
+///   indeterminate. Both carry the stop-indicator dot.
 ///
-/// The straight variant keeps the kit bar vocabulary (4dp height); the
-/// wavy variant rides the spec numbers — 4dp stroke, 3dp amplitude, 40dp
-/// wavelength (10dp total wave height). Both are width-fluid.
+/// The container height is 10dp in wavy mode (LargeHeight) and 4dp flat
+/// — the flat fill inside a wavy-capable bar centres in the 10dp box so
+/// the layout does not jump when the wave eases in.
 pub fn m3e_linear_indicator(now_ms: f64, fraction: f32, wavy: bool) -> AnyElement {
-    let f = fraction.clamp(0.0, 1.0);
-    // The wave "starts" at 5%: amplitude ramps 0→1 across 5%→15%
-    // (user spec: earlier than the old 10%→20% ramp).
-    let wave_ramp = ((f - 0.05) / 0.10).clamp(0.0, 1.0);
-    if !wavy || f <= 0.02 || wave_ramp <= 0.0 {
-        linear_flat(now_ms, f)
+    let f = if fraction.is_finite() {
+        fraction.clamp(0.0, 1.0)
     } else {
-        linear_wavy(now_ms, f, 3.0 * wave_ramp)
-    }
-}
-
-/// The flat variant: the track with a travelling segment (indeterminate)
-/// or the eased determinate fill.
-fn linear_flat(now_ms: f64, fraction: f32) -> AnyElement {
-    let track = div()
-        .relative()
-        .w_full()
-        .h(px(4.0))
-        .rounded_full()
-        .bg(color(ColorRole::SECONDARY_CONTAINER))
-        .overflow_hidden();
-    if fraction <= 0.02 {
-        return track
-            .child(mui_indeterminate_bar(now_ms, 0.0, -35.0, 100.0, 100.0, -90.0))
-            .child(mui_indeterminate_bar(now_ms, 1150.0, -200.0, 100.0, 107.0, -8.0))
-            .into_any_element();
-    }
-    track
-        .child(
-            div()
-                .h_full()
-                .w(relative(fraction.clamp(0.0, 1.0)))
-                .rounded_full()
-                .bg(color(ColorRole::PRIMARY)),
-        )
-        .into_any_element()
-}
-
-/// One bar of MUI's Linear indeterminate: a 2.1s ease-in-out cycle that
-/// slides the bar's edges from (left0, right0) to (left1, right1) during
-/// the first 60% of the cycle and holds, offset by `delay_ms` for the
-/// second bar. Edges are percentages of the track (negative = past the
-/// end, clipped); the bar is whatever lies between them, as in MUI's
-/// keyframes.
-fn mui_indeterminate_bar(
-    now_ms: f64,
-    delay_ms: f64,
-    left0: f32,
-    right0: f32,
-    left1: f32,
-    right1: f32,
-) -> Div {
-    const CYCLE_MS: f64 = 2100.0;
-    let t = (((now_ms + delay_ms) % CYCLE_MS) / CYCLE_MS) as f32;
-    let t = if t >= 0.6 { 1.0 } else { t / 0.6 };
-    // CSS ease-in-out.
-    let e = if t < 0.5 {
-        2.0 * t * t
-    } else {
-        1.0 - (-2.0 * t + 2.0).powi(2) / 2.0
+        0.0
     };
-    div()
-        .absolute()
-        .left(relative((left0 + (left1 - left0) * e) / 100.0))
-        .right(relative((right0 + (right1 - right0) * e) / 100.0))
-        .h_full()
-        .bg(color(ColorRole::PRIMARY))
+    if f <= 0.02 {
+        if wavy {
+            linear_indeterminate_wavy(now_ms)
+        } else {
+            linear_indeterminate_flat(now_ms)
+        }
+    } else {
+        linear_determinate(now_ms, f, wavy)
+    }
 }
 
-/// The wavy variant: a stroked sine strip on a straight track, amplitude
-/// `amp` (3dp full). The wave crawls slowly along the strip (one
-/// wavelength per 1.6s) — the M3E travelling-crest feel at unchanged
-/// pacing. The phase is anchored to the fill's left edge, so the wave
-/// rides with the fill instead of sliding under it.
-fn linear_wavy(now_ms: f64, fraction: f32, amp: f32) -> AnyElement {
-    let total_h = 10.0;
-    let mid_y = total_h / 2.0;
-    let frac = fraction.clamp(0.0, 1.0);
-    // The wave crawls slowly along the strip (one wavelength per 1.6s).
-    let wave_drift = (((now_ms % 1600.0) / 1600.0) * std::f64::consts::TAU) as f32;
-
+/// The determinate paint: active indicator + gap + track + stop dot.
+fn linear_determinate(now_ms: f64, f: f32, wavy: bool) -> AnyElement {
+    let height = if wavy { LINEAR_LARGE_HEIGHT } else { LINEAR_HEIGHT };
+    let mid = height / 2.0;
+    let amp = if wavy {
+        WAVE_AMPLITUDE * wave_amplitude_fraction(f)
+    } else {
+        0.0
+    };
+    let phase = wave_phase(now_ms);
     div()
         .relative()
         .w_full()
-        .h(px(total_h))
-        .child(
-            // The straight track (secondaryContainer) under the wave.
-            div()
-                .absolute()
-                .top(px(mid_y - 2.0))
-                .w_full()
-                .h(px(4.0))
-                .rounded_full()
-                .bg(color(ColorRole::SECONDARY_CONTAINER)),
-        )
+        .h(px(height))
         .child(
             canvas(
                 move |_, _, _| {},
                 move |bounds, _, window, _| {
-                    let width = f32::from(bounds.size.width);
-                    if width <= 2.0 {
+                    let w = f32::from(bounds.size.width);
+                    if w <= 2.0 {
                         return;
                     }
-                    // The fill's visible span, clipped to the track.
-                    let x0 = 0.0;
-                    let x1 = (width * frac).min(width);
-                    let vis = x1 - x0;
-                    if vis <= 1.0 {
-                        return;
-                    }
-                    let lambda = 40.0_f32;
-                    let drift_cycles = wave_drift / std::f32::consts::TAU;
-                    let mut wave = stroked(4.0);
-                    let mut first = true;
-                    let steps = ((vis / 2.0).ceil() as usize).max(8);
                     let ox = f32::from(bounds.origin.x);
                     let oy = f32::from(bounds.origin.y);
+                    let fill = (w * f).min(w);
+
+                    // 1. The ACTIVE indicator: 0 → fill, straight or
+                    //    waving with the spec's 40dp wavelength.
+                    let steps = ((fill / 2.0).ceil() as usize).max(8);
+                    let mut active = stroked(LINEAR_THICKNESS);
                     for i in 0..=steps {
-                        let x_abs = x0 + vis * i as f32 / steps as f32;
-                        // local_x: distance from the fill's left edge —
-                        // the wave is fixed to the fill and only the
-                        // slow drift moves it.
-                        let local_x = x_abs;
-                        let y = oy
-                            + mid_y
-                            + amp
-                                * ((local_x / lambda + drift_cycles) * std::f32::consts::TAU).sin();
-                        if first {
-                            wave.move_to(point(px(ox + x_abs), px(y)));
-                            first = false;
+                        let x = fill * i as f32 / steps as f32;
+                        let y = mid + amp * wave_y(x, WAVE_LENGTH, phase);
+                        let p = point(px(ox + x), px(oy + y));
+                        if i == 0 {
+                            active.move_to(p);
                         } else {
-                            wave.line_to(point(px(ox + x_abs), px(y)));
+                            active.line_to(p);
                         }
                     }
-                    if let Ok(path) = wave.build() {
+                    if let Ok(path) = active.build() {
                         window.paint_path(path, color(ColorRole::PRIMARY));
                     }
+
+                    // 2. The TRACK: after the 4dp gap, ending where the
+                    //    stop indicator takes over. Never under the fill.
+                    let track_x0 = fill + TRACK_ACTIVE_GAP;
+                    let track_x1 = w - STOP_SIZE;
+                    if track_x1 > track_x0 + 1.0 {
+                        let mut track = stroked(LINEAR_THICKNESS);
+                        track.move_to(point(px(ox + track_x0), px(oy + mid)));
+                        track.line_to(point(px(ox + track_x1), px(oy + mid)));
+                        if let Ok(path) = track.build() {
+                            window.paint_path(path, color(ColorRole::SECONDARY_CONTAINER));
+                        }
+                    }
+
+                    // 3. The STOP indicator: the 4dp dot at the very end.
+                    paint_stop_dot(window, ox + w - STOP_SIZE / 2.0, oy + mid);
                 },
             )
             .absolute()
@@ -344,4 +346,246 @@ fn linear_wavy(now_ms: f64, fraction: f32, amp: f32) -> AnyElement {
             .size_full(),
         )
         .into_any_element()
+}
+
+/// The flat indeterminate paint: MUI's Linear indeterminate — two bars
+/// easing along a full-width track — plus the stop-indicator dot.
+///
+/// Each bar slides its edges from (left0, right0) to (left1, right1)
+/// during the first 60% of a 2.1s cycle and holds; the second bar is
+/// offset by 1150ms. Edges are percentages of the track, clipped to the
+/// canvas.
+fn linear_indeterminate_flat(now_ms: f64) -> AnyElement {
+    div()
+        .relative()
+        .w_full()
+        .h(px(LINEAR_HEIGHT))
+        .child(
+            canvas(
+                move |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let w = f32::from(bounds.size.width);
+                    if w <= 2.0 {
+                        return;
+                    }
+                    let ox = f32::from(bounds.origin.x);
+                    let oy = f32::from(bounds.origin.y);
+                    let mid = LINEAR_HEIGHT / 2.0;
+
+                    // The full-width track.
+                    let mut track = stroked(LINEAR_THICKNESS);
+                    track.move_to(point(px(ox), px(oy + mid)));
+                    track.line_to(point(px(ox + w - STOP_SIZE), px(oy + mid)));
+                    if let Ok(path) = track.build() {
+                        window.paint_path(path, color(ColorRole::SECONDARY_CONTAINER));
+                    }
+
+                    // The two travelling bars (MUI's keyframes).
+                    let mut bar = |edges: (f32, f32, f32, f32), delay: f64| {
+                        let (l0, r0, l1, r1) = edges;
+                        let t = cycle_t(now_ms, delay);
+                        let left = mui_edge(t, l0, l1);
+                        let right = mui_edge(t, r0, r1);
+                        let x0 = (w * left / 100.0).clamp(0.0, w);
+                        let x1 = (w * right / 100.0).clamp(0.0, w);
+                        if x1 - x0 < 0.5 {
+                            return;
+                        }
+                        let mut path = stroked(LINEAR_THICKNESS);
+                        path.move_to(point(px(ox + x0), px(oy + mid)));
+                        path.line_to(point(px(ox + x1), px(oy + mid)));
+                        if let Ok(path) = path.build() {
+                            window.paint_path(path, color(ColorRole::PRIMARY));
+                        }
+                    };
+                    bar((0.0, -35.0, 100.0, -90.0), 0.0);
+                    bar((-200.0, 100.0, 107.0, -8.0), 1150.0);
+
+                    paint_stop_dot(window, ox + w - STOP_SIZE / 2.0, oy + mid);
+                },
+            )
+            .absolute()
+            .inset_0()
+            .size_full(),
+        )
+        .into_any_element()
+}
+
+/// The wavy indeterminate paint: a wave segment (the spec's 20dp
+/// indeterminate wavelength, full 3dp amplitude) travelling across the
+/// full-width track with the MUI pacing — one wavelength per second of
+/// phase on top of the sweep, so the crest visibly rolls forward.
+fn linear_indeterminate_wavy(now_ms: f64) -> AnyElement {
+    div()
+        .relative()
+        .w_full()
+        .h(px(LINEAR_LARGE_HEIGHT))
+        .child(
+            canvas(
+                move |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let w = f32::from(bounds.size.width);
+                    if w <= 2.0 {
+                        return;
+                    }
+                    let ox = f32::from(bounds.origin.x);
+                    let oy = f32::from(bounds.origin.y);
+                    let mid = LINEAR_LARGE_HEIGHT / 2.0;
+                    let phase = wave_phase(now_ms);
+
+                    // The full-width track under the traveller.
+                    let mut track = stroked(LINEAR_THICKNESS);
+                    track.move_to(point(px(ox), px(oy + mid)));
+                    track.line_to(point(px(ox + w - STOP_SIZE), px(oy + mid)));
+                    if let Ok(path) = track.build() {
+                        window.paint_path(path, color(ColorRole::SECONDARY_CONTAINER));
+                    }
+
+                    // The travelling wave segment: edges per MUI's
+                    // primary keyframes (percent of width), sampled as a
+                    // sine anchored to the segment's own left edge.
+                    let t = cycle_t(now_ms, 0.0);
+                    let left = mui_edge(t, -35.0, 100.0);
+                    let right = mui_edge(t, 100.0, -90.0);
+                    let x0 = (w * left / 100.0).clamp(0.0, w);
+                    let x1 = (w * right / 100.0).clamp(0.0, w);
+                    let vis = x1 - x0;
+                    if vis > 1.0 {
+                        let mut wave = stroked(LINEAR_THICKNESS);
+                        let steps = ((vis / 2.0).ceil() as usize).max(8);
+                        for i in 0..=steps {
+                            let local_x = vis * i as f32 / steps as f32;
+                            let y = mid + WAVE_AMPLITUDE
+                                * wave_y(local_x, WAVE_LENGTH_INDETERMINATE, phase);
+                            let p = point(px(ox + x0 + local_x), px(oy + y));
+                            if i == 0 {
+                                wave.move_to(p);
+                            } else {
+                                wave.line_to(p);
+                            }
+                        }
+                        if let Ok(path) = wave.build() {
+                            window.paint_path(path, color(ColorRole::PRIMARY));
+                        }
+                    }
+
+                    paint_stop_dot(window, ox + w - STOP_SIZE / 2.0, oy + mid);
+                },
+            )
+            .absolute()
+            .inset_0()
+            .size_full(),
+        )
+        .into_any_element()
+}
+
+// ─── Shared paint helpers ───────────────────────────────────────────────────
+
+/// The 4dp stop-indicator dot — a filled circle at (x, y), in the
+/// active colour per the spec (StopColor = primary).
+fn paint_stop_dot(window: &mut Window, x: f32, y: f32) {
+    let radius = STOP_SIZE / 2.0;
+    let mut dot = PathBuilder::default().with_style(PathStyle::Fill(Default::default()));
+    let sides = 24;
+    let mut points = Vec::with_capacity(sides);
+    for i in 0..sides {
+        let a = (i as f32 / sides as f32) * std::f32::consts::TAU;
+        points.push(point(px(x + radius * a.cos()), px(y + radius * a.sin())));
+    }
+    dot.add_polygon(&points, true);
+    if let Ok(path) = dot.build() {
+        window.paint_path(path, color(ColorRole::PRIMARY));
+    }
+}
+
+/// MUI's cycle clock: `t` in 0..1 of a 2100ms cycle, delayed per bar.
+fn cycle_t(now_ms: f64, delay_ms: f64) -> f32 {
+    const CYCLE_MS: f64 = 2100.0;
+    ((((now_ms + delay_ms) % CYCLE_MS) / CYCLE_MS) as f32)
+}
+
+/// One MUI indeterminate edge: the keyframes run during the first 60%
+/// of the cycle (CSS ease-in-out) and hold the end state.
+fn mui_edge(t: f32, from: f32, to: f32) -> f32 {
+    let t = if t >= 0.6 { 1.0 } else { t / 0.6 };
+    from + (to - from) * ease_in_out(t)
+}
+
+/// CSS `ease-in-out`.
+fn ease_in_out(t: f32) -> f32 {
+    if t < 0.5 {
+        2.0 * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(2) / 2.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // NOTE: no `use super::*` — this module's own `use gpui_kit::*` glob
+    // rides along with it, and with test-support that glob carries
+    // GPUI's `test` macro, which shadows the built-in #[test] and
+    // recurses the compiler into a SIGSEGV (the kit's lib.rs note and
+    // version.rs document the same trap). Import explicitly.
+    use super::{cycle_t, mui_edge, wave_amplitude_fraction, wave_phase, wave_y};
+
+    #[test]
+    fn amplitude_follows_the_spec_profile() {
+        // Flat up to 10% — the spec's "sets the amplitude to the max on
+        // 10%": nothing before it.
+        assert_eq!(wave_amplitude_fraction(0.0), 0.0);
+        assert_eq!(wave_amplitude_fraction(0.05), 0.0);
+        assert_eq!(wave_amplitude_fraction(0.10), 0.0);
+        // Full through the middle.
+        assert_eq!(wave_amplitude_fraction(0.5), 1.0);
+        assert_eq!(wave_amplitude_fraction(0.80), 1.0);
+        // Flat again from 95% — the bar straightens out into the stop
+        // dot instead of crashing into it waving.
+        assert_eq!(wave_amplitude_fraction(0.95), 0.0);
+        assert_eq!(wave_amplitude_fraction(1.0), 0.0);
+        // The 3% ease windows — strictly between 0 and 1.
+        assert!((0.0..1.0).contains(&wave_amplitude_fraction(0.11)));
+        assert!((0.0..1.0).contains(&wave_amplitude_fraction(0.94)));
+    }
+
+    #[test]
+    fn the_wave_repeats_exactly_one_wavelength() {
+        // A sine of period exactly lambda: zero crossings on the
+        // wavelength, the first quarter up, the third down.
+        assert!(wave_y(0.0, 40.0, 0.0).abs() < 1e-6);
+        assert!(wave_y(40.0, 40.0, 0.0).abs() < 1e-6);
+        assert!(wave_y(80.0, 40.0, 0.0).abs() < 1e-6);
+        assert!(wave_y(10.0, 40.0, 0.0) > 0.99);
+        assert!(wave_y(30.0, 40.0, 0.0) < -0.99);
+    }
+
+    #[test]
+    fn mui_edges_ease_then_hold() {
+        // The keyframes run during the first 60% of the cycle and hold
+        // the end state — MUI's Linear indeterminate timing.
+        assert_eq!(mui_edge(0.0, -35.0, 100.0), -35.0);
+        assert_eq!(mui_edge(0.3, -35.0, 100.0), -35.0 + 135.0 * 0.5);
+        assert_eq!(mui_edge(0.6, -35.0, 100.0), 100.0);
+        assert_eq!(mui_edge(1.0, -35.0, 100.0), 100.0);
+        // The second bar's edges ride the same curve, delayed only.
+        assert_eq!(mui_edge(0.0, -200.0, 107.0), -200.0);
+        assert_eq!(mui_edge(0.6, -200.0, 107.0), 107.0);
+    }
+
+    #[test]
+    fn the_cycle_clock_stays_inside_one_turn() {
+        assert_eq!(cycle_t(0.0, 0.0), 0.0);
+        assert_eq!(cycle_t(2100.0, 0.0), 0.0);
+        assert!((cycle_t(1050.0, 0.0) - 0.5).abs() < 1e-6);
+        assert!((cycle_t(0.0, 1150.0) - (1150.0 / 2100.0) as f32).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_wave_phase_advances_one_wavelength_per_second() {
+        // waveSpeed == wavelength: one full turn per second.
+        assert!(wave_phase(0.0).abs() < 1e-6);
+        assert!(wave_phase(250.0) - (std::f32::consts::FRAC_PI_2) < 1e-5);
+        assert!(wave_phase(1000.0).abs() < 1e-5);
+        assert!(wave_phase(124000.0).abs() < 1e-5); // long-running clocks hold precision
+    }
 }
