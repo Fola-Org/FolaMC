@@ -6,6 +6,32 @@ name: Build
 # the Run-workflow form opens empty and only what a human ticks builds
 # (and bills) — pick the legs, then Run.
 #
+# ── The version identity (the form's top fields) ─────────────────────
+#
+# Version String + VersionID + the Release/Beta channel radio ARE the
+# identity of the build:
+#   Version String — the user-facing version ("0.1.1"); the channel
+#                   radio appends the "beta" word when Beta is picked,
+#                   which is what makes the binary a Beta (window title
+#                   "FolaMC (Beta)", beta channel identity).
+#   VersionID     — the r<N>/b<N> track number the launcher's updater
+#                   compares. Release and Beta numbers come from the
+#                   same field; both channels count their own tracks.
+#   Channel radio — Release (the stable line) or Beta (pre-release).
+#
+# The version_identity job runs FIRST on every dispatch, unconditionally:
+#   - it prints the channel's latest published pair (Version String +
+#     VersionID) off the FolaAssets release page, so the dispatcher
+#     ALWAYS sees what the last build used before typing the new pair —
+#     no "last build was 0.1.0 id 9, this one 0.1.0 id 8" regressions
+#     (the ids must only ever move forward; a repeat or lower id means
+#     an update the launcher never sees);
+#   - it validates the entered pair (semver-ish string, positive number)
+#     and fails the run before ANY build minute is spent on a typo;
+#   - it exports the exact FOLAMC_VERSION / FOLAMC_VERID pair every leg
+#     builds with, and the BETA flag that names the installers and the
+#     draft's pre-release mark.
+#
 # The desktop family builds the UNIVERSAL x86-64 baseline — one
 # explicit job per leg, each gated by its own checkbox (skipped legs
 # cost nothing, 0s):
@@ -30,12 +56,14 @@ name: Build
 # The installer wizard is a program in its own right and NEVER travels
 # to FolaAssets — that release family is the launcher's own update
 # channel only. Every leg builds the wizard in its native shape
-# (folamc-installer-win-<tag>.exe / folamc-installer-linux-<tag>
-# .AppImage / folamc-installer-macos-<tag>.dmg), uploads it as a SECOND
-# run artifact (installer-<leg>, always exposed in the Actions run) and
-# the release_draft dispatch drafts the whole installer family as an
+# (FolaMC-Installer-win-<tag>.exe / FolaMC-Installer-linux-<tag>
+# .AppImage / FolaMC-Installer-macos-<tag>.dmg — Beta builds wear
+# FolaMC-Beta-Installer-*), uploads it as a SECOND run artifact
+# (installer-<leg>, always exposed in the Actions run) and the
+# release_draft dispatch drafts the whole installer family as an
 # untagged draft on THIS repo — the launcher payload draft still goes
-# to FolaAssets.
+# to FolaAssets (a Beta channel draft is born marked PRE-RELEASE, so
+# publishing needs nothing but the tag).
 #
 # The workflow uploads the payload artifact — the exact file FolaAssets
 # publishes, no loose bin/ binaries riding along — plus the installer
@@ -46,6 +74,34 @@ name: Build
 on:
   workflow_dispatch:
     inputs:
+      # ── The version identity of THIS build ─────────────────────────────
+      #
+      # Version String + VersionID: the pair the binaries bake in. The
+      # run log prints the channel's latest published pair (the
+      # "last version" step) so the dispatcher can read what was last
+      # used BEFORE typing these — never re-enter an older pair (the ids
+      # must only ever move forward: a repeat pair means a Release the
+      # updater never sees as new).
+      version_string:
+        description: 'Version String — e.g. 0.1.1 (a "beta" word makes this a Beta build; see the channel radio below)'
+        type: string
+        default: ''
+      version_id:
+        description: 'VersionID — e.g. 231 (the r<N>/b<N> track number; MUST be newer than the last one printed in the "last version" step)'
+        type: string
+        default: ''
+      # The channel radio: Release or Beta. Picking Beta appends the beta
+      # word to the version string the binaries bake (title "FolaMC
+      # (Beta)", beta channel identity), names the installers
+      # FolaMC-Beta-Installer-*, and marks the release_draft's draft as a
+      # PRE-RELEASE when it is ticked.
+      channel:
+        description: 'Channel — Release (the stable line) or Beta (pre-release)'
+        type: choice
+        options:
+          - Release
+          - Beta
+        default: Release
       windows_universal:
         description: 'Windows universal — the x86-64 baseline: every 64-bit AMD/Intel PC (x64, MSVC)'
         type: boolean
@@ -75,12 +131,12 @@ on:
         type: string
         default: 'aarch64-linux-android armv7-linux-androideabi x86_64-linux-android'
       release_draft:
-        description: 'Draft release on FolaAssets — upload the built payloads as an UNTAGGED draft (needs >=1 build leg); a human sets the r<N>/b<N> tag and publishes'
+        description: 'Draft release — upload the payloads as a draft (needs >=1 build leg). Beta also marks it Pre-Release; a human publishes'
         type: boolean
         default: false
 
 run-name: >-
-  build — win-universal:${{ inputs.windows_universal }} win-arm:${{ inputs.windows_arm }}
+  build ${{ inputs.version_string }} #${{ inputs.version_id }} ${{ inputs.channel }} — win-universal:${{ inputs.windows_universal }} win-arm:${{ inputs.windows_arm }}
   linux-universal:${{ inputs.linux_universal }} linux-arm:${{ inputs.linux_arm }}
   mac-arm64:${{ inputs.macos_arm64 }} android:${{ inputs.android }}
   draft-release:${{ inputs.release_draft }}
@@ -97,9 +153,107 @@ env:
   CARGO_INCREMENTAL: '0'
 
 jobs:
+  # ── The version identity gate — runs FIRST on every dispatch ──────────
+  #
+  # Reads the FolaAssets release page (public API, no token) and prints
+  # the channel's latest published Version String + VersionID, so the
+  # dispatcher always sees the last-used pair before this run's numbers
+  # land. Validates the entered pair, then exports the exact identity
+  # every leg builds with:
+  #   folamc_version  — the version string the binaries bake (Beta adds
+  #                     the "beta" word → title "FolaMC (Beta)"),
+  #   folamc_verid    — the VersionID as a positive integer,
+  #   is_beta         — 'true' when the channel radio picked Beta (names
+  #                     the installers FolaMC-Beta-Installer-* and marks
+  #                     the payload draft as a pre-release).
+  # Every build leg `needs` this job, so a bad pair fails the whole run
+  # in ~15 s instead of after 25 minutes of compiling.
+  version_identity:
+    name: Version identity (string, id, channel — the build's own pair)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      folamc_version: ${{ steps.identity.outputs.folamc_version }}
+      folamc_verid: ${{ steps.identity.outputs.folamc_verid }}
+      is_beta: ${{ steps.identity.outputs.is_beta }}
+    steps:
+      - name: Print the channel's last published pair + validate this run's
+        id: identity
+        run: |
+          set -euo pipefail
+
+          channel='${{ inputs.channel }}'
+          is_beta='false'
+          [ "$channel" = 'Beta' ] && is_beta='true'
+
+          # ── The last published pair (the auto-detect the dispatcher
+          #    reads before typing the new numbers). Public API, no token,
+          #    one page of releases, newest first.
+          # GITHUB_TOKEN (read-only, from secrets) keeps the read off the
+          # anonymous rate-limit bucket — the job runs on every dispatch.
+          last_pair() {
+            curl -sS --fail-with-body \
+              -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+              -H 'Accept: application/vnd.github+json' \
+              'https://api.github.com/repos/Fola-Org/FolaAssets/releases?per_page=30' \
+            | jq -r --arg want_prerelease "$1" '
+                [.[] | select(.draft == false and ((.prerelease | tostring) == $want_prerelease))]
+                | .[0]
+                | if . == null then
+                    "none|none"
+                  else
+                    "\(.name // .tag_name)|\([.tag_name | scan("[0-9]+") | tonumber] | max // 0)"
+                  end'
+          }
+          echo "═══ The LAST published pair on each channel ═══"
+          echo "Release (r<N>): $(last_pair false | tr '|' ' ')"
+          echo "Beta    (b<N>): $(last_pair true | tr '|' ' ')"
+          echo "═══ Enter a VersionID NEWER than the channel's number above ═══"
+
+          # ── Validate this run's pair ────────────────────────────────
+          version_string='${{ inputs.version_string }}'
+          version_id='${{ inputs.version_id }}'
+
+          if [ "$is_beta" = 'true' ] && ! printf '%s' "$version_string" | grep -Eqi '(^|[[:space:]-])beta($|[[:space:]-])'; then
+            # The Beta word rides the version string — it is what makes
+            # the binary a Beta (is_beta() reads it back at runtime).
+            version_string="$version_string beta"
+          fi
+
+          # Semver-ish: one to three dot-separated numbers, an optional
+          # trailing word pair (the Beta marker). Anything else is a typo
+          # that would ship inside every binary — fail now, not after the
+          # build.
+          base="${version_string% beta}"
+          base="${base% Beta}"
+          if ! printf '%s' "$base" | grep -Eq '^[0-9]+(\.[0-9]+){0,2}$'; then
+            echo "::error::Version String must look like 0.1.1 (got '$base')"
+            exit 1
+          fi
+          if ! printf '%s' "$version_id" | grep -Eq '^[0-9]+$' || [ "$version_id" -le 0 ]; then
+            echo "::error::VersionID must be a positive integer (got '$version_id')"
+            exit 1
+          fi
+
+          echo "═══ THIS build's identity ═══"
+          echo "channel      : $channel"
+          echo "Version String: $version_string"
+          echo "VersionID    : $version_id"
+          echo "FOLAMC_VERSION='$version_string' FOLAMC_VERID='$version_id'"
+
+          {
+            echo "folamc_version=$version_string"
+            echo "folamc_verid=$version_id"
+            echo "is_beta=$is_beta"
+          } >> "$GITHUB_OUTPUT"
+
   windows_universal:
     name: Windows universal (x64, MSVC)
     if: ${{ inputs.windows_universal }}
+    # The version identity gate ran first: the pair this leg bakes in
+    # (FOLAMC_VERSION/FOLAMC_VERID) is validated before any build minute
+    # is spent.
+    needs: version_identity
     runs-on: windows-latest
     timeout-minutes: 120
     env:
@@ -126,16 +280,25 @@ jobs:
         run: ./build.ps1 -Targets "0"
         env:
           FOLAMC_TARGETS: '0'
+          # The validated identity (version_identity): the version
+          # string (Beta carries the beta word → FolaMC (Beta) title)
+          # and the VersionID the updater compares.
+          FOLAMC_VERSION: ${{ needs.version_identity.outputs.folamc_version }}
+          FOLAMC_VERID: ${{ needs.version_identity.outputs.folamc_verid }}
 
       - name: Verify the release payload
         shell: pwsh
+        env:
+          # The installer family's file: FolaMC-Installer-* (Release) /
+          # FolaMC-Beta-Installer-* (Beta) — build.ps1's prefix.
+          INSTALLER_NAME: ${{ needs.version_identity.outputs.is_beta == 'true' && 'FolaMC-Beta-Installer' || 'FolaMC-Installer' }}-win-universal.exe
         run: |
           $missing = @()
           foreach ($p in @(
             'Build/windows/bin/folamc.exe',
             'Build/windows/bin/updater.exe',
             'Build/windows/folamc.zip',
-            'Build/windows/folamc-installer-win-universal.exe'
+            'Build/windows/' + $env:INSTALLER_NAME
           )) {
             if (-not (Test-Path $p)) { $missing += $p }
           }
@@ -164,7 +327,7 @@ jobs:
             Write-Host "error: the Windows universal release family is incomplete — missing: $($missing -join ', ')"
             exit 1
           }
-          Write-Host "payload OK (win-universal, -C target-cpu=x86-64): folamc.exe + updater.exe + $($dlls.Count) .dlls deployed alongside + folamc.zip (exe + dlls) + folamc-installer-win-universal.exe"
+          Write-Host "payload OK (win-universal, -C target-cpu=x86-64): folamc.exe + updater.exe + $($dlls.Count) .dlls deployed alongside + folamc.zip (exe + dlls) + $env:INSTALLER_NAME"
 
       - name: Upload the release payload (folamc.zip only — no bin/)
         uses: actions/upload-artifact@v4
@@ -181,12 +344,16 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: installer-win-universal
-          path: Build/windows/folamc-installer-win-universal.exe
+          path: Build/windows/${{ needs.version_identity.outputs.is_beta == 'true' && 'FolaMC-Beta-Installer' || 'FolaMC-Installer' }}-win-universal.exe
           if-no-files-found: error
 
   windows_arm:
     name: Windows arm (ARM64, MSVC)
     if: ${{ inputs.windows_arm }}
+    # The version identity gate ran first: the pair this leg bakes in
+    # (FOLAMC_VERSION/FOLAMC_VERID) is validated before any build minute
+    # is spent.
+    needs: version_identity
     # GitHub's native Windows-on-ARM runner — free for public repos.
     # The host target is aarch64-pc-windows-msvc, so cargo compiles the
     # whole desktop family for ARM64 natively (no cross toolchain, no
@@ -224,16 +391,25 @@ jobs:
         run: ./build.ps1 -Targets "0"
         env:
           FOLAMC_TARGETS: '0'
+          # The validated identity (version_identity): the version
+          # string (Beta carries the beta word → FolaMC (Beta) title)
+          # and the VersionID the updater compares.
+          FOLAMC_VERSION: ${{ needs.version_identity.outputs.folamc_version }}
+          FOLAMC_VERID: ${{ needs.version_identity.outputs.folamc_verid }}
 
       - name: Verify the release payload
         shell: pwsh
+        env:
+          # The installer family's file: FolaMC-Installer-* (Release) /
+          # FolaMC-Beta-Installer-* (Beta) — build.ps1's prefix.
+          INSTALLER_NAME: ${{ needs.version_identity.outputs.is_beta == 'true' && 'FolaMC-Beta-Installer' || 'FolaMC-Installer' }}-win-arm64.exe
         run: |
           $missing = @()
           foreach ($p in @(
             'Build/windows/bin/folamc.exe',
             'Build/windows/bin/updater.exe',
             'Build/windows/folamc.zip',
-            'Build/windows/folamc-installer-win-arm64.exe'
+            'Build/windows/' + $env:INSTALLER_NAME
           )) {
             if (-not (Test-Path $p)) { $missing += $p }
           }
@@ -263,7 +439,7 @@ jobs:
             Write-Host "error: the Windows arm release family is incomplete — missing: $($missing -join ', ')"
             exit 1
           }
-          Write-Host "payload OK (win-arm, generic aarch64): folamc.exe + updater.exe + $($dlls.Count) .dlls deployed alongside + folamc.zip (exe + dlls) + folamc-installer-win-arm64.exe"
+          Write-Host "payload OK (win-arm, generic aarch64): folamc.exe + updater.exe + $($dlls.Count) .dlls deployed alongside + folamc.zip (exe + dlls) + $env:INSTALLER_NAME"
 
       - name: Upload the release payload (folamc.zip only — no bin/)
         uses: actions/upload-artifact@v4
@@ -276,12 +452,16 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: installer-win-arm
-          path: Build/windows/folamc-installer-win-arm64.exe
+          path: Build/windows/${{ needs.version_identity.outputs.is_beta == 'true' && 'FolaMC-Beta-Installer' || 'FolaMC-Installer' }}-win-arm64.exe
           if-no-files-found: error
 
   linux_universal:
     name: Linux universal (x64)
     if: ${{ inputs.linux_universal }}
+    # The version identity gate ran first: the pair this leg bakes in
+    # (FOLAMC_VERSION/FOLAMC_VERID) is validated before any build minute
+    # is spent.
+    needs: version_identity
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
@@ -322,8 +502,17 @@ jobs:
         run: bash build.sh
         env:
           FOLAMC_TARGETS: '1'
+          # The validated identity (version_identity): the version
+          # string (Beta carries the beta word → FolaMC (Beta) title)
+          # and the VersionID the updater compares.
+          FOLAMC_VERSION: ${{ needs.version_identity.outputs.folamc_version }}
+          FOLAMC_VERID: ${{ needs.version_identity.outputs.folamc_verid }}
 
       - name: Verify the release payload
+        env:
+          # The installer family's file: FolaMC-Installer-* (Release) /
+          # FolaMC-Beta-Installer-* (Beta) — build.sh's prefix.
+          INSTALLER_NAME: ${{ needs.version_identity.outputs.is_beta == 'true' && 'FolaMC-Beta-Installer' || 'FolaMC-Installer' }}-linux-universal.AppImage
         run: |
           missing=()
           for p in \
@@ -332,7 +521,7 @@ jobs:
             Build/linux/folamc.appimage \
             Build/linux/updater.appimage \
             Build/linux/folamc.zip \
-            "Build/linux/folamc-installer-linux-universal.AppImage"
+            "Build/linux/$INSTALLER_NAME"
           do
             [ -e "$p" ] || missing+=("$p")
           done
@@ -359,7 +548,7 @@ jobs:
               sys.exit("error: not executable inside folamc.zip: " + ", ".join(noexec))
           print("zip content OK: folamc.appimage + updater.appimage at the root, executable, no bin/")
           PYEOF
-          echo 'payload OK (linux-universal, -C target-cpu=x86-64): folamc.appimage + updater.appimage in folamc.zip + folamc-installer-linux-universal.AppImage (the installer program)'
+          echo 'payload OK (linux-universal, -C target-cpu=x86-64): folamc.appimage + updater.appimage in folamc.zip + $INSTALLER_NAME (the installer program)'
 
       - name: Upload the release payload (folamc.zip only — no bin/)
         uses: actions/upload-artifact@v4
@@ -375,12 +564,16 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: installer-linux-universal
-          path: Build/linux/folamc-installer-linux-universal.AppImage
+          path: Build/linux/$INSTALLER_NAME
           if-no-files-found: error
 
   linux_arm:
     name: Linux arm (aarch64)
     if: ${{ inputs.linux_arm }}
+    # The version identity gate ran first: the pair this leg bakes in
+    # (FOLAMC_VERSION/FOLAMC_VERID) is validated before any build minute
+    # is spent.
+    needs: version_identity
     # GitHub's native ARM64 Linux runner — free for public repos. The
     # host target is aarch64-unknown-linux-gnu, so everything (cargo, the
     # C deps, appimagetool — fetched by machine arch) runs natively.
@@ -428,8 +621,17 @@ jobs:
         run: bash build.sh
         env:
           FOLAMC_TARGETS: '1'
+          # The validated identity (version_identity): the version
+          # string (Beta carries the beta word → FolaMC (Beta) title)
+          # and the VersionID the updater compares.
+          FOLAMC_VERSION: ${{ needs.version_identity.outputs.folamc_version }}
+          FOLAMC_VERID: ${{ needs.version_identity.outputs.folamc_verid }}
 
       - name: Verify the release payload
+        env:
+          # The installer family's file: FolaMC-Installer-* (Release) /
+          # FolaMC-Beta-Installer-* (Beta) — build.sh's prefix.
+          INSTALLER_NAME: ${{ needs.version_identity.outputs.is_beta == 'true' && 'FolaMC-Beta-Installer' || 'FolaMC-Installer' }}-linux-arm64.AppImage
         run: |
           missing=()
           for p in \
@@ -438,7 +640,7 @@ jobs:
             Build/linux/folamc.appimage \
             Build/linux/updater.appimage \
             Build/linux/folamc.zip \
-            "Build/linux/folamc-installer-linux-arm64.AppImage"
+            "Build/linux/$INSTALLER_NAME"
           do
             [ -e "$p" ] || missing+=("$p")
           done
@@ -465,7 +667,7 @@ jobs:
               sys.exit("error: not executable inside folamc.zip: " + ", ".join(noexec))
           print("zip content OK: folamc.appimage + updater.appimage at the root, executable, no bin/")
           PYEOF
-          echo 'payload OK (linux-arm, generic aarch64): folamc.appimage + updater.appimage in folamc.zip + folamc-installer-linux-arm64.AppImage (the installer program)'
+          echo 'payload OK (linux-arm, generic aarch64): folamc.appimage + updater.appimage in folamc.zip + $INSTALLER_NAME (the installer program)'
 
       - name: Upload the release payload (folamc.zip only — no bin/)
         uses: actions/upload-artifact@v4
@@ -478,12 +680,16 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: installer-linux-arm
-          path: Build/linux/folamc-installer-linux-arm64.AppImage
+          path: Build/linux/$INSTALLER_NAME
           if-no-files-found: error
 
   macos_arm64:
     name: macOS arm64 (Apple Silicon)
     if: ${{ inputs.macos_arm64 }}
+    # The version identity gate ran first: the pair this leg bakes in
+    # (FOLAMC_VERSION/FOLAMC_VERID) is validated before any build minute
+    # is spent.
+    needs: version_identity
     runs-on: macos-latest
     timeout-minutes: 120
     env:
@@ -532,15 +738,24 @@ jobs:
         run: bash build.sh
         env:
           FOLAMC_TARGETS: '2'
+          # The validated identity (version_identity): the version
+          # string (Beta carries the beta word → FolaMC (Beta) title)
+          # and the VersionID the updater compares.
+          FOLAMC_VERSION: ${{ needs.version_identity.outputs.folamc_version }}
+          FOLAMC_VERID: ${{ needs.version_identity.outputs.folamc_verid }}
 
       - name: Verify the release payload
+        env:
+          # The installer family's file: FolaMC-Installer-* (Release) /
+          # FolaMC-Beta-Installer-* (Beta) — build.sh's prefix.
+          INSTALLER_NAME: ${{ needs.version_identity.outputs.is_beta == 'true' && 'FolaMC-Beta-Installer' || 'FolaMC-Installer' }}-macos-arm64.dmg
         run: |
           missing=()
           for p in \
             Build/macos/bin/folamc \
             Build/macos/bin/updater \
             Build/macos/folamc.dmg \
-            Build/macos/folamc-installer-macos-arm64.dmg
+            Build/macos/$INSTALLER_NAME
           do
             [ -e "$p" ] || missing+=("$p")
           done
@@ -548,7 +763,7 @@ jobs:
             printf 'error: the macOS arm64 release family is incomplete — missing: %s\n' "${missing[*]}"
             exit 1
           fi
-          echo 'payload OK (macos-arm64, -C target-cpu=apple-m1): folamc + updater + FolaMC.app in folamc.dmg + folamc-installer-macos-arm64.dmg (the installer program)'
+          echo 'payload OK (macos-arm64, -C target-cpu=apple-m1): folamc + updater + FolaMC.app in folamc.dmg + $INSTALLER_NAME (the installer program)'
 
       - name: Upload the release payload (folamc.dmg only)
         uses: actions/upload-artifact@v4
@@ -563,12 +778,16 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: installer-macos-arm64
-          path: Build/macos/folamc-installer-macos-arm64.dmg
+          path: Build/macos/$INSTALLER_NAME
           if-no-files-found: error
 
   android:
     name: Android (APK)
     if: ${{ inputs.android }}
+    # The version identity gate ran first: the pair this leg bakes in
+    # (FOLAMC_VERSION/FOLAMC_VERID) is validated before any build minute
+    # is spent.
+    needs: version_identity
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -595,6 +814,11 @@ jobs:
         run: bash build.sh
         env:
           FOLAMC_TARGETS: '3'
+          # The validated identity (version_identity): the version
+          # string (Beta carries the beta word → FolaMC (Beta) title)
+          # and the VersionID the updater compares.
+          FOLAMC_VERSION: ${{ needs.version_identity.outputs.folamc_version }}
+          FOLAMC_VERID: ${{ needs.version_identity.outputs.folamc_verid }}
           FOLAMC_ANDROID_ABIS: ${{ inputs.android_abis }}
           FOLAMC_ANDROID_CLEAN_TARGET: '1'
 
@@ -625,7 +849,7 @@ jobs:
   # the payload public in that one click.
   release_draft:
     name: Draft release on FolaAssets (untagged — human tags + publishes)
-    needs: [windows_universal, windows_arm, linux_universal, linux_arm, macos_arm64, android]
+    needs: [version_identity, windows_universal, windows_arm, linux_universal, linux_arm, macos_arm64, android]
     # Runs after the build legs even when some were skipped: the dispatch
     # form is all-checkboxes, so untouched legs are "skipped", not failed.
     # The draft only makes sense with at least one successful leg (an
@@ -653,7 +877,7 @@ jobs:
       actions: read
     env:
       TARGET_REPO: Fola-Org/FolaAssets
-      DRAFT_NAME: "FolaMC draft — build run #${{ github.run_number }}"
+      DRAFT_NAME: "FolaMC ${{ inputs.channel }} draft — v${{ inputs.version_string }} id ${{ inputs.version_id }} (run #${{ github.run_number }})" 
     steps:
       - name: Download the built payloads
         uses: actions/download-artifact@v4
@@ -727,9 +951,11 @@ jobs:
           This draft carries the release payloads of this build run and no
           tag. To publish a version:
 
-          1. **Set the tag to the next version id** — `r<N>` for the stable
-             channel, `b<N>` for a beta (the letter names the channel, the
-             number is the id the launcher updater compares).
+          1. **Set the tag to the VersionID this run printed** — `r<N>` for
+             the stable channel, `b<N>` for a beta (the letter names the
+             channel, the number is the id the launcher updater compares —
+             the same VersionID the binaries baked in). A Beta dispatch is
+             already marked **pre-release**; a Release dispatch is not.
           2. **Pick the channel** — full release (stable) or mark it as a
              **pre-release** (beta channel: GitHub's `prerelease` flag is
              what the updater reads).
@@ -741,11 +967,20 @@ jobs:
           draft is invisible to every install until a human publishes it.
           NOTES
           )
+          # A Beta channel dispatch marks the draft as a PRE-RELEASE up
+          # front: publishing it then needs nothing but the b<N> tag —
+          # GitHub's prerelease flag IS what the launcher's updater reads
+          # as the channel, so the draft is born on the right channel.
+          IS_BETA='${{ needs.version_identity.outputs.is_beta }}'
+          PRERELEASE_FLAG=false
+          [ "$IS_BETA" = 'true' ] && PRERELEASE_FLAG=true
+
           JSON=$(jq -n \
             --arg name "$DRAFT_NAME" \
             --arg body "$BODY" \
             --arg target "main" \
-            '{draft: true, tag_name: "", name: $name, body: $body, target_commitish: $target}')
+            --argjson prerelease "$PRERELEASE_FLAG" \
+            '{draft: true, prerelease: $prerelease, tag_name: "", name: $name, body: $body, target_commitish: $target}')
 
           CREATE_RESPONSE=$(curl -sS --fail-with-body -X POST \
             -H "Authorization: Bearer $RELEASE_TOKEN" \
@@ -780,8 +1015,14 @@ jobs:
       - name: Show what a human does next
         run: |
           echo "Untagged draft created on Fola-Org/FolaAssets with the payloads of this run."
-          echo "Next (human): open Releases on FolaAssets, set the r<N>/b<N> tag, choose"
-          echo "full release or pre-release, write the notes and click Publish release."
+          if [ '${{ needs.version_identity.outputs.is_beta }}' = 'true' ]; then
+            echo "This draft is a BETA build already marked PRE-RELEASE: publishing it"
+            echo "needs only the b<N> tag (N = the VersionID this run printed) — the"
+            echo "prerelease flag is what the launcher's updater reads as the channel."
+          else
+            echo "This draft is a RELEASE build: set the r<N> tag (N = the VersionID"
+            echo "this run printed), leave it a full release, and click Publish."
+          fi
           echo "The Git tag is only created by that publish click — the workflow never tags."
 
 
@@ -795,7 +1036,7 @@ jobs:
   # is untagged and invisible until a human sets a tag and publishes.
   installer_draft:
     name: Draft installers on FolaMC (untagged — human tags + publishes)
-    needs: [windows_universal, windows_arm, linux_universal, linux_arm, macos_arm64, android]
+    needs: [version_identity, windows_universal, windows_arm, linux_universal, linux_arm, macos_arm64, android]
     # Same shape as the payload draft: runs after the legs even when
     # some were skipped, needs at least one successful leg (an empty
     # draft has nothing to review) and the release_draft checkbox
@@ -819,7 +1060,7 @@ jobs:
       contents: write
       actions: read
     env:
-      DRAFT_NAME: "FolaMC installer draft — build run #${{ github.run_number }}"
+      DRAFT_NAME: "FolaMC ${{ inputs.channel }} installer draft — v${{ inputs.version_string }} id ${{ inputs.version_id }} (run #${{ github.run_number }})"
     steps:
       - name: Download the installer programs
         uses: actions/download-artifact@v4
@@ -857,10 +1098,13 @@ jobs:
 
           These are the installer programs (bins, not zips): the Windows
           setup wizard (`.exe`), the Linux installer (`.AppImage`) and
-          the macOS installer (its own `.dmg`). Each installs the
-          launcher from FolaAssets' published releases; updates after
-          that are the launcher's own updater's job, not the
-          installer's.
+          the macOS installer (its own `.dmg`) — named
+          **FolaMC-Installer-&lt;platform&gt;-&lt;arch&gt;** on a Release dispatch
+          and **FolaMC-Beta-Installer-&lt;platform&gt;-&lt;arch&gt;** on a Beta
+          one, so a user can never mix the two channels' files up. Each
+          installs the launcher from FolaAssets' published releases;
+          updates after that are the launcher's own updater's job, not
+          the installer's.
 
           To publish: set the tag (e.g. `i<N>` for the installer line),
           write the notes and click **Publish release**. Until then

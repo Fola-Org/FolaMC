@@ -16,7 +16,9 @@
 #                                      release archive: exe + updater.exe +
 #                                      the .dlls it needs, NOT one
 #                                      compacted .exe; Build/windows/
-#                                      folamc-installer-win-<arch>.exe —
+#                                      FolaMC-Installer-win-<arch>.exe —
+#                                      (a Beta build: FolaMC-Beta-Installer-
+#                                      win-<arch>.exe) —
 #                                      the setup wizard — beside the
 #                                      archive)
 #   Build/linux/bin/folamc + updater  (raw cargo output — intermediate
@@ -29,7 +31,8 @@
 #                                      LINUX entries point at: the two
 #                                      .appimage files at the archive
 #                                      root — no bin/, no raw ELF)
-#   Build/linux/folamc-installer-
+#   Build/linux/FolaMC-Installer-
+#              (Beta: FolaMC-Beta-Installer-)
 #              linux-<tag>.AppImage   (the installer wizard as its own
 #                                      program — never inside the
 #                                      FolaAssets payload; CI drafts
@@ -37,7 +40,8 @@
 #   Build/macos/bin/folamc + updater  (+ Build/macos/FolaMC.app and the
 #                                      folamc.dmg FolaAssets' Binary/MACOS
 #                                      entry points points at)
-#   Build/macos/folamc-installer-
+#   Build/macos/FolaMC-Installer-
+#              (Beta: FolaMC-Beta-Installer-)
 #              macos-arm64.dmg        (the installer wizard as its own
 #                                      program, not inside the payload)
 #   Build/android/FolaMC-<version>-<abi>.apk   <- installable (org.fola.folamc)
@@ -131,11 +135,19 @@ Options:
                                every 64-bit ARM machine (default on macOS
                                hosts; CI also uses it for the Windows-on-ARM
                                and Linux aarch64 legs)
+      --version "0.1.1 beta"   The version string the binaries carry (the
+                               launcher's window, launcher.info, the
+                               updater hand-off). A "beta"/"Beta" word in
+                               it makes the build a BETA: title "FolaMC
+                               (Beta)", beta channel identity.
+      --verid 4                The release-track number the updater
+                               compares (r<N>/b<N> tags). Release and Beta
+                               numbers come from the same field.
       --lib-only              Android: build only the Rust library artifacts (no APK)
       --no-appimage           Linux: skip the AppImage step
       --clean                 Remove Build output directories before building
       --choose-flags          Interactively choose optional flags (Android ABI, lib-only, …)
-  -h, --help                  Show this help
+  -h, --help                   Show this help
 
 Environment variables (still supported):
   FOLAMC_TARGETS              Same as --targets
@@ -145,6 +157,9 @@ Environment variables (still supported):
   FOLAMC_ANDROID_SDK          Reuse an existing SDK (must be writable for installs)
   FOLAMC_ANDROID_NDK          Reuse an existing NDK (e.g. /opt/android-ndk from yay)
   FOLAMC_R8_VERSION           R8 version to download (default: 8.1.56)
+  FOLAMC_VERSION              Same as --version (a standalone "beta" word
+                              makes a Beta build)
+  FOLAMC_VERID                Same as --verid (a plain number)
   ANDROID_HOME / ANDROID_SDK_ROOT  Same as FOLAMC_ANDROID_SDK
 EOF
 }
@@ -152,6 +167,8 @@ EOF
 TARGETS_ARG=""
 ANDROID_ABIS_ARG=""
 ARCH_TAG_ARG=""
+VERSION_ARG=""
+VERID_ARG=""
 LIB_ONLY_FLAG=0
 NO_APPIMAGE_FLAG=0
 CLEAN_FLAG=0
@@ -169,6 +186,13 @@ while [[ $# -gt 0 ]]; do
             [ $# -ge 2 ] || fail "--arch-tag requires a value (universal | arm64)"
             case "$2" in universal|amd64|intel64|arm64) ;; *) fail "--arch-tag must be universal or arm64 (amd64/intel64 are legacy aliases)" ;; esac
             ARCH_TAG_ARG="$2"; shift 2 ;;
+        --version)
+            [ $# -ge 2 ] || fail "--version requires a value (the version string, e.g. '0.1.1 beta')"
+            VERSION_ARG="$2"; shift 2 ;;
+        --verid)
+            [ $# -ge 2 ] || fail "--verid requires a value (a plain number)"
+            [[ "$2" =~ ^[0-9]+$ ]] || fail "--verid must be a plain number (got '$2')"
+            VERID_ARG="$2"; shift 2 ;;
         --lib-only)
             LIB_ONLY_FLAG=1; shift ;;
         --no-appimage)
@@ -188,6 +212,36 @@ if [ -n "$TARGETS_ARG" ]; then export FOLAMC_TARGETS="$TARGETS_ARG"; fi
 if [ -n "$ANDROID_ABIS_ARG" ]; then export FOLAMC_ANDROID_ABIS="$ANDROID_ABIS_ARG"; fi
 if [ -n "$ARCH_TAG_ARG" ]; then export FOLAMC_ARCH_TAG="$ARCH_TAG_ARG"; fi
 if [ "$LIB_ONLY_FLAG" = 1 ]; then export FOLAMC_ANDROID_LIB_ONLY=1; fi
+if [ -n "$VERSION_ARG" ]; then export FOLAMC_VERSION="$VERSION_ARG"; fi
+if [ -n "$VERID_ARG" ]; then export FOLAMC_VERID="$VERID_ARG"; fi
+
+# The version pair this build bakes in: --version/--verid when given (the
+# Build workflow passes the Version String + VersionID the run was
+# dispatched with), else FOLAMC_VERSION/FOLAMC_VERID from the
+# environment, else the in-source defaults in src/version.rs. A standalone
+# "beta" word inside the version string makes the build a BETA (title
+# "FolaMC (Beta)", beta channel identity). Echoed so the run log always
+# shows the exact identity of the binaries.
+if [ -n "${FOLAMC_VERID:-}" ] && ! [[ "$FOLAMC_VERID" =~ ^[0-9]+$ ]]; then
+    fail "FOLAMC_VERID must be a plain number (got '$FOLAMC_VERID')"
+fi
+if [ -n "${FOLAMC_VERSION:-}" ]; then
+    say "version identity: FOLAMC_VERSION='$FOLAMC_VERSION' FOLAMC_VERID='${FOLAMC_VERID:-<src/version.rs default>}'"
+fi
+
+# The installer family's name prefix: a standalone beta word in the
+# version string (a Beta build) names the wizards FolaMC-Beta-Installer-*,
+# a Release names them FolaMC-Installer-* — so a user downloading from
+# the releases page can never mix the two up. The dmg volume title
+# follows the same rule.
+if printf '%s' "${FOLAMC_VERSION:-}" | grep -Eqi '(^|[[:space:]-])beta($|[[:space:]-])'; then
+    INSTALLER_PREFIX="FolaMC-Beta-Installer"
+    INSTALLER_DMG_TITLE="FolaMC Beta Installer"
+else
+    INSTALLER_PREFIX="FolaMC-Installer"
+    INSTALLER_DMG_TITLE="FolaMC Installer"
+fi
+say "installer family: $INSTALLER_PREFIX-*"
 
 # The release arch tag: the CPU flavor this build targets. 'universal'
 # is the universal x86-64 baseline (default everywhere except Apple
@@ -348,13 +402,13 @@ build_launcher() {
                 cp "$bin_dir/$sidekick$ext" "$outdir/$sidekick$ext"
                 say "    -> $outdir/$sidekick$ext"
             elif [ "$os" = windows ]; then
-                cp "$bin_dir/$sidekick$ext" "Build/$os/folamc-installer-$os_tag-$ARCH_TAG$ext"
-                say "    -> Build/$os/folamc-installer-$os_tag-$ARCH_TAG$ext (the installer wizard)"
+                cp "$bin_dir/$sidekick$ext" "Build/$os/$INSTALLER_PREFIX-$os_tag-$ARCH_TAG$ext"
+                say "    -> Build/$os/$INSTALLER_PREFIX-$os_tag-$ARCH_TAG$ext (the installer wizard)"
             else
                 cp "$bin_dir/$sidekick$ext" "$outdir/$sidekick$ext"
                 say "    -> $outdir/$sidekick$ext (raw — packed below into the installer program)"
-                cp "$bin_dir/$sidekick$ext" "Build/$os/folamc-installer-$os_tag-$ARCH_TAG$ext"
-                say "    -> Build/$os/folamc-installer-$os_tag-$ARCH_TAG$ext (the installer wizard)"
+                cp "$bin_dir/$sidekick$ext" "Build/$os/$INSTALLER_PREFIX-$os_tag-$ARCH_TAG$ext"
+                say "    -> Build/$os/$INSTALLER_PREFIX-$os_tag-$ARCH_TAG$ext (the installer wizard)"
             fi
         else
             note "$os: $sidekick$ext was not built — the release family is incomplete"
@@ -644,9 +698,9 @@ DESKTOP
     printf '#!/bin/sh\nexec "$(dirname "$0")/usr/bin/folamc-installer" "$@"\n' > "$wdir/AppRun"
     chmod +x "$wdir/AppRun"
 
-    "$cache/squashfs-root/AppRun" "$wdir" "Build/linux/folamc-installer-linux-$ARCH_TAG.AppImage" \
+    "$cache/squashfs-root/AppRun" "$wdir" "Build/linux/$INSTALLER_PREFIX-linux-$ARCH_TAG.AppImage" \
         || { note "appimage: building the installer AppImage failed"; return 1; }
-    say "    -> Build/linux/folamc-installer-linux-$ARCH_TAG.AppImage (the installer wizard — a program, not a zip)"
+    say "    -> Build/linux/$INSTALLER_PREFIX-linux-$ARCH_TAG.AppImage (the installer wizard — a program, not a zip)"
 }
 
 # ---------------------------------------------------------------------------
@@ -827,11 +881,11 @@ PLIST
         note "macos installer dmg: hdiutil not found — the .dmg step was skipped"
         return 1
     fi
-    if ! macos_write_dmg "FolaMC Installer" "$appdir" "Build/macos/folamc-installer-macos-$ARCH_TAG.dmg"; then
+    if ! macos_write_dmg "$INSTALLER_DMG_TITLE" "$appdir" "Build/macos/$INSTALLER_PREFIX-macos-$ARCH_TAG.dmg"; then
         note "macos installer dmg: hdiutil failed"
         return 1
     fi
-    say "    -> Build/macos/folamc-installer-macos-$ARCH_TAG.dmg (the installer wizard — a program, not a zip)"
+    say "    -> Build/macos/$INSTALLER_PREFIX-macos-$ARCH_TAG.dmg (the installer wizard — a program, not a zip)"
 }
 
 # ---------------------------------------------------------------------------
@@ -1364,6 +1418,9 @@ build_android_apk() {
     # 51341168550). The installer's name folds the slash to a dash; the
     # manifest keeps the real version the launcher UI shows.
     local apk_ver="${ver//\//-}"
+    # A Beta build's version carries the "beta" word (a space) — fold it
+    # to a dash so the .apk filename never carries a space.
+    apk_ver="${apk_ver// /-}"
     local out="Build/android/FolaMC-$apk_ver-$suffix.apk"
 
     local apk_src="$ROOT/src/android/apk"
@@ -1599,14 +1656,14 @@ for target in "${TARGETS[@]}"; do
                 else
                     say "  dmg:     SKIPPED/FAILED"
                 fi
-                if [ -f "Build/macos/folamc-installer-macos-$ARCH_TAG.dmg" ]; then
-                    say "  installer: Build/macos/folamc-installer-macos-$ARCH_TAG.dmg"
+                if [ -f "Build/macos/$INSTALLER_PREFIX-macos-$ARCH_TAG.dmg" ]; then
+                    say "  installer: Build/macos/$INSTALLER_PREFIX-macos-$ARCH_TAG.dmg"
                 else
                     say "  installer: SKIPPED/FAILED"
                 fi
             fi
-            if [ "$target" = windows ] && [ -f "Build/windows/folamc-installer-win-$ARCH_TAG.exe" ]; then
-                say "  installer: Build/windows/folamc-installer-win-$ARCH_TAG.exe"
+            if [ "$target" = windows ] && [ -f "Build/windows/$INSTALLER_PREFIX-win-$ARCH_TAG.exe" ]; then
+                say "  installer: Build/windows/$INSTALLER_PREFIX-win-$ARCH_TAG.exe"
             fi
             ;;
         linux)
@@ -1625,8 +1682,8 @@ for target in "${TARGETS[@]}"; do
             else
                 say "  zip:     SKIPPED/FAILED"
             fi
-            if [ -f "Build/linux/folamc-installer-linux-$ARCH_TAG.AppImage" ]; then
-                say "  installer: Build/linux/folamc-installer-linux-$ARCH_TAG.AppImage"
+            if [ -f "Build/linux/$INSTALLER_PREFIX-linux-$ARCH_TAG.AppImage" ]; then
+                say "  installer: Build/linux/$INSTALLER_PREFIX-linux-$ARCH_TAG.AppImage"
             else
                 say "  installer: SKIPPED/FAILED"
             fi

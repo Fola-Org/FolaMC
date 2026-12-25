@@ -72,6 +72,8 @@ param(
     [string]$Targets,
     [string]$AndroidAbi,
     [string]$ArchTag,
+    [string]$Version,
+    [string]$Verid,
     [switch]$LibOnly,
     [switch]$NoAppImage,
     [switch]$Clean,
@@ -108,6 +110,14 @@ Options:
                           every 64-bit ARM machine
                           (default on macOS hosts; CI also uses it for
                           the Windows-on-ARM and Linux aarch64 legs)
+  -Version "0.1.1 beta"   The version string the binaries carry (the
+                          launcher's window, launcher.info, the updater
+                          hand-off). A "beta"/"Beta" word in it makes the
+                          build a BETA: title "FolaMC (Beta)", beta
+                          channel identity.
+  -Verid 4                 The release-track number the updater compares
+                          (r<N>/b<N> tags). Release and Beta numbers come
+                          from the same field.
   -LibOnly                Android: build only the Rust library artifacts (no APK)
   -NoAppImage             Linux: skip the AppImage step
   -Clean                  Remove Build output directories before building
@@ -120,6 +130,9 @@ Environment variables (still supported):
   FOLAMC_ANDROID_ABIS         Same as -AndroidAbi
   FOLAMC_ANDROID_LIB_ONLY=1   Same as -LibOnly
   FOLAMC_ANDROID_NDK          Existing NDK directory (optional; auto-detects /opt/android-ndk*)
+  FOLAMC_VERSION              Same as -Version (the version string; a
+                              standalone "beta" word makes a Beta build)
+  FOLAMC_VERID                Same as -Verid (a plain number)
 '@ | Write-Host
 }
 
@@ -129,6 +142,35 @@ if ($Targets)    { $env:FOLAMC_TARGETS = $Targets }
 if ($AndroidAbi) { $env:FOLAMC_ANDROID_ABIS = $AndroidAbi }
 if ($ArchTag)    { $env:FOLAMC_ARCH_TAG = $ArchTag }
 if ($LibOnly)    { $env:FOLAMC_ANDROID_LIB_ONLY = '1' }
+if ($Version)    { $env:FOLAMC_VERSION = $Version }
+if ($Verid)      { $env:FOLAMC_VERID = $Verid }
+
+# The version pair this build bakes in: -Version/-Verid when given (the
+# Build workflow passes the Version String + VersionID the run was
+# dispatched with), else FOLAMC_VERSION/FOLAMC_VERID from the
+# environment, else the in-source defaults in src/version.rs. Echoed so
+# the run log always shows the exact identity of the binaries.
+if ($env:FOLAMC_VERID -and $env:FOLAMC_VERID -notmatch '^\d+$') {
+    Write-Host "error: FOLAMC_VERID must be a plain number (got '$($env:FOLAMC_VERID)')"
+    exit 1
+}
+if ($env:FOLAMC_VERSION) {
+    Say "version identity: FOLAMC_VERSION='$($env:FOLAMC_VERSION)' FOLAMC_VERID='$($env:FOLAMC_VERID)'"
+}
+
+# The installer family's name prefix: a standalone beta word in the
+# version string (a Beta build) names the wizards FolaMC-Beta-Installer-*,
+# a Release names them FolaMC-Installer-* — so a user downloading from
+# the releases page can never mix the two up. The dmg volume title and
+# the macOS .app name follow the same rule.
+if ($env:FOLAMC_VERSION -and $env:FOLAMC_VERSION -match '(^|[\s-])beta($|[\s-])') {
+    $InstallerPrefix = 'FolaMC-Beta-Installer'
+    $InstallerDmgTitle = 'FolaMC Beta Installer'
+} else {
+    $InstallerPrefix = 'FolaMC-Installer'
+    $InstallerDmgTitle = 'FolaMC Installer'
+}
+Say "installer family: $InstallerPrefix-*"
 
 # Reject a bad tag up front, before anything else can fail.
 if ($ArchTag -and $ArchTag -notin @('universal', 'amd64', 'intel64', 'arm64')) {
@@ -359,7 +401,7 @@ function Build-Launcher([string]$Os) {
                 Say "    -> Build/$Os/bin/$sidekick$ext"
             }
             elseif ($Os -eq 'windows') {
-                $wizard = "folamc-installer-$osTag-$ArchTag$ext"
+                $wizard = "$InstallerPrefix-$osTag-$ArchTag$ext"
                 Copy-Item $sidekickBin (Join-Path $Root "Build/$Os/$wizard") -Force
                 Say "    -> Build/$Os/$wizard (the installer wizard)"
             }
@@ -637,7 +679,7 @@ Categories=Utility;
     Set-Content -Path (Join-Path $wdir 'AppRun') -Value $wizardAppRun
     & chmod +x (Join-Path $wdir 'AppRun')
 
-    $wizardOut = Join-Path $Root "Build/linux/folamc-installer-linux-$ArchTag.AppImage"
+    $wizardOut = Join-Path $Root "Build/linux/$InstallerPrefix-linux-$ArchTag.AppImage"
     & $extracted $wdir $wizardOut
     if ($LASTEXITCODE -ne 0) {
         Note 'appimage: building the installer AppImage failed — skipped'
@@ -832,7 +874,7 @@ foreach ($target in $Targets) {
         else {
             Say '  appimages: SKIPPED/FAILED'
         }
-        $installerImage = Join-Path $Root "Build/linux/folamc-installer-linux-$ArchTag.AppImage"
+        $installerImage = Join-Path $Root "Build/linux/$InstallerPrefix-linux-$ArchTag.AppImage"
         if (Test-Path $installerImage) {
             Say "  installer: Build/linux/folamc-installer-linux-$ArchTag.AppImage"
         }
@@ -841,9 +883,9 @@ foreach ($target in $Targets) {
         }
     }
     if ($target -eq 'windows') {
-        $installerExe = Join-Path $Root "Build/windows/folamc-installer-win-$ArchTag.exe"
+        $installerExe = Join-Path $Root "Build/windows/$InstallerPrefix-win-$ArchTag.exe"
         if (Test-Path $installerExe) {
-            Say "  installer: Build/windows/folamc-installer-win-$ArchTag.exe"
+            Say "  installer: Build/windows/$InstallerPrefix-win-$ArchTag.exe"
         }
     }
     if ($target -eq 'android') {
