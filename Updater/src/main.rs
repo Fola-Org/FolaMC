@@ -46,11 +46,14 @@ fn main() -> anyhow::Result<()> {
         )
         .init();
 
-    // `updater [--dir <install folder>]` — the default is the updater's
-    // own folder (the binary lives inside the install it maintains).
-    let mut install_dir = std::env::current_exe()
-        .ok()
-        .and_then(|path| path.parent().map(|p| p.to_path_buf()));
+    // `updater [--dir <install folder>]` — the default is the real install
+    // folder: when THIS updater runs as an AppImage, `current_exe()` is the
+    // read-only squashfs mount (`/tmp/.mount_…`), so the AppImage
+    // runtime's APPIMAGE variable (the .appimage file's own path) points
+    // the way — its parent is where the launcher wrote update.info. A
+    // plain updater binary (the zip layout) lives in the install itself,
+    // so its own folder is the fallback.
+    let mut install_dir = launcher_core::update::install_dir().ok();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--dir" {

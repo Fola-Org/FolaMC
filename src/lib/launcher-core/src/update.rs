@@ -813,6 +813,40 @@ impl UpdateInfo {
     }
 }
 
+/// The folder the launcher is INSTALLED in — where its AppImage/binary
+/// and the bundled updater live, and where `update.info` belongs.
+///
+/// `std::env::current_exe()` is NOT that folder when the launcher runs
+/// as an AppImage: there the process image is the read-only squashfs
+/// mount (`/tmp/.mount_…/usr/bin/folamc`), and writing `update.info`
+/// next to it dies with "Read-only file system (os error 30)". The
+/// AppImage runtime exports `APPIMAGE` — the absolute path of the
+/// `.appimage` file the user launched — so its parent is the real,
+/// writable install folder. Everything else (a plain binary from the
+/// platform zip, a dev build) falls back to the exe's own folder.
+pub fn install_dir() -> Result<PathBuf> {
+    // The AppImage runtime exports APPIMAGE — the .appimage file's own
+    // path. Only a non-empty, absolute, really-existing path counts
+    // (a dev's stray env var cannot redirect the updater).
+    let appimage = std::env::var("APPIMAGE")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .filter(|path| path.is_file());
+    if let Some(parent) = appimage.as_deref().and_then(Path::parent) {
+        return Ok(parent.to_path_buf());
+    }
+    std::env::current_exe()
+        .context("resolving this launcher process's binary")
+        .and_then(|exe| {
+            exe.parent()
+                .map(Path::to_path_buf)
+                .ok_or_else(|| anyhow!("the launcher binary has no parent folder"))
+        })
+}
+
 /// Write `update.info` to `dir` for the updater the launcher is about to
 /// start.
 pub fn write_update_info(

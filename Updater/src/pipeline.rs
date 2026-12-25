@@ -171,12 +171,13 @@ pub fn relaunch_launcher(install_dir: &Path) -> Result<String> {
 }
 
 /// The launcher binary inside the install folder (`folamc.exe` /
-/// `folamc`, including the bin/ and FolaMC/ layouts).
+/// `folamc`, including the bin/ and FolaMC/ layouts). A Linux AppImage
+/// install's launcher is `folamc.appimage` — same rule, one more name.
 fn find_launcher(dir: &Path) -> Option<PathBuf> {
     let names = if cfg!(target_os = "windows") {
-        ["folamc.exe"]
+        vec!["folamc.exe"]
     } else {
-        ["folamc"]
+        vec!["folamc.appimage", "folamc"]
     };
     let mut candidates: Vec<PathBuf> = Vec::new();
     for name in names {
@@ -264,7 +265,9 @@ fn replace_windows(install_dir: &Path, downloaded: &Path) -> Result<()> {
 /// Linux: "it delete the bin and replace it with new one" — the archive
 /// unpacks into a staging folder, then the launcher binary is deleted and
 /// the new one moves into its place (plus the new updater when the
-/// archive carries it).
+/// archive carries it). An AppImage install swaps the same way — its
+/// binaries are `folamc.appimage` / `updater.appimage` — and removing a
+/// RUNNING AppImage file is fine: the process keeps its squashfs mount.
 fn replace_linux(install_dir: &Path, downloaded: &Path) -> Result<()> {
     let staging = std::env::temp_dir().join(format!("folamc-update-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&staging);
@@ -289,8 +292,17 @@ fn replace_linux(install_dir: &Path, downloaded: &Path) -> Result<()> {
         Ok(())
     };
 
-    swap("folamc").context("replacing the folamc binary")?;
-    swap("updater").context("replacing the updater binary")?;
+    // Every layout the install could be: the plain-binary names and the
+    // AppImage names. Only the ones the archive actually carries swap —
+    // `swap` is a no-op for the rest.
+    for name in ["folamc", "updater", "folamc.appimage", "updater.appimage"] {
+        let target = if name == "folamc" || name == "folamc.appimage" {
+            "the folamc binary"
+        } else {
+            "the updater binary"
+        };
+        swap(name).with_context(|| format!("replacing {target}"))?;
+    }
     let _ = std::fs::remove_dir_all(&staging);
     Ok(())
 }

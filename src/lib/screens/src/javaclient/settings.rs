@@ -5787,12 +5787,14 @@ impl JavaClientView {
             .or_else(|| self.settings.data.updater.known_latest.clone())
             .unwrap_or_else(|| "unknown".into());
 
-        // Where the launcher lives — the updater ships beside it and the
-        // update.info lands next to both.
-        let Some(exe_dir) = std::env::current_exe()
-            .ok()
-            .and_then(|path| path.parent().map(|p| p.to_path_buf()))
-        else {
+        // Where the launcher is INSTALLED — the updater ships beside it and
+        // the update.info lands next to both. `update::install_dir()`
+        // resolves through the AppImage runtime's APPIMAGE variable when
+        // the launcher runs as an AppImage: `current_exe()` there points
+        // INTO the read-only squashfs mount, whose folder is unwritable
+        // (the "Could not write update.info: Read-only file system (os
+        // error 30)" failure) and holds no updater to start.
+        let Some(install_dir) = crate::launcher::update::install_dir().ok() else {
             self.settings.update.status = Some((
                 "Could not resolve the FolaMC install folder.".into(),
                 true,
@@ -5817,20 +5819,25 @@ impl JavaClientView {
             // target release from this block of index.json.
             channel: self.update_channel(),
         };
-        if let Err(e) = crate::launcher::update::write_update_info(&exe_dir, &info) {
+        if let Err(e) = crate::launcher::update::write_update_info(&install_dir, &info) {
             self.settings.update.status =
                 Some((format!("Could not write update.info: {e:#}"), true));
             cx.notify();
             return;
         }
 
-        let updater = exe_dir.join(if cfg!(target_os = "windows") {
-            "updater.exe"
+        // The bundled updater's name: an AppImage install ships
+        // `updater.appimage` beside `folamc.appimage`; a plain binary
+        // install (the platform zip, a dev build) ships `updater`.
+        let updater = if cfg!(target_os = "windows") {
+            install_dir.join("updater.exe")
+        } else if std::env::var("APPIMAGE").is_ok() {
+            install_dir.join("updater.appimage")
         } else {
-            "updater"
-        });
+            install_dir.join("updater")
+        };
         let spawn = std::process::Command::new(&updater)
-            .current_dir(&exe_dir)
+            .current_dir(&install_dir)
             .spawn();
         match spawn {
             Ok(_child) => {
