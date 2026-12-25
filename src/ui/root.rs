@@ -176,6 +176,16 @@ impl RootView {
         if self.transitioning || self.screen == RootScreen::ModeSelect {
             return;
         }
+        // A user-driven navigation ends the splash NOW. While the splash
+        // overlay fades out, the login card underneath is already
+        // clickable — and a "Not now" click landing during the splash
+        // froze the transition timer (the splash branch returns before
+        // the timer ticks), so the engine-select entrance played UNDER
+        // the splash and the whole login→mode morph replayed a second
+        // time once it ended (video 2: "click Not now too fast and the
+        // animation starts 2 times"). Ending the splash here runs the
+        // morph exactly once.
+        self.splash_active = false;
         self.prev_screen = self.screen;
         self.screen = RootScreen::ModeSelect;
         self.transitioning = true;
@@ -200,6 +210,9 @@ impl RootView {
         if self.transitioning || self.screen == RootScreen::Login {
             return;
         }
+        // Same splash rule as open_mode_select: a user-driven navigation
+        // always beats the fade-out.
+        self.splash_active = false;
         crate::launcher::discord::set_activity(crate::launcher::discord::Activity::login());
         self.prev_screen = self.screen;
         self.screen = RootScreen::Login;
@@ -223,6 +236,11 @@ impl RootView {
         if self.transitioning || self.screen == RootScreen::JavaClient {
             return;
         }
+        // Same splash rule as open_mode_select: a user-driven navigation
+        // always beats the fade-out (a "Choose Java"/"Choose Rust" click
+        // can land while the returning user's first screen is still
+        // fading in under the splash).
+        self.splash_active = false;
         self.prev_screen = self.screen;
         self.screen = RootScreen::JavaClient;
         self.transitioning = true;
