@@ -377,6 +377,11 @@ pub(super) struct SettingsState {
 
     // ── Update (Settings ▸ Update, pictures 7-8) ────────────────────
     pub update: UpdateUi,
+    /// The "Get Beta Release" switch was just flipped ON and the confirm
+    /// dialog is asking whether to install the latest Beta now (Some) —
+    /// flipping it OFF installs the latest Release right away without
+    /// asking (a downgrade to the stable line is always what "off" means).
+    pub beta_confirm_open: bool,
 }
 
 /// Live state of the Settings ▸ Update menu: the FolaAssets check and the
@@ -390,7 +395,7 @@ pub(super) struct UpdateUi {
     /// is the index's `VERSION_STR` — display only.
     pub latest: Option<String>,
     /// The verid that came with `latest` — the number the outdated
-    /// comparison actually runs on (against `crate::version::VERID`).
+    /// comparison actually runs on (against `crate::version::verid()`).
     pub latest_verid: Option<u64>,
     /// Release date accompanying `latest` (the assets repo's last index
     /// change, from the GitHub API).
@@ -460,6 +465,7 @@ impl SettingsState {
             frosty_noise_slider: None,
             frosty_corner_slider: None,
             update: UpdateUi::default(),
+            beta_confirm_open: false,
         }
     }
 
@@ -501,6 +507,7 @@ impl SettingsState {
         self.frosty_saturation_slider = None;
         self.frosty_noise_slider = None;
         self.frosty_corner_slider = None;
+        self.beta_confirm_open = false;
     }
 }
 
@@ -5698,7 +5705,7 @@ impl JavaClientView {
                         this.settings.data.updater.known_release_date = date;
                         let _ = crate::launcher::data::save_settings(&this.settings.data);
                         if let Some(v) = &version {
-                            if index.is_outdated(crate::version::VERID) {
+                            if index.is_outdated(crate::version::verid()) {
                                 this.set_notice(
                                     format!(
                                         "Update available: FolaMC {v}{}",
@@ -5780,7 +5787,7 @@ impl JavaClientView {
         };
 
         let info = crate::launcher::update::UpdateInfo {
-            curr_version_id: crate::version::VERID,
+            curr_version_id: crate::version::verid(),
             curr_version: crate::version::version(),
             installed_date: self
                 .settings
@@ -5834,6 +5841,179 @@ impl JavaClientView {
         }
     }
 
+    /// Install the newest release `channel` publishes, whatever it is —
+    /// the shared engine under [`Self::install_update`] (the newest known
+    /// version) and the beta toggle's two flows (the latest Beta when the
+    /// switch flips on and is confirmed; the latest Release when it flips
+    /// off — leaving Beta is a downgrade to the stable line, so "newer
+    /// than the running build" must NOT gate it). Fetches the channel's
+    /// index in the background, then hands off to the bundled updater
+    /// exactly like `install_update`.
+    pub(super) fn install_channel_release(&mut self, cx: &mut Context<Self>) {
+        let channel = self.update_channel();
+        if self.settings.update.checking {
+            return;
+        }
+        self.settings.update.checking = true;
+        self.settings.update.status = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let index = cx
+                .background_executor()
+                .spawn(async move {
+                    crate::launcher::update::fetch_index_blocking(channel)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.settings.update.checking = false;
+                match index {
+                    Ok(index) => match index.latest() {
+                        Some(target) => {
+                            // Stage the target into the update menu's
+                            // state (the Install hand-off reads it back),
+                            // then hand off: the dialog or "off" flow this
+                            // came from is a fresh install of the newest
+                            // channel build, never a "no update" dead end.
+                            this.settings.update.latest = Some(target.version.clone());
+                            this.settings.update.latest_verid = Some(target.verid);
+                            this.settings.data.updater.known_latest =
+                                Some(target.version.clone());
+                            this.settings.data.updater.known_latest_verid = Some(target.verid);
+                            let _ = crate::launcher::data::save_settings(&this.settings.data);
+                            this.install_update(cx);
+                        }
+                        None => {
+                            this.settings.update.status = Some((
+                                format!(
+                                    "The {} channel publishes no versions yet.",
+                                    channel.key()
+                                ),
+                                true,
+                            ));
+                        }
+                    },
+                    Err(e) => {
+                        tracing::warn!("update check failed: {e:#}");
+                        this.settings.update.error = Some(format!("{e:#}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The beta-confirm dialog's "No": the switch flips back off — no
+    /// install, no channel change the user didn't accept.
+    pub(super) fn cancel_beta_confirm(&mut self, cx: &mut Context<Self>) {
+        self.settings.data.updater.beta_channel = false;
+        self.settings.beta_confirm_open = false;
+        self.save_settings_status("Beta declined — staying on the Release channel.", cx);
+    }
+
+    /// The beta-confirm dialog's "Yes": install the latest Beta now (the
+    /// check the dialog opened with already named it; the hand-off below
+    /// re-resolves it off the page, so a just-published Beta is picked up
+    /// too).
+    pub(super) fn accept_beta_confirm(&mut self, cx: &mut Context<Self>) {
+        self.settings.beta_confirm_open = false;
+        self.save_settings_status("Installing the latest Beta — the launcher will restart…", cx);
+        self.install_channel_release(cx);
+    }
+
+    /// The "Install Beta?" confirm dialog (Settings ▸ Update — flipped the
+    /// Get Beta Release switch on). Yes installs the latest Beta; No (or
+    /// a dismissed dialog) flips the switch back off.
+    pub(super) fn render_beta_confirm_dialog(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        let beta = self
+            .settings
+            .update
+            .latest
+            .clone()
+            .or_else(|| self.settings.data.updater.known_latest.clone())
+            .filter(|_| self.update_channel().is_beta());
+        let beta_verid = self
+            .settings
+            .update
+            .latest_verid
+            .or(self.settings.data.updater.known_latest_verid)
+            .filter(|_| self.update_channel().is_beta());
+
+        let mut no_btn =
+            material_button("java-set-beta-confirm-no", ButtonVariant::Text).child("No");
+        no_btn = no_btn.on_click(cx.listener(|this, _, _, cx| {
+            this.cancel_beta_confirm(cx);
+        }));
+        let mut yes_btn = material_button("java-set-beta-confirm-yes", ButtonVariant::Filled)
+            .icon(button_icon("system_update_alt"))
+            .child("Yes — install Beta");
+        yes_btn = yes_btn.on_click(cx.listener(|this, _, _, cx| {
+            this.accept_beta_confirm(cx);
+        }));
+
+        let current = crate::version::version();
+        let current_verid = crate::version::verid();
+        let (target_line, note_line) = match (&beta, beta_verid) {
+            (Some(b), Some(id)) => (
+                format!("Install the latest Beta — {b} (Beta track {id})?"),
+                format!(
+                    "FolaMC {current} (track {current_verid}) is replaced by the newest Beta \
+                     build: the launcher restarts as FolaMC (Beta) and checks the Beta channel \
+                     from then on."
+                ),
+            ),
+            _ => (
+                "Install the latest Beta?".into(),
+                "The Beta channel's newest build is still being read — Yes picks it up when \
+                 the check lands."
+                    .into(),
+            ),
+        };
+
+        MaterialDialog::new("java-set-beta-confirm-dialog")
+            .size(DialogSize::Small)
+            .width(460.0)
+            .headline("Join the Beta channel?")
+            .action(no_btn)
+            .action(yes_btn)
+            .animation(DialogAnimation::SlideUp)
+            .modal(self.settings.beta_confirm_open)
+            .content(dialog_content(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(rem(12.0))
+                    .child(
+                        m3_type(div(), TypeRole::TitleMedium)
+                            .text_color(color(ColorRole::ON_SURFACE))
+                            .child(target_line),
+                    )
+                    .child(
+                        m3_type(div(), TypeRole::BodyMedium)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .child(note_line),
+                    ),
+            ))
+            .on_dismiss({
+                let view = view.clone();
+                move |_window, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        // Dismissed = declined: the switch flips back off
+                        // the same way the No button does.
+                        if this.settings.beta_confirm_open {
+                            this.cancel_beta_confirm(cx);
+                        }
+                    });
+                }
+            })
+    }
+
     fn render_settings_update(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let current = crate::version::version();
         let channel = self.update_channel();
@@ -5862,9 +6042,9 @@ impl JavaClientView {
             .clone()
             .or_else(|| self.settings.data.updater.known_release_date.clone());
         // The outdated check runs on verids (the index's numeric keys vs
-        // the build's `VERID`), never on the display strings.
+        // the build's `verid()`), never on the display strings.
         let newer = latest_verid
-            .is_some_and(|verid| verid > crate::version::VERID);
+            .is_some_and(|verid| verid > crate::version::verid());
 
         // The facts block: version / release date / last check.
         let mut facts = div().flex().flex_col().gap(rem(10.0)).child(
@@ -5937,9 +6117,17 @@ impl JavaClientView {
 
         // The "Get Beta Release" switch: on = every check (manual, the
         // startup auto-check, and the Install hand-off) runs through the
-        // index's beta channel instead of release. Flipping it re-runs
-        // the check through the new channel immediately, so the menu
-        // right away shows what that channel publishes.
+        // index's beta channel instead of release.
+        //
+        // ON asks first (the dialog below): "yes" installs the latest Beta
+        // right away — the launcher becomes a Beta build (title "FolaMC
+        // (Beta)", beta comparisons) after the updater's swap+restart.
+        // "No" (or dismissing the dialog) toggles the switch back off —
+        // no channel change happens the user didn't ask for.
+        // OFF installs the latest RELEASE right away, no dialog: leaving
+        // Beta always means "downgrade me to the stable line", which is
+        // what the Release channel's newest (r<N>) is. The updater's swap
+        // takes over; the relaunch lands back on Release.
         body = body.child(switch_row(
             cx,
             "java-set-update-beta",
@@ -5947,16 +6135,23 @@ impl JavaClientView {
             "Check for updates via the Beta channel instead of Release — preview builds land there first.",
             self.settings.data.updater.beta_channel,
             |this, on, _window, cx| {
-                this.settings.data.updater.beta_channel = *on;
-                this.save_settings_status(
-                    if *on {
-                        "Beta channel on — checking for beta updates…"
-                    } else {
-                        "Back on the Release channel — checking…"
-                    },
-                    cx,
-                );
-                this.check_for_updates(cx);
+                if *on {
+                    // Flip on optimistically, then ask. "No" flips it back
+                    // off; the check in the dialog runs on the beta channel
+                    // either way so it names the real, latest Beta.
+                    this.settings.data.updater.beta_channel = true;
+                    this.save_settings_now(cx);
+                    this.check_for_updates(cx);
+                    this.settings.beta_confirm_open = true;
+                    cx.notify();
+                } else {
+                    this.settings.data.updater.beta_channel = false;
+                    this.save_settings_status("Leaving Beta — installing the latest Release…", cx);
+                    // Off means "back to Release NOW": install the stable
+                    // channel's newest build (a downgrade when the running
+                    // build is a Beta — exactly what leaving Beta means).
+                    this.install_channel_release(cx);
+                }
             },
         ));
 

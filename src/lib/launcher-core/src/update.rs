@@ -10,7 +10,7 @@
 //! - **Pre-release → the Beta channel** — `prerelease: true`.
 //! - **The tag IS the version ID**: `r1` = release id 1, `b1` = beta id 1
 //!   — the letter flavors the channel, the NUMBER is the id the launcher
-//!   compares against its build `VERID` (src/version.rs). A higher id
+//!   compares against its build `verid()` (src/version.rs). A higher id
 //!   than the running build means an update exists; the tag text doubles
 //!   as the display name.
 //!
@@ -127,7 +127,7 @@ pub fn parse_tag_id(tag: &str) -> Option<u64> {
 pub struct UpdateRelease {
     /// The release's version id — the number in its tag (`r1` → 1,
     /// `b3` → 3). This is the ONLY thing compared against the build's
-    /// `VERID` when deciding outdated vs latest.
+    /// `verid()` when deciding outdated vs latest.
     pub verid: u64,
     /// The release's display label — its tag (`r1`, `b1`), or the
     /// release's own `name` when GitHub carries one. Never used for
@@ -723,7 +723,7 @@ pub fn run_update_installer(path: &Path) -> Result<String> {
 /// `update.info`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UpdateInfo {
-    /// The running build's verid (`src/version.rs`'s `VERID`).
+    /// The running build's verid (`src/version.rs`'s `verid()`).
     pub curr_version_id: u64,
     /// The running build's display version.
     pub curr_version: String,

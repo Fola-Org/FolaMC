@@ -79,11 +79,15 @@ pub fn init(base_dir: &str) -> String {
         // data folder — the installer wizard's installed-app report, the
         // Tests contract — sees the same file on both platforms.
         // Best-effort: a failed write skips the report, never the launch.
-        let beta_channel = stored.updater.beta_channel;
+        // The CHANNEL leaf names the BUILD's channel (the desktop's
+        // main.rs does the same): a Beta build reports "beta" whether or
+        // not the updater's Get-Beta switch is on — the switch only picks
+        // which channel the launcher CHECKS, not what it is.
+        let build_is_beta = crate::version::is_beta();
         let _ = launcher_core::launcher_info::write(
             &launcher_version(),
-            crate::version::VERID,
-            beta_channel,
+            crate::version::verid(),
+            build_is_beta,
         );
         Ok(json!({
             "ok": true,
@@ -1985,7 +1989,7 @@ pub fn launcher_update_check() -> String {
         let channel = update_channel();
         let index = update::fetch_index_blocking(channel)?;
         let latest = index.latest();
-        let outdated = index.is_outdated(crate::version::VERID);
+        let outdated = index.is_outdated(crate::version::verid());
         // GitHub dates the release itself — the check needs no second
         // request for the date.
         let date = latest
@@ -2007,7 +2011,7 @@ pub fn launcher_update_check() -> String {
         Ok(json!({
             "ok": true,
             "current": launcher_version(),
-            "current_verid": crate::version::VERID,
+            "current_verid": crate::version::verid(),
             "channel": channel.key(),
             "latest": latest.map(|r| r.version.clone()),
             "latest_verid": latest.map(|r| r.verid),

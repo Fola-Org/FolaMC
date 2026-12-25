@@ -127,9 +127,10 @@ fn main() -> Result<()> {
         .init();
 
     tracing::info!(
-        "Starting FolaMC launcher v{} (update track {})",
+        "Starting FolaMC launcher v{} (update track {}{})",
         version::version(),
-        version::VERID
+        version::verid(),
+        if version::is_beta() { ", Beta build" } else { "" }
     );
     tracing::debug!("Log filter active: {}", filter);
 
@@ -160,10 +161,20 @@ fn main() -> Result<()> {
     // startup. The installer wizard reads it to print what is installed
     // here and compare versions against what it offers. Best-effort —
     // a failed write only warns.
-    let beta_channel = launcher::data::load_settings()
-        .map(|settings| settings.updater.beta_channel)
-        .unwrap_or(false);
-    match launcher::launcher_info::write(&version::version(), version::VERID, beta_channel) {
+    // The window title follows the build's channel: a Release build is
+    // "FolaMC", a Beta build (the workflow's Release/Beta choice — the
+    // version string carries the beta word) is "FolaMC (Beta)". The
+    // launcher_info CHANNEL leaf names the BUILD's channel (Beta build
+    // vs Release build — fixed at compile time), while the updater's own
+    // "Get Beta Release" switch (updater.beta_channel) picks which
+    // channel the launcher CHECKS for updates: a Release build with the
+    // switch on still checks the Beta channel without becoming a Beta.
+    let build_is_beta = version::is_beta();
+    match launcher::launcher_info::write(
+        &version::version(),
+        version::verid(),
+        build_is_beta,
+    ) {
         Ok(path) => tracing::info!("launcher.info refreshed at {}", path.display()),
         Err(e) => tracing::warn!("launcher.info could not be written: {e:#}"),
     }

@@ -1117,8 +1117,8 @@ impl JavaClientView {
                         this.settings.data.updater.known_latest_verid = verid;
                         // The outdated check compares ids — the release
                         // tags' numbers (r1 / b1) vs the build's
-                        // `VERID` — never the display strings.
-                        if index.is_outdated(crate::version::VERID) {
+                        // `verid()` — never the display strings.
+                        if index.is_outdated(crate::version::verid()) {
                             if let Some(v) = &version {
                                 this.set_notice(
                                     format!(
@@ -3633,6 +3633,15 @@ impl Render for JavaClientView {
         } else {
             div().into_any_element()
         };
+        // The "Join the Beta channel?" confirm (Settings ▸ Update — the
+        // Get Beta Release switch flipped on). Same layer rule as the
+        // remove dialog: it must paint above the Settings page.
+        let beta_confirm_dialog = if self.settings.beta_confirm_open {
+            self.render_beta_confirm_dialog(window, cx)
+                .into_any_element()
+        } else {
+            div().into_any_element()
+        };
 
         div()
             .size_full()
@@ -3708,6 +3717,7 @@ impl Render for JavaClientView {
             .child(settings_page)
             .child(console_fullscreen)
             .child(java_remove_dialog)
+            .child(beta_confirm_dialog)
             .child(add_account_dialog)
             .child(destination_dialog)
             .child(create_dialog)

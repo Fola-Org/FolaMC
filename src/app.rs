@@ -48,6 +48,17 @@ pub fn run() -> Result<()> {
                 Some("JavaClient && !Input"),
             )]);
 
+            // The window title names the build's channel: a Release build
+            // is "FolaMC", a Beta build (the Build workflow's Release/Beta
+            // choice — the version string carries the beta word) is
+            // "FolaMC (Beta)". The same flag drives the launcher.info
+            // CHANNEL leaf written at startup, so the installer wizard's
+            // installed report and the window title always agree.
+            let window_title = if crate::version::is_beta() {
+                "FolaMC (Beta)"
+            } else {
+                "FolaMC"
+            };
             gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -55,6 +66,10 @@ pub fn run() -> Result<()> {
                         size(px(1100.0), px(720.0)),
                         cx,
                     ))),
+                    titlebar: Some(gpui_kit::TitlebarOptions {
+                        title: Some(window_title.into()),
+                        ..Default::default()
+                    }),
                     ..Default::default()
                 },
                 cx,
