@@ -131,27 +131,54 @@ pub async fn fetch_profile_skin(bearer: &str) -> Result<AccountSkin> {
 /// Any player's skin by UUID — no auth. The session server answers with
 /// `properties[0]` (name `textures`) whose base64 value decodes to
 /// `{"textures":{"SKIN":{"url":…, "metadata":{"model":"slim"}}}}`.
+///
+/// The sentinel every "this player has no profile" path speaks is the
+/// substring "no session-server profile" — the Skins screen keys on it
+/// to stay quiet (an offline-mode account NEVER has one; that is not a
+/// failure worth a warning).
 pub async fn fetch_sessionserver_skin(uuid: &str) -> Result<AccountSkin> {
     let uuid = uuid.trim().replace('-', "");
     if uuid.is_empty() {
         bail!("no player UUID for the session-server skin lookup");
     }
+    fetch_sessionserver_from(&format!("{SESSION_SERVER}/{uuid}")).await
+}
+
+/// The session-server fetch against a full URL —
+/// [`fetch_sessionserver_skin`] builds the real endpoint; tests point
+/// this at a local mock.
+async fn fetch_sessionserver_from(url: &str) -> Result<AccountSkin> {
     let client = http_client()?;
     let res = client
-        .get(format!("{SESSION_SERVER}/{uuid}"))
+        .get(url)
         .send()
         .await
         .context("requesting the session-server profile")?;
     if res.status() == reqwest::StatusCode::NOT_FOUND {
-        bail!("the session server does not know this player (HTTP 404)");
+        bail!("this player has no session-server profile (HTTP 404)");
+    }
+    if res.status() == reqwest::StatusCode::NO_CONTENT {
+        // 204 No Content is Mojang's "this UUID has no profile" — the
+        // standard answer for every offline-mode account (an
+        // OfflinePlayer:… UUID never had one) and for deleted profiles.
+        // The body is EMPTY, and `.json()` on it died as the misleading
+        // "parsing the session-server profile".
+        bail!("this player has no session-server profile (HTTP 204)");
     }
     if !res.status().is_success() {
         bail!("the session server answered HTTP {}", res.status());
     }
-    let body: serde_json::Value = res
-        .json()
+    // Read the body as bytes first: an empty 2xx body is the same
+    // "no profile" answer as a 204, not a parse error.
+    let bytes = res
+        .bytes()
         .await
-        .context("parsing the session-server profile")?;
+        .context("reading the session-server profile")?;
+    let body: serde_json::Value = if bytes.iter().all(|b| b.is_ascii_whitespace()) {
+        bail!("this player has no session-server profile (empty answer)");
+    } else {
+        serde_json::from_slice(&bytes).context("parsing the session-server profile")?
+    };
     let player = body
         .get("name")
         .and_then(|v| v.as_str())
@@ -480,6 +507,41 @@ fn decode_base64(input: &str) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_no_profile_answer_surfaces_as_no_profile_not_a_parse_error() {
+        // Mojang's session server answers 204 No Content for a UUID with
+        // no profile — every offline-mode account is one — with an EMPTY
+        // body. The old code called `.json()` on it and the Skins tab
+        // logged the scary "parsing the session-server profile"; the
+        // answer must surface as the expected "no session-server
+        // profile" the screen stays quiet about.
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind the mock server");
+        let addr = listener.local_addr().expect("the mock server's address");
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().expect("accept the client");
+            let mut request = [0u8; 2048];
+            let _ = socket.read(&mut request); // the headers are enough
+            socket
+                .write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .expect("write the 204 answer");
+        });
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("the test runtime");
+        let error = rt
+            .block_on(fetch_sessionserver_from(&format!(
+                "http://{addr}/session/minecraft/profile/00000000000000000000000000000000"
+            )))
+            .expect_err("the 204 answer is an error");
+        assert!(
+            error.to_string().contains("no session-server profile"),
+            "the answer must name the no-profile case, not a parse error: {error:#}"
+        );
+        server.join().expect("the mock server finished");
+    }
 
     #[test]
     fn base64_roundtrip() {

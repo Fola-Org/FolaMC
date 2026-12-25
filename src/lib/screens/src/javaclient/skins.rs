@@ -457,8 +457,17 @@ impl JavaClientView {
                         );
                     }
                     Err(e) => {
-                        view.skin_state.account_error = Some(format!("{e}"));
-                        tracing::warn!("Account skin fetch failed: {e}");
+                        // "no session-server profile" is the EXPECTED answer
+                        // for an offline-mode account (an OfflinePlayer:…
+                        // UUID never had a Mojang profile) — the card keeps
+                        // the default skin quietly instead of waving a
+                        // warning that reads like a break.
+                        if e.to_string().contains("no session-server profile") {
+                            tracing::debug!("No session-server profile — keeping the default skin: {e:#}");
+                        } else {
+                            view.skin_state.account_error = Some(format!("{e}"));
+                            tracing::warn!("Account skin fetch failed: {e}");
+                        }
                     }
                 }
                 cx.notify();
