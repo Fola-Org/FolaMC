@@ -262,6 +262,15 @@ jobs:
       # it anymore.
       RUSTFLAGS: -C target-cpu=x86-64
       FOLAMC_ARCH_TAG: universal
+      # The installer program's file: FolaMC-Installer-* (Release) /
+      # FolaMC-Beta-Installer-* (Beta) — the build script's prefix.
+      # Job-level so BOTH the verify step's shell ($env:INSTALLER_NAME)
+      # and the upload step's with: (${{ env.INSTALLER_NAME }}) read
+      # ONE definition — a step-level env never reaches a with:, and a
+      # bare $INSTALLER_NAME there is a literal string, which is what
+      # killed the legs of run #38 ("No files were found with the
+      # provided path: Build/linux/$INSTALLER_NAME").
+      INSTALLER_NAME: ${{ needs.version_identity.outputs.is_beta == 'true' && 'FolaMC-Beta-Installer' || 'FolaMC-Installer' }}-win-universal.exe
     steps:
       - uses: actions/checkout@v4
 
@@ -288,10 +297,9 @@ jobs:
 
       - name: Verify the release payload
         shell: pwsh
-        env:
-          # The installer family's file: FolaMC-Installer-* (Release) /
-          # FolaMC-Beta-Installer-* (Beta) — build.ps1's prefix.
-          INSTALLER_NAME: ${{ needs.version_identity.outputs.is_beta == 'true' && 'FolaMC-Beta-Installer' || 'FolaMC-Installer' }}-win-universal.exe
+        # INSTALLER_NAME is the job-level env: this shell's
+        # $env:INSTALLER_NAME and the upload step's with: below read the
+        # one definition (a step-level env never reaches a with:).
         run: |
           $missing = @()
           foreach ($p in @(
@@ -344,7 +352,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: installer-win-universal
-          path: Build/windows/${{ needs.version_identity.outputs.is_beta == 'true' && 'FolaMC-Beta-Installer' || 'FolaMC-Installer' }}-win-universal.exe
+          path: Build/windows/${{ env.INSTALLER_NAME }}
           if-no-files-found: error
 
   windows_arm:
@@ -365,6 +373,14 @@ jobs:
       # spans the A76-based Surface Pro X to the Oryon-based Snapdragon
       # X, so one plain-aarch64 binary covers every ARM64 Windows PC.
       FOLAMC_ARCH_TAG: arm64
+      # The installer program's file: FolaMC-Installer-* (Release) /
+      # FolaMC-Beta-Installer-* (Beta) — the build script's prefix.
+      # Job-level so BOTH the verify step's shell ($env:INSTALLER_NAME)
+      # and the upload step's with: (${{ env.INSTALLER_NAME }}) read
+      # ONE definition — a step-level env never reaches a with:, and a
+      # bare $INSTALLER_NAME there is a literal string, which is what
+      # killed the legs of run #38.
+      INSTALLER_NAME: ${{ needs.version_identity.outputs.is_beta == 'true' && 'FolaMC-Beta-Installer' || 'FolaMC-Installer' }}-win-arm64.exe
     steps:
       - uses: actions/checkout@v4
 
@@ -399,10 +415,9 @@ jobs:
 
       - name: Verify the release payload
         shell: pwsh
-        env:
-          # The installer family's file: FolaMC-Installer-* (Release) /
-          # FolaMC-Beta-Installer-* (Beta) — build.ps1's prefix.
-          INSTALLER_NAME: ${{ needs.version_identity.outputs.is_beta == 'true' && 'FolaMC-Beta-Installer' || 'FolaMC-Installer' }}-win-arm64.exe
+        # INSTALLER_NAME is the job-level env: this shell's
+        # $env:INSTALLER_NAME and the upload step's with: below read the
+        # one definition (a step-level env never reaches a with:).
         run: |
           $missing = @()
           foreach ($p in @(
@@ -452,7 +467,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: installer-win-arm
-          path: Build/windows/${{ needs.version_identity.outputs.is_beta == 'true' && 'FolaMC-Beta-Installer' || 'FolaMC-Installer' }}-win-arm64.exe
+          path: Build/windows/${{ env.INSTALLER_NAME }}
           if-no-files-found: error
 
   linux_universal:
@@ -470,6 +485,15 @@ jobs:
       # it anymore.
       RUSTFLAGS: -C target-cpu=x86-64
       FOLAMC_ARCH_TAG: universal
+      # The installer program's file: FolaMC-Installer-* (Release) /
+      # FolaMC-Beta-Installer-* (Beta) — the build script's prefix.
+      # Job-level so BOTH the verify step's shell ($INSTALLER_NAME)
+      # and the upload step's with: (${{ env.INSTALLER_NAME }}) read
+      # ONE definition — a step-level env never reaches a with:, and a
+      # bare $INSTALLER_NAME there is a literal string, which is what
+      # killed this leg of run #38 ("No files were found with the
+      # provided path: Build/linux/$INSTALLER_NAME").
+      INSTALLER_NAME: ${{ needs.version_identity.outputs.is_beta == 'true' && 'FolaMC-Beta-Installer' || 'FolaMC-Installer' }}-linux-universal.AppImage
     steps:
       - uses: actions/checkout@v4
 
@@ -509,10 +533,9 @@ jobs:
           FOLAMC_VERID: ${{ needs.version_identity.outputs.folamc_verid }}
 
       - name: Verify the release payload
-        env:
-          # The installer family's file: FolaMC-Installer-* (Release) /
-          # FolaMC-Beta-Installer-* (Beta) — build.sh's prefix.
-          INSTALLER_NAME: ${{ needs.version_identity.outputs.is_beta == 'true' && 'FolaMC-Beta-Installer' || 'FolaMC-Installer' }}-linux-universal.AppImage
+        # INSTALLER_NAME is the job-level env: this shell's
+        # $INSTALLER_NAME and the upload step's with: below read the
+        # one definition (a step-level env never reaches a with:).
         run: |
           missing=()
           for p in \
@@ -564,7 +587,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: installer-linux-universal
-          path: Build/linux/$INSTALLER_NAME
+          path: Build/linux/${{ env.INSTALLER_NAME }}
           if-no-files-found: error
 
   linux_arm:
@@ -584,6 +607,14 @@ jobs:
       # the Raspberry Pi 5 (A76), every ARM laptop/desktop SoC and the
       # ARM cloud VMs, so one plain-aarch64 binary covers them all.
       FOLAMC_ARCH_TAG: arm64
+      # The installer program's file: FolaMC-Installer-* (Release) /
+      # FolaMC-Beta-Installer-* (Beta) — the build script's prefix.
+      # Job-level so BOTH the verify step's shell ($INSTALLER_NAME)
+      # and the upload step's with: (${{ env.INSTALLER_NAME }}) read
+      # ONE definition — a step-level env never reaches a with:, and a
+      # bare $INSTALLER_NAME there is a literal string, which is what
+      # killed this leg of run #38.
+      INSTALLER_NAME: ${{ needs.version_identity.outputs.is_beta == 'true' && 'FolaMC-Beta-Installer' || 'FolaMC-Installer' }}-linux-arm64.AppImage
     steps:
       - uses: actions/checkout@v4
 
@@ -628,10 +659,9 @@ jobs:
           FOLAMC_VERID: ${{ needs.version_identity.outputs.folamc_verid }}
 
       - name: Verify the release payload
-        env:
-          # The installer family's file: FolaMC-Installer-* (Release) /
-          # FolaMC-Beta-Installer-* (Beta) — build.sh's prefix.
-          INSTALLER_NAME: ${{ needs.version_identity.outputs.is_beta == 'true' && 'FolaMC-Beta-Installer' || 'FolaMC-Installer' }}-linux-arm64.AppImage
+        # INSTALLER_NAME is the job-level env: this shell's
+        # $INSTALLER_NAME and the upload step's with: below read the
+        # one definition (a step-level env never reaches a with:).
         run: |
           missing=()
           for p in \
@@ -680,7 +710,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: installer-linux-arm
-          path: Build/linux/$INSTALLER_NAME
+          path: Build/linux/${{ env.INSTALLER_NAME }}
           if-no-files-found: error
 
   macos_arm64:
@@ -697,6 +727,14 @@ jobs:
       # feature set, so apple-m1 tuning is safe across all of them.
       RUSTFLAGS: -C target-cpu=apple-m1
       FOLAMC_ARCH_TAG: arm64
+      # The installer program's file: FolaMC-Installer-* (Release) /
+      # FolaMC-Beta-Installer-* (Beta) — the build script's prefix.
+      # Job-level so BOTH the verify step's shell ($INSTALLER_NAME)
+      # and the upload step's with: (${{ env.INSTALLER_NAME }}) read
+      # ONE definition — a step-level env never reaches a with:, and a
+      # bare $INSTALLER_NAME there is a literal string, which is what
+      # killed this leg of run #38.
+      INSTALLER_NAME: ${{ needs.version_identity.outputs.is_beta == 'true' && 'FolaMC-Beta-Installer' || 'FolaMC-Installer' }}-macos-arm64.dmg
     steps:
       - uses: actions/checkout@v4
 
@@ -745,10 +783,9 @@ jobs:
           FOLAMC_VERID: ${{ needs.version_identity.outputs.folamc_verid }}
 
       - name: Verify the release payload
-        env:
-          # The installer family's file: FolaMC-Installer-* (Release) /
-          # FolaMC-Beta-Installer-* (Beta) — build.sh's prefix.
-          INSTALLER_NAME: ${{ needs.version_identity.outputs.is_beta == 'true' && 'FolaMC-Beta-Installer' || 'FolaMC-Installer' }}-macos-arm64.dmg
+        # INSTALLER_NAME is the job-level env: this shell's
+        # $INSTALLER_NAME and the upload step's with: below read the
+        # one definition (a step-level env never reaches a with:).
         run: |
           missing=()
           for p in \
@@ -778,7 +815,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: installer-macos-arm64
-          path: Build/macos/$INSTALLER_NAME
+          path: Build/macos/${{ env.INSTALLER_NAME }}
           if-no-files-found: error
 
   android:

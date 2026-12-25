@@ -89,6 +89,13 @@ $BinName   = 'folamc'
 $CrateBin  = 'dayz-horizon-m3'
 $OsNames   = @('windows', 'linux', 'macos', 'android')
 
+# Console helpers — defined BEFORE their first call (the version-identity
+# echo below runs before the cargo setup, and PowerShell executes top to
+# bottom, so a call ahead of its definition is a hard stop — "The term
+# 'Say' is not recognized" is what killed the Windows legs of run #38).
+function Say([string]$Message)  { Write-Host $Message }
+function Note([string]$Message) { Write-Host "note: $Message" -ForegroundColor Yellow }
+
 function Show-Usage {
     @'
 FolaMC build — flag manager
@@ -193,9 +200,6 @@ if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
     Write-Host 'error: cargo not found — install Rust first: https://rustup.rs'
     exit 1
 }
-
-function Say([string]$Message)  { Write-Host $Message }
-function Note([string]$Message) { Write-Host "note: $Message" -ForegroundColor Yellow }
 
 # ---------------------------------------------------------------------------
 # Host OS
