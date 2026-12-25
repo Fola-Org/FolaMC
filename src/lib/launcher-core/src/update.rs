@@ -37,6 +37,7 @@
 
 use anyhow::{anyhow, Context, Result};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use futures_util::StreamExt;
 use serde_json::Value;
@@ -460,12 +461,43 @@ pub fn update_dir() -> Result<PathBuf> {
     Ok(dir)
 }
 
+/// A launcher payload is tens of MiB — the artifact download is
+/// resilience-tuned, unlike the 22 s JSON client: a total timeout that
+/// small kills any link slower than ~28 Mbit/s mid-stream (the installer
+/// wizard's "operation timed out"). The artifact client therefore has a
+/// connect timeout and a per-read stall timeout instead — a slow link
+/// keeps downloading, a dead one is abandoned — and [`download_update`]
+/// retries with an HTTP Range resume.
+const ARTIFACT_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const ARTIFACT_STALL_TIMEOUT: Duration = Duration::from_secs(45);
+/// One download = up to this many connections (a fresh connection or a
+/// Range resume each time).
+const ARTIFACT_ATTEMPTS: u32 = 5;
+
+/// The artifact download client — see the constants above for why it is
+/// not the 22 s JSON client.
+fn artifact_client() -> Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .connect_timeout(ARTIFACT_CONNECT_TIMEOUT)
+        .read_timeout(ARTIFACT_STALL_TIMEOUT)
+        .user_agent("FolaMC/0.1 (Material 3 launcher)")
+        .build()
+        .context("building the artifact download client")
+}
+
 /// Download an update artifact into the update folder and return the
 /// local file. `url_or_path` is a release asset's absolute
 /// `browser_download_url` (what [`artifact_for`] resolves) — a legacy
 /// repo-relative path is still accepted and grounded on
 /// [`ASSETS_BASE_URL`]. `progress(done, total)` fires per chunk; `total`
 /// is 0 when the server sends no length.
+///
+/// A payload is tens of MiB, so the download survives bad moments on the
+/// wire: each attempt streams until the connection stalls, and a stalled
+/// attempt is retried with an HTTP `Range` request that resumes from the
+/// bytes already on disk (GitHub's asset CDN honours Range) instead of
+/// starting the ~72 MiB over. The file only counts as complete when the
+/// byte count matches the length the server declared.
 pub async fn download_update(
     url_or_path: &str,
     progress: &(dyn Fn(u64, u64) + Send + Sync),
@@ -475,15 +507,7 @@ pub async fn download_update(
     } else {
         format!("{ASSETS_BASE_URL}{}", url_or_path.trim_start_matches('/'))
     };
-    let client = crate::java::catalog::http_client()?;
-    let response = client
-        .get(&url)
-        .send()
-        .await
-        .context("requesting the update artifact")?
-        .error_for_status()
-        .context("the update artifact request failed")?;
-    let total = response.content_length().unwrap_or(0);
+    let client = artifact_client()?;
     let file_name = url
         .split(['?', '#'])
         .next()
@@ -491,17 +515,105 @@ pub async fn download_update(
         .filter(|n| !n.is_empty())
         .unwrap_or("folamc-update");
     let dest = update_dir()?.join(file_name);
-    let mut file = std::fs::File::create(&dest).context("creating the update file")?;
-    let mut stream = response.bytes_stream();
+
     let mut done: u64 = 0;
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.context("reading the update artifact stream")?;
-        std::io::Write::write_all(&mut file, &chunk).context("writing the update file")?;
-        done += chunk.len() as u64;
+    let mut total: u64 = 0;
+    let mut last_error: Option<anyhow::Error> = None;
+
+    for attempt in 1..=ARTIFACT_ATTEMPTS {
+        if attempt > 1 {
+            // A short breath before the retrying connection.
+            tokio::time::sleep(Duration::from_millis(400 * u64::from(attempt - 1))).await;
+        }
+        match stream_attempt(&client, &url, &dest, &mut done, &mut total, progress).await {
+            Ok(()) => {
+                // total == 0: the server declared no length — a clean end
+                // of stream is all the proof there is.
+                if total == 0 || done >= total {
+                    return Ok(dest);
+                }
+                last_error = Some(anyhow!(
+                    "the update artifact arrived incomplete: {done} of {total} bytes"
+                ));
+            }
+            Err(error) => {
+                // The bytes that landed stay counted in `done` — the next
+                // attempt resumes from them instead of starting over.
+                last_error = Some(error);
+            }
+        }
         progress(done, total);
     }
+    Err(last_error.unwrap_or_else(|| anyhow!("the update artifact download failed")))
+}
+
+/// One streaming attempt of [`download_update`]. Resumes from `done`
+/// bytes when the server answers `206 Partial Content` (the file is
+/// appended); a server that ignores `Range` answers `200` and the file
+/// restarts from zero. `done` keeps counting the bytes on disk even when
+/// the attempt fails, so the caller can resume.
+async fn stream_attempt(
+    client: &reqwest::Client,
+    url: &str,
+    dest: &Path,
+    done: &mut u64,
+    total: &mut u64,
+    progress: &(dyn Fn(u64, u64) + Send + Sync),
+) -> Result<()> {
+    let from = *done;
+    let mut request = client.get(url);
+    if from > 0 {
+        request = request.header(reqwest::header::RANGE, format!("bytes={from}-"));
+    }
+    let response = request
+        .send()
+        .await
+        .context("requesting the update artifact")?;
+    if from > 0 && response.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+        // Everything is already on disk — the range starts past the end.
+        return Ok(());
+    }
+    let response = response
+        .error_for_status()
+        .context("the update artifact request failed")?;
+
+    let resumed = from > 0 && response.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+    let mut file = if resumed {
+        std::fs::OpenOptions::new().append(true).open(dest)
+    } else {
+        std::fs::File::create(dest)
+    }
+    .context("creating the update file")?;
+
+    let mut attempt_done = if resumed { from } else { 0 };
+    let content_length = response.content_length().unwrap_or(0);
+    // A 206 carries the REMAINING length; the file's total is what is on
+    // disk plus what is still coming. No length at all means "unknown".
+    *total = if content_length == 0 {
+        0
+    } else if resumed {
+        from.saturating_add(content_length)
+    } else {
+        content_length
+    };
+
+    let mut stream = response.bytes_stream();
+    loop {
+        let chunk = match stream.next().await {
+            Some(Ok(chunk)) => chunk,
+            Some(Err(error)) => {
+                // `done` still holds every byte written before the stall.
+                return Err(error).context("reading the update artifact stream");
+            }
+            None => break,
+        };
+        std::io::Write::write_all(&mut file, &chunk).context("writing the update file")?;
+        attempt_done += chunk.len() as u64;
+        *done = attempt_done;
+        progress(attempt_done, *total);
+    }
     std::io::Write::flush(&mut file).context("flushing the update file")?;
-    Ok(dest)
+    Ok(())
 }
 
 /// Launch a downloaded update artifact:
@@ -1124,5 +1236,144 @@ mod tests {
     fn update_info_missing_fields_do_not_parse() {
         assert!(UpdateInfo::parse("").is_none());
         assert!(UpdateInfo::parse("# UPDATE INFO\nCURR_VERSION_ID = 1\n").is_none());
+    }
+
+    // ─── The artifact download survives a stalled connection ───────────────
+    //
+    // The installer wizard's payload is ~72 MiB; the old 22 s total
+    // request timeout killed it on any slower link ("operation timed
+    // out"). A local two-connection server proves the fix: connection 1
+    // serves 400 of the declared 1000 bytes and hangs up, connection 2
+    // must arrive with `Range: bytes=400-` and serve the rest — the same
+    // `stream_attempt` `download_update` loops over.
+    #[test]
+    fn artifact_download_resumes_after_a_stall() {
+        use std::io::Write;
+        use std::net::{Shutdown, TcpListener, TcpStream};
+        use std::time::{Duration, Instant};
+
+        fn read_request(socket: &mut TcpStream) -> String {
+            use std::io::Read;
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 1024];
+            loop {
+                let read = socket.read(&mut buffer).expect("read the request");
+                assert!(read > 0, "the request ended before its headers");
+                request.extend_from_slice(&buffer[..read]);
+                if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            String::from_utf8_lossy(&request).to_lowercase()
+        }
+
+        fn accept_with_deadline(listener: &TcpListener) -> TcpStream {
+            listener
+                .set_nonblocking(true)
+                .expect("nonblocking listener");
+            let deadline = Instant::now() + Duration::from_secs(15);
+            loop {
+                match listener.accept() {
+                    Ok((socket, _)) => {
+                        socket.set_nonblocking(false).expect("blocking socket");
+                        return socket;
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(
+                            Instant::now() < deadline,
+                            "the client never connected for the resume"
+                        );
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    Err(error) => panic!("accept failed: {error}"),
+                }
+            }
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind the mock server");
+        let addr = listener.local_addr().expect("the mock server's address");
+        let server = std::thread::spawn(move || {
+            // Connection 1: headers + 400 bytes, then hang up mid-body.
+            let mut socket = accept_with_deadline(&listener);
+            assert!(
+                read_request(&mut socket).starts_with("get "),
+                "the client sends a GET"
+            );
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n")
+                .expect("write the headers");
+            socket
+                .write_all(&[b'a'; 400])
+                .expect("write the first 400 bytes");
+            // A graceful half-close: the client sees the 400 bytes and
+            // EOF, then the missing 600 surface as the body error.
+            socket.shutdown(Shutdown::Both).ok();
+            drop(socket);
+
+            // Connection 2: the retry must resume from byte 400.
+            let mut socket = accept_with_deadline(&listener);
+            let request = read_request(&mut socket);
+            assert!(
+                request.contains("range: bytes=400-"),
+                "the retry carries a Range header: {request}"
+            );
+            socket
+                .write_all(
+                    b"HTTP/1.1 206 Partial Content\r\nContent-Length: 600\r\nConnection: close\r\n\r\n",
+                )
+                .expect("write the partial headers");
+            socket
+                .write_all(&[b'b'; 600])
+                .expect("write the remaining 600 bytes");
+        });
+
+        let client = artifact_client().expect("the artifact client builds");
+        let dir = std::env::temp_dir().join(format!("folamc-resume-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create the scratch folder");
+        let dest = dir.join("payload.bin");
+        let url = format!("http://{addr}/payload.bin");
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("the test runtime");
+
+        // Attempt 1: the stall — 400 bytes land, the stream dies.
+        let mut done = 0u64;
+        let mut total = 0u64;
+        let first = rt.block_on(stream_attempt(
+            &client,
+            &url,
+            &dest,
+            &mut done,
+            &mut total,
+            &|_, _| {},
+        ));
+        assert!(first.is_err(), "the stalled attempt fails: {first:?}");
+        assert_eq!(done, 400, "the bytes that landed stay counted");
+        assert_eq!(total, 1000, "the declared length survives the stall");
+        assert_eq!(
+            std::fs::metadata(&dest).expect("the partial file").len(),
+            400
+        );
+
+        // Attempt 2: the resume — 206 + the remaining bytes.
+        rt.block_on(stream_attempt(
+            &client,
+            &url,
+            &dest,
+            &mut done,
+            &mut total,
+            &|_, _| {},
+        ))
+        .expect("the resumed attempt completes");
+        assert_eq!(done, 1000);
+        assert_eq!(total, 1000);
+        let body = std::fs::read(&dest).expect("the completed file");
+        assert_eq!(body.len(), 1000);
+        assert!(body[..400].iter().all(|&byte| byte == b'a'));
+        assert!(body[400..].iter().all(|&byte| byte == b'b'));
+
+        let _ = std::fs::remove_dir_all(&dir);
+        server.join().expect("the mock server finished");
     }
 }
