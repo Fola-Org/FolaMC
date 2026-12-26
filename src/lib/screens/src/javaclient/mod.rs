@@ -1083,13 +1083,14 @@ impl JavaClientView {
             view.start_fetch(cx);
         }
         // Pictures 7-8: the launcher's own auto-update check — one silent
-        // FolaAssets release-page poll on startup (the updater's own
-        // switch, not the catalog one). The Settings ▸ Update menu shows
-        // the result. The channel is the EFFECTIVE one — the build's own
-        // channel is the floor (a Beta build checks Beta; its verid means
-        // nothing on the Release line), the "Get Beta Release" switch
-        // opts a Release build into Beta — the same rule
-        // `update_channel` (settings.rs) runs everywhere else.
+        // release-page poll on startup (the updater's own switch, not the
+        // catalog one): FolaAssets on Release, FolaAssets-BETA on Beta,
+        // full releases only. The Settings ▸ Update menu shows the result.
+        // The channel is the EFFECTIVE one — the build's own channel is
+        // the floor (a Beta build checks Beta; its verid means nothing on
+        // the Release line), the "Get Beta Release" switch opts a Release
+        // build into Beta — the same rule `update_channel` (settings.rs)
+        // runs everywhere else.
         if view.settings.data.updater.auto_check {
             let channel = if crate::version::is_beta()
                 || view.settings.data.updater.beta_channel
@@ -3412,6 +3413,14 @@ impl Render for JavaClientView {
             .notices
             .iter()
             .any(|n| !n.is_error && now_ms - n.born_ms > 5_400.0);
+        // Settings ▸ Update animates on its own clock: the wavy check bar
+        // runs while a check is in flight, and the "Update source" line
+        // slides in for a moment after the channel switched — both are
+        // time-driven, so they need frames for exactly those windows.
+        let update_live = self.settings.open
+            && (self.settings.update.checking
+                || (self.settings.update.source_switched_ms > 0.0
+                    && now_ms - self.settings.update.source_switched_ms < 600.0));
         if animating
             || games_live
             || job_live
@@ -3419,6 +3428,7 @@ impl Render for JavaClientView {
             || mod_page_live
             || discover_live
             || noti_fading
+            || update_live
         {
             window.request_animation_frame();
             cx.notify();

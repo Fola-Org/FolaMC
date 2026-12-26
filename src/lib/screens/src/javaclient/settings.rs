@@ -44,8 +44,9 @@ pub(super) const SECTION_MINECRAFT: usize = 7;
 pub(super) const SECTION_JAVA_OPTIONS: usize = 8;
 pub(super) const SECTION_MOBILE: usize = 9;
 pub(super) const SECTION_GRAPHIC_ENGINE: usize = 10;
-/// Settings ▸ Update (pictures 7-8): the FolaAssets updater, the last
-/// group at the bottom of the nav.
+/// Settings ▸ Update (pictures 7-8): the launcher updater — Release reads
+/// FolaAssets' releases, Beta reads FolaAssets-BETA's — the last group at
+/// the bottom of the nav.
 pub(super) const SECTION_UPDATE: usize = 11;
 /// The highest section id currently shipped (used to clamp deep links).
 pub(super) const SECTION_MAX: usize = SECTION_UPDATE;
@@ -390,12 +391,17 @@ pub(super) struct SettingsState {
     pub leave_beta_confirm_open: bool,
 }
 
-/// Live state of the Settings ▸ Update menu: the FolaAssets check and the
-/// update hand-off.
+/// Live state of the Settings ▸ Update menu: the channel's release-page
+/// check and the update hand-off.
 #[derive(Default)]
 pub(super) struct UpdateUi {
     /// A check is running right now.
     pub checking: bool,
+    /// When the "Update source" line last changed channel (`now_ms()`; 0 =
+    /// never) — the frame loop keeps frames coming for the length of the
+    /// line's slide-in after a switch, so it is animated rather than
+    /// snapping.
+    pub source_switched_ms: f64,
     /// The newest release the last check saw (None = never checked this
     /// session; the persisted `known_latest` covers older sessions). This
     /// is the index's `VERSION_STR` — display only.
@@ -403,8 +409,8 @@ pub(super) struct UpdateUi {
     /// The verid that came with `latest` — the number the outdated
     /// comparison actually runs on (against `crate::version::verid()`).
     pub latest_verid: Option<u64>,
-    /// Release date accompanying `latest` (the assets repo's last index
-    /// change, from the GitHub API).
+    /// Release date accompanying `latest` (the release's own `published_at`
+    /// stamp, from the GitHub API).
     pub release_date: Option<String>,
     /// Check error (network down, unparsable index…).
     pub error: Option<String>,
@@ -5690,16 +5696,18 @@ impl JavaClientView {
             .into_any_element()
     }
 
-    // ── Section: Update — the FolaAssets updater (pictures 7-8) ────────
+    // ── Section: Update — the launcher updater (pictures 7-8) ──────────
     //
     // The menu lives at the BOTTOM of the settings nav. It reads the
-    // FolaAssets release page — GitHub's releases list, where
-    // Pre-Release = Beta and a full Release = the main channel and each
-    // tag (r1 / b1) is a version id — shows the launcher's version, the
-    // latest published version with its release date and the last time
-    // a check ran, and hands the install to the bundled updater.
+    // release page of the channel's OWN repo — FolaAssets on Release,
+    // FolaAssets-BETA on Beta — and both pages serve full releases only
+    // (a pre-release or a draft is never an update). Each release's tag
+    // number (r3 / b4) is its version id. The menu shows the launcher's
+    // version, the source repo, the latest published version with its
+    // release date and the last time a check ran, and hands the install
+    // to the bundled updater.
 
-    /// Which channel this build checks: the BUILD's own channel is the
+    /// Which repo this build checks: the BUILD's own channel is the
     /// floor — a Beta build checks (and hands the updater) the Beta
     /// channel no matter what the switch says, because its verid only
     /// means anything on the beta line (a Beta build comparing against
@@ -5716,8 +5724,17 @@ impl JavaClientView {
         }
     }
 
-    /// Check the FolaAssets release page for a newer release of the
-    /// current channel. Runs in the background and stores the result in
+    /// Stamp the "Update source" line: the channel is about to change (or
+    /// just did), so its slide-in animation starts now and the frame loop
+    /// keeps frames coming while it runs.
+    pub(super) fn touch_update_source(&mut self, cx: &mut Context<Self>) {
+        self.settings.update.source_switched_ms = self.now_ms();
+        cx.notify();
+    }
+
+    /// Check the channel's release page — FolaAssets on Release,
+    /// FolaAssets-BETA on Beta — for a newer release of the current
+    /// channel. Runs in the background and stores the result in
     /// the menu state + the persisted updater memory (last check / known
     /// latest).
     pub(super) fn check_for_updates(&mut self, cx: &mut Context<Self>) {
@@ -5795,8 +5812,9 @@ impl JavaClientView {
                         } else {
                             this.settings.update.status = Some((
                                 format!(
-                                    "The {} channel publishes no versions yet.",
-                                    channel.key()
+                                    "The {} channel ({}) publishes no versions yet.",
+                                    channel.label(),
+                                    channel.repo_name()
                                 ),
                                 false,
                             ));
@@ -5874,8 +5892,9 @@ impl JavaClientView {
                 .unwrap_or_default(),
             update_version_id: update_verid,
             update_version,
-            // The channel the toggle picked — the updater reads the
-            // target release from this block of index.json.
+            // The channel the check resolved — the updater fetches this
+            // channel's release page (FolaAssets / FolaAssets-BETA) and
+            // installs the release whose tag number is `update_version_id`.
             channel: self.update_channel(),
         };
         if let Err(e) = crate::launcher::update::write_update_info(&install_dir, &info) {
@@ -5912,8 +5931,10 @@ impl JavaClientView {
                 self.settings.update.status = Some((
                     format!(
                         "Could not start the updater at {}: {e} — install the update \
-                         from the FolaAssets release.",
-                        updater.display()
+                         from the {} release page ({}).",
+                        updater.display(),
+                        self.update_channel().repo_name(),
+                        self.update_channel().releases_page_url()
                     ),
                     true,
                 ));
@@ -5972,8 +5993,9 @@ impl JavaClientView {
                         None => {
                             this.settings.update.status = Some((
                                 format!(
-                                    "The {} channel publishes no versions yet.",
-                                    channel.key()
+                                    "The {} channel ({}) publishes no versions yet.",
+                                    channel.label(),
+                                    channel.repo_name()
                                 ),
                                 true,
                             ));
@@ -6001,6 +6023,9 @@ impl JavaClientView {
         let stay = if crate::version::is_beta() {
             "Beta declined — this Beta build stays on the Beta channel."
         } else {
+            // A Release build was on Beta for the length of the dialog:
+            // the source line changes back, so its slide-in replays.
+            self.touch_update_source(cx);
             "Beta declined — staying on the Release channel."
         };
         self.save_settings_status(stay, cx);
@@ -6240,11 +6265,37 @@ impl JavaClientView {
         facts = facts.child(info_row(
             "Target channel",
             if channel.is_beta() {
-                "Beta — preview builds ahead of Release".into()
+                "Beta — preview builds".into()
             } else {
                 "Release — the stable line".into()
             },
         ));
+        // The source line names the repo this channel reads. Its element
+        // id carries the channel, so the one-shot slide-in replays on
+        // every channel switch (a stable id would only play once); the
+        // frame loop in `mod.rs` keeps frames coming while it runs.
+        let source_token = folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_SPATIAL;
+        let source_anim = gpui_kit::Animation::new(std::time::Duration::from_millis(
+            source_token.duration_ms,
+        ))
+        .with_easing(folamc_ui_kit::xml::motion::easing(source_token));
+        let source_row = info_row(
+            "Update source",
+            format!("github.com/{}", channel.repo()),
+        )
+        .id(SharedString::from(format!(
+            "java-set-update-source-{}",
+            channel.key()
+        )))
+        .with_animation(
+            "java-set-update-source",
+            source_anim,
+            move |el, delta| {
+                let t = delta.clamp(0.0, 1.0);
+                el.opacity(t).mr(px(28.0 * (1.0 - t)))
+            },
+        );
+        facts = facts.child(source_row);
         facts = facts.child(info_row(
             "Latest version",
             match &latest {
@@ -6288,13 +6339,39 @@ impl JavaClientView {
             .child(facts)
             .child(actions);
 
-        // Auto-check preference (the launcher polls FolaAssets on start
+        // A check in flight: the wavy M3E indeterminate bar over the name
+        // of the repo being read. The bar is time-driven — the frame loop
+        // in `mod.rs` keeps frames coming while `update.checking`.
+        if self.settings.update.checking {
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(rem(4.0))
+                    .child(m3_linear_indicator(0.0, self.now_ms()))
+                    .child(
+                        m3_type(div(), TypeRole::BodySmall)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .child(format!(
+                                "Checking {} for a newer version…",
+                                channel.repo_name()
+                            )),
+                    ),
+            );
+        }
+
+        // Auto-check preference (the launcher polls the channel's release
+        // page — FolaAssets on Release, FolaAssets-BETA on Beta — on start
         // when on; the catalog's auto_update switch stays separate).
         body = body.child(switch_row(
             cx,
             "java-set-auto-update",
             "Automatic checks",
-            "Check FolaAssets for a newer version when the launcher starts.",
+            if channel.is_beta() {
+                "Check FolaAssets-BETA for a newer version when the launcher starts."
+            } else {
+                "Check FolaAssets for a newer version when the launcher starts."
+            },
             self.settings.data.updater.auto_check,
             |this, on, _window, cx| {
                 this.settings.data.updater.auto_check = *on;
@@ -6325,9 +6402,14 @@ impl JavaClientView {
             cx,
             "java-set-update-beta",
             "Get Beta Release",
-            "Check for updates via the Beta channel instead of Release — preview builds land there first.",
+            "Read updates from FolaAssets-BETA instead of FolaAssets — preview builds are published there.",
             self.update_channel().is_beta(),
             |this, on, _window, cx| {
+                // The switch's new state IS the effective channel, so a
+                // change replays the source line's slide-in.
+                if this.update_channel().is_beta() != *on {
+                    this.touch_update_source(cx);
+                }
                 if *on {
                     if crate::version::is_beta() {
                         // The floor already puts this build on Beta —
@@ -6391,7 +6473,7 @@ impl JavaClientView {
             "java-set-update-block",
             "system_update",
             "Update",
-            "The launcher checks the FolaAssets index (index.json) — Release, or Beta with the switch above — and the bundled updater downloads this platform's artifact from Config.json and swaps it in.",
+            "The launcher reads its channel's release page — FolaAssets on Release, FolaAssets-BETA on Beta, full releases only — and the bundled updater downloads this platform's artifact from the newest release and swaps it in.",
             body,
         )
         .into_any_element()

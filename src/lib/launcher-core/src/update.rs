@@ -112,6 +112,15 @@ impl UpdateChannel {
         }
     }
 
+    /// The repo's short name — "FolaAssets" / "FolaAssets-BETA" — the way
+    /// the UI names the source it reads.
+    pub const fn repo_name(self) -> &'static str {
+        match self {
+            Self::Release => "FolaAssets",
+            Self::Beta => "FolaAssets-BETA",
+        }
+    }
+
     /// The releases API endpoint of the channel's own repo — the ONE
     /// source a channel reads.
     pub fn releases_api_url(self) -> String {
@@ -1115,6 +1124,9 @@ mod tests {
         // FolaAssets-BETA — one endpoint per channel, never the same one.
         assert_eq!(UpdateChannel::Release.repo(), "Fola-Org/FolaAssets");
         assert_eq!(UpdateChannel::Beta.repo(), "Fola-Org/FolaAssets-BETA");
+        // …and the short name the UI prints is the repo's own.
+        assert_eq!(UpdateChannel::Release.repo_name(), "FolaAssets");
+        assert_eq!(UpdateChannel::Beta.repo_name(), "FolaAssets-BETA");
         assert_eq!(
             UpdateChannel::Release.releases_api_url(),
             "https://api.github.com/repos/Fola-Org/FolaAssets/releases"

@@ -941,9 +941,10 @@ pub struct UpdaterSettings {
     /// the updater's update.info as INSTALLED_DATE.
     #[serde(default)]
     pub installed_date: Option<String>,
-    /// Check FolaAssets automatically when the launcher starts (the
-    /// launcher updater's own switch; `auto_update` above belongs to the
-    /// catalog fetch and stays separate).
+    /// Check the launcher's update channel automatically when the launcher
+    /// starts (Release reads FolaAssets' releases, Beta reads
+    /// FolaAssets-BETA's; the launcher updater's own switch — `auto_update`
+    /// above belongs to the catalog fetch and stays separate).
     #[serde(default = "default_true")]
     pub auto_check: bool,
     /// The "Get Beta Release" switch: check (and install) updates from
