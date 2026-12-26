@@ -696,10 +696,13 @@ impl JavaClientView {
         // skin applied — drag to rotate, scroll to zoom).
         let preview_figure: AnyElement = match self.skin_state.frame_for_view() {
             Some(frame) => img(ImageSource::Render(frame))
-                // The render is 150x300 (exact 1:2) — display it at the same
-                // aspect so the player is never squashed.
-                .w(px(144.0))
-                .h(px(288.0))
+                // The render is 150x300 (exact 1:2) — display it at the
+                // same aspect, sized against the 260x360 stage so the
+                // player fills it (the old 144x288 left the model floating
+                // small in the middle of the stage instead of centered in
+                // a well-framed portrait).
+                .w(px(176.0))
+                .h(px(352.0))
                 .into_any_element(),
             None => div()
                 .flex()
@@ -1034,7 +1037,12 @@ impl JavaClientView {
                         .flex()
                         .flex_col()
                         .items_center()
-                        .justify_between()
+                        // The avatar and its name sit centered in the card
+                        // — justify_between pinned the figure to the top
+                        // and the name to the bottom, leaving the model
+                        // floating high with a dead gap in the middle.
+                        .justify_center()
+                        .gap(rem(10.0))
                         .py(rem(14.0))
                         .child(avatar_el)
                         .child(
@@ -1161,7 +1169,13 @@ impl JavaClientView {
                     .child(preview_panel)
                     .child(right),
             )
-            .child(div().px(rem(24.0)).pb(rem(16.0)).child(banner))
+            // The demo-account banner is the signed-out path: a signed-in
+            // Microsoft account already saves and applies skins, so the
+            // "sign in" call to action has nothing to say.
+            .when(
+                !crate::launcher::data::has_microsoft_account(),
+                |el| el.child(div().px(rem(24.0)).pb(rem(16.0)).child(banner)),
+            )
             .into_any_element()
     }
 }

@@ -1771,6 +1771,20 @@ impl JavaClientView {
             CreatePage::Choose => self.render_choose_page(window, cx),
             CreatePage::Custom => self.render_custom_page(window, cx),
         };
+        // The kit caps the dialog SURFACE to the window, but the content
+        // never scrolled — on a short window the body ran past the cap and
+        // the last option card ("Import instance") was clipped away. The
+        // body now scrolls inside the capped surface, bounded to the
+        // viewport height minus the headline/actions/margins.
+        let vh = f32::from(window.viewport_size().height);
+        let scroll_cap = px((vh - 300.0).max(320.0));
+        let body = div()
+            .w_full()
+            .max_h(scroll_cap)
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .child(body);
 
         let mut dialog = MaterialDialog::new("java-create-dialog")
             .size(DialogSize::Medium)
@@ -1808,12 +1822,49 @@ impl JavaClientView {
                         })),
                 );
         }
+        // Frosty Glass: the Create dialog wears the frosted pane too. The
+        // dialog surface's own container role turns fully transparent
+        // inside a Scope, so the frost pane behind it IS the surface —
+        // same frosted-panel look as the content panes, with text and
+        // controls keeping their full-contrast roles.
+        let frosty_on = self.settings.data.appearance.frosty_glass;
+        let frosty_settings = self.settings.data.appearance.frosty.clone();
+        let surface: AnyElement = if frosty_on {
+            let scheme = gpui_kit_material::theme::scheme().with_role(
+                ColorRole::SURFACE_CONTAINER_HIGH,
+                gpui_kit_material::color::Color {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: 0.0,
+                },
+            );
+            div()
+                .relative()
+                .child(
+                    // The frost pane is clipped to the kit dialog's own
+                    // corner radius, bounded to the surface's bounds —
+                    // while the wrapper stays open so the dialog's
+                    // elevation shadow still paints outside it.
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .overflow_hidden()
+                        .rounded(px(28.0))
+                        .child(self.frost_bg.render(&frosty_settings)),
+                )
+                .child(Scope::new("java-create-dialog-frost").scheme(scheme).child(dialog))
+                .into_any_element()
+        } else {
+            dialog.into_any_element()
+        };
+
         // FolaMC's dialog layer: centered + the scrim fade / surface rise
         // the kit modal never played (mounted already-open). See
         // `dialog_layer` in preparing.rs.
         self.dialog_layer(
             "java-create-dialog",
-            dialog,
+            surface,
             |this, cx| this.close_create_dialog(cx),
             cx,
         )

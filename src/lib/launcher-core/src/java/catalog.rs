@@ -809,12 +809,27 @@ fn decode_first_frame_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
     Ok(png)
 }
 
+/// The live CurseForge avatar/thumbnail CDN host. Caches written by older
+/// builds carry the retired `mediafilez.forgecdn.net` / `edge.forgecdn.net`
+/// hosts, which now answer `404` for every avatar — those thumbnails fell
+/// back to placeholders forever. Rewriting them onto the live host lets
+/// the cached catalog's icons load again.
+fn modern_icon_url(url: &str) -> String {
+    if url.contains("mediafilez.forgecdn.net") || url.contains("edge.forgecdn.net") {
+        url.replace("mediafilez.forgecdn.net", "media.forgecdn.net")
+            .replace("edge.forgecdn.net", "media.forgecdn.net")
+    } else {
+        url.to_string()
+    }
+}
+
 /// Download a remote icon into the local cache (blocking; call from a worker thread).
 pub fn download_icon_blocking(url: &str) -> Result<PathBuf, String> {
     if let Some(existing) = cached_icon_path_if_exists(url) {
         return Ok(existing);
     }
     let path = icon_cache_path(url).map_err(|e| e.to_string())?;
+    let fetch_url = modern_icon_url(url);
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -822,7 +837,7 @@ pub fn download_icon_blocking(url: &str) -> Result<PathBuf, String> {
     let bytes = rt.block_on(async {
         let client = client().map_err(|e| e.to_string())?;
         let resp = client
-            .get(url)
+            .get(&fetch_url)
             .send()
             .await
             .map_err(|e| format!("icon request failed: {e}"))?;
@@ -854,7 +869,32 @@ pub fn download_icon_blocking(url: &str) -> Result<PathBuf, String> {
             }
         }
     } else {
-        bytes.to_vec()
+        // Normalize whatever the CDN served into a static PNG when this
+        // build can decode it: the cache path's extension comes from the
+        // URL, but CurseForge avatars arrive as jpeg/webp or with no
+        // extension hint at all — the re-encode guarantees the file on
+        // disk always decodes. Undecodable bodies are stored raw as
+        // before (the UI's own image stack may still read them).
+        match image::load_from_memory(&bytes) {
+            Ok(img) => {
+                let mut png = Vec::new();
+                match image::DynamicImage::write_to(
+                    &img,
+                    std::io::Cursor::new(&mut png),
+                    image::ImageFormat::Png,
+                ) {
+                    Ok(()) => png,
+                    Err(err) => {
+                        tracing::debug!("icon re-encode failed for {url}: {err}");
+                        bytes.to_vec()
+                    }
+                }
+            }
+            Err(err) => {
+                tracing::debug!("icon decode failed for {url}: {err}");
+                bytes.to_vec()
+            }
+        }
     };
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
@@ -1052,7 +1092,10 @@ pub fn search_live_blocking(
                 };
                 get_json(
                     &client,
-                    "https://api.curse.tools/v1/cf/mods/search",
+                    // The mirror moved: /v1/cf/... now answers with an
+                    // https→http→https redirect bounce — the canonical
+                    // /v1/... path responds directly.
+                    "https://api.curse.tools/v1/mods/search",
                     &[
                         ("gameId", "432".to_string()),
                         ("classId", class_id.to_string()),
@@ -1148,7 +1191,10 @@ fn run_curseforge(kind: CatalogKind) -> Result<FetchOutcome, String> {
         let client = client().map_err(|e| e.to_string())?;
         get_json(
             &client,
-            "https://api.curse.tools/v1/cf/mods/search",
+            // The mirror moved: /v1/cf/... now answers with an
+            // https→http→https redirect bounce — the canonical /v1/...
+            // path responds directly.
+            "https://api.curse.tools/v1/mods/search",
             &[
                 ("gameId", "432".to_string()),
                 ("classId", class_id.to_string()),
