@@ -1955,14 +1955,17 @@ fn chrono_now_local() -> String {
     chrono::Local::now().format("%Y-%m-%d %H:%M").to_string()
 }
 
-/// The desktop's `update_channel()` rule: the "Get Beta Release"
-/// switch (`updater.beta_channel` in settings.json) decides which
-/// channel of the FolaAssets release page is read — Beta pre-releases
-/// instead of the stable main releases.
+/// The desktop's `update_channel()` rule: the BUILD's own channel is the
+/// floor (a Beta build reads the Beta channel whatever the switch says —
+/// its verid only means anything on the Beta line), and the "Get Beta
+/// Release" switch (`updater.beta_channel` in settings.json) opts a
+/// Release build into Beta. The channel is the repo: Release reads
+/// FolaAssets, Beta reads FolaAssets-BETA.
 fn update_channel() -> update::UpdateChannel {
-    if data::load_settings()
-        .map(|s| s.updater.beta_channel)
-        .unwrap_or(false)
+    if crate::version::is_beta()
+        || data::load_settings()
+            .map(|s| s.updater.beta_channel)
+            .unwrap_or(false)
     {
         update::UpdateChannel::Beta
     } else {
@@ -1980,11 +1983,11 @@ fn resolve_artifact(release: &update::UpdateRelease) -> Option<String> {
 }
 
 /// `Launcher.launcherUpdateCheck()` — the Settings ▸ Update check, the
-/// exact rule the desktop runs: fetch the FolaAssets releases of the
-/// channel the beta switch picked (GitHub's prerelease flag decides —
-/// Pre-Release = Beta, full Release = main), compare the newest tag id
-/// against this build's, remember the check in settings.json. On
-/// Android an update means installing the newer APK.
+/// exact rule the desktop runs: fetch the release page of the channel's
+/// OWN repo (Release → FolaAssets, Beta → FolaAssets-BETA — full
+/// releases only on both), compare the newest tag id against this
+/// build's, remember the check in settings.json. On Android an update
+/// means installing the newer APK.
 pub fn launcher_update_check() -> String {
     ok_or(|| {
         let channel = update_channel();
@@ -2030,7 +2033,8 @@ pub fn launcher_update_check() -> String {
 }
 
 /// `Launcher.launcherUpdateDownload()` — the "Download update" step:
-/// fetch this platform's artifact from FolaAssets into the launcher's
+/// fetch this platform's artifact from the channel's own repo
+/// (FolaAssets on Release, FolaAssets-BETA on Beta) into the launcher's
 /// `update/` folder (the shared `download_update_blocking`, exactly the
 /// desktop's destination) and answer `{path, name, bytes}` — the Java
 /// side then streams it into the user-picked SAF destination.

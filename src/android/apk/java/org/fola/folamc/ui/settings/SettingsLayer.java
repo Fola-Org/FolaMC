@@ -1042,17 +1042,19 @@ public final class SettingsLayer extends FrameLayout {
     }
 
     /**
-     * Settings ▸ Update — the desktop's FolaAssets check: the current
-     * version, the "Check for updates" action, and (when the index
-     * publishes a newer verid) the download offer. The check remembers
-     * itself in settings.json exactly like the desktop.
+     * Settings ▸ Update — the desktop's launcher update check: the current
+     * version, the "Check for updates" action, and (when the channel's
+     * release page publishes a newer verid) the download offer. The
+     * channel is the repo — FolaAssets on Release, FolaAssets-BETA on
+     * Beta — and the check remembers itself in settings.json exactly like
+     * the desktop.
      */
     private void buildUpdate() {
         final LinearLayout current = block("This installation", null);
         current.addView(row("Launcher version", "v" + FolaApp.get().version()));
         sectionBody.addView(current);
 
-        final LinearLayout updateBlock = block("FolaAssets updates", null);
+        final LinearLayout updateBlock = block("Launcher updates", null);
         sectionBody.addView(updateBlock);
 
         final TextView status = Ui.text(activity,
@@ -1088,11 +1090,12 @@ public final class SettingsLayer extends FrameLayout {
         }));
 
         // Auto-check preference, the desktop's switch above the beta one:
-        // the launcher polls FolaAssets on start when on (the catalog's
-        // auto_update switch stays separate).
+        // the launcher polls its channel's release page on start when on
+        // (the catalog's auto_update switch stays separate).
         boolean autoCheck = updater == null || updater.optBoolean("auto_check", true);
         updateBlock.addView(switchRow("Automatic checks",
-                "Check FolaAssets for a newer version when the launcher starts.",
+                "Check for a newer version when the launcher starts \u2014 FolaAssets, "
+                        + "or FolaAssets-BETA on the Beta channel.",
                 autoCheck, new SwitchChange() {
                     @Override
                     public void onChange(boolean value) {
@@ -1101,25 +1104,53 @@ public final class SettingsLayer extends FrameLayout {
                 }));
 
         // The "Get Beta Release" switch: on = every check (manual, the
-        // startup auto-check, and the download) runs through the index's
-        // beta channel instead of release. Flipping it re-runs the check
-        // through the new channel immediately, exactly the desktop's
-        // behavior, so the menu right away shows what that channel
-        // publishes.
-        boolean betaChannel = updater != null && updater.optBoolean("beta_channel", false);
+        // startup auto-check, and the download) reads FolaAssets-BETA
+        // instead of FolaAssets. A Beta BUILD always reads the Beta
+        // channel (the Rust side floors it, exactly like the desktop), so
+        // the switch starts on there and cannot switch it off. Flipping it
+        // re-runs the check through the new channel immediately, so the
+        // menu right away shows what that channel publishes.
+        final boolean builtAsBeta = betaBuild();
+        boolean betaChannel = builtAsBeta
+                || (updater != null && updater.optBoolean("beta_channel", false));
         updateBlock.addView(switchRow("Get Beta Release",
-                "Check for updates via the Beta channel instead of Release \u2014 "
-                        + "preview builds land there first.",
+                "Read updates from FolaAssets-BETA instead of FolaAssets \u2014 "
+                        + "preview builds are published there.",
                 betaChannel, new SwitchChange() {
                     @Override
                     public void onChange(boolean value) {
-                        saveField("updater", "beta_channel", Boolean.valueOf(value));
-                        status.setText(value
-                                ? "Beta channel on \u2014 checking for beta updates\u2026"
-                                : "Back on the Release channel \u2014 checking\u2026");
+                        // A Beta build cannot leave Beta by flipping a
+                        // preference — the BUILD itself is beta (the
+                        // desktop answers the same flip with its
+                        // leave-Beta dialog).
+                        boolean on = value || builtAsBeta;
+                        saveField("updater", "beta_channel", Boolean.valueOf(on));
+                        status.setText(!on
+                                ? "Back on the Release channel \u2014 checking FolaAssets\u2026"
+                                : builtAsBeta
+                                        ? "This Beta build always reads FolaAssets-BETA \u2014 checking\u2026"
+                                        : "Beta channel on \u2014 checking FolaAssets-BETA\u2026");
                         runUpdateCheck(status, updateBlock);
                     }
                 }));
+    }
+
+    /**
+     * Whether THIS build is a Beta build — the Rust side's rule
+     * (version.rs's is_beta(): the word "beta" standing alone in the
+     * version string, "0.1.1 beta" or "0.1.1-beta").
+     */
+    private static boolean betaBuild() {
+        String version = FolaApp.get().version();
+        if (version == null || version.isEmpty()) {
+            return false;
+        }
+        for (String word : version.split("[^a-zA-Z0-9]+")) {
+            if ("beta".equalsIgnoreCase(word)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The Settings ▸ Update check call, shared by the button and the
@@ -1146,7 +1177,11 @@ public final class SettingsLayer extends FrameLayout {
                 boolean outdated = result.optBoolean("outdated", false);
                 String channel = result.optString("channel", "release");
                 if (latest.isEmpty()) {
-                    status.setText("The " + channel + " channel publishes no versions yet.");
+                    // Name the repo the channel reads, so an empty Beta
+                    // page is not mistaken for a broken check.
+                    status.setText("The " + channel + " channel ("
+                            + ("beta".equals(channel) ? "FolaAssets-BETA" : "FolaAssets")
+                            + ") publishes no versions yet.");
                     return;
                 }
                 String line = "Latest: " + latest

@@ -380,8 +380,10 @@ public final class Launcher {
 
     /**
      * The Settings ▸ Update check, the desktop's exact rule: the newest
-     * FolaAssets verid against this build's. Answers {current, latest,
-     * latest_verid, outdated, artifact, release_date} or {"error":...}.
+     * verid on the channel's own release page (FolaAssets on Release,
+     * FolaAssets-BETA on Beta) against this build's. Answers {current,
+     * latest, latest_verid, outdated, artifact, release_date} or
+     * {"error":...}.
      */
     public static native String launcherUpdateCheck();
 
