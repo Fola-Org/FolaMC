@@ -1,18 +1,24 @@
-//! The FolaAssets updater — the Settings ▸ Update menu's engine.
+//! The updater's source — the GitHub RELEASE PAGE of the channel's own repo.
 //!
-//! The update source is the GitHub RELEASE PAGE
-//! (<https://github.com/Fola-Org/FolaAssets/releases>) — not any index or
-//! config file in the repo. A release page never loses a version: every
-//! published build is a release whose TAG is also its ID, so a channel's
-//! whole history is readable from the one releases endpoint:
+//! The update source is not any index or config file: it is the GitHub
+//! release page of the repo that IS the channel. A release page never
+//! loses a version: every published build is a release whose TAG carries
+//! its ID, so a channel's whole history is readable from one endpoint.
 //!
-//! - **Full release → the Release (main) channel** — `prerelease: false`.
-//! - **Pre-release → the Beta channel** — `prerelease: true`.
-//! - **The tag IS the version ID**: `r1` = release id 1, `b1` = beta id 1
-//!   — the letter flavors the channel, the NUMBER is the id the launcher
-//!   compares against its build `verid()` (src/version.rs). A higher id
-//!   than the running build means an update exists; the tag text doubles
-//!   as the display name.
+//! - **Release channel → `Fola-Org/FolaAssets`**
+//!   (<https://github.com/Fola-Org/FolaAssets/releases>).
+//! - **Beta channel → `Fola-Org/FolaAssets-BETA`**
+//!   (<https://github.com/Fola-Org/FolaAssets-BETA/releases>).
+//! - **The repo is the channel.** GitHub's `prerelease` flag selects
+//!   nothing anymore: BOTH repos serve full releases only
+//!   (`prerelease: false`). A pre-release is skipped wherever it sits —
+//!   a Beta build is a normal release on the Beta repo.
+//! - **The tag's NUMBER is the version ID**: `r1` → 1, `b12` → 12. The
+//!   letter is a flavor (`r<N>` on FolaAssets, `b<N>` on FolaAssets-BETA);
+//!   the number is what the launcher compares against its build `verid()`
+//!   (src/version.rs). A higher id than the running build means an update
+//!   exists; the release's own name (or its tag) is the display label.
+//!   Each channel's ids only ever move forward.
 //!
 //! The artifacts are the release's ASSETS, one per platform target
 //! (`folamc-windows-universal.zip`, `folamc-windows-arm.zip`,
@@ -21,16 +27,19 @@
 //! [`artifact_for`]). Dates and download URLs ride along with the release
 //! itself, so nothing has to be cross-referenced. The launcher's "Get
 //! Beta Release" switch (and the installer wizard's Release/Beta target)
-//! picks the channel; everything else is read off the releases list.
+//! picks the channel — which is the repo — and everything else is read
+//! off that repo's releases list.
 //!
 //! ```text
-//! FolaAssets/releases                      what the launcher reads
+//! FolaAssets/releases                       what the launcher reads
 //! ┌────────────────────────────────┐
 //! │ tag r1  prerelease=false       │ → Release channel, id 1
 //! │   folamc-windows-universal.zip │ → the Windows x86 artifact
 //! │   folamc-mac.dmg               │ → the macOS artifact
-//! ├────────────────────────────────┤
-//! │ tag b1  prerelease=true        │ → Beta channel, id 1
+//! └────────────────────────────────┘
+//! FolaAssets-BETA/releases
+//! ┌────────────────────────────────┐
+//! │ tag b1  prerelease=false       │ → Beta channel, id 1
 //! │   folamc-android-arm.apk       │ → the Android arm64 artifact
 //! └────────────────────────────────┘
 //! ```
@@ -42,29 +51,32 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use serde_json::Value;
 
-/// The GitHub releases endpoint — the ONE source the updater reads.
-/// Every release on it is a version: the `prerelease` flag names the
-/// channel and the tag (`r1` / `b1`) carries the version id.
-pub const RELEASES_API_URL: &str = "https://api.github.com/repos/Fola-Org/FolaAssets/releases";
+/// The repo whose release page IS the Release channel.
+pub const RELEASE_REPO: &str = "Fola-Org/FolaAssets";
+
+/// The repo whose release page IS the Beta channel.
+pub const BETA_REPO: &str = "Fola-Org/FolaAssets-BETA";
 
 /// The repo base the LEGACY repo-relative artifact paths are relative to.
 /// Release assets carry absolute `browser_download_url`s today; the base
-/// stays as the fallback for a caller still holding a repo-relative path.
+/// stays as the fallback for a caller still holding a repo-relative path
+/// — those only ever came from the old FolaAssets index, so they stay
+/// grounded there.
 pub const ASSETS_BASE_URL: &str = "https://raw.githubusercontent.com/Fola-Org/FolaAssets/main/";
 
-/// Which channel of the release page a caller reads.
+/// Which channel a caller reads — which repo's release page.
 ///
-/// The releases list splits by GitHub's own `prerelease` flag — a full
-/// release is the stable line, a pre-release is the Beta preview track.
-/// The launcher's "Get Beta Release" switch and the installer wizard's
+/// The channel is the repo: [`UpdateChannel::Release`] reads
+/// [`RELEASE_REPO`], [`UpdateChannel::Beta`] reads [`BETA_REPO`]. The
+/// launcher's "Get Beta Release" switch and the installer wizard's
 /// target selector pick the channel; version ids are compared exactly
-/// the same way either way.
+/// the same way on both.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum UpdateChannel {
-    /// The full releases (`prerelease: false`) — the main channel.
+    /// The Release channel — [`RELEASE_REPO`]'s published full releases.
     #[default]
     Release,
-    /// The pre-releases (`prerelease: true`) — the Beta preview track.
+    /// The Beta channel — [`BETA_REPO`]'s published full releases.
     Beta,
 }
 
@@ -92,10 +104,29 @@ impl UpdateChannel {
         matches!(self, Self::Beta)
     }
 
-    /// Whether a release with GitHub's `prerelease` flag belongs to this
-    /// channel — the whole channel split in one comparison.
-    pub fn matches_prerelease(self, prerelease: bool) -> bool {
-        self.is_beta() == prerelease
+    /// The GitHub repo (`owner/name`) whose release page IS this channel.
+    pub const fn repo(self) -> &'static str {
+        match self {
+            Self::Release => RELEASE_REPO,
+            Self::Beta => BETA_REPO,
+        }
+    }
+
+    /// The releases API endpoint of the channel's own repo — the ONE
+    /// source a channel reads.
+    pub fn releases_api_url(self) -> String {
+        format!("https://api.github.com/repos/{}/releases", self.repo())
+    }
+
+    /// The human-facing release page of the channel's own repo.
+    pub fn releases_page_url(self) -> String {
+        format!("https://github.com/{}/releases", self.repo())
+    }
+
+    /// The raw-content base of the channel's own repo (the fallback for a
+    /// repo-relative artifact path on this channel).
+    pub fn assets_base_url(self) -> String {
+        format!("https://raw.githubusercontent.com/{}/main/", self.repo())
     }
 
     /// From a channel name anywhere (update.info's `CHANNEL` leaf) —
@@ -110,10 +141,9 @@ impl UpdateChannel {
 }
 
 /// The version id a release tag carries: `r1` → 1, `b12` → 12. The
-/// letter flavors the channel (r = release, b = beta); the NUMBER is the
-/// id the outdated comparison counts by. A tag with no digit tail
-/// (`v0.1.0`) is not part of the scheme → `None` (the release is
-/// skipped).
+/// letter is a flavor (r = release, b = beta); the NUMBER is the id the
+/// outdated comparison counts by. A tag with no digit tail (`v0.1.0`) is
+/// not part of the scheme → `None` (the release is skipped).
 pub fn parse_tag_id(tag: &str) -> Option<u64> {
     let digits = tag.trim_start_matches(|c: char| !c.is_ascii_digit());
     if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
@@ -172,37 +202,40 @@ impl UpdateIndex {
     }
 }
 
-/// Parse the releases API's JSON into the channel's version list. A
-/// release joins the list when:
-/// - it is not a draft (drafts are invisible until published),
-/// - its `prerelease` flag matches the requested channel (full release →
-///   Release, pre-release → Beta — GitHub's own split),
-/// - its tag carries a version id (`r1` / `b1` — the `r`/`b` tag scheme).
+/// Parse one repo's releases API JSON into that channel's version list.
+/// A release joins the list when:
+/// - it is not a draft (drafts are unpublished staging),
+/// - it is not a pre-release (both channels serve full releases only —
+///   the repo already names the channel, so the `prerelease` flag selects
+///   nothing),
+/// - its tag carries a version id (`r1` / `b1` — the NUMBER is the id).
 ///
 /// Malformed entries are skipped, not fatal — the rest of the list still
 /// installs.
-pub fn parse_releases(json: &str, channel: UpdateChannel) -> UpdateIndex {
+pub fn parse_releases(json: &str) -> UpdateIndex {
     match serde_json::from_str::<Value>(json) {
-        Ok(Value::Array(list)) => collect_releases(&list, channel),
+        Ok(Value::Array(list)) => collect_releases(&list),
         _ => UpdateIndex::default(),
     }
 }
 
 /// The list-walking half of [`parse_releases`], shared with the live
 /// fetch (which parses into a `Value` directly).
-fn collect_releases(list: &[Value], channel: UpdateChannel) -> UpdateIndex {
+fn collect_releases(list: &[Value]) -> UpdateIndex {
     let mut releases: Vec<UpdateRelease> = Vec::new();
     for entry in list {
         // Drafts are unpublished staging — never a version.
         if entry.get("draft").and_then(Value::as_bool).unwrap_or(false) {
             continue;
         }
-        // GitHub's prerelease flag IS the channel split.
-        let prerelease = entry
+        // A pre-release is never served: the channel is the REPO this list
+        // came from, so the flag would only hide a build from its own
+        // channel (a Beta is a normal release on FolaAssets-BETA).
+        if entry
             .get("prerelease")
             .and_then(Value::as_bool)
-            .unwrap_or(false);
-        if !channel.matches_prerelease(prerelease) {
+            .unwrap_or(false)
+        {
             continue;
         }
         let Some(tag) = entry.get("tag_name").and_then(Value::as_str) else {
@@ -386,10 +419,10 @@ pub fn artifact_for(release: &UpdateRelease) -> Option<String> {
 
 // ─── Fetching ────────────────────────────────────────────────────────────────
 
-/// Fetch and parse the release page over HTTPS: one GET of the releases
-/// endpoint, filtered to `channel`'s prerelease flag. The API's error
-/// body (rate limits) surfaces as the error rather than an empty list —
-/// "no versions yet" and "GitHub refused us" must not look alike.
+/// Fetch and parse a channel's release page over HTTPS: one GET of the
+/// channel's OWN repo's releases endpoint, full releases only. The API's
+/// error body (rate limits) surfaces as the error rather than an empty
+/// list — "no versions yet" and "GitHub refused us" must not look alike.
 ///
 /// The user's network drops whole batches of connections mid-flight
 /// (the same flakiness `get_json`'s retry loop absorbs for the
@@ -402,19 +435,23 @@ pub async fn fetch_index(channel: UpdateChannel) -> Result<UpdateIndex> {
         if attempt > 0 {
             tokio::time::sleep(Duration::from_millis(400 * u64::from(attempt))).await;
         }
-        match fetch_index_once(&client).await {
+        match fetch_index_once(&client, channel).await {
             Ok(value) => {
                 return match &value {
-                    Value::Array(list) => Ok(collect_releases(list, channel)),
+                    Value::Array(list) => Ok(collect_releases(list)),
                     Value::Object(map) => {
                         let message = map
                             .get("message")
                             .and_then(Value::as_str)
                             .unwrap_or("unknown API error");
-                        Err(anyhow!("the FolaAssets releases API answered: {message}"))
+                        Err(anyhow!(
+                            "the {} releases API answered: {message}",
+                            channel.repo()
+                        ))
                     }
                     _ => Err(anyhow!(
-                        "the FolaAssets releases API answered an unexpected shape"
+                        "the {} releases API answered an unexpected shape",
+                        channel.repo()
                     )),
                 };
             }
@@ -422,41 +459,43 @@ pub async fn fetch_index(channel: UpdateChannel) -> Result<UpdateIndex> {
         }
     }
     Err(last_error
-        .unwrap_or_else(|| anyhow!("the FolaAssets releases request failed")))
+        .unwrap_or_else(|| anyhow!("the {} releases request failed", channel.repo())))
 }
 
-/// One attempt of [`fetch_index`]'s releases GET.
-async fn fetch_index_once(client: &reqwest::Client) -> Result<Value> {
+/// One attempt of [`fetch_index`]'s releases GET — against the channel's
+/// own repo.
+async fn fetch_index_once(client: &reqwest::Client, channel: UpdateChannel) -> Result<Value> {
     let response = client
-        .get(RELEASES_API_URL)
+        .get(channel.releases_api_url())
         .query(&[("per_page", "100")])
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
-        .context("requesting the FolaAssets releases")?;
+        .with_context(|| format!("requesting the {} releases", channel.repo()))?;
     let status = response.status();
     let body = response
         .bytes()
         .await
-        .context("reading the FolaAssets releases")?;
+        .with_context(|| format!("reading the {} releases", channel.repo()))?;
     if !status.is_success() {
         return Err(anyhow!(
-            "the FolaAssets releases request failed: HTTP {status}"
+            "the {} releases request failed: HTTP {status}",
+            channel.repo()
         ));
     }
     // Parse locally off the buffered bytes so a truncated stream
     // surfaces as this attempt's error — the retry loop absorbs it.
-    serde_json::from_slice(&body).context("reading the FolaAssets releases")
+    serde_json::from_slice(&body).with_context(|| format!("reading the {} releases", channel.repo()))
 }
 
 /// Blocking wrapper of [`fetch_index`] for GPUI's background executor —
-/// the channel to read (`Release` or `Beta`) decides which prerelease
-/// flag the list is filtered by.
+/// the channel to read (`Release` → FolaAssets, `Beta` →
+/// FolaAssets-BETA) decides which repo's release page is fetched.
 pub fn fetch_index_blocking(channel: UpdateChannel) -> Result<UpdateIndex> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .context("building the FolaAssets releases runtime")?;
+        .context("building the releases runtime")?;
     rt.block_on(fetch_index(channel))
 }
 
@@ -515,11 +554,27 @@ fn artifact_client() -> Result<reqwest::Client> {
         .context("building the artifact download client")
 }
 
+/// The absolute URL an artifact reference downloads from. A release
+/// asset's absolute `browser_download_url` (what [`artifact_for`]
+/// resolves) passes through unchanged; a legacy repo-relative path is
+/// grounded on [`ASSETS_BASE_URL`] — those paths only ever came from the
+/// old FolaAssets index.
+pub fn artifact_url(url_or_path: &str) -> String {
+    if url_or_path.starts_with("http://") || url_or_path.starts_with("https://") {
+        url_or_path.to_string()
+    } else {
+        format!(
+            "{ASSETS_BASE_URL}{}",
+            url_or_path.trim_start_matches('/')
+        )
+    }
+}
+
 /// Download an update artifact into the update folder and return the
 /// local file. `url_or_path` is a release asset's absolute
 /// `browser_download_url` (what [`artifact_for`] resolves) — a legacy
-/// repo-relative path is still accepted and grounded on
-/// [`ASSETS_BASE_URL`]. `progress(done, total)` fires per chunk; `total`
+/// repo-relative path is still accepted and grounded by
+/// [`artifact_url`]. `progress(done, total)` fires per chunk; `total`
 /// is 0 when the server sends no length.
 ///
 /// A payload is tens of MiB, so the download survives bad moments on the
@@ -532,11 +587,7 @@ pub async fn download_update(
     url_or_path: &str,
     progress: &(dyn Fn(u64, u64) + Send + Sync),
 ) -> Result<PathBuf> {
-    let url = if url_or_path.starts_with("http://") || url_or_path.starts_with("https://") {
-        url_or_path.to_string()
-    } else {
-        format!("{ASSETS_BASE_URL}{}", url_or_path.trim_start_matches('/'))
-    };
+    let url = artifact_url(url_or_path);
     let client = artifact_client()?;
     let file_name = url
         .split(['?', '#'])
@@ -725,7 +776,9 @@ pub fn run_update_installer(path: &Path) -> Result<String> {
     }
     #[allow(unreachable_code)]
     Err(anyhow::anyhow!(
-        "This platform has no in-app updater — download the installer from the FolaAssets releases page."
+        "This platform has no in-app updater — download the installer from the channel's release page ({} on Release, {} on Beta).",
+        RELEASE_REPO,
+        BETA_REPO
     ))
 }
 
@@ -921,48 +974,76 @@ pub fn move_into_place(from: &Path, to: &Path) -> Result<()> {
 mod tests {
     use super::*;
 
-    // ─── Live: the real FolaAssets release page ───────────────────────────
+    // ─── Live: the real release pages of both repos ─────────────────────
     //
     // cargo test -p launcher-core --lib -- --ignored live --nocapture
     //
-    // Fetches the repo's ACTUAL releases list over HTTPS and runs the
-    // whole resolve chain the installer wizard and the Settings >
-    // Update menu use — the contract between FolaMC and FolaAssets,
-    // checked against the real release page instead of a fixture.
+    // Fetches BOTH repos' actual releases lists over HTTPS and runs the
+    // whole resolve chain the installer wizard and the Settings ▸ Update
+    // menu use — the contract between FolaMC, FolaAssets and
+    // FolaAssets-BETA, checked against the real release pages instead of
+    // a fixture.
     #[test]
-    #[ignore = "network: parses the live FolaAssets releases page"]
-    fn live_folaassets_releases_parse() {
-        let index = fetch_index_blocking(UpdateChannel::Release)
-            .expect("the live release channel parses");
+    #[ignore = "network: parses the live release pages of both repos"]
+    fn live_release_pages_parse() {
+        let release = fetch_index_blocking(UpdateChannel::Release)
+            .expect("the live Release channel (FolaAssets) parses");
         assert!(
-            !index.releases.is_empty(),
-            "the release channel publishes at least one release"
+            !release.releases.is_empty(),
+            "FolaAssets publishes at least one full release"
         );
-        let first = &index.releases[0];
-        assert!(first.verid >= 1, "tags carry a version id: {first:?}");
-        assert!(
-            !first.version.is_empty(),
-            "the release carries its display tag: {first:?}"
-        );
+        for entry in &release.releases {
+            assert!(entry.verid >= 1, "tags carry a version id: {entry:?}");
+            assert!(
+                !entry.version.is_empty(),
+                "the release carries its display label: {entry:?}"
+            );
+        }
         println!(
-            "live FolaAssets: {} releases, latest {:?} dated {:?}",
-            index.releases.len(),
-            index.latest().map(|r| &r.version),
-            index.latest().and_then(|r| r.date_added.clone())
+            "live {RELEASE_REPO}: {} full releases, latest {:?} dated {:?}",
+            release.releases.len(),
+            release.latest().map(|r| &r.version),
+            release.latest().and_then(|r| r.date_added.clone())
         );
 
+        // The Beta repo may be brand new (no releases yet) — its page must
+        // still parse, as an empty list rather than an error.
         let beta = fetch_index_blocking(UpdateChannel::Beta)
-            .expect("the live beta channel parses");
+            .expect("the live Beta channel (FolaAssets-BETA) parses");
         println!(
-            "live FolaAssets beta: {} releases, latest {:?}",
+            "live {BETA_REPO}: {} full releases, latest {:?}",
             beta.releases.len(),
             beta.latest().map(|r| &r.version)
         );
     }
 
-    /// The releases API's payload shape: two full releases (r1, r2), one
-    /// pre-release (b1), one draft, and one stable release whose tag is
-    /// not part of the r/b scheme (skipped).
+    /// A releases page saved from the API
+    /// (`curl https://api.github.com/repos/<repo>/releases > page.json`) —
+    /// set `FOLAMC_RELEASES_FIXTURE=<file>` to parse it offline and see
+    /// which entries count as versions.
+    #[test]
+    #[ignore = "set FOLAMC_RELEASES_FIXTURE to a saved releases JSON file"]
+    fn saved_releases_page_parses() {
+        let path = std::env::var("FOLAMC_RELEASES_FIXTURE")
+            .expect("FOLAMC_RELEASES_FIXTURE=<a saved releases page>");
+        let json = std::fs::read_to_string(&path).expect("read the saved releases page");
+        let index = parse_releases(&json);
+        for entry in &index.releases {
+            println!(
+                "{:?} (id {}) dated {:?} — {} assets",
+                entry.version,
+                entry.verid,
+                entry.date_added,
+                entry.artifacts.len()
+            );
+        }
+        println!("{} full releases on the saved page", index.releases.len());
+    }
+
+    /// One repo's releases API payload: two full releases (r1, r2), one
+    /// pre-release (b1), one draft, and one full release whose tag is not
+    /// part of the r/b scheme (skipped). The pre-release used to BE the
+    /// Beta channel — now it is simply never served.
     const RELEASES: &str = r#"[
   {
     "tag_name": "r1",
@@ -1029,22 +1110,125 @@ mod tests {
     }
 
     #[test]
-    fn the_prerelease_flag_is_the_channel_split() {
-        let index = parse_releases(RELEASES, UpdateChannel::Release);
-        // r1 + r2 only: the pre-release stays out, the draft stays out,
-        // and the off-scheme tag (v9.9.9) is skipped.
-        assert_eq!(index.releases.len(), 2);
-        assert!(index.releases.iter().all(|r| r.verid <= 2));
+    fn each_channel_reads_its_own_repo() {
+        // The repo IS the channel: Release reads FolaAssets, Beta reads
+        // FolaAssets-BETA — one endpoint per channel, never the same one.
+        assert_eq!(UpdateChannel::Release.repo(), "Fola-Org/FolaAssets");
+        assert_eq!(UpdateChannel::Beta.repo(), "Fola-Org/FolaAssets-BETA");
+        assert_eq!(
+            UpdateChannel::Release.releases_api_url(),
+            "https://api.github.com/repos/Fola-Org/FolaAssets/releases"
+        );
+        assert_eq!(
+            UpdateChannel::Beta.releases_api_url(),
+            "https://api.github.com/repos/Fola-Org/FolaAssets-BETA/releases"
+        );
+        assert_eq!(
+            UpdateChannel::Beta.releases_page_url(),
+            "https://github.com/Fola-Org/FolaAssets-BETA/releases"
+        );
+        assert_eq!(
+            UpdateChannel::Release.assets_base_url(),
+            "https://raw.githubusercontent.com/Fola-Org/FolaAssets/main/"
+        );
+        // The keys the update.info hand-off and the settings carry are
+        // unchanged — an older updater still reads a newer launcher's
+        // file.
+        assert_eq!(UpdateChannel::parse("beta"), UpdateChannel::Beta);
+        assert_eq!(UpdateChannel::parse("BETA"), UpdateChannel::Beta);
+        assert_eq!(UpdateChannel::parse(""), UpdateChannel::Release);
+        assert_eq!(UpdateChannel::default(), UpdateChannel::Release);
+        assert_eq!(UpdateChannel::Beta.key(), "beta");
+        assert_eq!(UpdateChannel::Release.key(), "release");
+    }
 
-        let beta = parse_releases(RELEASES, UpdateChannel::Beta);
-        assert_eq!(beta.releases.len(), 1);
-        assert_eq!(beta.releases[0].verid, 1);
-        assert_eq!(beta.releases[0].version, "b1");
+    #[test]
+    fn full_releases_only_a_pre_release_is_never_served() {
+        let index = parse_releases(RELEASES);
+        // r1 + r2 only: the pre-release (b1) stays out — it used to BE
+        // the Beta channel — the draft stays out, and the off-scheme tag
+        // (v9.9.9) is skipped.
+        assert_eq!(
+            index.releases.iter().map(|r| r.verid).collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+    }
+
+    /// A FolaAssets-BETA releases page: Beta builds are ordinary releases
+    /// there — a pre-release on the Beta repo is skipped exactly like one
+    /// on FolaAssets, and so is a draft.
+    const BETA_REPO_RELEASES: &str = r#"[
+  {
+    "tag_name": "b3",
+    "name": "0.1.1 (3) Beta",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-27T10:00:00Z",
+    "assets": [
+      {"name": "folamc-linux-universal.zip", "browser_download_url": "https://github.com/Fola-Org/FolaAssets-BETA/releases/download/b3/folamc-linux-universal.zip"}
+    ]
+  },
+  {
+    "tag_name": "b4",
+    "name": "0.1.1 (4) Beta",
+    "draft": false,
+    "prerelease": true,
+    "published_at": "2026-12-28T10:00:00Z",
+    "assets": []
+  },
+  {
+    "tag_name": "b5",
+    "name": "",
+    "draft": true,
+    "prerelease": false,
+    "published_at": null,
+    "assets": []
+  }
+]"#;
+
+    #[test]
+    fn a_beta_repo_page_serves_its_full_releases_only() {
+        let index = parse_releases(BETA_REPO_RELEASES);
+        // b4 is a pre-release (never served) and b5 a draft (unpublished):
+        // only b3 is a version, and its asset URLs point at the Beta repo.
+        assert_eq!(index.latest().map(|r| r.verid), Some(3));
+        let b3 = index.find(3).unwrap();
+        assert_eq!(b3.version, "0.1.1 (3) Beta");
+        assert_eq!(b3.date_added.as_deref(), Some("2026-12-27"));
+        assert_eq!(
+            b3.artifacts[0].1,
+            "https://github.com/Fola-Org/FolaAssets-BETA/releases/download/b3/folamc-linux-universal.zip"
+        );
+        assert!(
+            index.find(4).is_none(),
+            "a pre-release on the Beta repo is never a version"
+        );
+        assert!(index.find(5).is_none(), "a draft is never a version");
+    }
+
+    #[test]
+    fn artifact_urls_pass_through_and_ground_legacy_paths_on_folaassets() {
+        // A release asset's absolute URL (what artifact_for resolves)
+        // downloads from wherever it points — the Beta repo included.
+        let beta_asset = "https://github.com/Fola-Org/FolaAssets-BETA/releases/download/b3/folamc-linux-universal.zip";
+        assert_eq!(artifact_url(beta_asset), beta_asset);
+        // A legacy repo-relative path only ever came from the old
+        // FolaAssets index — it stays grounded there.
+        assert_eq!(
+            artifact_url("Binary/Release/WINDOWS_UNIVERSAL/1/folamc.zip"),
+            "https://raw.githubusercontent.com/Fola-Org/FolaAssets/main/Binary/Release/WINDOWS_UNIVERSAL/1/folamc.zip"
+        );
+        assert_eq!(
+            artifact_url("/Binary/Release/WINDOWS_UNIVERSAL/1/folamc.zip"),
+            format!(
+                "{ASSETS_BASE_URL}Binary/Release/WINDOWS_UNIVERSAL/1/folamc.zip"
+            )
+        );
     }
 
     #[test]
     fn releases_carry_their_own_date_and_display_tag() {
-        let index = parse_releases(RELEASES, UpdateChannel::Release);
+        let index = parse_releases(RELEASES);
         let r1 = index.find(1).unwrap();
         // GitHub's published_at, trimmed to the display date.
         assert_eq!(r1.date_added.as_deref(), Some("2026-12-24"));
@@ -1057,7 +1241,7 @@ mod tests {
 
     #[test]
     fn release_assets_arrive_as_name_and_download_url_pairs() {
-        let index = parse_releases(RELEASES, UpdateChannel::Release);
+        let index = parse_releases(RELEASES);
         let r1 = index.find(1).unwrap();
         assert_eq!(r1.artifacts.len(), 2);
         assert_eq!(
@@ -1074,7 +1258,7 @@ mod tests {
 
     #[test]
     fn outdated_is_verid_comparison_not_version_strings() {
-        let index = parse_releases(RELEASES, UpdateChannel::Release);
+        let index = parse_releases(RELEASES);
         // The release channel tops out at r2: only a build on r1 is outdated.
         assert!(index.is_outdated(1));
         // Equal verid → latest (even though the display strings differ).
@@ -1091,7 +1275,7 @@ mod tests {
             {"tag_name": "r7", "name": "", "draft": false, "prerelease": false, "published_at": "2026-12-01T00:00:00Z", "assets": []},
             {"tag_name": "r3", "name": "", "draft": false, "prerelease": false, "published_at": "2026-12-02T00:00:00Z", "assets": []}
         ]"#;
-        let index = parse_releases(shuffled, UpdateChannel::Release);
+        let index = parse_releases(shuffled);
         let latest = index.latest().unwrap();
         assert_eq!(latest.verid, 7);
         assert_eq!(latest.version, "r7");
@@ -1100,19 +1284,12 @@ mod tests {
 
     #[test]
     fn garbage_input_yields_no_releases() {
-        assert!(parse_releases("", UpdateChannel::Release)
-            .releases
-            .is_empty());
-        assert!(parse_releases("not json at all", UpdateChannel::Beta)
-            .releases
-            .is_empty());
+        assert!(parse_releases("").releases.is_empty());
+        assert!(parse_releases("not json at all").releases.is_empty());
         // The API's error object (rate limits) is not an array — no panic.
-        assert!(parse_releases(
-            r#"{"message": "API rate limit exceeded"}"#,
-            UpdateChannel::Release
-        )
-        .releases
-        .is_empty());
+        assert!(parse_releases(r#"{"message": "API rate limit exceeded"}"#)
+            .releases
+            .is_empty());
     }
 
     // ─── Asset matching — the per-platform artifact ───────────────────────
