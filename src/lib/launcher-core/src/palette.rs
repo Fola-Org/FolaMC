@@ -156,12 +156,75 @@ fn wallpaper_from_value(value: &str) -> Option<PathBuf> {
 
 /// The running session's desktop wallpaper, if one can be found.
 ///
-/// Probes, in order: the GNOME family through `gsettings` (the dark
-/// variant first, since the launcher's default mode is dark), KDE Plasma's
-/// `plasma-org.kde.plasma.desktop`, XFCE through `xfconf-query`, and the
-/// swaybg / nitrogen / feh configs. Every probe is best-effort: a missing
-/// tool or a failed call is silently skipped.
+/// Windows reads the classic registry value (and the theme engine's
+/// `TranscodedWallpaper`); macOS asks System Events; Linux probes, in
+/// order: the GNOME family through `gsettings` (the dark variant first,
+/// since the launcher's default mode is dark), KDE Plasma's
+/// `plasma-org.kde.plasma.desktop`, XFCE through `xfconf-query`, hyprpaper,
+/// swww, waypaper, and the swaybg / nitrogen / feh configs, with
+/// `~/.cache/wallpaper` as the last resort. Every probe is best-effort:
+/// a missing tool or a failed call is silently skipped.
 pub fn desktop_wallpaper() -> Option<PathBuf> {
+    if cfg!(target_os = "windows") {
+        return windows_wallpaper();
+    }
+    if cfg!(target_os = "macos") {
+        return macos_wallpaper();
+    }
+    linux_desktop_wallpaper()
+}
+
+/// Windows: the active desktop wallpaper.
+///
+/// `HKCU\Control Panel\Desktop\WallPaper` names it directly (the value is
+/// taken after `REG_SZ`, so paths with spaces survive — `reg query` pads
+/// with whitespace, not commas). When the registry value is bare or a
+/// theme/slideshow is running, the theme engine's `TranscodedWallpaper`
+/// beside the `.theme` files is what the desktop actually paints.
+fn windows_wallpaper() -> Option<PathBuf> {
+    use std::process::Command;
+
+    let reg = Command::new("reg")
+        .args(["query", r"HKCU\Control Panel\Desktop", "/v", "WallPaper"])
+        .output();
+    if let Ok(out) = reg {
+        if out.status.success() {
+            for line in String::from_utf8_lossy(&out.stdout).lines() {
+                // "    WallPaper    REG_SZ    C:\Users\me\…\img.jpg"
+                if let Some((_, path)) = line.split_once("REG_SZ") {
+                    if let Some(path) = wallpaper_from_value(path.trim()) {
+                        return Some(path);
+                    }
+                }
+            }
+        }
+    }
+    std::env::var_os("APPDATA")
+        .map(|appdata| Path::new(&appdata).join(r"Microsoft\Windows\Themes\TranscodedWallpaper"))
+        .filter(|path| path.is_file())
+}
+
+/// macOS: the desktop picture System Events reports (the first desktop's,
+/// or the only one when they share).
+fn macos_wallpaper() -> Option<PathBuf> {
+    use std::process::Command;
+
+    let out = Command::new("osascript")
+        .args([
+            "-e",
+            "tell application \"System Events\" to get picture of every desktop",
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    wallpaper_from_value(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The Linux desktops' wallpaper: gsettings (GNOME/Cinnamon/MATE), KDE
+/// Plasma's config, XFCE, then the wallpaper daemons' own configs.
+fn linux_desktop_wallpaper() -> Option<PathBuf> {
     use std::process::Command;
 
     let gsettings = |schema: &str, key: &str| -> Option<PathBuf> {
@@ -200,7 +263,7 @@ pub fn desktop_wallpaper() -> Option<PathBuf> {
         .args(["-c", "xfce4-desktop", "-p", "/backdrop", "-l"])
         .output()
     else {
-        return config_probe();
+        return config_probe().or_else(cache_probe);
     };
     if out.status.success() {
         for prop in String::from_utf8_lossy(&out.stdout).lines().map(str::trim) {
@@ -218,7 +281,58 @@ pub fn desktop_wallpaper() -> Option<PathBuf> {
             }
         }
     }
-    config_probe()
+
+    // The wallpaper daemons that keep their own configs or answer a
+    // query: hyprpaper (`~/.config/hypr/hyprpaper.conf`,
+    // `wallpaper = ,<path>`), swww (`swww query` names the image each
+    // output shows, `<output>,<mode>,<path>`), waypaper (the
+    // `wallpaper` key of its config.ini).
+    if let Some(home) = dirs::home_dir() {
+        let hypr = home.join(".config/hypr/hyprpaper.conf");
+        if let Ok(text) = std::fs::read_to_string(&hypr) {
+            let path = text
+                .lines()
+                .map(str::trim)
+                .filter_map(|line| line.strip_prefix("wallpaper"))
+                .map(|rest| rest.trim_start_matches(['=', ' ']))
+                .filter_map(|rest| rest.split(',').next_back())
+                .map(str::trim)
+                .find(|p| Path::new(p).is_file())
+                .map(PathBuf::from);
+            if path.is_some() {
+                return path;
+            }
+        }
+        if let Ok(out) = Command::new("swww").arg("query").output() {
+            if out.status.success() {
+                let path = String::from_utf8_lossy(&out.stdout)
+                    .lines()
+                    .filter_map(|line| line.split(',').next_back())
+                    .map(str::trim)
+                    .find(|p| Path::new(p).is_file())
+                    .map(PathBuf::from);
+                if path.is_some() {
+                    return path;
+                }
+            }
+        }
+        let waypaper = home.join(".config/waypaper/config.ini");
+        if let Ok(text) = std::fs::read_to_string(&waypaper) {
+            let path = text
+                .lines()
+                .map(str::trim)
+                .filter_map(|line| line.strip_prefix("wallpaper"))
+                .map(|rest| rest.trim_start_matches(['=', ' ']))
+                .map(str::trim)
+                .find(|p| Path::new(p).is_file())
+                .map(PathBuf::from);
+            if path.is_some() {
+                return path;
+            }
+        }
+    }
+
+    config_probe().or_else(cache_probe)
 }
 
 /// The wallpaper managers that keep their choice in a config file:
@@ -262,6 +376,36 @@ fn config_probe() -> Option<PathBuf> {
         if path.is_some() {
             return path;
         }
+    }
+    None
+}
+
+/// The last resort: some desktops and tools drop the CURRENT wallpaper
+/// into `~/.cache` — a plain `~/.cache/wallpaper` file, or the first
+/// image inside a `~/.cache/wallpaper` folder.
+fn cache_probe() -> Option<PathBuf> {
+    let direct = dirs::home_dir()?.join(".cache/wallpaper");
+    if direct.is_file() {
+        return Some(direct);
+    }
+    if direct.is_dir() {
+        let image = std::fs::read_dir(&direct)
+            .ok()?
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| {
+                path.is_file()
+                    && path
+                        .extension()
+                        .and_then(|ext| ext.to_str())
+                        .is_some_and(|ext| {
+                            matches!(
+                                ext.to_ascii_lowercase().as_str(),
+                                "png" | "jpg" | "jpeg" | "webp"
+                            )
+                        })
+            })?;
+        return Some(image);
     }
     None
 }

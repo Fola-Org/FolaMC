@@ -2061,6 +2061,11 @@ impl JavaClientView {
             .with_easing(folamc_ui_kit::xml::motion::easing(token));
         div()
             .id("java-rail")
+            // Full height: the rail's wrapper is a flex-row child (it
+            // stretches), but this inner div sized itself to its content,
+            // so the rail stopped above the window's bottom edge and left
+            // a dead gap below the Servers destination.
+            .h_full()
             .with_animation("java-rail-enter", anim, |el, delta| {
                 el.ml(px(-8.0 * (1.0 - delta.clamp(0.0, 1.0))))
                     .opacity(delta.clamp(0.0, 1.0))
@@ -2516,56 +2521,10 @@ impl JavaClientView {
     ) -> AnyElement {
         let view = cx.entity().downgrade();
 
-        // Data Packs (3) and Servers (5) are still placeholders; Modpacks,
-        // Mods, Resource Packs (2) and Shaders (4) are live lists.
-        if tab == 3 || tab == 5 {
-            let tab_label = DISCOVER_TABS[tab].0;
-            let p = self.content_anim_progress(now_ms, 0).1.clamp(0.0, 1.0);
-            return div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .opacity(p)
-                .child(
-                    MaterialCard::new("java-discover-placeholder", CardVariant::Filled)
-                        .rounded(px(28.0))
-                        .child(
-                            div()
-                                .p(rem(28.0))
-                                .flex()
-                                .flex_col()
-                                .items_center()
-                                .gap(rem(10.0))
-                                .child(
-                                    div()
-                                        .size(px(64.0))
-                                        .rounded(px(22.0))
-                                        .bg(color(ColorRole::TERTIARY_CONTAINER))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(role_icon(
-                                            DISCOVER_TABS[tab].1,
-                                            32.0,
-                                            ColorRole::ON_TERTIARY_CONTAINER,
-                                        )),
-                                )
-                                .child(
-                                    m3_type(div(), TypeRole::TitleLarge)
-                                        .text_color(color(ColorRole::ON_SURFACE))
-                                        .child(format!("{tab_label} are coming soon")),
-                                )
-                                .child(
-                                    m3_type(div(), TypeRole::BodyMedium)
-                                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                                        .child("Modpacks and Mods are live from Modrinth and CurseForge right now."),
-                                ),
-                        ),
-                )
-                .into_any_element();
-        }
+        // Every tab is a live list now — Modpacks, Mods, Resource Packs,
+        // Data Packs (3) and Shaders (4) all ride the same cached-catalog
+        // + live-search flow (the old Data Packs "coming soon"
+        // placeholder hid a tab whose fetch jobs already existed).
 
         if loading && self.discover_rows.is_empty() {
             let mut rows = div().flex().flex_col().gap(rem(10.0));
@@ -2659,7 +2618,7 @@ impl JavaClientView {
 
         if self.discover_rows.is_empty() {
             let p = self.content_anim_progress(now_ms, 0).1.clamp(0.0, 1.0);
-            let live_query = matches!(tab, 0 | 1 | 2 | 4) && !query.trim().is_empty();
+            let live_query = matches!(tab, 0 | 1 | 2 | 3 | 4) && !query.trim().is_empty();
             let (title, subtitle, icon_name) = if live_query {
                 if let Some(err) = self.live_search.error.clone() {
                     (
@@ -2860,7 +2819,10 @@ impl JavaClientView {
                     .child(
                         m3_type(div(), TypeRole::BodyMedium)
                             .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                            .child("Browse mods and modpacks from Modrinth & CurseForge"),
+                            .child(
+                                "Browse mods, modpacks, resource packs, data packs and shaders \
+                                 from Modrinth & CurseForge",
+                            ),
                     ),
             )
             .child(
@@ -2927,9 +2889,18 @@ impl JavaClientView {
                     })
             });
 
+        // The search label follows the active tab, so Data Packs (and the
+        // rest) stop introducing themselves as "modpacks and mods".
+        let search_label = match tab {
+            0 => "Search modpacks",
+            1 => "Search mods",
+            2 => "Search resource packs",
+            3 => "Search data packs",
+            _ => "Search shaders",
+        };
         let search_field = div().flex_1().min_w_0().child(
             TextField::new("java-discover-search", &search)
-                .label("Search modpacks and mods")
+                .label(search_label)
                 .w_full()
                 .leading_icon(role_icon("search", 22.0, ColorRole::ON_SURFACE_VARIANT))
                 .variant(TextFieldVariant::Outlined)
@@ -3452,12 +3423,30 @@ impl Render for JavaClientView {
         } else {
             // Frosty Glass ▸ Windows & Blurs ▸ "frost the top bar and
             // rail": the chrome's own frosted pane (bounded to its rounded
-            // rect) sits UNDER the component, which paints at 85% so the
-            // frost shows through — without touching the shared components
+            // rect) sits UNDER the component, and the component's surface
+            // roles turn fully transparent inside a Scope — so the frost
+            // IS the chrome's background while text and icons keep their
+            // full-contrast roles (the old 85%-opacity overlay washed the
+            // whole chrome out) — without touching the shared components
             // and without frosting the whole window.
-            let frosty_chrome = frosty_on
-                && self.settings.data.appearance.frosty.blur_chrome;
+            let frosty_chrome =
+                frosty_on && self.settings.data.appearance.frosty.blur_chrome;
             let frosty_settings = self.settings.data.appearance.frosty.clone();
+            // The transparent variants of the roles TopAppBar and the
+            // rail paint their containers with (the bar blends SURFACE
+            // toward SURFACE_CONTAINER when scrolled; the rail's container
+            // role is SURFACE_CONTAINER_LOW).
+            let transparent = gpui_kit_material::color::Color {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 0.0,
+            };
+            let chrome_scheme = gpui_kit_material::theme::scheme()
+                .with_role(ColorRole::SURFACE, transparent)
+                .with_role(ColorRole::SURFACE_CONTAINER, transparent)
+                .with_role(ColorRole::SURFACE_CONTAINER_LOW, transparent)
+                .with_role(ColorRole::SURFACE_CONTAINER_HIGH, transparent);
             let topbar_el = if frosty_chrome {
                 div()
                     .relative()
@@ -3467,9 +3456,8 @@ impl Render for JavaClientView {
                         self.frost_bg.render(&frosty_settings),
                     ))
                     .child(
-                        div()
-                            .size_full()
-                            .opacity(0.85)
+                        Scope::new("java-topbar-frost-scope")
+                            .scheme(chrome_scheme)
                             .child(self.render_topbar(cx)),
                     )
             } else {
@@ -3478,19 +3466,19 @@ impl Render for JavaClientView {
             let rail_el = if frosty_chrome {
                 div()
                     .relative()
+                    .h_full()
                     .overflow_hidden()
                     .rounded(px(14.0))
                     .child(div().absolute().inset_0().child(
                         self.frost_bg.render(&frosty_settings),
                     ))
                     .child(
-                        div()
-                            .size_full()
-                            .opacity(0.85)
+                        Scope::new("java-rail-frost-scope")
+                            .scheme(chrome_scheme)
                             .child(self.render_rail(cx)),
                     )
             } else {
-                div().child(self.render_rail(cx))
+                div().h_full().child(self.render_rail(cx))
             };
             (
                 topbar_el.into_any_element(),

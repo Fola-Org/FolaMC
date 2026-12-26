@@ -730,7 +730,7 @@ impl JavaClientView {
         // Picture 2: ONE split button replaces the old Edit + Play pair.
         // The main segment IS the primary action — Play once the instance
         // is prepared, Prepare before that — and the dropdown carries
-        // Build (re-run the prepare flow), Customise instance (the visual
+        // Repair (re-run the prepare flow), Customise instance (the visual
         // `<instancename>.json` editor) and Export instance….
         let rel_for_main = det.rel.clone();
         let action_menu = {
@@ -747,12 +747,12 @@ impl JavaClientView {
                     let loader_label = loader_for_build.clone();
                     let loader_version = loader_version_for_build.clone();
                     menu_item(
-                        "Build",
+                        "Repair",
                         "construction",
                         false,
                         &view,
                         move |this, _window, cx| {
-                            // Build = (re-)run the prepare flow: download or
+                            // Repair = (re-)run the prepare flow: download or
                             // verify the game files, then the Java picker.
                             let loader = crate::launcher::java::loaders::LoaderKind::from_label(
                                 &loader_label,
@@ -801,7 +801,7 @@ impl JavaClientView {
         let play_action = SplitButton::new(
             "java-details-play",
             main_label,
-            "Build, customise or export this instance",
+            "Repair, customise or export this instance",
         )
         .icon(button_icon(main_icon))
         .menu(action_menu)
@@ -816,7 +816,7 @@ impl JavaClientView {
             if main_prepared {
                 this.start_launch(&rel_for_main, cx);
             } else {
-                // Same prepare flow as the Build menu item — the main
+                // Same prepare flow as the Repair menu item — the main
                 // segment is the shortcut for it.
                 if main_loader == crate::launcher::java::loaders::LoaderKind::Vanilla {
                     this.start_vanilla_prepare(

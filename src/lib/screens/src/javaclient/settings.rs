@@ -53,8 +53,22 @@ pub(super) const SECTION_MAX: usize = SECTION_UPDATE;
 /// One nav entry: (section id, label, material symbol name).
 pub(super) type SettingsNavItem = (usize, &'static str, &'static str);
 
+/// The Rust engine group's entries: the mobile-only knobs (Mobile
+/// options / Graphic engine) ship on the Android build only — a desktop
+/// (Windows/Linux/macOS) launcher never runs the Zalith renderer, so the
+/// group's nav list is empty there and the group header hides with it.
+#[cfg(target_os = "android")]
+pub(super) const RUST_NAV_ITEMS: &[SettingsNavItem] = &[
+    (SECTION_MOBILE, "Mobile options", "mobile"),
+    (SECTION_GRAPHIC_ENGINE, "Graphic engine", "auto_awesome"),
+];
+#[cfg(not(target_os = "android"))]
+pub(super) const RUST_NAV_ITEMS: &[SettingsNavItem] = &[];
+
 /// The settings navigation: three groups in the requested order, plus the
-/// Update group pinned at the very bottom (pictures 7-8).
+/// Update group pinned at the very bottom (pictures 7-8). The "Rust
+/// settings" group renders only where it has entries (see
+/// [`RUST_NAV_ITEMS`] — Android only).
 pub(super) const SETTINGS_NAV_GROUPS: [(&str, &[SettingsNavItem]); 4] = [
     (
         "Launcher",
@@ -75,13 +89,7 @@ pub(super) const SETTINGS_NAV_GROUPS: [(&str, &[SettingsNavItem]); 4] = [
             (SECTION_JAVA_OPTIONS, "Java options", "memory"),
         ],
     ),
-    (
-        "Rust settings",
-        &[
-            (SECTION_MOBILE, "Mobile options", "mobile"),
-            (SECTION_GRAPHIC_ENGINE, "Graphic engine", "auto_awesome"),
-        ],
-    ),
+    ("Rust settings", RUST_NAV_ITEMS),
     (
         "Update",
         &[(SECTION_UPDATE, "Update", "system_update")],
@@ -359,6 +367,10 @@ pub(super) struct SettingsState {
     /// found, or not looked for yet). Cached so the render never shells
     /// out to gsettings/xfconf; refreshed by `generate_background_seed`.
     pub wallpaper_path: Option<PathBuf>,
+    /// Appearance ▸ the Frosty Glass row's sub-page (Windows & Blurs)
+    /// is open. The knobs moved out of the main Appearance scroll into
+    /// their own pane; reset when the page (re)opens.
+    pub appearance_blurs_open: bool,
     pub rust_env_input: Option<Entity<InputState>>,
     /// Engine memory + resolution-scale sliders.
     pub rust_mem_slider: Option<Entity<SliderState>>,
@@ -408,6 +420,12 @@ pub(super) struct UpdateUi {
     pub release_date: Option<String>,
     /// Check error (network down, unparsable index…).
     pub error: Option<String>,
+    /// Every release the last check saw on the checked channel — the
+    /// manual version picker's list. Empty until a check succeeds.
+    pub releases: Vec<crate::launcher::update::UpdateRelease>,
+    /// The manually picked install target (verid + display version);
+    /// None = the newest known version, as before.
+    pub picked: Option<(u64, String)>,
     /// Install/quit feedback line (only shown when the updater could not
     /// be started — a successful hand-off quits the launcher).
     pub status: Option<(String, bool)>,
@@ -460,6 +478,7 @@ impl SettingsState {
             rust_args_input: None,
             palette_name_input: None,
             wallpaper_path: None,
+            appearance_blurs_open: false,
             rust_env_input: None,
             rust_mem_slider: None,
             res_scale_slider: None,
@@ -507,6 +526,7 @@ impl SettingsState {
         self.rust_env_input = None;
         self.rust_mem_slider = None;
         self.res_scale_slider = None;
+        self.appearance_blurs_open = false;
         self.frosty_tint_input = None;
         self.frosty_radius_slider = None;
         self.frosty_strength_slider = None;
@@ -3013,8 +3033,8 @@ impl JavaClientView {
             );
 
         // ── Frosty Glass (Android 17 window blurs) ──
-        // The master switch; everything else (the whole Windows & Blurs
-        // card) only mounts while it is on.
+        // The master switch; every other knob lives on the Windows &
+        // Blurs sub-page it opens.
         let frosty_on = self.settings.data.appearance.frosty_glass;
         let frosty_toggle = div()
             .flex()
@@ -3032,13 +3052,92 @@ impl JavaClientView {
             ));
 
         // "All of config must be in Appearance > Windows & Blurs (shown
-        // when the user enables Frosty Glass)": the whole card mounts only
-        // while the master switch is on.
-        let windows_blurs = if frosty_on {
-            Some(self.render_windows_blurs(window, cx))
-        } else {
-            None
-        };
+        // when the user enables Frosty Glass)": the whole card moved OUT
+        // of this scroll onto its own sub-page, reached by clicking the
+        // Frosty Glass row below.
+        if self.settings.appearance_blurs_open {
+            let back_btn =
+                material_button("java-set-appearance-back", ButtonVariant::Text)
+                    .icon(button_icon("arrow_back"))
+                    .child("Appearance")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.settings.appearance_blurs_open = false;
+                        cx.notify();
+                    }));
+            let page = div()
+                .flex()
+                .flex_col()
+                .gap(rem(14.0))
+                .child(back_btn)
+                .child(frosty_toggle)
+                .child(self.render_windows_blurs(window, cx));
+            return page.into_any_element();
+        }
+
+        // The Frosty Glass row: current state + a chevron — a card that
+        // opens the Windows & Blurs sub-page, not a switch inline in the
+        // main scroll.
+        let frosty_row = MaterialCard::new("java-set-frosty-open", CardVariant::Filled)
+            .rounded(px(18.0))
+            .w_full()
+            .accessibility_label("Frosty Glass — Windows & Blurs")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.settings.appearance_blurs_open = true;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .w_full()
+                    .p(rem(14.0))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(rem(12.0))
+                    .child(
+                        div()
+                            .size(px(40.0))
+                            .rounded_full()
+                            .bg(color(ColorRole::SECONDARY_CONTAINER))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(role_icon(
+                                "blur_on",
+                                20.0,
+                                ColorRole::ON_SECONDARY_CONTAINER,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                m3_type(div(), TypeRole::TitleSmall)
+                                    .text_color(color(ColorRole::ON_SURFACE))
+                                    .child("Frosty Glass"),
+                            )
+                            .child(
+                                m3_type(div(), TypeRole::BodySmall)
+                                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                    .child(
+                                        "Android 17 window blurs — every knob lives in Windows & Blurs.",
+                                    ),
+                            ),
+                    )
+                    .child(
+                        m3_type(div(), TypeRole::LabelMedium)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .child(if frosty_on { "On" } else { "Off" }),
+                    )
+                    .child(role_icon(
+                        "chevron_right",
+                        22.0,
+                        ColorRole::ON_SURFACE_VARIANT,
+                    )),
+            );
 
         let body = div()
             .flex()
@@ -3048,8 +3147,7 @@ impl JavaClientView {
             .child(MaterialDivider::new("java-set-appearance-divider-1"))
             .child(background_block)
             .child(MaterialDivider::new("java-set-appearance-divider-2"))
-            .child(frosty_toggle)
-            .when_some(windows_blurs, |col, block| col.child(block))
+            .child(frosty_row)
             .child(MaterialDivider::new("java-set-appearance-divider-3"))
             .child(saved_block)
             .child(
@@ -5754,6 +5852,11 @@ impl JavaClientView {
                         this.settings.update.latest_verid = verid;
                         this.settings.update.release_date = date.clone();
                         this.settings.update.error = None;
+                        // The picker's list: every release the channel
+                        // publishes. A fresh list invalidates a manual
+                        // pick made against the previous one.
+                        this.settings.update.releases = index.releases.clone();
+                        this.settings.update.picked = None;
                         // Remember the check for the next open (pictures
                         // 7-8: "last check : date", "version : x",
                         // "release date : date").
@@ -5826,11 +5929,15 @@ impl JavaClientView {
     /// new one takes its place; macOS: the image's contents are copied
     /// over), then restarts FolaMC.
     pub(super) fn install_update(&mut self, cx: &mut Context<Self>) {
-        // The target: the newest release the last check saw.
+        // The target: the version the manual picker selected, else the
+        // newest release the last check saw.
         let Some(update_verid) = self
             .settings
             .update
-            .latest_verid
+            .picked
+            .as_ref()
+            .map(|(verid, _)| *verid)
+            .or(self.settings.update.latest_verid)
             .or(self.settings.data.updater.known_latest_verid)
         else {
             self.settings.update.status =
@@ -5841,8 +5948,10 @@ impl JavaClientView {
         let update_version = self
             .settings
             .update
-            .latest
-            .clone()
+            .picked
+            .as_ref()
+            .map(|(_, version)| version.clone())
+            .or_else(|| self.settings.update.latest.clone())
             .or_else(|| self.settings.data.updater.known_latest.clone())
             .unwrap_or_else(|| "unknown".into());
 
@@ -5960,9 +6069,13 @@ impl JavaClientView {
                             // state (the Install hand-off reads it back),
                             // then hand off: the dialog or "off" flow this
                             // came from is a fresh install of the newest
-                            // channel build, never a "no update" dead end.
+                            // channel build, never a "no update" dead
+                            // end. A manual pick must not hijack the
+                            // staged channel target.
                             this.settings.update.latest = Some(target.version.clone());
                             this.settings.update.latest_verid = Some(target.verid);
+                            this.settings.update.releases = index.releases.clone();
+                            this.settings.update.picked = None;
                             this.settings.data.updater.known_latest =
                                 Some(target.version.clone());
                             this.settings.data.updater.known_latest_verid = Some(target.verid);
@@ -6259,8 +6372,10 @@ impl JavaClientView {
         facts = facts.child(info_row("Last check", last_check));
 
         // The action row: Check always (against the CURRENT channel);
-        // Install (hand off to the bundled updater — its own dialog
-        // downloads with the wavy bar) once a NEWER version is known.
+        // the Version picker (every release the last check saw, newest
+        // first) next to it; Install (hand off to the bundled updater —
+        // its own dialog downloads with the wavy bar) once a NEWER
+        // version is known OR one was picked by hand.
         let mut actions = div().flex().flex_row().flex_wrap().gap(rem(8.0));
         actions = actions.child(
             material_button("java-set-update-check", ButtonVariant::Filled)
@@ -6275,10 +6390,60 @@ impl JavaClientView {
                 .disabled(self.settings.update.checking)
                 .on_click(cx.listener(|this, _, _, cx| this.check_for_updates(cx))),
         );
-        if newer {
+
+        // The manual version picker: pick any release the channel
+        // publishes — downgrade to an older one, reinstall the current
+        // one — instead of only ever the newest.
+        let releases = self.settings.update.releases.clone();
+        let picked = self.settings.update.picked.clone();
+        if !releases.is_empty() {
+            let view = cx.entity().downgrade();
+            let labels: Vec<&str> = releases.iter().map(|r| r.version.as_str()).collect();
+            let value = picked
+                .as_ref()
+                .map(|(_, version)| version.clone())
+                .or_else(|| latest.clone())
+                .unwrap_or_else(|| releases[0].version.clone());
+            let active = picked
+                .as_ref()
+                .and_then(|(_, version)| releases.iter().position(|r| &r.version == version))
+                .or_else(|| releases.iter().position(|r| Some(r.version.clone()) == latest))
+                .unwrap_or(0);
+            let targets: Vec<(u64, String)> =
+                releases.iter().map(|r| (r.verid, r.version.clone())).collect();
+            actions = actions.child(menu_select(
+                "java-set-update-version",
+                "Version",
+                "system_update_alt",
+                &value,
+                &labels,
+                active,
+                self.open_menu == Some("java-set-update-version-popup"),
+                cx.listener(|this, open: &bool, _, cx| {
+                    this.set_menu_open("java-set-update-version-popup", *open, cx);
+                }),
+                &view,
+                move |this, idx, _window, cx| {
+                    if let Some((verid, version)) = targets.get(idx) {
+                        let target = (*verid, version.clone());
+                        this.settings.update.picked = Some(target.clone());
+                        this.settings.update.status = Some((
+                            format!("Will install FolaMC {} when you press Install.", target.1),
+                            false,
+                        ));
+                        cx.notify();
+                    }
+                },
+            ));
+        }
+
+        if newer || picked.is_some() {
             actions = actions.child(
                 material_button("java-set-update-install", ButtonVariant::Tonal)
                     .icon(button_icon("system_update_alt"))
+                    // The picked version rides in the picker's trigger and
+                    // the status line — a button child only accepts
+                    // 'static text.
                     .child("Install update")
                     .on_click(cx.listener(|this, _, _, cx| this.install_update(cx))),
             );

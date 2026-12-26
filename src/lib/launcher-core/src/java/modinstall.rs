@@ -113,7 +113,10 @@ pub fn fetch_mod_files_blocking(
                 Ok(parse_modrinth_versions(&get_json(&client, &url).await?))
             }
             CatalogSource::CurseForge => {
-                let url = format!("https://api.curse.tools/v1/cf/mods/{id}/files?pageSize=100");
+                // The mirror moved: /v1/cf/... now answers with an
+                // https→http→https redirect bounce — the canonical /v1/...
+                // path responds directly.
+                let url = format!("https://api.curse.tools/v1/mods/{id}/files?pageSize=100");
                 Ok(parse_curseforge_files(&get_json(&client, &url).await?))
             }
         }
