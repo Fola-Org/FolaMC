@@ -54,6 +54,9 @@ public final class ModeSelectView extends ScrollView {
 
     /** Re-flow on rotation/fold (called from the activity). */
     public void applyProfile(DeviceProfile newProfile) {
+        if (newProfile == null) {
+            return;
+        }
         this.profile = newProfile;
         removeAllViews();
         build();

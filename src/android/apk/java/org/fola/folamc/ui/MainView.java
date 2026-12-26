@@ -94,7 +94,7 @@ public final class MainView extends FrameLayout {
     public MainView(Activity activity, DeviceProfile profile) {
         super(activity);
         this.activity = activity;
-        this.profile = profile;
+        this.profile = profile != null ? profile : DeviceProfile.of(activity.getResources());
         setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         rebuild();
@@ -102,14 +102,86 @@ public final class MainView extends FrameLayout {
 
     /** Re-flow the whole shell (config change: rotation, fold, resize). */
     public void applyProfile(DeviceProfile newProfile) {
+        if (newProfile == null) {
+            return;
+        }
+        hideAccountMenu();
         this.profile = newProfile;
-        int keep = selected < 0 ? 0 : selected;
+        int keep = selected;
+        if (homeTab != null) {
+            homeTab.applyProfile(newProfile);
+        }
+        if (instancesTab != null) {
+            instancesTab.applyProfile(newProfile);
+        }
+        if (discoverTab != null) {
+            discoverTab.applyProfile(newProfile);
+        }
+        if (skinsTab != null) {
+            skinsTab.applyProfile(newProfile);
+        }
+        if (settingsLayer != null) {
+            settingsLayer.applyProfile(newProfile);
+        }
+        if (modPageLayer != null) {
+            modPageLayer.applyProfile(newProfile);
+        }
         rebuild();
-        setSelected(keep, false);
+        if (keep >= 0) {
+            setSelected(keep, false);
+        }
+        restoreOverlays();
+    }
+
+    /** Re-attach the overlays that stayed open across the shell rebuild. */
+    private void restoreOverlays() {
+        // Low to high, mirroring onBack()'s priority: console > mod page > settings.
+        if (settingsOpen && settingsLayer != null) {
+            attachLayer(settingsLayer);
+        }
+        if (modPageOpen && modPageLayer != null) {
+            attachLayer(modPageLayer);
+        }
+        if (consoleFullscreenOpen) {
+            consoleFullscreenLayer = null;
+            if (instancesTab != null && instancesTab.getViewDetails() != null) {
+                consoleFullscreenLayer =
+                        instancesTab.getViewDetails().buildConsoleFullscreen();
+            }
+            if (consoleFullscreenLayer != null) {
+                attachLayer(consoleFullscreenLayer);
+            } else {
+                // The details view went away with the old shell: do not
+                // leave a phantom fullscreen layer eating the next Back.
+                consoleFullscreenOpen = false;
+            }
+        }
+        if (shellNotice != null && shellNotice.getVisibility() == VISIBLE) {
+            shellNotice.bringToFront();
+        }
+    }
+
+    private void attachLayer(View layer) {
+        if (layer == null) {
+            return;
+        }
+        ViewGroup parent = layer.getParent() instanceof ViewGroup
+                ? (ViewGroup) layer.getParent() : null;
+        if (parent != null) {
+            parent.removeView(layer);
+        }
+        addView(layer, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        layer.bringToFront();
     }
 
     private void rebuild() {
         FolaTheme.Spec theme = FolaApp.get().theme();
+        // Detach the active tab from the old content pane before the old
+        // shell leaves; the cached tab is re-added to the new pane below.
+        if (contentFrame != null) {
+            contentFrame.removeAllViews();
+        }
         removeAllViews();
         setBackgroundColor(theme.background);
 
@@ -122,7 +194,8 @@ public final class MainView extends FrameLayout {
         if (profile.useNavigationRail()) {
             rail = buildRail(theme);
             shell.addView(rail, new LinearLayout.LayoutParams(
-                    Ui.dp(activity, 88), ViewGroup.LayoutParams.MATCH_PARENT));
+                    Ui.dp(activity, profile.navigationRailWidthDp()),
+                    ViewGroup.LayoutParams.MATCH_PARENT));
             navBar = null;
         } else {
             rail = null;
@@ -135,7 +208,8 @@ public final class MainView extends FrameLayout {
 
         topbar = buildTopbar(theme);
         mainColumn.addView(topbar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 56)));
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Ui.dp(activity, profile.topbarHeightDp())));
 
         contentFrame = new FrameLayout(activity);
         mainColumn.addView(contentFrame, new LinearLayout.LayoutParams(
@@ -145,6 +219,9 @@ public final class MainView extends FrameLayout {
             mainColumn.addView(navBar, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 80)));
         }
+        if (shellNotice != null) {
+            addView(shellNotice, noticeLayoutParams());
+        }
     }
 
     // ----------------------------------------------------------------
@@ -152,7 +229,7 @@ public final class MainView extends FrameLayout {
 
     private LinearLayout buildTopbar(FolaTheme.Spec theme) {
         LinearLayout bar = Ui.row(activity, theme.surfaceLow);
-        int hpad = Ui.dp(activity, 16);
+        int hpad = Ui.dp(activity, profile.topbarHorizontalPaddingDp());
         bar.setPadding(hpad, Ui.dp(activity, 4), hpad, Ui.dp(activity, 4));
 
         ImageView icon = new ImageView(activity);
@@ -429,13 +506,14 @@ public final class MainView extends FrameLayout {
 
         int[] pos = new int[2];
         anchor.getLocationInWindow(pos);
-        int width = Ui.dp(activity, 300);
+        int width = Ui.dp(activity, profile.accountMenuWidthDp());
         PopupWindow popup = new PopupWindow(menu, width, ViewGroup.LayoutParams.WRAP_CONTENT, true);
         popup.setBackgroundDrawable(Ui.rounded(activity,
                 FolaApp.get().theme().surfaceHigh, Ui.R_CARD));
         popup.setOutsideTouchable(true);
         popup.showAtLocation(this, Gravity.TOP | Gravity.END,
-                Ui.dp(activity, 12), pos[1] + anchor.getHeight() + Ui.dp(activity, 8));
+                Ui.dp(activity, profile.popupMarginDp()),
+                pos[1] + anchor.getHeight() + Ui.dp(activity, 8));
         if (!Motion.seen) {
             Motion.springIn(menu);
         }
@@ -700,26 +778,25 @@ public final class MainView extends FrameLayout {
         switch (index) {
             case 0:
                 if (homeTab == null) {
-                    homeTab = new HomeTab(activity, this);
+                    homeTab = new HomeTab(activity, this, profile);
                 }
                 homeTab.reload();
                 return homeTab;
             case 1:
                 if (instancesTab == null) {
-                    instancesTab = new InstancesTab(activity, this,
-                            profile.useNavigationRail());
+                    instancesTab = new InstancesTab(activity, this, profile);
                 }
                 instancesTab.reload();
                 return instancesTab;
             case 2:
                 if (discoverTab == null) {
-                    discoverTab = new DiscoverTab(activity, this);
+                    discoverTab = new DiscoverTab(activity, this, profile);
                 }
                 discoverTab.reload();
                 return discoverTab;
             case 3:
                 if (skinsTab == null) {
-                    skinsTab = new SkinsTab(activity);
+                    skinsTab = new SkinsTab(activity, profile);
                 }
                 skinsTab.reload();
                 return skinsTab;
@@ -728,12 +805,12 @@ public final class MainView extends FrameLayout {
                 // pages — placeholders that say so, top-level like the
                 // desktop rail now that they are destinations of their own.
                 FolaApp.discordScreen("gallery", "");
-                return PlaceholderTab.create(activity, "Gallery",
+                return PlaceholderTab.create(activity, profile, "Gallery",
                         "Screenshots and clips from your instances",
                         R.drawable.ic_photo_library);
             case 5:
                 FolaApp.discordScreen("servers", "");
-                return PlaceholderTab.create(activity, "Servers",
+                return PlaceholderTab.create(activity, profile, "Servers",
                         "Saved multiplayer servers",
                         R.drawable.ic_dns);
             default:
@@ -751,8 +828,7 @@ public final class MainView extends FrameLayout {
     public void openInstanceDetails(String rel) {
         setSelected(1, true);
         if (instancesTab == null) {
-            instancesTab = new InstancesTab(activity, this,
-                    profile.useNavigationRail());
+            instancesTab = new InstancesTab(activity, this, profile);
         }
         if (instancesTab.getViewDetails() != null) {
             // Already showing a details view — go back to the list first.
@@ -839,9 +915,18 @@ public final class MainView extends FrameLayout {
         }
         setSelected(2, true);
         if (discoverTab == null) {
-            discoverTab = new DiscoverTab(activity, this);
+            discoverTab = new DiscoverTab(activity, this, profile);
         }
         discoverTab.openCategory(target);
+    }
+
+    private FrameLayout.LayoutParams noticeLayoutParams() {
+        FrameLayout.LayoutParams noticeLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        noticeLp.bottomMargin = Ui.dp(activity,
+                profile.useNavigationRail() ? 24 : 92);
+        return noticeLp;
     }
 
     /** The bridge's notice lines, surfaced at the shell's bottom edge. */
@@ -855,11 +940,11 @@ public final class MainView extends FrameLayout {
             shellNotice.setBackground(Ui.rounded(activity, theme.surfaceHigh, Ui.R_ROW));
             int pad = Ui.dp(activity, 12);
             shellNotice.setPadding(pad, Ui.dp(activity, 8), pad, Ui.dp(activity, 8));
-            FrameLayout.LayoutParams noticeLp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-            noticeLp.bottomMargin = Ui.dp(activity, 92);
-            addView(shellNotice, noticeLp);
+        }
+        if (shellNotice.getParent() == null) {
+            addView(shellNotice, noticeLayoutParams());
+        } else {
+            shellNotice.setLayoutParams(noticeLayoutParams());
         }
         shellNotice.setText(text);
         shellNotice.setVisibility(VISIBLE);
@@ -908,7 +993,7 @@ public final class MainView extends FrameLayout {
 
     public void openSettings(int section) {
         if (settingsLayer == null) {
-            settingsLayer = new SettingsLayer(activity, this);
+            settingsLayer = new SettingsLayer(activity, this, profile);
         }
         Motion.reset(settingsLayer);
         settingsLayer.open(section);
@@ -1006,7 +1091,7 @@ public final class MainView extends FrameLayout {
             return;
         }
         closeModPage();
-        modPageLayer = new ModPageView(activity, this, item);
+        modPageLayer = new ModPageView(activity, this, item, profile);
         addView(modPageLayer, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         modPageLayer.bringToFront();
