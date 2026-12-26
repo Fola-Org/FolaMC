@@ -1,5 +1,6 @@
-//! The install pipeline behind page 4: download the picked FolaAssets
-//! artifact, place it into the chosen install folder, record the manifest.
+//! The install pipeline behind page 4: download the picked release asset
+//! (from the channel's repo — FolaAssets on Release, FolaAssets-BETA on
+//! Beta), place it into the chosen install folder, record the manifest.
 //!
 //! Runs entirely on a background thread and reports through a shared
 //! [`InstallProgress`] the Progress page polls every frame — the UI keeps
@@ -36,7 +37,7 @@ pub struct InstallProgress {
 /// The pipeline's phases — page 4 shows one row per phase.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
-    /// Fetching the artifact from FolaAssets.
+    /// Fetching the artifact from the channel's release.
     Downloading,
     /// Placing / extracting it into the install folder.
     Installing,
@@ -159,7 +160,7 @@ pub fn run(pending: PendingInstall, progress: SharedProgress) -> Result<PathBuf>
     result
 }
 
-/// The artifact types the FolaAssets index publishes per OS.
+/// The artifact types the releases publish per OS.
 enum ArtifactKind {
     Zip,
     Dmg,

@@ -46,9 +46,9 @@ pub(crate) enum VersionChoice {
 /// user leaves page 3 with Next.
 #[derive(Clone, Debug)]
 pub(crate) struct PendingInstall {
-    /// Display version (the index's VERSION_STR).
+    /// Display version (the release's tag, or its name when GitHub carries one).
     pub version: String,
-    /// The index track number.
+    /// The release's track number (the number in its tag).
     pub verid: u64,
     /// Repo-relative fresh-install artifact path for this OS (the URL is
     /// derived from the assets base).
@@ -75,22 +75,25 @@ pub struct InstallerView {
     browse: Option<(PathSlot, Receiver<Option<String>>)>,
     /// The version choice picked on page 3 (Latest by default).
     pub(crate) version_choice: VersionChoice,
-    /// Which FolaAssets channel page 3 targets — Release (the stable
-    /// line) or Beta (preview builds). Switching it re-fetches the
-    /// version list; the pick stays in sync with what the channel
-    /// actually publishes.
+    /// Which channel page 3 targets — Release (FolaAssets' releases, the
+    /// stable line) or Beta (FolaAssets-BETA's releases, preview builds).
+    /// Switching it re-fetches the version list; the pick stays in sync
+    /// with what the channel actually publishes.
     pub(crate) channel: UpdateChannel,
+    /// When the channel last switched (`now_ms()`; 0 = never) — the frame
+    /// loop keeps frames coming while the source line's slide-in runs.
+    pub(crate) channel_switched_ms: f64,
     /// The published versions of the CURRENT channel, fetched from the
-    /// FolaAssets index + config when the page (or the picker) first
+    /// channel's own release page when the page (or the picker) first
     /// opens; None until the fetch lands.
     pub(crate) version_rows: Option<Vec<ReleaseRow>>,
-    /// The in-flight index fetch's result channel.
+    /// The in-flight release fetch's result channel.
     version_fetch: Option<Receiver<anyhow::Result<Vec<ReleaseRow>>>>,
     /// The whole-screen version picker (page 3's Custom sub screen).
     pub(crate) picker_open: bool,
     /// The track the user picked inside the picker.
     pub(crate) custom_verid: Option<u64>,
-    /// A resolve failure to show on the version page (offline index,
+    /// A resolve failure to show on the version page (unreachable release page,
     /// no artifact for this OS, nothing picked).
     pub(crate) version_error: Option<String>,
     /// What page 4 installs, resolved at Next.
@@ -142,6 +145,7 @@ impl InstallerView {
             browse: None,
             version_choice: VersionChoice::Latest,
             channel,
+            channel_switched_ms: 0.0,
             version_rows: None,
             version_fetch: None,
             picker_open: false,
@@ -160,6 +164,13 @@ impl InstallerView {
     /// indicator reads.
     pub(crate) fn now_ms(&self) -> f64 {
         self.start_time.elapsed().as_secs_f64() * 1000.0
+    }
+
+    /// Whether the source line's slide-in still runs after a channel
+    /// switch — the frame loop keeps frames coming for it, so the line
+    /// slides instead of snapping even when the new list lands at once.
+    pub(crate) fn channel_settling(&self) -> bool {
+        self.channel_switched_ms > 0.0 && self.now_ms() - self.channel_switched_ms < 600.0
     }
 
     /// Force the window's content to the locked 400x600 once, on the
@@ -194,8 +205,9 @@ impl InstallerView {
         }
     }
 
-    /// Start (or keep) the background FolaAssets fetch for the current
-    /// channel. Idempotent: the page and the picker both call it.
+    /// Start (or keep) the background fetch of the channel's release page
+    /// for the current channel. Idempotent: the page and the picker both
+    /// call it.
     pub(crate) fn start_version_fetch(&mut self, cx: &mut Context<Self>) {
         if self.version_rows.is_some() || self.version_fetch.is_some() {
             return;
@@ -224,6 +236,7 @@ impl InstallerView {
             return;
         }
         self.channel = channel;
+        self.channel_switched_ms = self.now_ms();
         self.version_rows = None;
         self.version_fetch = None;
         self.version_error = None;
@@ -232,10 +245,12 @@ impl InstallerView {
         cx.notify();
     }
 
-    /// Poll the version fetch; `true` while it is still running.
+    /// Poll the version fetch; `true` while it is still running — or
+    /// while the source line is still settling in after a channel switch.
     pub(crate) fn tick_version(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let settling = self.channel_settling();
         let Some(rx) = self.version_fetch.as_ref() else {
-            return false;
+            return settling;
         };
         match rx.try_recv() {
             Ok(result) => {
@@ -243,8 +258,9 @@ impl InstallerView {
                 match result {
                     Ok(rows) => {
                         if rows.is_empty() {
-                            self.version_error =
-                                Some("The release index lists no versions.".to_string());
+                            self.version_error = Some(
+                                "This channel's release page publishes no versions yet.".to_string(),
+                            );
                         }
                         self.version_rows = Some(rows);
                     }
@@ -253,12 +269,12 @@ impl InstallerView {
                     }
                 }
                 cx.notify();
-                false
+                settling
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => true,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.version_fetch = None;
-                false
+                settling
             }
         }
     }
@@ -324,7 +340,7 @@ impl InstallerView {
 
     /// Turn the page-3 selection into a [`PendingInstall`]: Latest and
     /// Update resolve to the newest published track, Custom to the picked
-    /// one. `None` (with an error message) when the index is missing, the
+    /// one. `None` (with an error message) when the release page is missing, the
     /// platform has no artifact, or Custom has no pick yet.
     fn resolve_picked_release(&mut self, cx: &App) -> Option<PendingInstall> {
         let rows = self.version_rows.as_ref()?;

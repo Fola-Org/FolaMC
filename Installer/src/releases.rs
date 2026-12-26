@@ -1,14 +1,15 @@
-//! The FolaAssets release page, read the way it publishes.
+//! The channel's release page, read the way it publishes.
 //!
-//! The versions come from GitHub's releases list
-//! (<https://github.com/Fola-Org/FolaAssets/releases>) — GitHub's own
-//! `prerelease` flag splits the channels (full release = the stable main
-//! line, pre-release = the Beta preview track) and each release's TAG is
-//! its version ID (`r1` = release id 1, `b1` = beta id 1 — a release
-//! page never loses a version). The artifacts are the release's own
-//! ASSETS; the wizard resolves every release's asset through the SAME
-//! `launcher_core::update` helpers the launcher's updater uses, so the
-//! wizard never disagrees with the launcher about what exists.
+//! The channel IS the repo it reads: Release lists the releases of
+//! <https://github.com/Fola-Org/FolaAssets>, Beta those of
+//! <https://github.com/Fola-Org/FolaAssets-BETA> — and BOTH pages serve
+//! full releases only (a pre-release or a draft is never offered). Each
+//! release's TAG NUMBER is its version ID (`r3` = release id 3, `b4` =
+//! beta id 4 — a release page never loses a version). The artifacts are
+//! the release's own ASSETS; the wizard resolves every release's asset
+//! through the SAME `launcher_core::update` helpers the launcher's updater
+//! uses, so the wizard never disagrees with the launcher about what
+//! exists.
 //!
 //! The picker table wants Date | Version | Size:
 //! - **Date** — GitHub dates the release itself (`published_at`, trimmed

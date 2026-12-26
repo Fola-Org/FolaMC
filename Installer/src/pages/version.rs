@@ -3,11 +3,14 @@
 //! Radio rows for Latest (no sub menu), Custom (a "Version picker" button
 //! that swaps the ENTIRE screen to the picker: Date | Version | Size |
 //! select per row) and Update, which only appears when a FolaMC was
-//! detected on the device.
+//! detected on the device. The Release / Beta chips pick WHICH REPO the
+//! list is read from — FolaAssets on Release, FolaAssets-BETA on Beta,
+//! full releases only — and the source line under them names that repo.
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use gpui_kit_material::prelude::*;
+use folamc_ui_kit::gui::progress::m3e_linear_indicator;
 use folamc_ui_kit::gui::role_icon;
 use folamc_ui_kit::gui::widgets::m3_type;
 
@@ -17,6 +20,36 @@ use crate::pages::{page_body, page_enter, page_header};
 use crate::releases::ReleaseRow;
 use folamc_ui_kit::gui::button_icon;
 use launcher_core::update::UpdateChannel;
+
+/// The "Source" line under the channel chips: the repo this channel
+/// reads. Its element id carries the channel, so the one-shot slide-in
+/// replays on every switch (a stable id would only play once); the shell
+/// keeps frames coming for it through `channel_switched_ms`. `surface`
+/// keeps the page's line and the picker's line distinct elements.
+fn source_line(surface: &'static str, channel: UpdateChannel) -> AnyElement {
+    let token = folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_SPATIAL;
+    let anim = Animation::new(std::time::Duration::from_millis(token.duration_ms))
+        .with_easing(folamc_ui_kit::xml::motion::easing(token));
+    div()
+        .id(SharedString::from(format!(
+            "installer-{surface}-source-{}",
+            channel.key()
+        )))
+        .with_animation(
+            SharedString::from(format!("installer-{surface}-source-enter")),
+            anim,
+            move |el, delta| {
+                let t = delta.clamp(0.0, 1.0);
+                el.opacity(t).ml(px(24.0 * (1.0 - t)))
+            },
+        )
+        .child(
+            m3_type(div(), TypeRole::LabelMedium)
+                .text_color(color(ColorRole::PRIMARY))
+                .child(format!("Source: github.com/{}", channel.repo())),
+        )
+        .into_any_element()
+}
 
 /// One Release/Beta target chip (page 3's channel selector).
 fn channel_chip(
@@ -103,9 +136,10 @@ pub fn render(view: &mut InstallerView, cx: &mut Context<InstallerView>) -> AnyE
     let choice = view.version_choice;
     let channel = view.channel;
 
-    // The target channel selector: Release (the stable line) or Beta
-    // (preview builds ahead of it). Switching re-fetches the list below;
-    // the page's supporting line says which channel is being read.
+    // The target channel selector: Release (FolaAssets, the stable line)
+    // or Beta (FolaAssets-BETA, preview builds). Switching re-fetches the
+    // list below; the source line under the chips names the repo being
+    // read and slides in on every switch.
     let channel_row: AnyElement = div()
         .w_full()
         .rounded(px(16.0))
@@ -128,7 +162,7 @@ pub fn render(view: &mut InstallerView, cx: &mut Context<InstallerView>) -> AnyE
                 .child(channel_chip(
                     "installer-channel-release",
                     "Release",
-                    "The stable line",
+                    "FolaAssets — the stable line",
                     channel == UpdateChannel::Release,
                     UpdateChannel::Release,
                     weak.clone(),
@@ -136,12 +170,13 @@ pub fn render(view: &mut InstallerView, cx: &mut Context<InstallerView>) -> AnyE
                 .child(channel_chip(
                     "installer-channel-beta",
                     "Beta",
-                    "Preview builds",
+                    "FolaAssets-BETA — preview builds",
                     channel == UpdateChannel::Beta,
                     UpdateChannel::Beta,
                     weak.clone(),
                 )),
         )
+        .child(source_line("version", channel))
         .into_any_element();
 
     // The Custom sub menu: the button that opens the whole-screen picker,
@@ -257,8 +292,17 @@ pub fn render(view: &mut InstallerView, cx: &mut Context<InstallerView>) -> AnyE
         // The Release/Beta target selector rides right under the header —
         // it re-fetches the list, so every choice below it follows.
         .child(page_enter("version-channel-enter", channel_row));
+    // While the channel's release page is being read, the wavy M3E bar
+    // runs under the selector (time-driven — the shell's frame loop runs
+    // for the whole fetch).
+    if view.version_rows.is_none() && view.version_error.is_none() {
+        body = body.child(page_enter(
+            "version-loading-enter",
+            loading_row(channel, view.now_ms()),
+        ));
+    }
     // What the launcher's launcher.info reported, and its verdict against
-    // the channel's newest track once the index lands — the comparison
+    // the channel's newest track once the list lands — the comparison
     // the wizard's decision runs on (Update vs fresh install).
     if let Some(report) = installed_report_card(&installed, view) {
         body = body.child(page_enter("version-installed-enter", report));
@@ -355,7 +399,7 @@ fn installed_report_card(
             newest.version,
             newest.verid
         ),
-        // Rows still loading (or the index unreachable) — the card still
+        // Rows still loading (or the release page unreachable) — the card still
         // shows what is installed; the verdict follows once they land.
         _ => "The version list is still loading — the comparison follows it.".to_string(),
     };
@@ -429,7 +473,7 @@ fn picker_screen(view: &mut InstallerView, cx: &mut Context<InstallerView>) -> A
         None if view.version_error.is_some() => rows = rows.child(error_row(
             view.version_error.clone().unwrap_or_default(),
         )),
-        None => rows = rows.child(loading_row(channel)),
+        None => rows = rows.child(loading_row(channel, view.now_ms())),
         Some(list) if list.is_empty() => rows = rows.child(empty_row(channel)),
         Some(list) => {
             for row in list {
@@ -523,6 +567,7 @@ fn picker_screen(view: &mut InstallerView, cx: &mut Context<InstallerView>) -> A
                             )),
                     ),
             )
+            .child(source_line("picker", channel))
             .child(
                 div()
                     .id("installer-picker-scroll")
@@ -576,26 +621,31 @@ fn cell(text: &str, width: Pixels, header: bool, grow: bool) -> AnyElement {
     el.into_any_element()
 }
 
-fn loading_row(channel: launcher_core::update::UpdateChannel) -> AnyElement {
+/// The loading row while the channel's release page is being read: the
+/// wavy M3E indeterminate bar over the repo being read. The bar is
+/// time-driven — the shell's frame loop keeps frames coming while the
+/// fetch is in flight.
+fn loading_row(channel: UpdateChannel, now_ms: f64) -> AnyElement {
     div()
         .w_full()
         .flex()
-        .items_center()
-        .gap(px(10.0))
-        .p(px(16.0))
-        .child(role_icon("progress_activity", 18.0, ColorRole::ON_SURFACE_VARIANT))
+        .flex_col()
+        .gap(px(8.0))
+        .py(px(6.0))
+        .child(m3e_linear_indicator(now_ms, 0.0, true))
         .child(
             m3_type(div(), TypeRole::BodyMedium)
                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                 .child(format!(
-                    "Loading {} versions from FolaAssets…",
-                    channel.label().to_lowercase()
+                    "Loading {} versions from {}…",
+                    channel.label().to_lowercase(),
+                    channel.repo_name()
                 )),
         )
         .into_any_element()
 }
 
-fn empty_row(channel: launcher_core::update::UpdateChannel) -> AnyElement {
+fn empty_row(channel: UpdateChannel) -> AnyElement {
     div()
         .w_full()
         .p(px(16.0))
@@ -603,8 +653,9 @@ fn empty_row(channel: launcher_core::update::UpdateChannel) -> AnyElement {
             m3_type(div(), TypeRole::BodyMedium)
                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                 .child(format!(
-                    "The {} channel lists no versions right now.",
-                    channel.label().to_lowercase()
+                    "The {} channel ({}) publishes no versions yet.",
+                    channel.label(),
+                    channel.repo_name()
                 )),
         )
         .into_any_element()

@@ -25,10 +25,14 @@ cargo build --release -p folamc-installer
   folder).
 - **Page 3 — Choose Version.** Latest / Custom / Update (Update appears
   only when a FolaMC is installed). Custom opens a whole-screen picker
-  with Date | Version | Size | (select) rows read from the FolaAssets
-  release page (GitHub's releases list — Pre-Release = Beta, full
-  Release = main, tags `r1`/`b1` are the version ids; parsed by
-  launcher-core's updater parser).
+  with Date | Version | Size | (select) rows read from the channel's own
+  release page — `Fola-Org/FolaAssets` on Release, `Fola-Org/FolaAssets-BETA`
+  on Beta, **full releases only** in both (a pre-release or a draft is never
+  offered; the tag number — `r3`, `b4` — is the version id; parsed by
+  launcher-core's updater parser). The Release / Beta chips name the repo
+  they read, and a "Source: github.com/…" line slides in under them on every
+  switch; while the page is being read, the wavy M3E bar runs over
+  "Loading … versions from …".
 - **Page 4 — Progress.** Download (name + size in bytes) then Installing
   (name + percent), each with FolaMC's own M3E Loading Circle and the wavy
   Progressbar (which starts waving at 5% progress, per the launcher's spec
@@ -48,7 +52,7 @@ Every page enters on the M3 Expressive **bouncy** spring
 | --- | --- |
 | `src/installer.rs` | The wizard shell: pages, nav bar, shared state |
 | `src/pages/` | One module per page |
-| `src/releases.rs` | The FolaAssets release page (versions, dates, sizes) |
+| `src/releases.rs` | The channel's release page (versions, dates, sizes) |
 | `src/install.rs` | Download + place + manifest pipeline |
 | `src/detect.rs` | Installed-FolaMC detection + the install manifest |
 | `src/launch.rs` | Finding and starting the installed launcher |
