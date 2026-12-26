@@ -28,14 +28,21 @@ public final class StorageGateView extends ScrollView {
         void onGateResolved(java.io.File dir, String notice);
     }
 
+    private final Activity activity;
+    private DeviceProfile profile;
+    private LinearLayout center;
+    private LinearLayout card;
+
     public StorageGateView(final Activity activity, final int requestCode,
                             final Resolved resolved) {
         super(activity);
+        this.activity = activity;
+        this.profile = DeviceProfile.of(activity.getResources());
         final FolaTheme.Spec theme = FolaApp.get().theme();
         setFillViewport(true);
         setBackgroundColor(theme.background);
 
-        LinearLayout card = Ui.column(activity, theme.surface);
+        card = Ui.column(activity, theme.surface);
         card.setBackground(Ui.ripple(activity, theme.surface, Ui.R_CARD));
         int pad = Ui.dp(activity, 24);
         card.setPadding(pad, pad, pad, pad);
@@ -103,14 +110,39 @@ public final class StorageGateView extends ScrollView {
             }
         });
 
-        LinearLayout center = Ui.column(activity, 0);
+        center = Ui.column(activity, 0);
         center.setGravity(Gravity.CENTER);
-        int margin = Ui.dp(activity, 28);
+        int margin = Ui.dp(activity, profile.gateMarginDp());
         center.setPadding(margin, margin, margin, margin);
-        center.addView(card, Ui.linear(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams cardLp = Ui.linear(
+                profile.gateCardWidthDp() > 0
+                        ? Ui.dp(activity, profile.gateCardWidthDp())
+                        : ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        center.addView(card, cardLp);
         addView(center, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    /** Re-flow the gate card width/margins on rotation or window resize. */
+    public void applyProfile(DeviceProfile newProfile) {
+        if (newProfile == null) {
+            return;
+        }
+        this.profile = newProfile;
+        if (center != null) {
+            int margin = Ui.dp(activity, profile.gateMarginDp());
+            center.setPadding(margin, margin, margin, margin);
+        }
+        if (card != null) {
+            ViewGroup.LayoutParams lp = card.getLayoutParams();
+            if (lp instanceof LinearLayout.LayoutParams) {
+                lp.width = profile.gateCardWidthDp() > 0
+                        ? Ui.dp(activity, profile.gateCardWidthDp())
+                        : ViewGroup.LayoutParams.MATCH_PARENT;
+                card.setLayoutParams(lp);
+            }
+        }
     }
 
     /** Mount helper for the render harness. */

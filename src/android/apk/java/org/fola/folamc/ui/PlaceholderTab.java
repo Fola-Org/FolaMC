@@ -16,17 +16,25 @@ import android.widget.TextView;
 public final class PlaceholderTab extends ScrollView {
 
     public static PlaceholderTab create(Activity activity, String title, String body, int icon) {
-        return new PlaceholderTab(activity, title, body, icon);
+        return create(activity, DeviceProfile.of(activity.getResources()), title, body, icon);
     }
 
-    private PlaceholderTab(Activity activity, String title, String body, int icon) {
+    public static PlaceholderTab create(Activity activity, DeviceProfile profile,
+                                        String title, String body, int icon) {
+        return new PlaceholderTab(activity,
+                profile != null ? profile : DeviceProfile.of(activity.getResources()),
+                title, body, icon);
+    }
+
+    private PlaceholderTab(Activity activity, DeviceProfile profile,
+                           String title, String body, int icon) {
         super(activity);
         FolaTheme.Spec theme = FolaApp.get().theme();
         setFillViewport(true);
         setBackgroundColor(theme.background);
 
         LinearLayout content = Ui.column(activity, 0);
-        int hpad = Ui.dp(activity, 24);
+        int hpad = Ui.dp(activity, profile.pageSidePaddingDp(24));
         content.setPadding(hpad, Ui.dp(activity, 20), hpad, Ui.dp(activity, 24));
 
         TextView heading = Ui.text(activity, title, 24, theme.onBackground, true);
@@ -98,8 +106,12 @@ public final class PlaceholderTab extends ScrollView {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         card.addView(hint, hintLp);
 
+        int cardWidthDp = profile.placeholderCardWidthDp();
+        if (profile.widthDp > 0) {
+            cardWidthDp = Math.min(cardWidthDp, Math.max(0, profile.widthDp - 48));
+        }
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
-                Ui.dp(activity, 300), ViewGroup.LayoutParams.WRAP_CONTENT);
+                Ui.dp(activity, cardWidthDp), ViewGroup.LayoutParams.WRAP_CONTENT);
         cardHolder.addView(card, cardLp);
 
         Motion.stagger(content, 56);

@@ -70,7 +70,7 @@ public final class SettingsLayer extends FrameLayout {
 
     private final Activity activity;
     private final MainView shell;
-    private final DeviceProfile profile;
+    private DeviceProfile profile;
 
     private LinearLayout navList;
     private FrameLayout body;
@@ -83,13 +83,44 @@ public final class SettingsLayer extends FrameLayout {
     private ScrollView sectionScroll;
 
     public SettingsLayer(Activity activity, MainView shell) {
+        this(activity, shell, DeviceProfile.of(activity.getResources()));
+    }
+
+    public SettingsLayer(Activity activity, MainView shell, DeviceProfile profile) {
         super(activity);
         this.activity = activity;
         this.shell = shell;
-        this.profile = DeviceProfile.of(activity.getResources());
+        this.profile = profile != null ? profile : DeviceProfile.of(activity.getResources());
         setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         build();
+        openSection(SECTION_PICKER);
+    }
+
+    /**
+     * Re-flow the master-detail split on rotation/fold while keeping the
+     * current section (or the phone picker page) open.
+     */
+    public void applyProfile(DeviceProfile newProfile) {
+        if (newProfile == null) {
+            return;
+        }
+        int keep = section;
+        int keepScroll = keep != SECTION_PICKER && sectionScroll != null
+                ? sectionScroll.getScrollY() : 0;
+        this.profile = newProfile;
+        build();
+        openSection(keep);
+        if (keep != SECTION_PICKER && sectionScroll != null && keepScroll > 0) {
+            final ScrollView target = sectionScroll;
+            final int y = keepScroll;
+            target.post(new Runnable() {
+                @Override
+                public void run() {
+                    target.scrollTo(0, Math.max(0, y));
+                }
+            });
+        }
     }
 
     private void build() {
@@ -111,7 +142,8 @@ public final class SettingsLayer extends FrameLayout {
         int hpad = Ui.dp(activity, 8);
         bar.setPadding(hpad, Ui.dp(activity, 6), Ui.dp(activity, 12), Ui.dp(activity, 6));
         panel.addView(bar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 56)));
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Ui.dp(activity, profile.topbarHeightDp())));
         bar.addView(Ui.iconButton(activity, R.drawable.ic_arrow_back,
                 theme.onSurfaceVariant, "Back", new View.OnClickListener() {
                     @Override
@@ -155,7 +187,8 @@ public final class SettingsLayer extends FrameLayout {
             // frames — the opaque detail pane would cover the picker).
             LinearLayout split = Ui.row(activity, 0);
             split.addView(pickerScroll, new LinearLayout.LayoutParams(
-                    Ui.dp(activity, 300), ViewGroup.LayoutParams.MATCH_PARENT));
+                    Ui.dp(activity, profile.settingsNavWidthDp()),
+                    ViewGroup.LayoutParams.MATCH_PARENT));
             contentFrame.setPadding(Ui.dp(activity, 1), 0, 0, 0);
             split.addView(contentFrame, new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
@@ -170,7 +203,6 @@ public final class SettingsLayer extends FrameLayout {
         }
 
         buildNav();
-        openSection(SECTION_PICKER);
     }
 
     private void buildNav() {
@@ -296,7 +328,7 @@ public final class SettingsLayer extends FrameLayout {
 
         sectionScroll = new ScrollView(activity);
         sectionBody = Ui.column(activity, 0);
-        int hpad = Ui.dp(activity, 20);
+        int hpad = Ui.dp(activity, profile.settingsSectionPaddingDp());
         sectionBody.setPadding(hpad, Ui.dp(activity, 18), hpad, Ui.dp(activity, 24));
         sectionScroll.addView(sectionBody, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));

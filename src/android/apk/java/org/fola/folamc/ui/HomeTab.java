@@ -26,20 +26,46 @@ public final class HomeTab extends FrameLayout {
 
     private final Activity activity;
     private final MainView shell;
+    private DeviceProfile profile;
     private LinearLayout content;
     private LinearLayout instancesRow;
     private TextView instancesCount;
     private LinearLayout engineCard;
     private LinearLayout javaWarning;
     private boolean built;
+    private JSONArray lastTiles;
+    private boolean javaWarningShown;
 
     public HomeTab(Activity activity, MainView shell) {
+        this(activity, shell, DeviceProfile.of(activity.getResources()));
+    }
+
+    public HomeTab(Activity activity, MainView shell, DeviceProfile profile) {
         super(activity);
         this.activity = activity;
         this.shell = shell;
+        this.profile = profile != null ? profile : DeviceProfile.of(activity.getResources());
         setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         build();
+    }
+
+    /** Re-flow the page paddings and card sizes on rotation/fold/resize. */
+    public void applyProfile(DeviceProfile newProfile) {
+        if (newProfile == null) {
+            return;
+        }
+        boolean wasBuilt = built;
+        this.profile = newProfile;
+        removeAllViews();
+        build();
+        built = wasBuilt;
+        // Repaint the loaded state immediately with the new geometry; the
+        // shell still reloads the tab when it becomes visible.
+        if (lastTiles != null) {
+            paintInstances(lastTiles);
+        }
+        javaWarning.setVisibility(javaWarningShown ? View.VISIBLE : View.GONE);
     }
 
     private void build() {
@@ -52,7 +78,7 @@ public final class HomeTab extends FrameLayout {
 
         android.widget.ScrollView scroll = new android.widget.ScrollView(activity);
         content = Ui.column(activity, 0);
-        int hpad = Ui.dp(activity, 24);
+        int hpad = Ui.dp(activity, profile.pageSidePaddingDp(24));
         content.setPadding(hpad, Ui.dp(activity, 20), hpad, Ui.dp(activity, 24));
         scroll.addView(content, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -347,14 +373,16 @@ public final class HomeTab extends FrameLayout {
         }, new FolaApp.Ui<Boolean>() {
             @Override
             public void onUi(Boolean show) {
+                javaWarningShown = Boolean.TRUE.equals(show);
                 javaWarning.setVisibility(
-                        Boolean.TRUE.equals(show) ? View.VISIBLE : View.GONE);
+                        javaWarningShown ? View.VISIBLE : View.GONE);
             }
         });
     }
 
     private void paintInstances(JSONArray tiles) {
         final FolaTheme.Spec theme = FolaApp.get().theme();
+        lastTiles = tiles;
         instancesRow.removeAllViews();
         int count = tiles == null ? 0 : tiles.length();
         instancesCount.setText("(" + count + ")");
@@ -378,7 +406,7 @@ public final class HomeTab extends FrameLayout {
             // match-parent children size against an unbounded spec.
             instancesRow.addView(instanceCard(tile, theme),
                     new LinearLayout.LayoutParams(
-                            Ui.dp(activity, 196),
+                            Ui.dp(activity, profile.homeCardSizeDp()),
                             ViewGroup.LayoutParams.WRAP_CONTENT));
             android.view.View gap = new android.view.View(activity);
             instancesRow.addView(gap, new LinearLayout.LayoutParams(
@@ -397,8 +425,6 @@ public final class HomeTab extends FrameLayout {
         card.setBackground(Ui.rounded(activity, theme.surface, 16));
         int pad = Ui.dp(activity, 12);
         card.setPadding(pad, pad, pad, pad);
-        int width = Ui.dp(activity, 196);
-        int height = Ui.dp(activity, 196);
 
         String bgHex = cfg.optString("icon_bg", "#6750A4");
         int bg = FolaTheme.parseHex(bgHex, 0xFF6750A4);

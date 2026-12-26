@@ -53,6 +53,7 @@ public final class SkinsTab extends ScrollView {
     private static final int PICK_SKIN = 41;
 
     private final Activity activity;
+    private DeviceProfile profile;
     private SkinRenderer renderer;
     private SkinRenderer.SkinTexture selected;
     private TextView selectedName;
@@ -62,17 +63,47 @@ public final class SkinsTab extends ScrollView {
     private boolean built;
 
     public SkinsTab(Activity activity) {
+        this(activity, DeviceProfile.of(activity.getResources()));
+    }
+
+    public SkinsTab(Activity activity, DeviceProfile profile) {
         super(activity);
         this.activity = activity;
+        this.profile = profile != null ? profile : DeviceProfile.of(activity.getResources());
         setFillViewport(true);
         setBackgroundColor(FolaApp.get().theme().background);
         build();
     }
 
+    /**
+     * Re-flow the stage/lists split on rotation/fold. The picked skin and
+     * saved-skin list survive the rebuild.
+     */
+    public void applyProfile(DeviceProfile newProfile) {
+        if (newProfile == null) {
+            return;
+        }
+        this.profile = newProfile;
+        SkinRenderer.SkinTexture keep = selected;
+        removeAllViews();
+        build();
+        if (keep != null) {
+            selected = keep;
+            if (renderer != null) {
+                renderer.setSkin(selected);
+            }
+            if (selectedName != null) {
+                selectedName.setText(selected.name);
+            }
+        }
+        paintPresets();
+        paintSaved();
+    }
+
     private void build() {
         final FolaTheme.Spec theme = FolaApp.get().theme();
         LinearLayout content = Ui.column(activity, 0);
-        int hpad = Ui.dp(activity, 24);
+        int hpad = Ui.dp(activity, profile.pageSidePaddingDp(24));
         content.setPadding(hpad, Ui.dp(activity, 20), hpad, Ui.dp(activity, 24));
 
         content.addView(Ui.text(activity, "Skins", 24, theme.onBackground, true));
@@ -84,7 +115,7 @@ public final class SkinsTab extends ScrollView {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         LinearLayout split = new LinearLayout(activity);
-        split.setOrientation(DeviceProfile.of(activity.getResources()).isTwoPane()
+        split.setOrientation(profile.isTwoPane()
                 ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         content.addView(split, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -97,7 +128,8 @@ public final class SkinsTab extends ScrollView {
 
         renderer = new SkinRenderer(activity);
         LinearLayout.LayoutParams rendererLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 320));
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Ui.dp(activity, profile.skinStageHeightDp()));
         rendererLp.gravity = Gravity.CENTER_HORIZONTAL;
         stage.addView(renderer, rendererLp);
 
@@ -129,7 +161,7 @@ public final class SkinsTab extends ScrollView {
 
         // ── the right column ──────────────────────────────────────────
         LinearLayout right = Ui.column(activity, 0);
-        if (DeviceProfile.of(activity.getResources()).isTwoPane()) {
+        if (profile.isTwoPane()) {
             LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.1f);
             rightLp.leftMargin = Ui.dp(activity, 20);

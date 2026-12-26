@@ -39,6 +39,7 @@ public final class ModPageView extends FrameLayout {
     private final Activity activity;
     private final MainView shell;
     private final JSONObject item;
+    private DeviceProfile profile;
 
     /** The provider's file list (newest first) + the picker option sets. */
     private final List<JSONObject> files = new ArrayList<JSONObject>();
@@ -60,17 +61,54 @@ public final class ModPageView extends FrameLayout {
 
     /** A monotonically increasing fetch generation (stale answers drop). */
     private int generation;
+    private String lastError;
+    private boolean loaded;
+    private String busyText = "";
 
     public ModPageView(Activity activity, MainView shell, JSONObject item) {
+        this(activity, shell, item, DeviceProfile.of(activity.getResources()));
+    }
+
+    public ModPageView(Activity activity, MainView shell, JSONObject item,
+                       DeviceProfile profile) {
         super(activity);
         this.activity = activity;
         this.shell = shell;
         this.item = item;
+        this.profile = profile != null ? profile : DeviceProfile.of(activity.getResources());
         setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         build();
         fetchFiles();
         fetchInstances();
+    }
+
+    /**
+     * Re-flow the page padding and loaded picker/install state on rotation or
+     * fold without refetching the provider files.
+     */
+    public void applyProfile(DeviceProfile newProfile) {
+        if (newProfile == null) {
+            return;
+        }
+        this.profile = newProfile;
+        removeAllViews();
+        build();
+        if (loaded) {
+            paintPickers();
+            paintInstall();
+        }
+        if (lastError != null) {
+            paintError(lastError);
+        }
+        setBusy(busyText);
+    }
+
+    private void setBusy(String text) {
+        busyText = text == null ? "" : text;
+        if (busyLine != null) {
+            busyLine.setText(busyText);
+        }
     }
 
     // ----------------------------------------------------------------
@@ -103,7 +141,7 @@ public final class ModPageView extends FrameLayout {
         ScrollView scroll = new ScrollView(activity);
         scroll.setFillViewport(true);
         body = Ui.column(activity, 0);
-        int pad = Ui.dp(activity, 24);
+        int pad = Ui.dp(activity, profile.screenSidePaddingDp(24));
         body.setPadding(pad, Ui.dp(activity, 4), pad, Ui.dp(activity, 24));
         scroll.addView(body, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -123,7 +161,7 @@ public final class ModPageView extends FrameLayout {
         installSlot = Ui.column(activity, 0);
         body.addView(installSlot, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        busyLine = Ui.text(activity, "", 13, theme.onSurfaceVariant, false);
+        busyLine = Ui.text(activity, busyText, 13, theme.onSurfaceVariant, false);
         body.addView(busyLine, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -270,6 +308,8 @@ public final class ModPageView extends FrameLayout {
                         loaders.add(loaderList.optString(i, ""));
                     }
                 }
+                lastError = null;
+                loaded = true;
                 applyDefaults();
                 paintPickers();
                 paintInstall();
@@ -400,11 +440,12 @@ public final class ModPageView extends FrameLayout {
     // Rendering
 
     private void paintError(String error) {
+        lastError = error;
         final FolaTheme.Spec theme = FolaApp.get().theme();
         installSlot.removeAllViews();
         LinearLayout banner = Ui.row(activity, 0);
         banner.setBackground(Ui.rounded(activity, theme.errorContainer, 18));
-        int pad = Ui.dp(activity, 12);
+        int pad = Ui.dp(activity, profile.tablet ? 16 : 12);
         banner.setPadding(pad, pad, pad, pad);
         TextView text = Ui.text(activity, error, 13, theme.onErrorContainer, false);
         text.setLineSpacing(Ui.dp(activity, 2), 1f);
@@ -542,7 +583,7 @@ public final class ModPageView extends FrameLayout {
         if (matched == 0) {
             LinearLayout empty = Ui.column(activity, 0);
             empty.setBackground(Ui.rounded(activity, theme.surface, 16));
-            int pad = Ui.dp(activity, 16);
+            int pad = Ui.dp(activity, profile.tablet ? 20 : 16);
             empty.setPadding(pad, pad, pad, pad);
             empty.addView(Ui.text(activity, "No matching instance",
                     14, theme.onBackground, true));
@@ -564,7 +605,7 @@ public final class ModPageView extends FrameLayout {
 
         LinearLayout row = Ui.row(activity, 0);
         row.setBackground(Ui.ripple(activity, theme.surface, Ui.R_ROW));
-        int pad = Ui.dp(activity, 10);
+        int pad = Ui.dp(activity, profile.tablet ? 14 : 10);
         row.setPadding(pad, pad, pad, pad);
 
         LinearLayout iconBox = Ui.column(activity, 0);
@@ -633,7 +674,7 @@ public final class ModPageView extends FrameLayout {
         } catch (Exception ignored) {
         }
 
-        busyLine.setText("Downloading " + label + "\u2026");
+        setBusy("Downloading " + label + "\u2026");
         final int myGeneration = ++generation;
         final String kind = isMod() ? "mod" : item.optString("kind", "mod").toLowerCase();
         final String fileJson = file.toString();
@@ -646,7 +687,7 @@ public final class ModPageView extends FrameLayout {
         }, new FolaApp.Ui<String>() {
             @Override
             public void onUi(String raw) {
-                busyLine.setText("");
+                setBusy("");
                 try {
                     JSONObject parsed = raw == null
                             ? new JSONObject() : new JSONObject(raw);
@@ -688,7 +729,8 @@ public final class ModPageView extends FrameLayout {
             public void onClick(View v) {
                 android.widget.PopupWindow popup = new android.widget.PopupWindow(
                         menuList(options, selectedOption, onPick),
-                        Ui.dp(activity, 240), ViewGroup.LayoutParams.WRAP_CONTENT, true);
+                        Ui.dp(activity, profile.menuWidthDp(240)),
+                        ViewGroup.LayoutParams.WRAP_CONTENT, true);
                 popup.setBackgroundDrawable(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
                 popup.setOutsideTouchable(true);
                 popup.showAsDropDown(menu, 0, Ui.dp(activity, 4));

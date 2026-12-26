@@ -50,6 +50,7 @@ public final class InstanceDetailsView extends FrameLayout {
     private final Runnable onBack;
     private final String rel;
     private final JSONObject cfg;
+    private DeviceProfile profile;
 
     private LinearLayout header;
     private LinearLayout splitButtonRow;
@@ -70,6 +71,12 @@ public final class InstanceDetailsView extends FrameLayout {
 
     public InstanceDetailsView(Activity activity, MainView shell,
                                JSONObject tile, Runnable onBack) {
+        this(activity, shell, tile, onBack, DeviceProfile.of(activity.getResources()));
+    }
+
+    public InstanceDetailsView(Activity activity, MainView shell,
+                               JSONObject tile, Runnable onBack,
+                               DeviceProfile profile) {
         super(activity);
         this.activity = activity;
         this.shell = shell;
@@ -77,12 +84,46 @@ public final class InstanceDetailsView extends FrameLayout {
         this.cfg = tile.optJSONObject("cfg") == null
                 ? new JSONObject() : tile.optJSONObject("cfg");
         this.rel = tile.optString("rel", "");
+        this.profile = profile != null ? profile : DeviceProfile.of(activity.getResources());
         setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         prepared = cfg.optBoolean("prepared", true);
         buildTabs();
         build();
         reload();
+    }
+
+    /**
+     * Re-flow the details view on rotation/fold/resize while keeping the
+     * selected tab, loaded payload, prepared state and console receipt.
+     */
+    public void applyProfile(DeviceProfile newProfile) {
+        if (newProfile == null) {
+            return;
+        }
+        int keepScroll = scroller != null ? scroller.getScrollY() : 0;
+        this.profile = newProfile;
+        removeAllViews();
+        build();
+        FolaTheme.Spec theme = FolaApp.get().theme();
+        if (details == null) {
+            contentArea.addView(Ui.text(activity, "Loading\u2026", 13,
+                    theme.onSurfaceVariant, false), Ui.linear(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+        } else {
+            paintContent(theme);
+        }
+        if (keepScroll > 0 && scroller != null) {
+            final ScrollView target = scroller;
+            final int y = keepScroll;
+            target.post(new Runnable() {
+                @Override
+                public void run() {
+                    target.scrollTo(0, Math.max(0, y));
+                }
+            });
+        }
     }
 
     /** The §7 tab set — the desktop's detail_tabs exactly: Vanilla shows
@@ -105,8 +146,9 @@ public final class InstanceDetailsView extends FrameLayout {
         setBackgroundColor(theme.background);
 
         LinearLayout column = Ui.column(activity, 0);
-        int hpad = Ui.dp(activity, 20);
-        column.setPadding(hpad, Ui.dp(activity, 14), hpad, Ui.dp(activity, 88));
+        int hpad = Ui.dp(activity, profile.pageSidePaddingDp(20));
+        int bpad = profile.useNavigationRail() ? 32 : 88;
+        column.setPadding(hpad, Ui.dp(activity, 14), hpad, Ui.dp(activity, bpad));
 
         // ── header: back, icon, name + meta, status chip ────────────────
         header = Ui.row(activity);
@@ -349,7 +391,8 @@ public final class InstanceDetailsView extends FrameLayout {
         int[] pos = new int[2];
         anchor.getLocationInWindow(pos);
         android.widget.PopupWindow popup = new android.widget.PopupWindow(menu,
-                Ui.dp(activity, 300), ViewGroup.LayoutParams.WRAP_CONTENT, true);
+                Ui.dp(activity, profile.menuWidthDp(300)),
+                ViewGroup.LayoutParams.WRAP_CONTENT, true);
         popup.setBackgroundDrawable(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
         popup.setOutsideTouchable(true);
         popup.showAtLocation(this, Gravity.NO_GRAVITY,
@@ -485,8 +528,8 @@ public final class InstanceDetailsView extends FrameLayout {
      * inlines the vanilla strip (5 tabs) and folds the modded 6-tab one.
      */
     private boolean inlineTabs() {
-        int widthDp = activity.getResources().getConfiguration().screenWidthDp;
-        return widthDp >= 600 || tabs.size() <= 5;
+        return profile.widthDp >= DeviceProfile.BREAKPOINT_TABLET_DP
+                || tabs.size() <= 5;
     }
 
     /**
@@ -582,7 +625,8 @@ public final class InstanceDetailsView extends FrameLayout {
         int[] pos = new int[2];
         anchor.getLocationInWindow(pos);
         android.widget.PopupWindow popup = new android.widget.PopupWindow(menu,
-                Ui.dp(activity, 290), ViewGroup.LayoutParams.WRAP_CONTENT, true);
+                Ui.dp(activity, profile.menuWidthDp(290)),
+                ViewGroup.LayoutParams.WRAP_CONTENT, true);
         popup.setBackgroundDrawable(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
         popup.setOutsideTouchable(true);
         popup.showAtLocation(this, Gravity.NO_GRAVITY,
@@ -770,7 +814,7 @@ public final class InstanceDetailsView extends FrameLayout {
         LinearLayout card = Ui.column(activity, 0);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
         card.setBackground(Ui.rounded(activity, theme.surface, Ui.R_CARD));
-        int pad = Ui.dp(activity, 18);
+        int pad = Ui.dp(activity, profile.tablet ? 24 : 18);
         card.setPadding(pad, pad, pad, pad);
 
         ImageView glyph = new ImageView(activity);
@@ -816,7 +860,7 @@ public final class InstanceDetailsView extends FrameLayout {
                                   final JSONObject entry, final String tab) {
         LinearLayout row = Ui.row(activity);
         row.setBackground(Ui.ripple(activity, theme.surface, Ui.R_ROW));
-        int pad = Ui.dp(activity, 10);
+        int pad = Ui.dp(activity, profile.tablet ? 14 : 10);
         row.setPadding(pad, pad, pad, pad);
 
         android.widget.ImageView glyph = new android.widget.ImageView(activity);
@@ -1052,15 +1096,16 @@ public final class InstanceDetailsView extends FrameLayout {
         // The log card: grows to the bottom of the pane, scrolls inside.
         LinearLayout card = Ui.column(activity, 0);
         card.setBackground(Ui.rounded(activity, theme.surfaceHigh, 16));
-        int pad = Ui.dp(activity, 14);
+        int pad = Ui.dp(activity, profile.tablet ? 18 : 14);
         card.setPadding(pad, pad, pad, pad);
         TextView log = Ui.text(activity, "", 11, theme.onSurfaceVariant, false);
         log.setTypeface(Typeface.MONOSPACE);
         setConsoleLines(log, theme);
         card.addView(log, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        int cardHeight = profile.extended ? 360 : profile.tablet ? 320 : 300;
         LinearLayout.LayoutParams cardLp = Ui.linear(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 300));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, cardHeight));
         Ui.margins(cardLp, activity, 0, 8, 0, 0);
         consoleBlock.addView(card, cardLp);
         stretchConsoleCard(consoleBlock, card);
@@ -1074,7 +1119,7 @@ public final class InstanceDetailsView extends FrameLayout {
         LinearLayout card = Ui.column(activity, 0);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
         card.setBackground(Ui.rounded(activity, theme.surface, Ui.R_CARD));
-        int pad = Ui.dp(activity, 18);
+        int pad = Ui.dp(activity, profile.tablet ? 24 : 18);
         card.setPadding(pad, pad, pad, pad);
         ImageView glyph = new ImageView(activity);
         glyph.setImageResource(R.drawable.ic_terminal);
@@ -1175,8 +1220,9 @@ public final class InstanceDetailsView extends FrameLayout {
         layer.setBackgroundColor(theme.background);
 
         LinearLayout column = Ui.column(activity, 0);
-        int hpad = Ui.dp(activity, 20);
-        column.setPadding(hpad, Ui.dp(activity, 16), hpad, Ui.dp(activity, 16));
+        int hpad = Ui.dp(activity, profile.screenSidePaddingDp(20));
+        int vpad = Ui.dp(activity, profile.tablet ? 24 : 16);
+        column.setPadding(hpad, vpad, hpad, vpad);
 
         // The header.
         LinearLayout head = Ui.row(activity);
@@ -1206,7 +1252,7 @@ public final class InstanceDetailsView extends FrameLayout {
         ScrollView cardScroll = new ScrollView(activity);
         LinearLayout card = Ui.column(activity, 0);
         card.setBackground(Ui.rounded(activity, theme.surfaceHigh, 16));
-        int pad = Ui.dp(activity, 16);
+        int pad = Ui.dp(activity, profile.tablet ? 20 : 16);
         card.setPadding(pad, pad, pad, pad);
         TextView log = Ui.text(activity, "", 11, theme.onSurfaceVariant, false);
         log.setTypeface(Typeface.MONOSPACE);

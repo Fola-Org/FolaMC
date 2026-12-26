@@ -38,6 +38,7 @@ public final class LoginView extends ScrollView {
     private final Listener listener;
     private final FolaTheme.Spec theme;
     private final Handler main = new Handler(Looper.getMainLooper());
+    private DeviceProfile profile;
 
     private LinearLayout card;
     private LinearLayout welcomePage;
@@ -62,6 +63,7 @@ public final class LoginView extends ScrollView {
         this.activity = activity;
         this.listener = listener;
         this.theme = FolaApp.get().theme();
+        this.profile = DeviceProfile.of(activity.getResources());
 
         // Discord Rich Presence parity: the desktop's RootView publishes
         // Activity::login() the moment the login screen mounts.
@@ -83,8 +85,7 @@ public final class LoginView extends ScrollView {
 
         FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
                 activity.getResources() == null ? ViewGroup.LayoutParams.MATCH_PARENT
-                        : Ui.dp(activity, Math.min(560,
-                                DeviceProfile.of(activity.getResources()).loginCardWidthDp())),
+                        : Ui.dp(activity, profile.loginCardWidthDp()),
                 ViewGroup.LayoutParams.WRAP_CONTENT);
         cardLp.gravity = Gravity.CENTER;
         wrapper.addView(card, cardLp);
@@ -102,6 +103,32 @@ public final class LoginView extends ScrollView {
 
         // The card rises into place (the splash hands off to it).
         Motion.riseIn(card, 120);
+    }
+
+    /**
+     * Re-flow the login card width on rotation/fold. The welcome/device-code
+     * pages and the polling state stay mounted, so the device-code flow is
+     * never reset by a configuration change.
+     */
+    public void applyProfile(DeviceProfile newProfile) {
+        if (newProfile == null) {
+            return;
+        }
+        this.profile = newProfile;
+        if (card == null) {
+            return;
+        }
+        ViewGroup.LayoutParams lp = card.getLayoutParams();
+        if (lp == null) {
+            return;
+        }
+        int width = activity.getResources() == null
+                ? ViewGroup.LayoutParams.MATCH_PARENT
+                : Ui.dp(activity, profile.loginCardWidthDp());
+        if (lp.width != width) {
+            lp.width = width;
+            card.setLayoutParams(lp);
+        }
     }
 
     // ----------------------------------------------------------------
