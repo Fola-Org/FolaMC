@@ -73,12 +73,15 @@ public final class DiscoverTab extends LinearLayout {
     private final Activity activity;
     private final MainView shell;
     private final Handler main = new Handler(Looper.getMainLooper());
+    private DeviceProfile profile;
 
     private int category = 0;
     private int sort = 1;          // default: Downloads (desktop default)
     private int viewLimit = 30;
     private boolean curseforge;    // source chip (default Modrinth)
     private String query = "";
+    private String searchText = "";
+    private boolean restoringSearch;
 
     private TextView heading;
     private TextView countView;
@@ -92,13 +95,45 @@ public final class DiscoverTab extends LinearLayout {
     private int searchGeneration;
 
     public DiscoverTab(Activity activity, MainView shell) {
+        this(activity, shell, DeviceProfile.of(activity.getResources()));
+    }
+
+    public DiscoverTab(Activity activity, MainView shell, DeviceProfile profile) {
         super(activity);
         this.activity = activity;
         this.shell = shell;
+        this.profile = profile != null ? profile : DeviceProfile.of(activity.getResources());
         setOrientation(VERTICAL);
         setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         build();
+    }
+
+    /**
+     * Re-flow paddings and card geometry on rotation/fold/resize. Category,
+     * source, sort, view limit, search text and loaded items stay intact, and
+     * the search row remains child index 2 for {@link #paintSourceChips()}.
+     */
+    public void applyProfile(DeviceProfile newProfile) {
+        if (newProfile == null) {
+            return;
+        }
+        this.profile = newProfile;
+        String keepText = searchText;
+        // Invalidate any debounced search queued under the old views; the
+        // explicit reload below already uses the restored text.
+        searchGeneration++;
+        removeAllViews();
+        build();
+        if (!keepText.isEmpty()) {
+            restoringSearch = true;
+            search.setText(keepText);
+            restoringSearch = false;
+        }
+        if (categoryIsLive() && !items.isEmpty()) {
+            countView.setText(items.size() + " projects");
+        }
+        reload();
     }
 
     private void build() {
@@ -107,7 +142,7 @@ public final class DiscoverTab extends LinearLayout {
 
         // ── header ───────────────────────────────────────────────────────
         LinearLayout header = Ui.row(activity, 0);
-        int hpad = Ui.dp(activity, 24);
+        int hpad = Ui.dp(activity, profile.pageSidePaddingDp(24));
         header.setPadding(hpad, Ui.dp(activity, 18), hpad, 0);
 
         heading = Ui.text(activity, "Discover modpacks", 22, theme.onBackground, true);
@@ -161,7 +196,11 @@ public final class DiscoverTab extends LinearLayout {
 
             @Override
             public void afterTextChanged(Editable s) {
-                query = s.toString().trim().toLowerCase();
+                searchText = s.toString();
+                query = searchText.trim().toLowerCase();
+                if (restoringSearch) {
+                    return;
+                }
                 final int gen = ++searchGeneration;
                 main.postDelayed(new Runnable() {
                     @Override
@@ -285,7 +324,8 @@ public final class DiscoverTab extends LinearLayout {
             public void onClick(View v) {
                 android.widget.PopupWindow popup = new android.widget.PopupWindow(
                         menuList(options, selectedOption, onPick),
-                        Ui.dp(activity, 210), ViewGroup.LayoutParams.WRAP_CONTENT, true);
+                        Ui.dp(activity, profile.menuWidthDp(210)),
+                        ViewGroup.LayoutParams.WRAP_CONTENT, true);
                 popup.setBackgroundDrawable(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
                 popup.setOutsideTouchable(true);
                 popup.showAsDropDown(menu, 0, Ui.dp(activity, 4));
@@ -629,7 +669,7 @@ public final class DiscoverTab extends LinearLayout {
                 card = Ui.row(activity, 0);
                 card.setBackground(Ui.rounded(activity,
                         FolaApp.get().theme().surface, 22));
-                int pad = Ui.dp(activity, 16);
+                int pad = Ui.dp(activity, profile.tablet ? 20 : 16);
                 card.setPadding(pad, pad, pad, pad);
             }
             bind(card, items.get(position));
@@ -648,9 +688,9 @@ public final class DiscoverTab extends LinearLayout {
             final ImageView icon = new ImageView(activity);
             icon.setBackground(Ui.rounded(activity, theme.surfaceHighest, 14));
             icon.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            int iconSize = Ui.dp(activity, 64);
+            int iconSize = Ui.dp(activity, profile.tablet ? 72 : 64);
             LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(iconSize, iconSize);
-            iconLp.rightMargin = Ui.dp(activity, 14);
+            iconLp.rightMargin = Ui.dp(activity, profile.tablet ? 16 : 14);
             card.addView(icon, iconLp);
             icon.setImageResource(R.drawable.ic_inventory_2);
             loadIcon(icon, item.optString("icon_url", ""));

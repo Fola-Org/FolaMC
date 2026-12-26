@@ -45,7 +45,7 @@ public final class MainActivity extends Activity {
     private MainView main;
 
     /** The storage-permission gate (null once resolved). */
-    private View storageGate;
+    private StorageGateView storageGate;
     /** A notice kept until MainView exists (the fallback-data notice). */
     private String pendingNotice;
     private static final int REQUEST_STORAGE = 44;
@@ -191,11 +191,17 @@ public final class MainActivity extends Activity {
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         profile = DeviceProfile.of(getResources());
-        if (main != null) {
-            main.applyProfile(profile);
+        if (login != null) {
+            login.applyProfile(profile);
+        }
+        if (storageGate != null) {
+            storageGate.applyProfile(profile);
         }
         if (modeSelect != null) {
             modeSelect.applyProfile(profile);
+        }
+        if (main != null) {
+            main.applyProfile(profile);
         }
     }
 

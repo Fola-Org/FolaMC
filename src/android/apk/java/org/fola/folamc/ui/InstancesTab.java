@@ -40,6 +40,7 @@ public final class InstancesTab extends FrameLayout {
 
     private final Activity activity;
     private final MainView shell;
+    private DeviceProfile profile;
 
     private LinearLayout list;
     private TextView countLabel;
@@ -48,17 +49,48 @@ public final class InstancesTab extends FrameLayout {
 
     // The last tiles payload, kept so the details view can resolve a rel.
     private JSONArray tiles = new JSONArray();
+    private JSONObject layout;
     private int columns = 2;
 
+    /** Legacy constructor kept for existing callers/harnesses. */
     public InstancesTab(Activity activity, MainView shell, boolean wide) {
+        this(activity, shell, DeviceProfile.of(activity.getResources()));
+        columns = wide ? 4 : 2;
+    }
+
+    public InstancesTab(Activity activity, MainView shell, DeviceProfile profile) {
         super(activity);
         this.activity = activity;
         this.shell = shell;
+        this.profile = profile != null ? profile : DeviceProfile.of(activity.getResources());
         setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        build();
         // The device flow: phones two tiles per row, tablets more.
-        columns = wide ? 4 : 2;
+        columns = this.profile.instanceGridColumns();
+        build();
+    }
+
+    /**
+     * Re-flow the grid + chrome on rotation/fold/resize while keeping the
+     * loaded tiles, group state and any open details view.
+     */
+    public void applyProfile(DeviceProfile newProfile) {
+        if (newProfile == null) {
+            return;
+        }
+        this.profile = newProfile;
+        columns = profile.instanceGridColumns();
+        if (details != null) {
+            details.applyProfile(newProfile);
+            return;
+        }
+        removeAllViews();
+        build();
+        if (layout != null || tiles.length() > 0) {
+            paint(layout);
+        } else {
+            reload();
+        }
     }
 
     private void build() {
@@ -72,7 +104,7 @@ public final class InstancesTab extends FrameLayout {
         // here double-counted the navigation bar: contentFrame is a sibling
         // of that bar, so content already ends above it, and the extra 64dp
         // showed up as a dead band under the instance grid.
-        int hpad = Ui.dp(activity, 24);
+        int hpad = Ui.dp(activity, profile.pageSidePaddingDp(24));
         content.setPadding(hpad, Ui.dp(activity, 20), hpad, Ui.dp(activity, 24));
 
         LinearLayout header = Ui.row(activity);
@@ -145,7 +177,8 @@ public final class InstancesTab extends FrameLayout {
             public void onUi(JSONObject payload) {
                 tiles = payload.optJSONArray("tiles") == null
                         ? new JSONArray() : payload.optJSONArray("tiles");
-                paint(payload.optJSONObject("layout"));
+                layout = payload.optJSONObject("layout");
+                paint(layout);
             }
         });
     }
@@ -359,6 +392,7 @@ public final class InstancesTab extends FrameLayout {
         }
 
         LinearLayout row = null;
+        int gap = Ui.dp(activity, profile.gridGapDp());
         for (int i = 0; i < members.size(); i++) {
             if (i % columns == 0) {
                 row = Ui.row(activity);
@@ -368,9 +402,8 @@ public final class InstancesTab extends FrameLayout {
             JSONObject tile = bySlug.get(members.get(i));
             LinearLayout.LayoutParams tileLp = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            tileLp.rightMargin = (i % columns) == columns - 1
-                    ? 0 : Ui.dp(activity, 10);
-            tileLp.topMargin = i >= columns ? Ui.dp(activity, 10) : 0;
+            tileLp.rightMargin = (i % columns) == columns - 1 ? 0 : gap;
+            tileLp.topMargin = i >= columns ? gap : 0;
             row.addView(tileView(theme, tile), tileLp);
         }
     }
@@ -761,7 +794,7 @@ public final class InstancesTab extends FrameLayout {
                 details = null;
                 reload();
             }
-        });
+        }, profile);
         removeAllViews();
         addView(details, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -848,7 +881,8 @@ public final class InstancesTab extends FrameLayout {
         int[] pos = new int[2];
         anchor.getLocationInWindow(pos);
         PopupWindow popup = new PopupWindow(menu,
-                Ui.dp(activity, 240), ViewGroup.LayoutParams.WRAP_CONTENT, true);
+                Ui.dp(activity, profile.menuWidthDp(240)),
+                ViewGroup.LayoutParams.WRAP_CONTENT, true);
         popup.setBackgroundDrawable(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
         popup.setOutsideTouchable(true);
         popup.showAtLocation(this, Gravity.NO_GRAVITY,
