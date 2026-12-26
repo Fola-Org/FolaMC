@@ -1,6 +1,7 @@
-//! The updater's engine: resolve the target release from the FolaAssets
-//! release page (the hand-off file's channel + id), download its asset,
-//! and replace the running install.
+//! The updater's engine: resolve the target release on the channel's own
+//! release page (the hand-off file's channel + id — FolaAssets on Release,
+//! FolaAssets-BETA on Beta, full releases only), download its asset, and
+//! replace the running install.
 //!
 //! Per the spec:
 //! - **Windows** — "when it download for windows it delete and do what
@@ -39,9 +40,10 @@ pub struct UpdateProgress {
 /// The pipeline's phases.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
-    /// Reading update.info + resolving the artifact from the index.
+    /// Reading update.info + resolving the artifact from the channel's
+    /// release page.
     Resolving,
-    /// Fetching the artifact from FolaAssets.
+    /// Fetching the artifact from the channel's release.
     Downloading,
     /// Swapping the files on disk.
     Replacing,
@@ -64,19 +66,22 @@ pub fn run(install_dir: &Path, info: &UpdateInfo, progress: SharedProgress) -> R
             progress.lock().unwrap().phase = Phase::Resolving;
         }
         // The target's channel comes from the hand-off file (Release for
-        // older files); the release page is filtered by GitHub's
-        // prerelease flag (full release = main, pre-release = beta), the
-        // tag's number finds the target, and the artifact is one of that
-        // release's own assets.
+        // older files), and the channel IS the repo it reads: FolaAssets
+        // on Release, FolaAssets-BETA on Beta, full releases only (a
+        // pre-release or a draft is never an update). The tag's number
+        // finds the target, and the artifact is one of that release's own
+        // assets.
         let index = update::fetch_index_blocking(info.channel)
-            .context("fetching the FolaAssets releases")?;
+            .with_context(|| format!("fetching the {} releases", info.channel.repo()))?;
         let release = index
             .find(info.update_version_id)
             .with_context(|| {
                 format!(
-                    "the {} channel publishes no release id {} (FolaMC {})",
-                    info.channel.key(),
-                    info.update_version_id, info.update_version
+                    "the {} channel publishes no release id {} (FolaMC {}) — check {}",
+                    info.channel.label(),
+                    info.update_version_id,
+                    info.update_version,
+                    info.channel.releases_page_url()
                 )
             })?;
         let artifact = update::artifact_for(release).with_context(|| {

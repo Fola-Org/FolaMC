@@ -29,12 +29,17 @@ UPDATE_VERSION = 0.1.1     <- its VERSION_STR
 ## What the dialog shows
 
 ```
-Updating
-0.1.0 -> 0.2.0
+Updating — Beta
+0.1.1 -> 0.1.2
+Beta channel — github.com/Fola-Org/FolaAssets-BETA
 ─────────────────────────────  %  (byte / target byte)
 ```
 
-- "Updating" with the `(your version) -> (target version)` line under it.
+- "Updating" (or "Updating — Beta" on the Beta channel) with the
+  `(your version) -> (target version)` line under it.
+- The source line — which channel this is and the repo it is read from
+  (Release → `Fola-Org/FolaAssets`, Beta → `Fola-Org/FolaAssets-BETA`) —
+  slides in under the version line when the dialog opens.
 - FolaMC's own M3E **wavy progressbar** (the same `m3e_linear_indicator`
   the launcher and installer use), which starts waving at 5% progress.
 - The `percent% (byte / target byte)` counters under the bar.
@@ -42,8 +47,11 @@ Updating
 ## What it does
 
 1. Reads `update.info` from its own folder (the install folder).
-2. Fetches the FolaAssets index and resolves the target verid's
-   `{OS}_UPDATE` artifact.
+2. Fetches the releases of the hand-off's channel repo — `FolaAssets` on
+   Release, `FolaAssets-BETA` on Beta, **full releases only** (a draft or a
+   pre-release is never an update) — and resolves the release whose tag
+   number is the target verid, then this platform's asset from that
+   release (`folamc-<platform>.<ext>`, by download URL).
 3. Downloads it with live byte progress.
 4. Replaces the install:
    - **Windows** — what the installer's Update function does: remove all

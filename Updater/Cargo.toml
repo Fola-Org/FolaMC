@@ -22,8 +22,9 @@ path = "src/main.rs"
 folamc-ui-kit.workspace = true
 gpui-kit.workspace = true
 gpui-kit-material.workspace = true
-# The update pipeline: the FolaAssets index parser, the update.info
-# hand-off file and the artifact download with progress.
+# The update pipeline: the channel repo's release-page parser (FolaAssets on
+# Release, FolaAssets-BETA on Beta), the update.info hand-off file and the
+# artifact download with progress.
 launcher-core.workspace = true
 anyhow.workspace = true
 rust-embed.workspace = true

@@ -4,12 +4,14 @@
 //! The launcher writes an `update.info` hand-off file next to this binary
 //! (its own folder = the install folder) and starts it right before
 //! quitting. This dialog then reads the file, resolves the target release
-//! from the FolaAssets index, downloads it and replaces the install —
+//! on its channel's release page (FolaAssets on Release, FolaAssets-BETA
+//! on Beta — full releases only), downloads it and replaces the install —
 //! painting FolaMC's own M3E wavy progressbar the whole way:
 //!
 //! ```text
-//! Updating
-//! 0.1.0 -> 0.2.0
+//! Updating — Beta
+//! 0.1.1 -> 0.1.2
+//! Beta channel — github.com/Fola-Org/FolaAssets-BETA
 //! ─────────────────────────  %  (byte / target byte)
 //! ```
 
@@ -28,9 +30,16 @@ use launcher_core::update::UpdateInfo;
 mod assets;
 mod pipeline;
 
-/// The dialog's logical size — compact, like a system update popup.
+/// The dialog's logical size — compact, like a system update popup (the
+/// header's title, version and source lines, the bar, the counters, and a
+/// two-line failure card fit without scrolling).
 const WINDOW_W: f32 = 440.0;
-const WINDOW_H: f32 = 240.0;
+const WINDOW_H: f32 = 264.0;
+
+/// How long after boot the dialog keeps requesting frames on its own —
+/// the header's entrance animations (the source line's slide-in) must
+/// finish even when the pipeline fails on its first step.
+const ENTER_MS: f64 = 650.0;
 
 /// The what-where of the run, read once at boot.
 struct Boot {
@@ -68,12 +77,13 @@ fn main() -> anyhow::Result<()> {
 
     let info = launcher_core::update::read_update_info(&install_dir)?;
     tracing::info!(
-        "FolaMC updater: {} ({}) -> {} ({}) on the {} channel from {}",
+        "FolaMC updater: {} ({}) -> {} ({}) — the {} channel, read from {} (installed in {})",
         info.curr_version,
         info.curr_version_id,
         info.update_version,
         info.update_version_id,
-        info.channel.key(),
+        info.channel.label(),
+        info.channel.repo(),
         install_dir.display()
     );
 
@@ -161,7 +171,10 @@ impl UpdaterView {
 
     /// Poll the pipeline: start it on the first frame, keep the frame loop
     /// alive while it runs, and after Done linger briefly (the full bar is
-    /// actually seen), relaunch FolaMC and quit.
+    /// actually seen), relaunch FolaMC and quit. A failure inside the
+    /// entrance window keeps the frames coming until the header's
+    /// animations have landed — the error card then appears on a settled
+    /// dialog instead of cutting the slide-in short.
     fn tick(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.started {
             self.started = true;
@@ -193,7 +206,7 @@ impl UpdaterView {
                 }
                 true
             }
-            pipeline::Phase::Failed => false,
+            pipeline::Phase::Failed => self.now_ms() < ENTER_MS,
             _ => true,
         }
     }
@@ -225,7 +238,9 @@ impl Render for UpdaterView {
 
         // "— % (byte / target byte)" — the counters line the spec pins.
         let counters = match state.phase {
-            pipeline::Phase::Resolving => "Reading update.info…".to_string(),
+            pipeline::Phase::Resolving => {
+                format!("Reading the {} releases…", channel.repo_name())
+            }
             pipeline::Phase::Downloading if state.total > 0 => format!(
                 "{}% ({} / {} bytes)",
                 (fraction * 100.0).round() as u32,
@@ -237,6 +252,16 @@ impl Render for UpdaterView {
             pipeline::Phase::Done => "100% — FolaMC is restarting…".to_string(),
             pipeline::Phase::Failed => "The update failed.".to_string(),
         };
+
+        // The source line slides in from the right and settles under the
+        // version line when the dialog opens (the expressive fast spatial
+        // curve; `ENTER_MS` keeps the frames coming for it even when the
+        // pipeline fails at once).
+        let source_token = folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_SPATIAL;
+        let source_anim = gpui_kit::Animation::new(std::time::Duration::from_millis(
+            source_token.duration_ms,
+        ))
+        .with_easing(folamc_ui_kit::xml::motion::easing(source_token));
 
         div()
             .size_full()
@@ -268,6 +293,27 @@ impl Render for UpdaterView {
                         m3_type(div(), TypeRole::BodyMedium)
                             .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                             .child(format!("{from} -> {to}")),
+                    )
+                    .child(
+                        div()
+                            .id("updater-source")
+                            .with_animation(
+                                "updater-source-enter",
+                                source_anim,
+                                move |el, delta| {
+                                    let t = delta.clamp(0.0, 1.0);
+                                    el.opacity(t).ml(px(28.0 * (1.0 - t)))
+                                },
+                            )
+                            .child(
+                                m3_type(div(), TypeRole::BodySmall)
+                                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                    .child(format!(
+                                        "{} channel — github.com/{}",
+                                        channel.label(),
+                                        channel.repo()
+                                    )),
+                            ),
                     ),
             )
             // The wavy M3E progressbar (the spec's amplitude profile:
