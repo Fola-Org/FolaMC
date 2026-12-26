@@ -16,21 +16,29 @@ name: Build
 #                   "FolaMC (Beta)", beta channel identity).
 #   VersionID     — the r<N>/b<N> track number the launcher's updater
 #                   compares. Release and Beta numbers come from the
-#                   same field; both channels count their own tracks.
-#   Channel radio — Release (the stable line) or Beta (pre-release).
+#                   same field; each channel counts its own track on its
+#                   own repo.
+#   Channel radio — Release (the stable line) or Beta (preview builds).
+#                   The channel IS the repo: a Release dispatch reads
+#                   and drafts on Fola-Org/FolaAssets, a Beta dispatch
+#                   on Fola-Org/FolaAssets-BETA. Both repos serve FULL
+#                   releases only — a Beta is an ordinary release on
+#                   FolaAssets-BETA, never a pre-release.
 #
 # The version_identity job runs FIRST on every dispatch, unconditionally:
-#   - it prints the channel's latest published pair (Version String +
-#     VersionID) off the FolaAssets release page, so the dispatcher
-#     ALWAYS sees what the last build used before typing the new pair —
-#     no "last build was 0.1.0 id 9, this one 0.1.0 id 8" regressions
-#     (the ids must only ever move forward; a repeat or lower id means
-#     an update the launcher never sees);
+#   - it prints each channel's latest published pair (Version String +
+#     VersionID) off that channel's own release page, plus the retired
+#     Beta ids that lived as pre-releases on FolaAssets before the move,
+#     so the dispatcher ALWAYS sees what the last build used before
+#     typing the new pair — no "last build was 0.1.0 id 9, this one
+#     0.1.0 id 8" regressions (the ids must only ever move forward; a
+#     repeat or lower id means an update the launcher never sees) — and
+#     it FAILS the run when the entered id is not newer than that bar;
 #   - it validates the entered pair (semver-ish string, positive number)
 #     and fails the run before ANY build minute is spent on a typo;
 #   - it exports the exact FOLAMC_VERSION / FOLAMC_VERID pair every leg
-#     builds with, and the BETA flag that names the installers and the
-#     draft's pre-release mark.
+#     builds with, the BETA flag that names the installers, and the
+#     target_repo the payload draft goes to.
 #
 # The desktop family builds the UNIVERSAL x86-64 baseline — one
 # explicit job per leg, each gated by its own checkbox (skipped legs
@@ -50,23 +58,24 @@ name: Build
 #   macOS arm64 — Apple Silicon M-series, its own leg.
 #
 # Every leg ships ONE release payload — folamc.zip (Windows/Linux) or
-# folamc.dmg (macOS) — the file FolaAssets' config maps for the leg:
-#   Binary/WINDOWS_UNIVERSAL / WINDOWS_ARM / LINUX_UNIVERSAL /
-#   LINUX_ARM / MAC_ARM /<VERSIONID>/folamc.zip|.dmg.
+# folamc.dmg (macOS) — which the release_draft job renames to the
+# channel repo's asset family (folamc-<platform>.<ext> — the names the
+# launcher's updater resolves per platform).
 # The installer wizard is a program in its own right and NEVER travels
-# to FolaAssets — that release family is the launcher's own update
+# to the assets repos — that release family is the launcher's own update
 # channel only. Every leg builds the wizard in its native shape
 # (FolaMC-Installer-win-<tag>.exe / FolaMC-Installer-linux-<tag>
 # .AppImage / FolaMC-Installer-macos-<tag>.dmg — Beta builds wear
 # FolaMC-Beta-Installer-*), uploads it as a SECOND run artifact
 # (installer-<leg>, always exposed in the Actions run) and the
 # release_draft dispatch drafts the whole installer family as an
-# untagged draft on THIS repo — the launcher payload draft still goes
-# to FolaAssets (a Beta channel draft is born marked PRE-RELEASE, so
-# publishing needs nothing but the tag).
+# untagged draft on THIS repo — the launcher payload draft goes to the
+# channel's repo: FolaAssets on Release, FolaAssets-BETA on Beta, in both
+# cases as an ORDINARY release draft (never pre-release — the launcher
+# skips pre-releases on both repos).
 #
-# The workflow uploads the payload artifact — the exact file FolaAssets
-# publishes, no loose bin/ binaries riding along — plus the installer
+# The workflow uploads the payload artifact — the exact file the channel
+# repo publishes, no loose bin/ binaries riding along — plus the installer
 # artifact (the program itself, never a zip the workflow makes). The
 # verify step still checks the whole release family, so a broken build
 # never passes.
@@ -90,13 +99,13 @@ on:
         description: 'VersionID — e.g. 231 (the r<N>/b<N> track number; MUST be newer than the last one printed in the "last version" step)'
         type: string
         default: ''
-      # The channel radio: Release or Beta. Picking Beta appends the beta
-      # word to the version string the binaries bake (title "FolaMC
-      # (Beta)", beta channel identity), names the installers
-      # FolaMC-Beta-Installer-*, and marks the release_draft's draft as a
-      # PRE-RELEASE when it is ticked.
+      # The channel radio: Release or Beta. The channel IS the repo this
+      # run reads and drafts on (FolaAssets on Release, FolaAssets-BETA
+      # on Beta). Picking Beta appends the beta word to the version
+      # string the binaries bake (title "FolaMC (Beta)", beta channel
+      # identity) and names the installers FolaMC-Beta-Installer-*.
       channel:
-        description: 'Channel — Release (the stable line) or Beta (pre-release)'
+        description: 'Channel — Release (the stable line, drafted to FolaAssets) or Beta (preview builds, drafted to FolaAssets-BETA)'
         type: choice
         options:
           - Release
@@ -131,7 +140,7 @@ on:
         type: string
         default: 'aarch64-linux-android armv7-linux-androideabi x86_64-linux-android'
       release_draft:
-        description: 'Draft release — upload the payloads as a draft (needs >=1 build leg). Beta also marks it Pre-Release; a human publishes'
+        description: 'Draft release — upload the payloads as a draft on the repo of the chosen channel (needs >=1 build leg): FolaAssets on Release, FolaAssets-BETA on Beta; a human tags + publishes'
         type: boolean
         default: false
 
@@ -155,17 +164,23 @@ env:
 jobs:
   # ── The version identity gate — runs FIRST on every dispatch ──────────
   #
-  # Reads the FolaAssets release page (public API, no token) and prints
-  # the channel's latest published Version String + VersionID, so the
-  # dispatcher always sees the last-used pair before this run's numbers
-  # land. Validates the entered pair, then exports the exact identity
-  # every leg builds with:
+  # Reads each channel's OWN release page (the public API, through
+  # GITHUB_TOKEN to stay off the anonymous rate limit) and prints the
+  # latest published Version String + VersionID of each, so the dispatcher
+  # always sees the last-used pair before this run's numbers land. The
+  # channel IS the repo: Release reads Fola-Org/FolaAssets, Beta reads
+  # Fola-Org/FolaAssets-BETA, and only FULL releases count (drafts and
+  # pre-releases are invisible to the launcher, so they never set the
+  # bar). Validates the entered pair — including "newer than the
+  # channel's last id" — then exports the exact identity every leg
+  # builds with:
   #   folamc_version  — the version string the binaries bake (Beta adds
   #                     the "beta" word → title "FolaMC (Beta)"),
   #   folamc_verid    — the VersionID as a positive integer,
   #   is_beta         — 'true' when the channel radio picked Beta (names
-  #                     the installers FolaMC-Beta-Installer-* and marks
-  #                     the payload draft as a pre-release).
+  #                     the installers FolaMC-Beta-Installer-*),
+  #   target_repo     — the repo the payload draft is created on
+  #                     (Fola-Org/FolaAssets or Fola-Org/FolaAssets-BETA).
   # Every build leg `needs` this job, so a bad pair fails the whole run
   # in ~15 s instead of after 25 minutes of compiling.
   version_identity:
@@ -176,28 +191,36 @@ jobs:
       folamc_version: ${{ steps.identity.outputs.folamc_version }}
       folamc_verid: ${{ steps.identity.outputs.folamc_verid }}
       is_beta: ${{ steps.identity.outputs.is_beta }}
+      target_repo: ${{ steps.identity.outputs.target_repo }}
     steps:
-      - name: Print the channel's last published pair + validate this run's
+      - name: Print each channel's last published pair + validate this run's
         id: identity
         run: |
           set -euo pipefail
 
           channel='${{ inputs.channel }}'
           is_beta='false'
-          [ "$channel" = 'Beta' ] && is_beta='true'
+          target_repo='Fola-Org/FolaAssets'
+          if [ "$channel" = 'Beta' ]; then
+            is_beta='true'
+            target_repo='Fola-Org/FolaAssets-BETA'
+          fi
 
-          # ── The last published pair (the auto-detect the dispatcher
-          #    reads before typing the new numbers). Public API, no token,
-          #    one page of releases, newest first.
-          # GITHUB_TOKEN (read-only, from secrets) keeps the read off the
-          # anonymous rate-limit bucket — the job runs on every dispatch.
+          # ── The last published pair of one channel (the auto-detect the
+          #    dispatcher reads before typing the new numbers). The repo
+          #    IS the channel; only full releases count; the newest is the
+          #    highest tag number, never "whatever the API listed first".
+          #    GITHUB_TOKEN keeps the read off the anonymous rate-limit
+          #    bucket — the job runs on every dispatch.
           last_pair() {
             curl -sS --fail-with-body \
               -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
               -H 'Accept: application/vnd.github+json' \
-              'https://api.github.com/repos/Fola-Org/FolaAssets/releases?per_page=30' \
-            | jq -r --arg want_prerelease "$1" '
-                [.[] | select(.draft == false and ((.prerelease | tostring) == $want_prerelease))]
+              "https://api.github.com/repos/$1/releases?per_page=100" \
+            | jq -r '
+                [[.[] | select(.draft == false and .prerelease == false)]
+                 | sort_by([.tag_name | scan("[0-9]+") | tonumber] | max // 0)
+                 | .[-1]]
                 | .[0]
                 | if . == null then
                     "none|none"
@@ -205,10 +228,55 @@ jobs:
                     "\(.name // .tag_name)|\([.tag_name | scan("[0-9]+") | tonumber] | max // 0)"
                   end'
           }
-          echo "═══ The LAST published pair on each channel ═══"
-          echo "Release (r<N>): $(last_pair false | tr '|' ' ')"
-          echo "Beta    (b<N>): $(last_pair true | tr '|' ' ')"
-          echo "═══ Enter a VersionID NEWER than the channel's number above ═══"
+          # The Beta line BEFORE the move lived as pre-releases on
+          # FolaAssets (b1, b2, b3 …). The launcher no longer serves
+          # pre-releases, but those ids stay taken: the next Beta id
+          # continues after the newest of them.
+          legacy_beta_max() {
+            curl -sS --fail-with-body \
+              -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+              -H 'Accept: application/vnd.github+json' \
+              'https://api.github.com/repos/Fola-Org/FolaAssets/releases?per_page=100' \
+            | jq -r '
+                def verid: [.tag_name | scan("[0-9]+") | tonumber] | max // 0;
+                [.[] | select(.draft == false and .prerelease == true)] as $legacy
+                | ($legacy | map(verid) | max) as $max
+                | ($legacy | sort_by(verid) | last) as $newest
+                | if ($legacy | length) == 0 then
+                    "none|0"
+                  else
+                    "\($newest.tag_name) \($newest.name // "")|\($max)"
+                  end'
+          }
+          # "name|id" → the id ("none" reads as 0).
+          id_of() {
+            local id="${1##*|}"
+            [ "$id" = 'none' ] && id=0
+            printf '%s' "$id"
+          }
+
+          release_pair=$(last_pair Fola-Org/FolaAssets)
+          beta_pair=$(last_pair Fola-Org/FolaAssets-BETA)
+          legacy_pair=$(legacy_beta_max)
+          echo "═══ The LAST published pair on each channel (full releases only) ═══"
+          echo "Release — FolaAssets      (r<N>): $(printf '%s' "$release_pair" | tr '|' ' ')"
+          echo "Beta    — FolaAssets-BETA (b<N>): $(printf '%s' "$beta_pair" | tr '|' ' ')"
+          echo "Beta before the move — FolaAssets pre-releases (ids stay taken): $(printf '%s' "$legacy_pair" | tr '|' ' ')"
+          echo "═══ Enter a VersionID NEWER than the chosen channel's number above ═══"
+
+          # The bar this run's id has to beat: the channel repo's newest
+          # full release, and on Beta also the retired FolaAssets ids.
+          bar=$(id_of "$release_pair")
+          bar_source="Fola-Org/FolaAssets"
+          if [ "$is_beta" = 'true' ]; then
+            bar=$(id_of "$beta_pair")
+            bar_source="Fola-Org/FolaAssets-BETA"
+            legacy_max=$(id_of "$legacy_pair")
+            if [ "$legacy_max" -gt "$bar" ]; then
+              bar="$legacy_max"
+              bar_source="the retired FolaAssets pre-releases"
+            fi
+          fi
 
           # ── Validate this run's pair ────────────────────────────────
           version_string='${{ inputs.version_string }}'
@@ -234,9 +302,14 @@ jobs:
             echo "::error::VersionID must be a positive integer (got '$version_id')"
             exit 1
           fi
+          if [ "$version_id" -le "$bar" ]; then
+            echo "::error::VersionID $version_id is not newer than the $channel channel's last published id ($bar, from $bar_source). The launcher only installs a HIGHER id — enter a newer one."
+            exit 1
+          fi
 
           echo "═══ THIS build's identity ═══"
           echo "channel      : $channel"
+          echo "drafts on    : $target_repo (as a full release — never a pre-release)"
           echo "Version String: $version_string"
           echo "VersionID    : $version_id"
           echo "FOLAMC_VERSION='$version_string' FOLAMC_VERID='$version_id'"
@@ -245,6 +318,7 @@ jobs:
             echo "folamc_version=$version_string"
             echo "folamc_verid=$version_id"
             echo "is_beta=$is_beta"
+            echo "target_repo=$target_repo"
           } >> "$GITHUB_OUTPUT"
 
   windows_universal:
@@ -880,26 +954,36 @@ jobs:
           path: Build/android/*.apk
           if-no-files-found: error
 
-  # ── Draft release on FolaAssets ──────────────────────────────────────────
+  # ── Draft release on the channel's repo ────────────────────────────────
+  #
+  # The channel IS the repo: a Release dispatch drafts on
+  # Fola-Org/FolaAssets, a Beta dispatch on Fola-Org/FolaAssets-BETA
+  # (version_identity exports it as target_repo). In BOTH repos the draft
+  # is an ORDINARY release (prerelease: false) — the launcher serves full
+  # releases only from both pages, so a Beta is never marked pre-release
+  # any more.
   #
   # Cross-repo publishing: the default GITHUB_TOKEN only reaches THIS
-  # repository's releases, so the draft (and its assets) are created in
-  # Fola-Org/FolaAssets with RELEASE_TOKEN — a fine-grained PAT saved under
+  # repository's releases, so the draft (and its assets) are created on
+  # the channel repo with RELEASE_TOKEN — a fine-grained PAT saved under
   # Settings ▸ Secrets and variables ▸ Actions, with:
-  #   Resource owner: Fola-Org, Repository access: FolaAssets,
+  #   Resource owner: Fola-Org,
+  #   Repository access: FolaAssets AND FolaAssets-BETA,
   #   Permissions: Contents: Read and write.
+  # A token without access to the channel repo fails this job with a
+  # message that says exactly that.
   #
   # The draft carries NO tag on purpose (the API accepts an empty tag_name
   # only for drafts — the release is "untagged" until a human edits it). No
   # Git tag exists yet and nothing is public: drafts are invisible to the
-  # launcher updater (it only reads published releases). A human opens
-  # FolaAssets ▸ Releases, types the version id tag (r<N> stable / b<N>
-  # beta — the tag IS the version id the updater compares), picks full
-  # release or pre-release (the prerelease flag IS the channel), writes the
-  # notes and clicks "Publish release" — GitHub creates the tag and makes
-  # the payload public in that one click.
+  # launcher updater (it only reads published releases). A human opens the
+  # channel repo ▸ Releases, types the version id tag (r<N> on FolaAssets,
+  # b<N> on FolaAssets-BETA — the tag's number IS the id the updater
+  # compares), leaves the release a FULL release, writes the notes and
+  # clicks "Publish release" — GitHub creates the tag and makes the
+  # payload public in that one click.
   release_draft:
-    name: Draft release on FolaAssets (untagged — human tags + publishes)
+    name: Draft release on the channel's repo (untagged — human tags + publishes)
     needs: [version_identity, windows_universal, windows_arm, linux_universal, linux_arm, macos_arm64, android]
     # Runs after the build legs even when some were skipped: the dispatch
     # form is all-checkboxes, so untouched legs are "skipped", not failed.
@@ -927,7 +1011,9 @@ jobs:
       contents: read
       actions: read
     env:
-      TARGET_REPO: Fola-Org/FolaAssets
+      # The channel's own repo (version_identity): Fola-Org/FolaAssets on
+      # Release, Fola-Org/FolaAssets-BETA on Beta.
+      TARGET_REPO: ${{ needs.version_identity.outputs.target_repo }}
       DRAFT_NAME: "FolaMC ${{ inputs.channel }} draft — v${{ inputs.version_string }} id ${{ inputs.version_id }} (run #${{ github.run_number }})" 
     steps:
       - name: Download the built payloads
@@ -935,20 +1021,21 @@ jobs:
         with:
           # One directory per leg artifact: dist/<artifact-name>/<files>.
           # Only the payload artifacts match — the installer programs
-          # (installer-*) never reach FolaAssets: the installer_draft
+          # (installer-*) never reach the assets repos: the installer_draft
           # job below drafts them on FolaMC instead.
           pattern: 'folamc-*'
           path: dist
 
       - name: Rename the payloads to the release asset family
-        # FolaAssets' release assets follow folamc-<platform>.<ext> (the
-        # names the launcher's updater resolves per platform key). The
-        # leg artifacts carry the payload alone (folamc.zip / folamc.dmg /
-        # FolaMC-<ver>-<abi>.apk), so each one is copied to its platform
-        # asset name. Android's single APK names itself after its ABI
-        # mix (universal / arm64 / arm32 / x86_64 / x86): arm32 is the
-        # 32-bit armv7 asset, arm64 the 64-bit arm asset, and a universal
-        # APK ships under its own name for the human to split if needed.
+        # The release assets of both channel repos follow
+        # folamc-<platform>.<ext> (the names the launcher's updater
+        # resolves per platform key). The leg artifacts carry the payload
+        # alone (folamc.zip / folamc.dmg / FolaMC-<ver>-<abi>.apk), so
+        # each one is copied to its platform asset name. Android's single
+        # APK names itself after its ABI mix (universal / arm64 / arm32 /
+        # x86_64 / x86): arm32 is the 32-bit armv7 asset, arm64 the 64-bit
+        # arm asset, and a universal APK ships under its own name for the
+        # human to split if needed.
         run: |
           set -euo pipefail
           mkdir -p release
@@ -989,27 +1076,33 @@ jobs:
         # upload each staged file as a release asset through uploads.github.com.
         # The tag stays unset and the release stays draft until a human
         # publishes it — this step never picks a tag, never marks a channel,
-        # never publishes.
+        # never publishes. prerelease is false on BOTH repos: the launcher
+        # only serves full releases, so the channel is the repo, not a flag.
         env:
           RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
           set -euo pipefail
-          : "${RELEASE_TOKEN:?RELEASE_TOKEN secret is not set — add a fine-grained PAT with Contents Read-and-write on Fola-Org/FolaAssets}"
+          : "${TARGET_REPO:?no target repo — version_identity did not export one}"
+          : "${RELEASE_TOKEN:?RELEASE_TOKEN secret is not set — add a fine-grained PAT with Contents Read-and-write on Fola-Org/FolaAssets and Fola-Org/FolaAssets-BETA}"
 
-          BODY=$(cat <<'NOTES'
+          TAG_LETTER='r'
+          [ '${{ needs.version_identity.outputs.is_beta }}' = 'true' ] && TAG_LETTER='b'
+
+          BODY=$(cat <<NOTES
           **Draft from the FolaMC Build workflow — nothing is published yet.**
 
           This draft carries the release payloads of this build run and no
-          tag. To publish a version:
+          tag. It was created on **${TARGET_REPO}** — the repo of this
+          build's channel — and it is an ordinary release draft, not a
+          pre-release. To publish a version:
 
-          1. **Set the tag to the VersionID this run printed** — `r<N>` for
-             the stable channel, `b<N>` for a beta (the letter names the
-             channel, the number is the id the launcher updater compares —
-             the same VersionID the binaries baked in). A Beta dispatch is
-             already marked **pre-release**; a Release dispatch is not.
-          2. **Pick the channel** — full release (stable) or mark it as a
-             **pre-release** (beta channel: GitHub's `prerelease` flag is
-             what the updater reads).
+          1. **Set the tag to \`${TAG_LETTER}<N>\`** where N is the
+             VersionID this run printed — the tag's NUMBER is the id the
+             launcher updater compares (the same VersionID the binaries
+             baked in); the letter only names the channel.
+          2. **Leave it a full release — do not tick "Set as a pre-release".**
+             The launcher only serves full releases from this repo; a
+             pre-release is never offered as an update.
           3. **Write the release notes**, then click **Publish release** —
              GitHub creates the Git tag and makes the release and its files
              public in that one click.
@@ -1018,36 +1111,42 @@ jobs:
           draft is invisible to every install until a human publishes it.
           NOTES
           )
-          # A Beta channel dispatch marks the draft as a PRE-RELEASE up
-          # front: publishing it then needs nothing but the b<N> tag —
-          # GitHub's prerelease flag IS what the launcher's updater reads
-          # as the channel, so the draft is born on the right channel.
-          IS_BETA='${{ needs.version_identity.outputs.is_beta }}'
-          PRERELEASE_FLAG=false
-          [ "$IS_BETA" = 'true' ] && PRERELEASE_FLAG=true
 
           JSON=$(jq -n \
             --arg name "$DRAFT_NAME" \
             --arg body "$BODY" \
             --arg target "main" \
-            --argjson prerelease "$PRERELEASE_FLAG" \
-            '{draft: true, prerelease: $prerelease, tag_name: "", name: $name, body: $body, target_commitish: $target}')
+            '{draft: true, prerelease: false, tag_name: "", name: $name, body: $body, target_commitish: $target}')
 
-          CREATE_RESPONSE=$(curl -sS --fail-with-body -X POST \
+          # The status code rides the last line of the response, so a
+          # refused request (a token without access to this repo) can be
+          # reported with GitHub's own message instead of a bare exit 22.
+          CREATE_RESPONSE=$(curl -sS -w '\n%{http_code}' -X POST \
             -H "Authorization: Bearer $RELEASE_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             -H "X-GitHub-Api-Version: 2022-11-28" \
             "https://api.github.com/repos/$TARGET_REPO/releases" \
-            -d "$JSON")
-
-          RELEASE_ID=$(echo "$CREATE_RESPONSE" | jq -r '.id')
-          DRAFT_URL=$(echo "$CREATE_RESPONSE" | jq -r '.html_url')
-          if [ -z "$RELEASE_ID" ] || [ "$RELEASE_ID" = "null" ]; then
-            echo "::error::the draft release could not be created"
-            echo "$CREATE_RESPONSE"
+            -d "$JSON") || {
+            echo "::error::could not reach api.github.com to create the draft on $TARGET_REPO (curl exit $?)"
+            exit 1
+          }
+          HTTP_STATUS=$(printf '%s' "$CREATE_RESPONSE" | tail -n 1)
+          CREATE_BODY=$(printf '%s' "$CREATE_RESPONSE" | sed '$d')
+          if [ "$HTTP_STATUS" != '201' ]; then
+            echo "GitHub answered HTTP $HTTP_STATUS for POST /repos/$TARGET_REPO/releases:"
+            echo "$CREATE_BODY"
+            echo "::error::the draft could not be created on $TARGET_REPO (HTTP $HTTP_STATUS). 403 or 404 usually means the RELEASE_TOKEN secret has no access to $TARGET_REPO — the fine-grained PAT needs Resource owner Fola-Org, Repository access: FolaAssets AND FolaAssets-BETA, Permissions: Contents Read and write."
             exit 1
           fi
-          echo "draft created: id=$RELEASE_ID url=$DRAFT_URL"
+
+          RELEASE_ID=$(printf '%s' "$CREATE_BODY" | jq -r '.id')
+          DRAFT_URL=$(printf '%s' "$CREATE_BODY" | jq -r '.html_url')
+          if [ -z "$RELEASE_ID" ] || [ "$RELEASE_ID" = "null" ]; then
+            echo "::error::the draft release could not be created"
+            echo "$CREATE_BODY"
+            exit 1
+          fi
+          echo "draft created on $TARGET_REPO: id=$RELEASE_ID url=$DRAFT_URL"
 
           shopt -s nullglob
           for f in release/*; do
@@ -1065,26 +1164,29 @@ jobs:
 
       - name: Show what a human does next
         run: |
-          echo "Untagged draft created on Fola-Org/FolaAssets with the payloads of this run."
+          set -euo pipefail
+          echo "Untagged draft created on $TARGET_REPO with the payloads of this run"
+          echo "(the repo of the ${{ inputs.channel }} channel — an ordinary release draft, not a pre-release)."
           if [ '${{ needs.version_identity.outputs.is_beta }}' = 'true' ]; then
-            echo "This draft is a BETA build already marked PRE-RELEASE: publishing it"
-            echo "needs only the b<N> tag (N = the VersionID this run printed) — the"
-            echo "prerelease flag is what the launcher's updater reads as the channel."
+            echo "Next (human): open $TARGET_REPO > Releases, set the tag to b<N>"
+            echo "(N = the VersionID this run printed), write the notes and click Publish release."
           else
-            echo "This draft is a RELEASE build: set the r<N> tag (N = the VersionID"
-            echo "this run printed), leave it a full release, and click Publish."
+            echo "Next (human): open $TARGET_REPO > Releases, set the tag to r<N>"
+            echo "(N = the VersionID this run printed), write the notes and click Publish release."
           fi
+          echo "Leave it a full release — the launcher never serves pre-releases, on either repo."
           echo "The Git tag is only created by that publish click — the workflow never tags."
 
 
   # ── Draft the installers on FolaMC ──────────────────────────────────────
   #
   # The installers are programs (win .exe / linux .AppImage / mac .dmg),
-  # and they are drafted on THIS repository — never on FolaAssets,
-  # whose release family stays the launcher's own update payload. The
-  # job's GITHUB_TOKEN reaches this repo's releases (contents: write),
-  # so no extra secret is needed. Like the FolaAssets draft, this one
-  # is untagged and invisible until a human sets a tag and publishes.
+  # and they are drafted on THIS repository — never on the assets repos
+  # (FolaAssets / FolaAssets-BETA), whose release family stays the
+  # launcher's own update payload. The job's GITHUB_TOKEN reaches this
+  # repo's releases (contents: write), so no extra secret is needed. Like
+  # the payload draft, this one is untagged and invisible until a human
+  # sets a tag and publishes.
   installer_draft:
     name: Draft installers on FolaMC (untagged — human tags + publishes)
     needs: [version_identity, windows_universal, windows_arm, linux_universal, linux_arm, macos_arm64, android]
@@ -1153,7 +1255,9 @@ jobs:
           **FolaMC-Installer-&lt;platform&gt;-&lt;arch&gt;** on a Release dispatch
           and **FolaMC-Beta-Installer-&lt;platform&gt;-&lt;arch&gt;** on a Beta
           one, so a user can never mix the two channels' files up. Each
-          installs the launcher from FolaAssets' published releases;
+          installs the launcher from the published releases of its
+          channel's repo — FolaAssets on Release, FolaAssets-BETA on Beta
+          — and what it installs is a full release, never a pre-release;
           updates after that are the launcher's own updater's job, not
           the installer's.
 
