@@ -263,6 +263,7 @@ pub struct LoginSessionData {
     #[serde(default)]
     pub user_microsoft: BTreeMap<String, AccountEntry>,
     #[serde(default)]
+    #[cfg(feature = "offline-login")]
     pub user_offline: BTreeMap<String, AccountEntry>,
     #[serde(default)]
     pub user_elyby: BTreeMap<String, AccountEntry>,
@@ -389,8 +390,7 @@ pub fn has_elyby_account() -> bool {
         .unwrap_or(false)
 }
 
-/// True when any premium account (Microsoft or Ely.By) exists — the gate
-/// that unlocks the offline-profile flow.
+/// True when any premium account (Microsoft or Ely.By) exists.
 pub fn has_premium_account() -> bool {
     has_microsoft_account() || has_elyby_account()
 }
@@ -408,6 +408,7 @@ pub enum AccountStatus {
     /// expiry; they are refreshed before play).
     ElyBy,
     /// Using an offline profile while a premium account exists.
+    #[cfg(feature = "offline-login")]
     Offline,
     /// No session at all.
     NotSignedIn,
@@ -419,6 +420,7 @@ impl AccountStatus {
             Self::Ready => "Ready",
             Self::NeedRefresh => "Need refresh",
             Self::ElyBy => "Ely.By",
+            #[cfg(feature = "offline-login")]
             Self::Offline => "Offline",
             Self::NotSignedIn => "Not signed in",
         }
@@ -430,6 +432,7 @@ impl AccountStatus {
             Self::Ready => 0x4ADE80,
             Self::NeedRefresh => 0xF5C542,
             Self::ElyBy => 0x4ADE80,
+            #[cfg(feature = "offline-login")]
             Self::Offline => 0x9CA3AF,
             Self::NotSignedIn => 0x9CA3AF,
         }
@@ -452,6 +455,7 @@ pub fn account_status() -> AccountStatus {
             }
         }
         Some("elyby") => AccountStatus::ElyBy,
+        #[cfg(feature = "offline-login")]
         Some("offline") => {
             if has_premium_account() {
                 AccountStatus::Offline
@@ -464,7 +468,8 @@ pub fn account_status() -> AccountStatus {
 }
 
 /// List every saved account: `(username, kind)` with kind `"microsoft"` /
-/// `"elyby"` / `"offline"`. Microsoft first, then Ely.By, then offline.
+/// `"elyby"` / `"offline"` (the last only with the `offline-login`
+/// feature). Microsoft first, then Ely.By, then offline.
 pub fn saved_accounts() -> Vec<(String, &'static str)> {
     let file = LoginSessionFile::load_or_init().unwrap_or_default();
     let mut out = Vec::new();
@@ -474,6 +479,7 @@ pub fn saved_accounts() -> Vec<(String, &'static str)> {
     for name in file.login_session.user_elyby.keys() {
         out.push((name.clone(), "elyby"));
     }
+    #[cfg(feature = "offline-login")]
     for name in file.login_session.user_offline.keys() {
         out.push((name.clone(), "offline"));
     }
@@ -524,27 +530,29 @@ pub fn switch_active_account(name: &str) -> Result<()> {
         }
         .save()?;
         Ok(())
-    } else if let Some(entry) = file.login_session.user_offline.get(name) {
-        let _ = crate::auth::save_session(&crate::auth::AuthSession {
-            mc_access_token: String::new(),
-            ms_refresh_token: String::new(),
-            username: name.to_string(),
-            uuid: entry.uuid.clone(),
-            expires_at: 0,
-        });
-        StoredSessionFile {
-            sessionid: SessionIdData {
-                loggedin: StoredLogin {
-                    username: name.to_string(),
-                    session: String::new(),
-                    uuid: entry.uuid.clone(),
-                    cookie: String::new(),
-                },
-            },
-        }
-        .save()?;
-        Ok(())
     } else {
+        #[cfg(feature = "offline-login")]
+        if let Some(entry) = file.login_session.user_offline.get(name) {
+            let _ = crate::auth::save_session(&crate::auth::AuthSession {
+                mc_access_token: String::new(),
+                ms_refresh_token: String::new(),
+                username: name.to_string(),
+                uuid: entry.uuid.clone(),
+                expires_at: 0,
+            });
+            StoredSessionFile {
+                sessionid: SessionIdData {
+                    loggedin: StoredLogin {
+                        username: name.to_string(),
+                        session: String::new(),
+                        uuid: entry.uuid.clone(),
+                        cookie: String::new(),
+                    },
+                },
+            }
+            .save()?;
+            return Ok(());
+        }
         anyhow::bail!("no saved account named {name}")
     }
 }
@@ -553,13 +561,14 @@ pub fn switch_active_account(name: &str) -> Result<()> {
 /// server's skin lookup needs it when no bearer token is usable.
 pub fn uuid_of_saved_account(name: &str) -> Option<String> {
     let file = LoginSessionFile::load_or_init().ok()?;
-    file.login_session
+    let entry = file
+        .login_session
         .user_microsoft
         .get(name)
-        .or_else(|| file.login_session.user_elyby.get(name))
-        .or_else(|| file.login_session.user_offline.get(name))
-        .map(|entry| entry.uuid.clone())
-        .filter(|uuid| !uuid.is_empty())
+        .or_else(|| file.login_session.user_elyby.get(name));
+    #[cfg(feature = "offline-login")]
+    let entry = entry.or_else(|| file.login_session.user_offline.get(name));
+    entry.map(|entry| entry.uuid.clone()).filter(|uuid| !uuid.is_empty())
 }
 
 /// Sign out: clear the active session files (saved accounts are kept).
@@ -578,9 +587,11 @@ pub fn active_account_kind() -> Option<&'static str> {
         Some("microsoft")
     } else if login.login_session.user_elyby.contains_key(&name) {
         Some("elyby")
-    } else if login.login_session.user_offline.contains_key(&name) {
-        Some("offline")
     } else {
+        #[cfg(feature = "offline-login")]
+        if login.login_session.user_offline.contains_key(&name) {
+            return Some("offline");
+        }
         None
     }
 }
@@ -650,6 +661,7 @@ pub fn save_elyby_session(
 }
 
 /// Save an offline session into both JSON files.
+#[cfg(feature = "offline-login")]
 pub fn save_offline_session(username: &str, uuid: &str) -> Result<()> {
     let mut login_file = LoginSessionFile::load_or_init()?;
     login_file.login_session.user_offline.insert(

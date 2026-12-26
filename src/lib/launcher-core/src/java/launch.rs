@@ -364,6 +364,7 @@ pub fn refresh_active_account_blocking() -> Result<LaunchAccount> {
 
 /// Create + persist an offline profile for this launch (the offline flow
 /// after "no internet" — the user confirms the name and plays).
+#[cfg(feature = "offline-login")]
 pub fn offline_account_named(username: &str) -> Result<LaunchAccount> {
     let username = username.trim();
     if username.is_empty() {

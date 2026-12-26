@@ -148,7 +148,9 @@ pub(super) struct LaunchUi {
     pub profile: Option<LaunchProfile>,
     pub error: Option<String>,
     /// Offline + Microsoft account → the create-offline-profile form.
+    #[cfg(feature = "offline-login")]
     pub offline_prompt: bool,
+    #[cfg(feature = "offline-login")]
     pub offline_input: Option<Entity<InputState>>,
 }
 
@@ -160,7 +162,9 @@ impl LaunchUi {
             step: LaunchStep::Profile,
             profile: None,
             error: None,
+            #[cfg(feature = "offline-login")]
             offline_prompt: false,
+            #[cfg(feature = "offline-login")]
             offline_input: None,
         }
     }
@@ -245,7 +249,9 @@ impl JavaClientView {
             step: LaunchStep::Profile,
             profile: None,
             error: None,
+            #[cfg(feature = "offline-login")]
             offline_prompt: false,
+            #[cfg(feature = "offline-login")]
             offline_input: None,
         };
         cx.notify();
@@ -323,6 +329,9 @@ impl JavaClientView {
                 //    offline profile for this session. An existing
                 //    offline / Ely.By account plays as-is.
                 match crate::launcher::data::active_account_kind() {
+                    // A Microsoft account with no connection offers the
+                    // offline-profile prompt (opt-in `offline-login` only).
+                    #[cfg(feature = "offline-login")]
                     Some("microsoft") => {
                         let _ = this.update(cx, |this, cx| {
                             this.launch.offline_prompt = true;
@@ -330,27 +339,45 @@ impl JavaClientView {
                             cx.notify();
                         });
                     }
+                    // Existing accounts play as-is. Without `offline-login`,
+                    // a Microsoft account has no offline flow — reject it
+                    // instead of silently launching it as a legacy session.
                     Some(_) => {
-                        match launch::active_launch_account(true) {
-                            Some(account) => {
-                                Self::finish_launch(
-                                    this.clone(),
-                                    rel_owned,
-                                    cfg,
-                                    profile,
-                                    account,
-                                    cx,
-                                )
-                                .await;
-                            }
-                            None => {
-                                let _ = this.update(cx, |this, cx| {
-                                    this.launch.error = Some(
-                                        "You are offline and no account is signed in — the launch was cancelled."
-                                            .into(),
-                                    );
-                                    cx.notify();
-                                });
+                        #[cfg(not(feature = "offline-login"))]
+                        let microsoft_offline =
+                            crate::launcher::data::active_account_kind() == Some("microsoft");
+                        #[cfg(feature = "offline-login")]
+                        let microsoft_offline = false;
+                        if microsoft_offline {
+                            let _ = this.update(cx, |this, cx| {
+                                this.launch.error = Some(
+                                    "You are offline and offline profiles are not enabled in this build — the launch was cancelled."
+                                        .into(),
+                                );
+                                cx.notify();
+                            });
+                        } else {
+                            match launch::active_launch_account(true) {
+                                Some(account) => {
+                                    Self::finish_launch(
+                                        this.clone(),
+                                        rel_owned,
+                                        cfg,
+                                        profile,
+                                        account,
+                                        cx,
+                                    )
+                                    .await;
+                                }
+                                None => {
+                                    let _ = this.update(cx, |this, cx| {
+                                        this.launch.error = Some(
+                                            "You are offline and no account is signed in — the launch was cancelled."
+                                                .into(),
+                                        );
+                                        cx.notify();
+                                    });
+                                }
                             }
                         }
                     }
@@ -371,6 +398,7 @@ impl JavaClientView {
 
     /// The offline prompt's "Play offline" — create the offline profile
     /// and continue the flow with it.
+    #[cfg(feature = "offline-login")]
     pub(super) fn confirm_offline_launch(&mut self, cx: &mut Context<Self>) {
         let name = self
             .launch
@@ -516,7 +544,10 @@ impl JavaClientView {
                 },
             );
             this.launch.open = false;
-            this.launch.offline_prompt = false;
+            #[cfg(feature = "offline-login")]
+            {
+                this.launch.offline_prompt = false;
+            }
             // The spec: switch to the Console tab — the game's output
             // shows there, live.
             if let Some(det) = this.open_instance.clone() {
@@ -609,6 +640,7 @@ impl JavaClientView {
         let now_ms = self.now_ms();
         let step = self.launch.step;
         let error = self.launch.error.clone();
+        #[cfg(feature = "offline-login")]
         let offline_prompt = self.launch.offline_prompt;
         let profile = self.launch.profile.clone().unwrap_or_else(empty_profile);
         let name = profile.name.clone();
@@ -751,6 +783,7 @@ impl JavaClientView {
 
         // The offline branch's inline form: create an offline profile
         // for this launch and play.
+        #[cfg(feature = "offline-login")]
         if offline_prompt {
             let input = self.ensure_offline_launch_input(window, cx);
             let field = TextField::new("java-launch-offline-name", &input)
@@ -868,6 +901,7 @@ impl JavaClientView {
         )
     }
 
+    #[cfg(feature = "offline-login")]
     fn ensure_offline_launch_input(
         &mut self,
         window: &mut Window,
