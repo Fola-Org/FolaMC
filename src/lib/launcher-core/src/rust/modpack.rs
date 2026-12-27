@@ -11,13 +11,14 @@
 use anyhow::{bail, ensure, Context, Result};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 
 use crate::config;
 use crate::java::instances::{slugify, unique_instance_dir, InstanceConfig};
 use crate::java::modpack::{write_zip, OutEntry};
 use crate::rust::content::installed::{self, Entry, Record};
 use crate::rust::content::package::{Archive, ModInfo, MOD_MANIFEST};
-use crate::rust::content::{instance_config, instance_dir, switches, Checked, Progress};
+use crate::rust::content::{instance_config, instance_dir, switches, Checked, Progress, NEVER};
 use crate::rust::instances;
 use crate::rust::index::{names, ContentKind, Index, Version, SUNRISE_NOT_YET};
 
@@ -72,6 +73,8 @@ pub struct PackOptions<'a> {
     /// The player accepted `content::NATIVE_MOD_WARNING` for the native
     /// mods the preview named. Without it they are installed turned off.
     pub allow_native: bool,
+    /// Set it to stop the downloads; no instance is created then.
+    pub cancel: Option<&'a AtomicBool>,
 }
 
 /// What a modpack file holds, to show before importing it.
@@ -108,6 +111,9 @@ pub struct PackReport {
 /// What an export takes along besides mods and packs.
 #[derive(Clone, Copy, Debug)]
 pub struct ExportOptions {
+    pub mods: bool,
+    pub resource_packs: bool,
+    pub shader_packs: bool,
     /// Game and shader settings, and key binds.
     pub settings: bool,
     /// What mods saved (`config/`, `horizon-mods/.horizon-mod-data/`). Off
@@ -117,7 +123,13 @@ pub struct ExportOptions {
 
 impl Default for ExportOptions {
     fn default() -> Self {
-        Self { settings: true, mod_data: false }
+        Self {
+            mods: true,
+            resource_packs: true,
+            shader_packs: true,
+            settings: true,
+            mod_data: false,
+        }
     }
 }
 
@@ -131,6 +143,26 @@ pub struct ExportReport {
     /// Files that could not go in: taken down, too big, badly named, or a
     /// mod that can't be read.
     pub left_out: Vec<String>,
+}
+
+impl ExportOptions {
+    /// Whether mods and packs of this kind go along.
+    fn takes(&self, kind: ContentKind) -> bool {
+        match kind {
+            ContentKind::Mod | ContentKind::NativeMod => self.mods,
+            ContentKind::ResourcePack => self.resource_packs,
+            ContentKind::Shader | ContentKind::ShaderPack => self.shader_packs,
+            ContentKind::DataPack | ContentKind::Modpack => false,
+        }
+    }
+
+    fn takes_file(&self, path: &str) -> bool {
+        match path.split('/').next() {
+            Some(installed::RESOURCE_PACKS_DIR) => self.resource_packs,
+            Some(installed::SHADERS_DIR) => self.shader_packs,
+            _ => self.mods,
+        }
+    }
 }
 
 /// The native mods a modpack version of the index installs.
@@ -166,7 +198,8 @@ pub fn install_pack_blocking(
     if let Some(reason) = index.blocked(project, version, &version.game) {
         bail!(reason);
     }
-    let pack = Checked::download(index, project, version, progress)?;
+    let cancel = options.cancel.unwrap_or(&NEVER);
+    let pack = Checked::download(index, project, version, progress, cancel)?;
     install_hpack(index, &Archive::open(&pack.bytes)?, options, progress)
 }
 
@@ -268,7 +301,8 @@ fn install_hpack(
     let staging = Staging::new()?;
     files::unpack(archive, &overrides, &staging.game(), hpack::MAX_OVERRIDE, hpack::MAX_OVERRIDES)?;
     for (project, version) in picks {
-        let checked = Checked::download(index, project, version, progress)?;
+        let cancel = options.cancel.unwrap_or(&NEVER);
+        let checked = Checked::download(index, project, version, progress, cancel)?;
         checked.place(&staging.0, None, Some(&manifest.id), Some(false), false)?;
     }
     let on = manifest.mods.iter().filter(|entry| entry.on).map(|entry| entry.id.clone()).collect();
@@ -298,7 +332,8 @@ fn install_hfmc(
     for item in &manifest.content {
         match find_pinned(index, &item.id, &item.version, &item.sha256, &manifest.game_version) {
             Ok((project, version)) => {
-                let checked = Checked::download(index, project, version, progress)?;
+                let cancel = options.cancel.unwrap_or(&NEVER);
+                let checked = Checked::download(index, project, version, progress, cancel)?;
                 // The unpacked settings say which packs are on.
                 let on = checked.is_switched_on(&staging.game())?;
                 checked.place(&staging.0, None, None, Some(on), false)?;
@@ -471,22 +506,26 @@ pub fn export_pack_blocking(rel: &str, dest: &Path, options: &ExportOptions) -> 
     let instance = instance_dir(rel)?;
     let game = instance.join("minecraft");
     let record = Record::load(&instance)?;
-    let packable = |entry: &&Entry| entry.kind != ContentKind::DataPack && entry.is_unchanged(&game);
+    let packable = |entry: &&Entry| options.takes(entry.kind) && entry.is_unchanged(&game);
     let (taken_down, kept): (Vec<&Entry>, Vec<&Entry>) =
         record.entries.iter().filter(packable).partition(|entry| entry.revoked.is_some());
 
     let skip: HashSet<&str> =
         taken_down.iter().chain(&kept).map(|entry| entry.file.as_str()).collect();
-    let unreadable = unreadable_mods(&game)?;
+    let unreadable = if options.mods { unreadable_mods(&game)? } else { Vec::new() };
     let mut collected = files::collect(&game, &|path, role| match role {
         Role::Settings => options.settings,
         Role::ModData => options.mod_data,
-        Role::Content => !skip.contains(path) && !unreadable.iter().any(|item| is_in(path, item)),
+        Role::Content => {
+            options.takes_file(path)
+                && !skip.contains(path)
+                && !unreadable.iter().any(|item| is_in(path, item))
+        }
     })?;
     collected.left_out.extend(unreadable.iter().cloned());
     collected.left_out.extend(taken_down.iter().map(|entry| entry.file.clone()));
 
-    let manifest = manifest_of(&instance, &kept)?;
+    let manifest = manifest_of(&instance, &kept, options.mods)?;
     let bundled = collected.entries.len();
     let mut entries = vec![OutEntry {
         name: hfmc::MANIFEST.to_owned(),
@@ -512,7 +551,7 @@ fn is_in(path: &str, item: &str) -> bool {
     path.strip_prefix(item).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
-fn manifest_of(instance: &Path, kept: &[&Entry]) -> Result<hfmc::Manifest> {
+fn manifest_of(instance: &Path, kept: &[&Entry], mods: bool) -> Result<hfmc::Manifest> {
     let content = kept
         .iter()
         .map(|entry| hfmc::Reference {
@@ -524,7 +563,7 @@ fn manifest_of(instance: &Path, kept: &[&Entry]) -> Result<hfmc::Manifest> {
         .collect();
     let enabled = installed::list(instance)?
         .into_iter()
-        .filter(|item| item.kind.is_mod() && item.enabled == Some(true) && item.revoked.is_none())
+        .filter(|item| mods && item.kind.is_mod() && item.enabled == Some(true) && item.revoked.is_none())
         .filter_map(|item| item.id)
         .collect();
     Ok(hfmc::Manifest::of(&instance_config(instance)?, content, enabled))

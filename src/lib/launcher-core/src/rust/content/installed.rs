@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-use super::package::{ModInfo, MOD_MANIFEST};
+use super::package::{self, ModInfo, MOD_MANIFEST};
 use super::switches;
 use crate::rust::index::{sha256_hex, write_atomic, ContentKind, Provider, MAX_FILE_BYTES};
 
@@ -99,8 +99,8 @@ impl Record {
 pub struct InstalledContent {
     /// Relative to the game folder; names it in the other calls.
     pub file: String,
-    /// A mod's or project's id. None: a pack added by hand, or a mod file
-    /// that can't be read.
+    /// A mod's or project's id. None: a pack added by hand that has none, or
+    /// a mod file that can't be read.
     pub id: Option<String>,
     pub kind: ContentKind,
     pub name: String,
@@ -158,7 +158,10 @@ fn from_local(game: &Path, file: String, kind: ContentKind) -> Result<InstalledC
         Some(_) => ContentKind::Mod,
         None => kind,
     };
-    let id = info.as_ref().map(|info| info.id.clone());
+    let id = match kind {
+        ContentKind::Shader => package::shader_id(&game.join(&file)).ok(),
+        _ => info.as_ref().map(|info| info.id.clone()),
+    };
     Ok(InstalledContent {
         enabled: is_enabled(game, kind, id.as_deref(), &file)?,
         name: info
@@ -191,7 +194,7 @@ fn is_enabled(game: &Path, kind: ContentKind, id: Option<&str>, file: &str) -> R
             Some(switches::is_resource_pack_on(game, file_name(file))?)
         }
         (ContentKind::Shader | ContentKind::ShaderPack, _) => {
-            Some(switches::is_shader_on(game, file_name(file))?)
+            Some(switches::is_shader_on(game, file_name(file), id)?)
         }
         _ => None,
     })
@@ -209,7 +212,7 @@ pub(crate) fn switch(
         (ContentKind::Mod | ContentKind::NativeMod, Some(id)) => switches::set_mod(game, id, on)?,
         (ContentKind::ResourcePack, _) => switches::set_resource_pack(game, file_name(file), on)?,
         (ContentKind::Shader | ContentKind::ShaderPack, _) => {
-            switches::set_shader(game, file_name(file), on)?
+            switches::set_shader(game, file_name(file), id, on)?
         }
         _ => return Ok(false),
     }

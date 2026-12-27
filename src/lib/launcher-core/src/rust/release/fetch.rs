@@ -71,7 +71,7 @@ pub(crate) fn check_cancelled(cancel: &AtomicBool) -> Result<()> {
 }
 
 /// Wait for `work`, giving up soon after `cancel` is set.
-async fn unless_cancelled<F: Future>(work: F, cancel: &AtomicBool) -> Result<F::Output> {
+pub(crate) async fn unless_cancelled<F: Future>(work: F, cancel: &AtomicBool) -> Result<F::Output> {
     let mut work = std::pin::pin!(work);
     loop {
         check_cancelled(cancel)?;

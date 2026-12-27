@@ -141,7 +141,7 @@ impl ModInfo {
         }
     }
 
-    fn required_ids(&self) -> Vec<&str> {
+    pub(crate) fn required_ids(&self) -> Vec<&str> {
         let table = self.table.get("dependencies").and_then(toml::Value::as_table);
         let mut ids: Vec<&str> = table
             .into_iter()
@@ -152,6 +152,37 @@ impl ModInfo {
         ids.sort_unstable();
         ids
     }
+}
+
+/// The id of a Horizon shader pack, from its file or folder.
+pub(crate) fn shader_id(path: &std::path::Path) -> Result<String> {
+    let manifest = if path.is_dir() {
+        parse_toml(SHADER_MANIFEST, &std::fs::read_to_string(path.join(SHADER_MANIFEST))?)?
+    } else {
+        Archive::open(&std::fs::read(path)?)?.read_toml(SHADER_MANIFEST)?
+    };
+    let id = text_of(&manifest, "id");
+    ensure!(names::is_id(&id), "{SHADER_MANIFEST} has no valid id");
+    Ok(id)
+}
+
+/// Checks that a file of the player's is a pack of this kind.
+pub(crate) fn check_local_pack(kind: ContentKind, bytes: &[u8]) -> Result<()> {
+    let archive = Archive::open(bytes)?;
+    let needed: &[&str] = match kind {
+        ContentKind::Shader => &[SHADER_MANIFEST],
+        ContentKind::ShaderPack => &["shaders/"],
+        ContentKind::DataPack => &[PACK_META, "data/"],
+        _ => &[PACK_META],
+    };
+    for name in needed {
+        let there = match name.ends_with('/') {
+            true => archive.has_folder(name),
+            false => archive.files().any(|file| file == *name),
+        };
+        ensure!(there, "it has no {name}");
+    }
+    Ok(())
 }
 
 fn text_of(table: &toml::Table, key: &str) -> String {

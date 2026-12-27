@@ -16,6 +16,11 @@ use super::*;
 use crate::launcher::java::catalog::CatalogItem;
 use crate::launcher::java::modinstall::{self, InstalledOrigin, ModFile, ModFiles};
 
+fn java_instance_dir(rel: &str) -> anyhow::Result<PathBuf> {
+    anyhow::ensure!(!rel.is_empty(), "no instance selected");
+    Ok(crate::launcher::config::java_instances_dir()?.join(rel))
+}
+
 /// One available update the check found.
 #[derive(Clone, Debug)]
 pub(super) struct ModUpdate {
@@ -373,9 +378,10 @@ impl JavaClientView {
             let result: anyhow::Result<PathBuf> = cx
                 .background_executor()
                 .spawn(async move {
+                    let dir = java_instance_dir(&rel)?;
                     let dest =
-                        modinstall::download_mod_into_instance_blocking(&rel, kind, &file)?;
-                    let _ = modinstall::record_origin_blocking(&rel, &filename, &origin);
+                        modinstall::download_mod_into_instance_blocking(&dir, kind, &file)?;
+                    let _ = modinstall::record_origin_blocking(&dir, &filename, &origin);
                     anyhow::Ok(dest)
                 })
                 .await;
@@ -981,7 +987,7 @@ impl JavaClientView {
             let result: anyhow::Result<Vec<ModUpdate>> = cx
                 .background_executor()
                 .spawn(async move {
-                    let origins = modinstall::load_origins_blocking(&rel_owned);
+                    let origins = modinstall::load_origins_blocking(&java_instance_dir(&rel_owned)?);
                     let mut updates = Vec::new();
                     for (filename, origin) in origins {
                         let source = match origin.source.as_str() {
@@ -1064,8 +1070,9 @@ impl JavaClientView {
             let result: anyhow::Result<()> = cx
                 .background_executor()
                 .spawn(async move {
+                    let dir = java_instance_dir(&rel)?;
                     modinstall::download_mod_into_instance_blocking(
-                        &rel,
+                        &dir,
                         crate::launcher::java::catalog::CatalogKind::Mod,
                         &update.file,
                     )?;
@@ -1076,7 +1083,7 @@ impl JavaClientView {
                         game_version,
                         loader,
                     };
-                    modinstall::record_origin_blocking(&rel, &update_file_name, &origin)?;
+                    modinstall::record_origin_blocking(&dir, &update_file_name, &origin)?;
                     anyhow::Ok(())
                 })
                 .await;

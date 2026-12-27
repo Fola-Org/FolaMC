@@ -25,7 +25,7 @@ fn alone() -> MutexGuard<'static, ()> {
 }
 
 const OPTIONS: PackOptions =
-    PackOptions { name: None, group: None, engine_version: "0.2.0", allow_native: false };
+    PackOptions { name: None, group: None, engine_version: "0.2.0", allow_native: false, cancel: None };
 
 fn import(index: &Index, path: &Path, options: &PackOptions) -> anyhow::Result<PackReport> {
     import_pack_blocking(index, path, options, &|_, _, _| {})
@@ -285,7 +285,7 @@ fn an_instance_survives_export_and_import() {
     assert_eq!((new.icon_seed, new.loader_version, new.engine), (old.icon_seed, old.loader_version, old.engine));
 
     // Mod data only on request.
-    let everything = ExportOptions { mod_data: true, settings: false };
+    let everything = ExportOptions { mod_data: true, settings: false, ..ExportOptions::default() };
     let more = export_pack_blocking(&rel, &path, &everything).unwrap();
     assert_eq!(more.bundled, 4);
     assert!(export_pack_blocking(&rel, &path.with_extension("zip"), &everything).is_err());

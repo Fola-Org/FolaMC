@@ -17,21 +17,32 @@
 
 use anyhow::{bail, ensure, Context, Result};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::config;
 use crate::java::instances::InstanceConfig;
+use crate::java::modinstall;
 use crate::rust::index::semver::SemVer;
 use crate::rust::index::{
     download_file, names, write_atomic, ContentKind, Index, Pick, Project, Provider, Version,
 };
 
+mod catalog;
 pub(crate) mod installed;
+mod local;
+mod needs;
 pub(crate) mod package;
 pub(crate) mod switches;
 
 pub use installed::InstalledContent;
 use installed::{Entry, Record};
+pub use catalog::{
+    find_catalog_updates_blocking, install_catalog_pack_blocking, pack_games,
+    update_catalog_pack_blocking, CatalogUpdate,
+};
+pub use local::add_file_blocking;
+pub use needs::{dependents_blocking, plan_blocking, PlannedContent};
 
 /// Show this before a native mod is allowed to run.
 pub const NATIVE_MOD_WARNING: &str = "Native mods run with full access to your computer. \
@@ -51,7 +62,12 @@ pub struct InstallRequest<'a> {
     /// The player accepted [`NATIVE_MOD_WARNING`]. Without it native mods
     /// are installed turned off.
     pub allow_native: bool,
+    /// Set it to stop the downloads; nothing is installed then.
+    pub cancel: Option<&'a AtomicBool>,
 }
+
+/// For actions that can't be cancelled.
+pub(crate) static NEVER: AtomicBool = AtomicBool::new(false);
 
 /// A newer version of installed content.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,9 +128,10 @@ pub fn install_blocking(
 
     // Everything is downloaded and checked before the instance changes.
     // Other changes may happen meanwhile, so the plan is made again after.
+    let cancel = request.cancel.unwrap_or(&NEVER);
     let mut checked = Vec::new();
     for (project, version) in plan()? {
-        checked.push(Checked::download(index, project, version, progress)?);
+        checked.push(Checked::download(index, project, version, progress, cancel)?);
     }
     let _changes = lock();
     let again = plan()?;
@@ -218,12 +235,12 @@ impl<'a> Checked<'a> {
         project: &'a Project,
         version: &'a Version,
         progress: Progress,
+        cancel: &AtomicBool,
     ) -> Result<Self> {
         let total = version.file.size;
         progress(&project.name, 0, total);
-        let bytes = download_file(&index.endpoints, &version.file, &|done| {
-            progress(&project.name, done, total)
-        })?;
+        let report = |done| progress(&project.name, done, total);
+        let bytes = download_file(&index.endpoints, &version.file, &report, cancel)?;
         package::check(index, project, version, &bytes)?;
         Ok(Self { project, version, bytes })
     }
@@ -389,6 +406,9 @@ pub fn remove_blocking(rel: &str, file: &str) -> Result<()> {
     } else {
         remove_file(&path)?;
     }
+    if item.kind == ContentKind::ResourcePack && item.provider.is_none() {
+        modinstall::forget_origin_blocking(&instance, installed::file_name(&item.file))?;
+    }
     let record = Record::load(&instance)?;
     match record.at(&item.file) {
         Some(entry) => record.without(&entry.id, entry.world()).save(&instance),
@@ -428,6 +448,7 @@ pub fn update_blocking(
     update: &ContentUpdate,
     allow_native: bool,
     progress: Progress,
+    cancel: Option<&AtomicBool>,
 ) -> Result<Vec<InstalledContent>> {
     let instance = instance_dir(rel)?;
     let record = Record::load(&instance)?;
@@ -444,6 +465,7 @@ pub fn update_blocking(
         version: Some(&update.newest),
         world: entry.world(),
         allow_native,
+        cancel,
     };
     install_blocking(index, rel, &request, progress)
 }

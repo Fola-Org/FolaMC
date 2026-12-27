@@ -7,11 +7,15 @@ use reqwest::{RequestBuilder, StatusCode};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 
 use super::parse::{NewerSchema, MAX_INDEX_BYTES};
 use super::{Index, Provider, RemoteFile, MAX_FILE_BYTES};
 use crate::config;
 use crate::java::catalog::http_download_client;
+use crate::rust::content::NEVER;
+use crate::rust::release::fetch::unless_cancelled;
+use crate::rust::release::Cancelled;
 
 const INDEX_FILE: &str = "index.json";
 const STATE_FILE: &str = "index.state.json";
@@ -202,6 +206,7 @@ fn fetch(endpoints: &Endpoints, known: Option<&CacheState>) -> Result<Fetched> {
                 .fold(request, |request, (name, value)| request.header(name, value))
         },
         &|_| {},
+        &NEVER,
     )?;
     if answer.status == StatusCode::NOT_MODIFIED && !conditions.is_empty() {
         return Ok(Fetched::Unchanged);
@@ -228,10 +233,14 @@ pub(crate) fn download_file(
     endpoints: &Endpoints,
     file: &RemoteFile,
     progress: &dyn Fn(u64),
+    cancel: &AtomicBool,
 ) -> Result<Vec<u8>> {
     let url = file.url.replacen(GITHUB, &endpoints.files_url, 1);
-    let answer = get(&url, file.size.min(MAX_FILE_BYTES), &|request| request, progress)
-        .with_context(|| format!("{} could not be downloaded", file.name))?;
+    let answer = get(&url, file.size.min(MAX_FILE_BYTES), &|request| request, progress, cancel)
+        .map_err(|e| match e.is::<Cancelled>() {
+            true => e,
+            false => e.context(format!("{} could not be downloaded", file.name)),
+        })?;
     ensure!(
         answer.status == StatusCode::OK,
         "{} could not be downloaded (HTTP {})",
@@ -258,12 +267,13 @@ fn get(
     limit: u64,
     prepare: &dyn Fn(RequestBuilder) -> RequestBuilder,
     progress: &dyn Fn(u64),
+    cancel: &AtomicBool,
 ) -> Result<Answer> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .context("building download runtime")?;
-    runtime.block_on(async {
+    let answer = async {
         let response = prepare(http_download_client()?.get(url)).send().await?;
         let plain = response.url().scheme() != "https";
         ensure!(!(url.starts_with("https://") && plain), "the download left https");
@@ -281,7 +291,8 @@ fn get(
             }
         }
         Ok(Answer { status, headers, body })
-    })
+    };
+    runtime.block_on(unless_cancelled(answer, cancel))?
 }
 
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {

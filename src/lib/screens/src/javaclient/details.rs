@@ -583,6 +583,9 @@ impl JavaClientView {
         let Some(mc) = instance_mc_dir(&det.rel) else {
             return;
         };
+        let Ok(base) = crate::launcher::config::java_instances_dir() else {
+            return;
+        };
         let Some(dir) = category_dir(&mc, tab) else {
             return;
         };
@@ -599,7 +602,8 @@ impl JavaClientView {
             Ok(()) => {
                 if tab == DetailTab::Mods {
                     let _ = crate::launcher::java::modinstall::remove_origin_blocking(
-                        &det.rel, name,
+                        &base.join(&det.rel),
+                        name,
                     );
                 }
                 self.rescan_open_details();

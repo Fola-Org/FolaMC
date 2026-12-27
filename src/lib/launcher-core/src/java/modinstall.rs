@@ -7,10 +7,11 @@
 use anyhow::{anyhow, Context, Result};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 
-use crate::config;
 use crate::java::catalog::{http_download_client, CatalogKind, CatalogSource};
 use crate::java::instances::InstanceConfig;
+use crate::rust::release::fetch::unless_cancelled;
 use serde::{Deserialize, Serialize};
 
 /// The instance-side loader labels (match `InstanceConfig::loader`).
@@ -283,11 +284,21 @@ pub fn instance_supports_content(
 /// streaming through a `.part` file so a partial download never
 /// masquerades as a usable jar. Blocking — background executor only.
 pub fn download_mod_into_instance_blocking(
-    rel: &str,
+    instance_dir: &Path,
     kind: CatalogKind,
     file: &ModFile,
 ) -> Result<PathBuf> {
-    anyhow::ensure!(!rel.is_empty(), "no instance selected");
+    let dir = instance_dir.join("minecraft").join(kind.install_folder());
+    download_into_folder_blocking(&dir, file, &AtomicBool::new(false))
+}
+
+/// [`download_mod_into_instance_blocking`] into any content folder; setting
+/// `cancel` stops it.
+pub fn download_into_folder_blocking(
+    dir: &Path,
+    file: &ModFile,
+    cancel: &AtomicBool,
+) -> Result<PathBuf> {
     let filename = file
         .filename
         .trim()
@@ -298,23 +309,23 @@ pub fn download_mod_into_instance_blocking(
     anyhow::ensure!(!filename.is_empty(), "the file has no name");
     anyhow::ensure!(!filename.contains(".."), "invalid file name");
 
-    let dir = config::java_instances_dir()?
-        .join(rel)
-        .join("minecraft")
-        .join(kind.install_folder());
-    std::fs::create_dir_all(&dir)?;
+    std::fs::create_dir_all(dir)?;
     let dest = dir.join(&filename);
-    download_to_blocking(&file.url, &dest)?;
+    download_unless_cancelled_blocking(&file.url, &dest, cancel)?;
     Ok(dest)
 }
 
 /// Stream `url` to `dest` via a temp sibling, then atomically rename.
 pub fn download_to_blocking(url: &str, dest: &Path) -> Result<()> {
+    download_unless_cancelled_blocking(url, dest, &AtomicBool::new(false))
+}
+
+fn download_unless_cancelled_blocking(url: &str, dest: &Path, cancel: &AtomicBool) -> Result<()> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .context("building download runtime")?;
-    rt.block_on(async {
+    let download = async {
         // Mod files are multi-MB downloads — the download client (connect
         // + stall timeouts), so a slow link keeps downloading instead of
         // tripping a whole-request cap.
@@ -340,7 +351,8 @@ pub fn download_to_blocking(url: &str, dest: &Path) -> Result<()> {
         std::fs::rename(&tmp, dest)
             .with_context(|| format!("saving {}", dest.display()))?;
         Ok(())
-    })
+    };
+    rt.block_on(unless_cancelled(download, cancel))?
 }
 
 // ─── The installed-mods origin registry (update checks) ─────────────────────
@@ -366,12 +378,11 @@ fn origins_path(instance_dir: &Path) -> PathBuf {
 
 /// Record (or replace) one file's origin after an install.
 pub fn record_origin_blocking(
-    rel: &str,
+    instance_dir: &Path,
     filename: &str,
     origin: &InstalledOrigin,
 ) -> Result<()> {
-    let dir = config::java_instances_dir()?.join(rel);
-    let path = origins_path(&dir);
+    let path = origins_path(instance_dir);
     let mut map: std::collections::BTreeMap<String, InstalledOrigin> =
         std::fs::read_to_string(&path)
             .ok()
@@ -386,9 +397,8 @@ pub fn record_origin_blocking(
 }
 
 /// Drop one file's origin (a deleted mod cleans itself up).
-pub fn remove_origin_blocking(rel: &str, filename: &str) -> Result<()> {
-    let dir = config::java_instances_dir()?.join(rel);
-    let path = origins_path(&dir);
+pub fn remove_origin_blocking(instance_dir: &Path, filename: &str) -> Result<()> {
+    let path = origins_path(instance_dir);
     let mut map: std::collections::BTreeMap<String, InstalledOrigin> =
         std::fs::read_to_string(&path)
             .ok()
@@ -399,12 +409,18 @@ pub fn remove_origin_blocking(rel: &str, filename: &str) -> Result<()> {
     Ok(())
 }
 
+/// [`remove_origin_blocking`], leaving an instance without tracked files as
+/// it is.
+pub(crate) fn forget_origin_blocking(instance_dir: &Path, filename: &str) -> Result<()> {
+    match origins_path(instance_dir).is_file() {
+        true => remove_origin_blocking(instance_dir, filename),
+        false => Ok(()),
+    }
+}
+
 /// Load every tracked origin (filename → where it came from).
-pub fn load_origins_blocking(rel: &str) -> Vec<(String, InstalledOrigin)> {
-    let Ok(dir) = config::java_instances_dir().map(|base| base.join(rel)) else {
-        return Vec::new();
-    };
-    let path = origins_path(&dir);
+pub fn load_origins_blocking(instance_dir: &Path) -> Vec<(String, InstalledOrigin)> {
+    let path = origins_path(instance_dir);
     let map: std::collections::BTreeMap<String, InstalledOrigin> =
         std::fs::read_to_string(&path)
             .ok()

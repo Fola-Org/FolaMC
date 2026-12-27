@@ -317,7 +317,7 @@ fn updates_keep_the_switch_and_replace_the_file() {
 
     let updates = find_updates_blocking(&index, &rel).unwrap();
     assert_eq!((updates[0].installed.as_str(), updates[0].newest.as_str()), ("1.9.0", "1.10.0"));
-    let done = update_blocking(&index, &rel, &updates[0], false, &|_, _, _| {}).unwrap();
+    let done = update_blocking(&index, &rel, &updates[0], false, &|_, _, _| {}, None).unwrap();
     assert_eq!(done[0].enabled, Some(true));
     assert_eq!(tree(&game_dir(&rel).unwrap()), ["options.txt", "resourcepacks/look-1.10.0.zip"]);
     assert_eq!(read(&rel, "options.txt"), "resourcePacks:[\"vanilla\",\"file/look-1.10.0.zip\"]\n");

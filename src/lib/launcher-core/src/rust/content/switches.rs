@@ -105,14 +105,16 @@ pub(crate) fn set_resource_pack(game: &Path, name: &str, on: bool) -> Result<()>
     set_line(&path, RESOURCE_PACKS, &serde_json::to_string(&packs)?)
 }
 
-pub(crate) fn is_shader_on(game: &Path, name: &str) -> Result<bool> {
+/// The game names a picked `.hshader` by its id once it has loaded it.
+pub(crate) fn is_shader_on(game: &Path, name: &str, id: Option<&str>) -> Result<bool> {
     let text = read_settings(&game.join(GRAPHICS))?;
-    Ok(value_of(&text, SHADER_PACK) == Some(name))
+    let picked = value_of(&text, SHADER_PACK).unwrap_or_default();
+    Ok(picked == name || id.is_some_and(|id| picked.strip_prefix("horizon:") == Some(id)))
 }
 
 /// One shader pack is on at a time.
-pub(crate) fn set_shader(game: &Path, name: &str, on: bool) -> Result<()> {
-    if is_shader_on(game, name)? == on {
+pub(crate) fn set_shader(game: &Path, name: &str, id: Option<&str>, on: bool) -> Result<()> {
+    if is_shader_on(game, name, id)? == on {
         return Ok(());
     }
     set_line(&game.join(GRAPHICS), SHADER_PACK, if on { name } else { "" })
