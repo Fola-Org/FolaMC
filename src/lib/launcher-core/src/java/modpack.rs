@@ -18,6 +18,8 @@ use flate2::write::DeflateEncoder;
 use flate2::Compression;
 use serde_json::{json, Value};
 use sha1_smol::Sha1;
+use sha2::{Digest, Sha512};
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -570,24 +572,115 @@ fn collect_section_files(
     Ok(out)
 }
 
-/// The mrpack-style manifest for an export: one `files[]` row per
-/// included mod (sha1 + size; `downloads` stays empty — the jars are
-/// referenced, not bundled).
-fn build_manifest(cfg: &InstanceConfig, mods: &[(String, Vec<u8>)]) -> Value {
-    let files: Vec<Value> = mods
+/// Resolves sha512 hashes to download URLs; unknown hashes are left out.
+type ModUrlLookup<'a> = &'a dyn Fn(&[String]) -> Result<HashMap<String, String>>;
+
+/// Ask Modrinth which of `hashes` it hosts.
+fn modrinth_urls_blocking(hashes: &[String]) -> Result<HashMap<String, String>> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("building lookup runtime")?;
+    rt.block_on(async {
+        let response = crate::java::catalog::http_client()?
+            .post("https://api.modrinth.com/v2/version_files")
+            .json(&json!({ "hashes": hashes, "algorithm": "sha512" }))
+            .send()
+            .await?
+            .error_for_status()?;
+        let versions: Value = response.json().await?;
+        Ok(parse_version_files(&versions))
+    })
+}
+
+/// `version_files` answers hash → version. A version can hold several
+/// files, so the URL comes from the file with that exact hash.
+fn parse_version_files(versions: &Value) -> HashMap<String, String> {
+    let Some(versions) = versions.as_object() else {
+        return HashMap::new();
+    };
+    versions
         .iter()
-        .map(|(path, bytes)| {
-            let mut hasher = Sha1::new();
-            hasher.update(bytes);
-            json!({
-                "path": path,
-                "hashes": { "sha1": hasher.digest().to_string() },
-                "env": { "client": "required", "server": "unsupported" },
-                "downloads": [],
-                "fileSize": bytes.len(),
+        .filter_map(|(hash, version)| {
+            let file = version.get("files")?.as_array()?.iter().find(|file| {
+                file.pointer("/hashes/sha512").and_then(Value::as_str) == Some(hash.as_str())
+            })?;
+            let url = file.get("url")?.as_str().filter(|url| !url.is_empty())?;
+            Some((hash.clone(), url.to_string()))
+        })
+        .collect()
+}
+
+/// One mod of a manifest pack: referenced by hash and URL, never bundled.
+struct ManifestMod {
+    /// Path under `mods/`.
+    name: String,
+    sha1: String,
+    sha512: String,
+    size: usize,
+    url: Option<String>,
+}
+
+impl ManifestMod {
+    fn row(&self) -> Value {
+        json!({
+            "path": format!("mods/{}", self.name),
+            "hashes": { "sha1": self.sha1, "sha512": self.sha512 },
+            "env": { "client": "required", "server": "unsupported" },
+            "downloads": self.url.iter().collect::<Vec<_>>(),
+            "fileSize": self.size,
+        })
+    }
+}
+
+/// Mod archives, disabled ones included. Old Forge and LiteLoader mods
+/// also ship as .zip / .litemod.
+fn is_mod_file(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let name = name.strip_suffix(".disabled").unwrap_or(&name);
+    [".jar", ".zip", ".litemod"].iter().any(|ext| name.ends_with(ext))
+}
+
+/// Hash every mod and link the hosted ones.
+fn manifest_mods(mods_dir: &Path, lookup: ModUrlLookup) -> Result<Vec<ManifestMod>> {
+    let mut files = Vec::new();
+    walk_files(mods_dir, &mut files);
+    files.retain(|(name, _)| is_mod_file(name));
+    files.sort();
+
+    let unlinked = files
+        .into_iter()
+        .map(|(name, path)| {
+            let bytes =
+                std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+            Ok(ManifestMod {
+                name,
+                sha1: Sha1::from(&bytes).digest().to_string(),
+                sha512: format!("{:x}", Sha512::digest(&bytes)),
+                size: bytes.len(),
+                url: None,
             })
         })
-        .collect();
+        .collect::<Result<Vec<_>>>()?;
+    if unlinked.is_empty() {
+        return Ok(unlinked);
+    }
+
+    let hashes: Vec<String> = unlinked.iter().map(|m| m.sha512.clone()).collect();
+    let urls = lookup(&hashes).context(
+        "could not look the mods up on Modrinth — check the connection, or export a ZIP / FMCZIP",
+    )?;
+    Ok(unlinked
+        .into_iter()
+        .map(|m| ManifestMod {
+            url: urls.get(&m.sha512).cloned(),
+            ..m
+        })
+        .collect())
+}
+
+/// The mrpack-style manifest for an export (`files` are its mod rows).
+fn build_manifest(cfg: &InstanceConfig, files: Vec<Value>) -> Value {
     let mut dependencies = json!({ "minecraft": cfg.game_version });
     match cfg.loader.as_str() {
         "Fabric" => {
@@ -615,24 +708,57 @@ fn build_manifest(cfg: &InstanceConfig, mods: &[(String, Vec<u8>)]) -> Value {
     })
 }
 
-/// Export an instance as one of the four modpack formats.
+/// What an export wrote.
+#[derive(Clone, Debug)]
+pub struct ExportReport {
+    pub path: PathBuf,
+    /// Mods of a manifest pack with no Modrinth download: whoever imports
+    /// the pack has to add these by hand.
+    pub unlinked_mods: Vec<String>,
+}
+
+impl ExportReport {
+    /// The warning for mods the pack could not link, if there are any.
+    pub fn unlinked_warning(&self) -> Option<String> {
+        const MAX_LISTED: usize = 5;
+        if self.unlinked_mods.is_empty() {
+            return None;
+        }
+        let listed = self.unlinked_mods[..self.unlinked_mods.len().min(MAX_LISTED)].join(", ");
+        let more = match self.unlinked_mods.len().saturating_sub(MAX_LISTED) {
+            0 => String::new(),
+            hidden => format!(" +{hidden} more"),
+        };
+        Some(format!(
+            "Not on Modrinth, so not in the pack: {listed}{more}. Share these jars separately or export a FMCZIP."
+        ))
+    }
+}
+
+/// Export an instance as one of the four modpack formats. Manifest packs
+/// (mrpack / fmcpack) look their mods up on Modrinth, so they need a
+/// connection; the bundled formats stay offline.
 pub fn export_modpack_blocking(
     instance_dir: &Path,
     cfg: &InstanceConfig,
     dest: &Path,
     format: ModpackFormat,
     sections: &[ExportSection],
-) -> Result<PathBuf> {
-    let game_dir = instance_dir.join("minecraft");
-    let mods_dir = game_dir.join("mods");
-    let mut mods = Vec::new();
-    walk_files(&mods_dir, &mut mods);
-    let mods: Vec<(String, Vec<u8>)> = mods
-        .into_iter()
-        .filter_map(|(rel, path)| std::fs::read(&path).ok().map(|b| (rel, b)))
-        .collect();
+) -> Result<ExportReport> {
+    export_with_lookup(instance_dir, cfg, dest, format, sections, &modrinth_urls_blocking)
+}
 
+fn export_with_lookup(
+    instance_dir: &Path,
+    cfg: &InstanceConfig,
+    dest: &Path,
+    format: ModpackFormat,
+    sections: &[ExportSection],
+    lookup: ModUrlLookup,
+) -> Result<ExportReport> {
+    let game_dir = instance_dir.join("minecraft");
     let mut entries: Vec<OutEntry> = Vec::new();
+    let mut unlinked_mods: Vec<String> = Vec::new();
 
     if format.bundles_jars() {
         // ZIP / FMCZIP: the instance's own layout, jars included, plus
@@ -653,7 +779,24 @@ pub fn export_modpack_blocking(
     } else {
         // MRPACK / FMCPACK: the manifest + overrides WITHOUT the mod jars
         // (mrpack semantics: the manifest references them).
-        let manifest = build_manifest(cfg, &mods);
+        let mods = if sections.contains(&ExportSection::Mods) {
+            manifest_mods(&game_dir.join("mods"), lookup)?
+        } else {
+            Vec::new()
+        };
+        unlinked_mods = mods
+            .iter()
+            .filter(|m| m.url.is_none())
+            .map(|m| m.name.clone())
+            .collect();
+        // Other launchers reject a row with no download. FolaMC's importer
+        // reports such rows as missing, so fmcpack keeps them.
+        let rows = mods
+            .iter()
+            .filter(|m| m.url.is_some() || format == ModpackFormat::FmcPack)
+            .map(ManifestMod::row)
+            .collect();
+        let manifest = build_manifest(cfg, rows);
         entries.push(OutEntry {
             name: "modrinth.index.json".into(),
             bytes: serde_json::to_vec_pretty(&manifest)?,
@@ -676,7 +819,10 @@ pub fn export_modpack_blocking(
 
     anyhow::ensure!(!entries.is_empty(), "nothing to export — pick some content");
     write_zip(&entries, dest)?;
-    Ok(dest.to_path_buf())
+    Ok(ExportReport {
+        path: dest.to_path_buf(),
+        unlinked_mods,
+    })
 }
 
 fn str_field(value: &Value, key: &str) -> String {
@@ -827,45 +973,209 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn mrpack_export_carries_a_manifest_without_the_jars() {
-        let dir = temp_dir("mr");
+    const LINKED_JAR: &[u8] = b"jar hosted on modrinth";
+    const LOCAL_JAR: &[u8] = b"jar nobody hosts";
+    const LINKED_URL: &str = "https://cdn.modrinth.com/data/a/versions/b/sodium.jar";
+
+    fn sha512_hex(bytes: &[u8]) -> String {
+        format!("{:x}", Sha512::digest(bytes))
+    }
+
+    /// Knows LINKED_JAR only.
+    fn fake_lookup(hashes: &[String]) -> Result<HashMap<String, String>> {
+        let linked = sha512_hex(LINKED_JAR);
+        Ok(hashes
+            .iter()
+            .filter(|hash| **hash == linked)
+            .map(|hash| (hash.clone(), LINKED_URL.to_string()))
+            .collect())
+    }
+
+    fn failing_lookup(_: &[String]) -> Result<HashMap<String, String>> {
+        bail!("offline")
+    }
+
+    /// An instance with one hosted mod, one unhosted mod and a config file.
+    fn sample_instance(dir: &Path) -> (PathBuf, InstanceConfig) {
         let instance = dir.join("pack");
         let game = instance.join("minecraft");
         std::fs::create_dir_all(game.join("mods")).unwrap();
         std::fs::create_dir_all(game.join("config")).unwrap();
-        std::fs::write(game.join("mods/sodium.jar"), b"fake jar bytes").unwrap();
+        std::fs::write(game.join("mods/sodium.jar"), LINKED_JAR).unwrap();
+        std::fs::write(game.join("mods/local.jar"), LOCAL_JAR).unwrap();
         std::fs::write(game.join("config/a.cfg"), b"a=1").unwrap();
-
         let cfg = InstanceConfig::new_java("Pack", "Fabric", "1.21.4", "0.16.9", 1);
+        (instance, cfg)
+    }
+
+    fn manifest_rows(pack: &Path) -> Vec<Value> {
+        let data = std::fs::read(pack).unwrap();
+        let parsed = parse_zip_entries(&data).unwrap();
+        let entry = parsed.iter().find(|e| e.name == "modrinth.index.json").unwrap();
+        let manifest: Value =
+            serde_json::from_slice(&read_zip_entry(&data, entry).unwrap()).unwrap();
+        manifest["files"].as_array().unwrap().clone()
+    }
+
+    const MODS_AND_CONFIG: [ExportSection; 2] = [ExportSection::Mods, ExportSection::Config];
+
+    #[test]
+    fn manifest_export_links_hosted_mods_under_the_mods_folder() {
+        let dir = temp_dir("linked");
+        let (instance, cfg) = sample_instance(&dir);
+        for (format, name) in [
+            (ModpackFormat::Mrpack, "pack.mrpack"),
+            (ModpackFormat::FmcPack, "pack.fmcpack"),
+        ] {
+            let dest = dir.join(name);
+            export_with_lookup(&instance, &cfg, &dest, format, &MODS_AND_CONFIG, &fake_lookup)
+                .unwrap();
+            let rows = manifest_rows(&dest);
+            let row = rows
+                .iter()
+                .find(|row| row["hashes"]["sha1"] == json!(Sha1::from(LINKED_JAR).digest().to_string()))
+                .unwrap();
+            assert_eq!(row["path"], "mods/sodium.jar");
+            assert_eq!(row["downloads"], json!([LINKED_URL]));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn manifest_export_writes_sha512_hashes() {
+        let dir = temp_dir("sha512");
+        let (instance, cfg) = sample_instance(&dir);
         let dest = dir.join("pack.mrpack");
-        export_modpack_blocking(
-            &instance,
-            &cfg,
-            &dest,
-            ModpackFormat::Mrpack,
-            &[ExportSection::Mods, ExportSection::Config],
+        export_with_lookup(
+            &instance, &cfg, &dest, ModpackFormat::Mrpack, &MODS_AND_CONFIG, &fake_lookup,
         )
         .unwrap();
+        assert_eq!(manifest_rows(&dest)[0]["hashes"]["sha512"], json!(sha512_hex(LINKED_JAR)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
-        let info = inspect_modpack_blocking(&dest).unwrap();
-        assert_eq!(info.format, ModpackFormat::Mrpack);
-        assert!(!info.bundles_jars);
-        let manifest = info.manifest.as_ref().unwrap();
-        assert_eq!(manifest.loader, "Fabric");
-        assert_eq!(manifest.game_version, "1.21.4");
-        assert_eq!(manifest.downloads.len(), 1);
-        // The jar itself is referenced, not bundled.
-        assert!(info.entries.iter().all(|e| e != "overrides/mods/sodium.jar"));
-        // Overrides carry the config.
-        assert!(info.entries.iter().any(|e| e == "overrides/config/a.cfg"));
+    #[test]
+    fn manifest_export_without_the_mods_section_lists_no_mods() {
+        let dir = temp_dir("nomods");
+        let (instance, cfg) = sample_instance(&dir);
+        let dest = dir.join("pack.fmcpack");
+        let report = export_with_lookup(
+            &instance, &cfg, &dest, ModpackFormat::FmcPack, &[ExportSection::Config],
+            &failing_lookup,
+        )
+        .unwrap();
+        assert!(manifest_rows(&dest).is_empty());
+        assert!(report.unlinked_mods.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
-        let target = dir.join("imported");
-        std::fs::create_dir_all(&target).unwrap();
-        let report = install_modpack_blocking(&target, &info, &|_, _| {}).unwrap();
-        assert!(report.downloaded == 0);
-        assert_eq!(report.skipped_no_url, 1);
-        assert!(target.join("minecraft/config/a.cfg").is_file());
+    #[test]
+    fn unhosted_mods_are_reported_and_never_bundled() {
+        let dir = temp_dir("unlinked");
+        let (instance, cfg) = sample_instance(&dir);
+        // Other launchers reject a row with no download, so mrpack drops
+        // it; fmcpack keeps it for our importer to report.
+        for (format, name, rows) in [
+            (ModpackFormat::Mrpack, "pack.mrpack", 1),
+            (ModpackFormat::FmcPack, "pack.fmcpack", 2),
+        ] {
+            let dest = dir.join(name);
+            let report =
+                export_with_lookup(&instance, &cfg, &dest, format, &MODS_AND_CONFIG, &fake_lookup)
+                    .unwrap();
+            assert_eq!(report.unlinked_mods, ["local.jar"]);
+            assert_eq!(manifest_rows(&dest).len(), rows);
+            let info = inspect_modpack_blocking(&dest).unwrap();
+            assert!(info.entries.iter().all(|e| !e.ends_with(".jar")));
+            assert!(info.entries.iter().any(|e| e == "overrides/config/a.cfg"));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_lookup_fails_a_manifest_export_but_not_a_bundled_one() {
+        let dir = temp_dir("offline");
+        let (instance, cfg) = sample_instance(&dir);
+        let manifest_dest = dir.join("pack.fmcpack");
+        assert!(export_with_lookup(
+            &instance, &cfg, &manifest_dest, ModpackFormat::FmcPack, &MODS_AND_CONFIG,
+            &failing_lookup,
+        )
+        .is_err());
+        assert!(!manifest_dest.exists());
+        for (format, name) in [
+            (ModpackFormat::Zip, "pack.zip"),
+            (ModpackFormat::FmcZip, "pack.fmczip"),
+        ] {
+            export_with_lookup(
+                &instance, &cfg, &dir.join(name), format, &MODS_AND_CONFIG, &failing_lookup,
+            )
+            .unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mod_files_match_by_extension_in_any_case() {
+        for name in ["a.jar", "A.JAR", "a.jar.disabled", "old.zip", "old.litemod"] {
+            assert!(is_mod_file(name), "{name}");
+        }
+        for name in ["a.jar.part", "notes.txt", "sub/config.json"] {
+            assert!(!is_mod_file(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn unlinked_warning_shortens_long_lists() {
+        let report = |count: usize| ExportReport {
+            path: PathBuf::new(),
+            unlinked_mods: (0..count).map(|i| format!("{i}.jar")).collect(),
+        };
+        assert_eq!(report(0).unlinked_warning(), None);
+        assert!(report(5).unlinked_warning().unwrap().contains("4.jar. Share"));
+        assert!(report(7).unlinked_warning().unwrap().contains("4.jar +2 more. Share"));
+    }
+
+    #[test]
+    fn version_files_picks_the_file_with_the_matching_hash() {
+        let urls = parse_version_files(&json!({
+            "bbb": { "files": [
+                { "hashes": { "sha512": "aaa" }, "url": "https://cdn/primary.jar" },
+                { "hashes": { "sha512": "bbb" }, "url": "https://cdn/wanted.jar" }
+            ] }
+        }));
+        assert_eq!(urls.get("bbb").map(String::as_str), Some("https://cdn/wanted.jar"));
+    }
+
+    /// Exports a real mod and installs the pack again. Needs a network:
+    /// `cargo test -p launcher-core -- --ignored modrinth_round_trip`.
+    #[test]
+    #[ignore = "downloads from Modrinth"]
+    fn modrinth_round_trip_restores_the_mod() {
+        const MOD_URL: &str = "https://cdn.modrinth.com/data/AANobbMI/versions/Q5eO2uNw/sodium-fabric-0.9.4%2Bmc26.4.jar";
+        let dir = temp_dir("live");
+        let instance = dir.join("pack");
+        let jar = instance.join("minecraft/mods/sodium.jar");
+        download_to_tmp_then_rename(MOD_URL, &jar).unwrap();
+        let cfg = InstanceConfig::new_java("Pack", "Fabric", "26.4", "0.16.9", 1);
+        for (format, name) in [
+            (ModpackFormat::Mrpack, "pack.mrpack"),
+            (ModpackFormat::FmcPack, "pack.fmcpack"),
+        ] {
+            let dest = dir.join(name);
+            let exported =
+                export_modpack_blocking(&instance, &cfg, &dest, format, &[ExportSection::Mods])
+                    .unwrap();
+            assert!(exported.unlinked_mods.is_empty());
+
+            let target = dir.join(format!("imported-{name}"));
+            let info = inspect_modpack_blocking(&dest).unwrap();
+            let report = install_modpack_blocking(&target, &info, &|_, _| {}).unwrap();
+            assert_eq!(report.downloaded, 1);
+            assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+            let restored = std::fs::read(target.join("minecraft/mods/sodium.jar")).unwrap();
+            assert!(restored == std::fs::read(&jar).unwrap());
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

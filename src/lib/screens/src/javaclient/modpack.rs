@@ -423,16 +423,23 @@ impl JavaClientView {
                 let _ = this.update(cx, |this, cx| {
                     this.export_dialog.busy = false;
                     match result {
-                        Ok(path) => {
+                        Ok(report) => {
                             this.export_dialog.open = false;
                             this.set_notice(
-                                format!("Exported {cfg_name} — {}", path.display()),
+                                format!("Exported {cfg_name} — {}", report.path.display()),
                                 false,
                                 cx,
                             );
+                            // Error notices stay until dismissed.
+                            if let Some(warning) = report.unlinked_warning() {
+                                this.set_notice(warning, true, cx);
+                            }
+                        }
+                        Err(e) if this.export_dialog.open => {
+                            this.export_dialog.error = Some(format!("{e:#}"));
                         }
                         Err(e) => {
-                            this.export_dialog.error = Some(format!("{e:#}"));
+                            this.set_notice(format!("Could not export {cfg_name}: {e:#}"), true, cx);
                         }
                     }
                     cx.notify();

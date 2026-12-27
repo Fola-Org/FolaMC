@@ -52,6 +52,8 @@ public final class ExportDialog extends Dialog implements Dialogs.Now {
     private TextView errorLine;
     private TextView exportButton;
     private LinearLayout busyLine;
+    /** Set while a warning is on screen: saves the already packed file. */
+    private Runnable pendingSave;
 
     public ExportDialog(Activity activity, String rel, String instanceName, Ready ready) {
         super(activity, android.R.style.Theme_Material_NoActionBar);
@@ -90,7 +92,11 @@ public final class ExportDialog extends Dialog implements Dialogs.Now {
             chip.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
+                    if (isPacking()) {
+                        return;
+                    }
                     format = index;
+                    clearPendingSave();
                     paintFormats(formatRow);
                 }
             });
@@ -135,7 +141,11 @@ public final class ExportDialog extends Dialog implements Dialogs.Now {
             row.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
+                    if (isPacking()) {
+                        return;
+                    }
                     picked[index] = !picked[index];
+                    clearPendingSave();
                     ((TextView) rowRef[1]).setText(picked[index] ? "\u2713" : "");
                     rowRef[1].setBackground(Ui.rounded(activity,
                             picked[index] ? theme.primaryContainer : theme.surfaceHighest, 8));
@@ -182,7 +192,11 @@ public final class ExportDialog extends Dialog implements Dialogs.Now {
         exportButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                export();
+                if (pendingSave != null) {
+                    pendingSave.run();
+                } else {
+                    export();
+                }
             }
         });
         root.addView(actions, actionsLp);
@@ -206,7 +220,22 @@ public final class ExportDialog extends Dialog implements Dialogs.Now {
         }
     }
 
+    private boolean isPacking() {
+        return busyLine.getVisibility() == View.VISIBLE;
+    }
+
+    private void clearPendingSave() {
+        if (pendingSave != null) {
+            pendingSave = null;
+            errorLine.setVisibility(View.GONE);
+            exportButton.setText("Export");
+        }
+    }
+
     private void export() {
+        if (isPacking()) {
+            return;
+        }
         errorLine.setVisibility(View.GONE);
         JSONArray sections = new JSONArray();
         for (int i = 0; i < SECTIONS.length; i++) {
@@ -242,10 +271,23 @@ public final class ExportDialog extends Dialog implements Dialogs.Now {
                     JSONObject parsed = raw == null
                             ? new JSONObject() : new JSONObject(raw);
                     if (parsed.optBoolean("ok")) {
-                        Dialogs.close(ExportDialog.this);
-                        if (ready != null) {
-                            ready.onReady(staged.getAbsolutePath(),
-                                    staged.getName(), "application/zip");
+                        Runnable save = new Runnable() {
+                            @Override
+                            public void run() {
+                                Dialogs.close(ExportDialog.this);
+                                if (ready != null) {
+                                    ready.onReady(staged.getAbsolutePath(),
+                                            staged.getName(), "application/zip");
+                                }
+                            }
+                        };
+                        if (parsed.isNull("warning")) {
+                            save.run();
+                        } else {
+                            pendingSave = save;
+                            errorLine.setText(parsed.optString("warning"));
+                            errorLine.setVisibility(View.VISIBLE);
+                            exportButton.setText("Save");
                         }
                     } else {
                         errorLine.setText(parsed.optString("error",

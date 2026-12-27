@@ -1944,8 +1944,15 @@ pub fn instance_export(rel: &str, format: &str, sections_json: &str, dest: &str)
         let cfg = instance_cfg_of(rel)?;
         let dir = config::java_instances_dir()?.join(rel);
         let dest_path = std::path::PathBuf::from(dest.trim());
-        let written = modpack::export_modpack_blocking(&dir, &cfg, &dest_path, format, &sections)?;
-        Ok(json!({ "ok": true, "path": written, "bytes": std::fs::metadata(&written).map(|m| m.len()).unwrap_or(0) }).to_string())
+        let report = modpack::export_modpack_blocking(&dir, &cfg, &dest_path, format, &sections)?;
+        let bytes = std::fs::metadata(&report.path).map(|m| m.len()).unwrap_or(0);
+        Ok(json!({
+            "ok": true,
+            "path": report.path,
+            "bytes": bytes,
+            "warning": report.unlinked_warning(),
+        })
+        .to_string())
     })
 }
 
