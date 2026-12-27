@@ -2,7 +2,7 @@
 //!
 //! The Minecraft player model (head + body + arms + legs, each with an
 //! optional overlay layer) is rasterized to an RGBA buffer with the selected
-//! 64x64 skin texture applied: painter's-algorithm box rendering,
+//! 64x64 skin texture applied: depth-tested box rendering,
 //! nearest-neighbour sampling and directional face shading. The buffer is
 //! wrapped in a GPUI `RenderImage` and shown through `img()`, giving a real
 //! 3D player preview that reflects any skin PNG.
@@ -473,6 +473,9 @@ fn player_boxes(slim: bool) -> [BoxDef; 12] {
 
 /// How far the virtual camera sits from the model, in player units.
 const CAMERA_DISTANCE: f32 = 90.0;
+/// Nearness gap below which two faces count as coplanar, so rounding does
+/// not speckle them; the overlay layer sits ~3e-5 above its base.
+const COPLANAR_NEARNESS: f32 = 1e-7;
 /// Portrait output size (pixels). The model is 32 units tall.
 pub(super) const RENDER_W: u32 = 150;
 pub(super) const RENDER_H: u32 = 300;
@@ -517,7 +520,7 @@ struct ScreenFace {
 
 /// One box's animation swing: a rotation around the X axis through a
 /// joint `pivot` (world/player units, Y up) — the walk cycle's arms and
-/// legs pivot at their shoulders/hips, the head at the neck.
+/// legs pivot at their shoulders/hips.
 #[derive(Clone, Copy)]
 struct BoxSwing {
     pivot: [f32; 3],
@@ -525,24 +528,22 @@ struct BoxSwing {
 }
 
 /// The walk cycle at phase `t` (radians): limbs alternate — right arm and
-/// left leg swing together against the left arm and right leg — the head
-/// nods on the double step, and the whole model bobs twice per stride.
+/// left leg swing together against the left arm and right leg. The head
+/// and torso stay level, and the model sinks as the legs spread so the
+/// feet stay on the ground.
 /// The per-box swings come back in PLAYER_BOXES order (base + overlay of
 /// head, torso, right arm, left arm, right leg, left leg).
 fn walk_pose(t: f32, slim: bool) -> ([BoxSwing; 12], f32) {
     let s = t.sin();
-    let arm_deg = 38.0;
+    let arm_deg = 25.0;
     let leg_deg = 32.0;
+    let leg_length = 12.0;
     // Arm pivots sit at the shoulder joints — the arm's own centre line
     // (classic 4px-wide arms center at ±6, slim 3px at ±5.5).
     let arm_x = if slim { 5.5 } else { 6.0 };
     let still = BoxSwing {
         pivot: [0.0, 12.0, 0.0],
         angle_deg: 0.0,
-    };
-    let head = BoxSwing {
-        pivot: [0.0, 24.0, 0.0],
-        angle_deg: (2.0 * t).sin() * 3.5,
     };
     let right_arm = BoxSwing {
         pivot: [-arm_x, 22.0, 0.0],
@@ -560,10 +561,10 @@ fn walk_pose(t: f32, slim: bool) -> ([BoxSwing; 12], f32) {
         pivot: [2.0, 12.0, 0.0],
         angle_deg: s * leg_deg,
     };
-    let bob = (2.0 * t).sin().abs() * 0.5;
+    let bob = leg_length * ((s * leg_deg).to_radians().cos() - 1.0);
     (
         [
-            head, head, // head + hat nod together
+            still, still, // head + hat stay level
             still, still, // torso + jacket stay put
             right_arm, right_arm, // right arm + sleeve
             left_arm, left_arm, // left arm + sleeve
@@ -607,7 +608,7 @@ pub(super) fn render_player(
 
 /// The big Skins-tab preview, walking: the full player model animated at
 /// walk-cycle phase `walk_t` (radians) on top of the usual view angles —
-/// arms and legs swing on their joints, the head nods, the model bobs.
+/// arms and legs swing on their joints, the model bobs.
 pub(super) fn render_player_posed(
     skin: &SkinTexture,
     yaw_deg: f32,
@@ -805,20 +806,19 @@ fn render_boxes_posed(
             to_camera(posed([x1, y1, z1])),
             to_camera(posed([x0, y1, z1])),
         ];
-        let center = to_camera(posed([
-            b.origin[0] + b.size[0] / 2.0,
-            b.origin[1] + b.size[1] / 2.0,
-            b.origin[2] + b.size[2] / 2.0,
-        ]));
 
         for (fi, face) in FACES.iter().enumerate() {
             let fuv = &b.uv[fi];
-            let n = Vec3 {
-                x: rotate_dir(NORMALS[fi])[0],
-                y: rotate_dir(NORMALS[fi])[1],
-                z: rotate_dir(NORMALS[fi])[2],
-            }
-            .normalized();
+            // The normal swings with its limb.
+            let [x, y, z] = rotate_dir(apply_swing(NORMALS[fi], [0.0; 3], angle_deg, 0.0));
+            let n = Vec3 { x, y, z }.normalized();
+            // Opposite corners average to the face centre.
+            let (near, far) = (c[face[0].0], c[face[2].0]);
+            let center = [
+                (near[0] + far[0]) / 2.0,
+                (near[1] + far[1]) / 2.0,
+                (near[2] + far[2]) / 2.0,
+            ];
             // Vector from the face centre toward the camera (at +Z).
             let to_camera_dir = Vec3 {
                 x: -center[0],
@@ -863,11 +863,14 @@ fn render_boxes_posed(
     });
 
     let mut buffer: Vec<[u8; 4]> = vec![[0, 0, 0, 0]; (out_w * out_h) as usize];
+    // Swinging limbs cross the torso and each other, which whole-face
+    // sorting cannot order — nearness is settled per pixel.
+    let mut nearness = vec![0.0f32; buffer.len()];
     for f in &faces {
         // Two triangles: (0,1,2) and (0,2,3).
         let buf_size = (out_w, out_h);
-        raster_triangle(&mut buffer, buf_size, f, 0, 1, 2, skin);
-        raster_triangle(&mut buffer, buf_size, f, 0, 2, 3, skin);
+        raster_triangle(&mut buffer, &mut nearness, buf_size, f, 0, 1, 2, skin);
+        raster_triangle(&mut buffer, &mut nearness, buf_size, f, 0, 2, 3, skin);
     }
 
     let img = image::ImageBuffer::from_fn(out_w, out_h, |x, y| {
@@ -876,9 +879,12 @@ fn render_boxes_posed(
     Arc::new(RenderImage::new(vec![image::Frame::new(img)]))
 }
 
-/// Fill one textured triangle of a face (barycentric interpolation).
+/// Fill one textured triangle of a face (barycentric interpolation),
+/// keeping the nearest texel per pixel. `nearness` holds 1 / distance to
+/// the camera, which interpolates linearly on screen.
 fn raster_triangle(
     buffer: &mut [[u8; 4]],
+    nearness: &mut [f32],
     buf_size: (u32, u32),
     f: &ScreenFace,
     a: usize,
@@ -898,6 +904,8 @@ fn raster_triangle(
     if area.abs() < 1e-6 {
         return;
     }
+    let near = |corner: usize| 1.0 / (CAMERA_DISTANCE - f.pts[corner].2).max(1.0);
+    let (near_a, near_b, near_c) = (near(a), near(b), near(c));
     for py in min_y..=max_y {
         for px in min_x..=max_x {
             let (x, y) = (px as f32 + 0.5, py as f32 + 0.5);
@@ -905,6 +913,11 @@ fn raster_triangle(
             let w1 = ((cx - x) * (ay - y) - (cy - y) * (ax - x)) / area;
             let w2 = 1.0 - w0 - w1;
             if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
+                continue;
+            }
+            let pixel = (py as u32 * buf_w + px as u32) as usize;
+            let pixel_nearness = w0 * near_a + w1 * near_b + w2 * near_c;
+            if pixel_nearness < nearness[pixel] - COPLANAR_NEARNESS {
                 continue;
             }
             let u = w0 * f.uvs[a].0 + w1 * f.uvs[b].0 + w2 * f.uvs[c].0;
@@ -923,7 +936,8 @@ fn raster_triangle(
                 (texel[0] as f32 * shade) as u8,
                 texel[3],
             ];
-            buffer[(py as u32 * buf_w + px as u32) as usize] = out;
+            buffer[pixel] = out;
+            nearness[pixel] = pixel_nearness;
         }
     }
 }
@@ -932,8 +946,16 @@ fn raster_triangle(
 mod tests {
     // NOTE: no `use super::*` here — it would import gpui-kit's custom
     // `test` attribute macro, which then shadows the built-in #[test].
-    use super::{render_head, render_player, render_player_posed, SkinTexture, RENDER_H, RENDER_W};
-    use crate::javaclient::skins::SKIN_PRESETS;
+    use super::{
+        apply_swing, render_head, render_player, render_player_posed, walk_pose, SkinTexture,
+        RENDER_H, RENDER_W,
+    };
+    use crate::javaclient::skins::{SkinState, SKIN_PRESETS, WALK_STRIDE_MS};
+
+    /// Evenly spaced phases of one stride.
+    fn stride_phases(count: usize) -> impl Iterator<Item = f32> {
+        (0..count).map(move |i| i as f32 * std::f32::consts::TAU / count as f32)
+    }
 
     #[test]
     fn renders_a_visible_shaded_player() {
@@ -1045,6 +1067,60 @@ mod tests {
     }
 
     #[test]
+    fn walk_speed_does_not_depend_on_the_frame_rate() {
+        for fps in [30.0, 60.0, 144.0] {
+            let mut state = SkinState::new(0.0);
+            let frames = (WALK_STRIDE_MS / 4.0 * fps / 1000.0) as usize;
+            for frame in 0..=frames {
+                let now_ms = frame as f64 * WALK_STRIDE_MS / 4.0 / frames as f64;
+                // The view ticks the state twice per frame.
+                state.is_animating(now_ms);
+                state.is_animating(now_ms);
+            }
+            assert!(
+                (state.walk_phase - std::f32::consts::FRAC_PI_2).abs() < 0.01,
+                "a quarter stride at {fps} fps ended at phase {}",
+                state.walk_phase
+            );
+        }
+    }
+
+    #[test]
+    fn walking_keeps_a_foot_on_the_ground() {
+        for t in stride_phases(48) {
+            let (swings, bob) = walk_pose(t, false);
+            let sole_height = |leg: usize| {
+                let s = swings[leg];
+                apply_swing([s.pivot[0], 0.0, 0.0], s.pivot, s.angle_deg, bob)[1]
+            };
+            let lowest = sole_height(8).min(sole_height(10));
+            assert!(lowest.abs() < 0.01, "phase {t}: lowest foot at {lowest}");
+        }
+    }
+
+    #[test]
+    fn a_forward_leg_shows_its_sole() {
+        let mut tex = SkinTexture::blank_64();
+        tex.pixels.fill([200, 0, 0, 255]);
+        for (x0, y0) in [(8, 16), (24, 48), (8, 32), (8, 48)] {
+            for y in y0..y0 + 4 {
+                for x in x0..x0 + 4 {
+                    tex.put(x, y, [0, 200, 0, 255]);
+                }
+            }
+        }
+        let most_sole_pixels = stride_phases(24)
+            .map(|t| {
+                let frame = render_player_posed(&tex, 0.0, 0.0, 1.0, t);
+                let bytes = frame.as_bytes(0).expect("frame data");
+                bytes.chunks(4).filter(|c| c[1] > 0).count()
+            })
+            .max()
+            .unwrap();
+        assert!(most_sole_pixels > 200, "sole pixels: {most_sole_pixels}");
+    }
+
+    #[test]
     fn head_thumbnail_renders() {
         let tex = SkinTexture::from_preset(&SKIN_PRESETS[1]); // Alex (slim)
         let frame = render_head(&tex, 22.0, 4.0, 72, 72);
@@ -1071,6 +1147,32 @@ mod tests {
             let head = render_head(&tex, 22.0, 4.0, 144, 144);
             save_bgra_png(&head, &dir.join(format!("{slug}-head.png")), 144, 144);
         }
+    }
+
+    /// Visual check helper: one stride as a PNG sheet, a row per view angle
+    /// (`cargo test dump_walk_sheet -- --ignored`).
+    #[test]
+    #[ignore]
+    fn dump_walk_sheet() {
+        const COLUMNS: u32 = 8;
+        let views = [(18.0, 6.0), (90.0, 0.0), (-45.0, 20.0), (180.0, 6.0)];
+        let tex = SkinTexture::from_preset(&SKIN_PRESETS[0]);
+        let mut sheet =
+            image::RgbaImage::new(RENDER_W * COLUMNS, RENDER_H * views.len() as u32);
+        for (row, (yaw, pitch)) in views.into_iter().enumerate() {
+            for (column, t) in stride_phases(COLUMNS as usize).enumerate() {
+                let frame = render_player_posed(&tex, yaw, pitch, 1.0, t);
+                let bytes = frame.as_bytes(0).expect("frame data");
+                for (i, px) in bytes.chunks_exact(4).enumerate() {
+                    let x = column as u32 * RENDER_W + i as u32 % RENDER_W;
+                    let y = row as u32 * RENDER_H + i as u32 / RENDER_W;
+                    sheet.put_pixel(x, y, image::Rgba([px[2], px[1], px[0], px[3]]));
+                }
+            }
+        }
+        sheet
+            .save(std::env::temp_dir().join("folamc-skin-walk.png"))
+            .unwrap();
     }
 
     fn save_bgra_png(

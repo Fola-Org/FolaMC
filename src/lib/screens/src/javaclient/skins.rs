@@ -92,6 +92,9 @@ pub(super) enum SkinSelection {
     Account,
 }
 
+/// Time one full stride (both steps) takes.
+pub(super) const WALK_STRIDE_MS: f64 = 1000.0;
+
 pub(super) struct SkinState {
     pub selection: SkinSelection,
     pub saved: Vec<SavedSkin>,
@@ -107,9 +110,11 @@ pub(super) struct SkinState {
     /// Idle spin resumes a few seconds after the last interaction.
     pub last_interaction_ms: f64,
     /// The walk cycle: on/off (the preview walks by default) and its phase
-    /// in radians — one stride is 2π, advanced per animation frame.
+    /// in radians — one stride is 2π, advanced by elapsed time.
     pub walking: bool,
     pub walk_phase: f32,
+    /// When the phase last advanced.
+    walk_ticked_ms: f64,
     /// The signed-in account's skin, fetched from Mojang on first visit
     /// of the Skins tab (and on Refresh), cached on disk.
     pub account: Option<AccountSkinInfo>,
@@ -154,6 +159,7 @@ impl SkinState {
             last_interaction_ms: 0.0,
             walking: true,
             walk_phase: 0.0,
+            walk_ticked_ms: now_ms,
             account: None,
             account_avatar: None,
             account_figure: None,
@@ -187,9 +193,12 @@ impl SkinState {
     /// keeps requesting animation frames).
     pub fn is_animating(&mut self, now_ms: f64) -> bool {
         let _ = self.preview_t.sample(now_ms);
+        let elapsed_ms = now_ms - self.walk_ticked_ms;
+        self.walk_ticked_ms = now_ms;
         if self.walking {
-            // ~0.9s per stride at 60fps — a brisk Minecraft walk.
-            self.walk_phase = (self.walk_phase + 0.11) % (std::f32::consts::PI * 2.0);
+            let strides = (elapsed_ms / WALK_STRIDE_MS).fract() as f32;
+            self.walk_phase =
+                (self.walk_phase + strides * std::f32::consts::TAU) % std::f32::consts::TAU;
         }
         if self.drag_last.is_none() && now_ms - self.last_interaction_ms > 4000.0 {
             // Gentle idle spin: ~16 deg/s. The frame cache re-renders at
@@ -235,13 +244,14 @@ impl SkinState {
 
     /// Render (or reuse) the 3D frame for the current view angles and
     /// animation phase. Angles are bucketed so tiny changes do not
-    /// re-rasterize; the walk phase buckets at ~5 degrees of stride.
+    /// re-rasterize; the walk phase buckets at 1 degree of
+    /// stride — coarser steps show up as judder.
     pub fn frame_for_view(&mut self) -> Option<Arc<RenderImage>> {
         let yaw_bucket = (self.preview_yaw / 2.5).round() as i32;
         let pitch_bucket = (self.preview_pitch / 2.5).round() as i32;
         let zoom_bucket = (self.preview_zoom * 8.0).round() as i32;
         let phase_bucket = if self.walking {
-            (self.walk_phase * 180.0 / std::f32::consts::PI / 5.0).round() as i32
+            self.walk_phase.to_degrees().round() as i32
         } else {
             0
         };
