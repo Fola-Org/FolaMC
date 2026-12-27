@@ -38,11 +38,15 @@ folamc/launcher/server/
   `../../html/download/<software>/<version>/<jar>` by relative path, so a
   hundred Paper 1.21.4 hosts share one 60 MB jar.
 - `html/<software>/index.json` is the fetch data (the folder is named
-  `html` per the launcher's existing `html` cache convention). It is
-  downloaded from the running channel's asset repo
-  (`Fola-Org/FolaAssets` on Release, `Fola-Org/FolaAssets-BETA` on Beta)
-  and cached; a stale cache still lists versions, a missing cache shows a
-  clear "software list unavailable — check your connection" state.
+  `html` per the launcher's existing `html` cache convention). The
+  source order is: the software's OWN live API where one is verified
+  (Vanilla → piston-meta, PaperMC → fill v3, Purpur → the Purpur API,
+  Fabric → fabric meta), then the running channel's asset repo
+  (`Fola-Org/FolaAssets` on Release, `Fola-Org/FolaAssets-BETA` on Beta),
+  then the stale cache. A live answer is re-cached in the same place; a
+  software with no verified direct source (Bedrock, the plugin families
+  beyond Paper/Purpur, the hybrids, the Rust engines) waits for its
+  asset-repo index — the wizard names that honestly.
 - Deleting a host never touches `html/download` — other hosts may share it.
 
 ## 2. The software catalogue (20 entries, 6 categories)
@@ -147,3 +151,27 @@ like the Instance details menu (same rail look, same page transitions):
 - Creation: the wavy progress bar while the shared store downloads.
 - Server cards and the hosting nav play the same spring tokens as the
   Instance tiles and details nav — no hard cuts anywhere.
+
+## 9. The live catalogues (the follow-up)
+
+The user supplied each software's verified index source; the four with
+clean JSON APIs answer directly (`sources.rs`):
+
+| Software | Live index | Engine pinned by |
+| --- | --- | --- |
+| Minecraft Vanilla | piston-meta manifest v2 (releases) | the per-version JSON's `downloads.server` |
+| PaperMC | fill.papermc.io v3 project | the per-version latest build (URL + sha256) |
+| Purpur | api.purpurmc.org v2 project | `builds.latest` → the `/download` URL |
+| Fabric | meta.fabricmc.net game + loader lists | the deterministic `loader/{mc}/{loader}/server/jar` URL |
+
+Forge and NeoForge have verified version lists but installer-based
+engine artifacts — they stay on the asset-repo index until their
+artifact URLs are verified. Two-step by design: listing a dropdown is
+one request; the exact artifact pins only when a host is created.
+
+The UI follow-ups (this part): the wizard's category badge is the
+Instance menu's connected segmented strip (picture 2), the dialog body
+and the Server/hosting pages wear the launcher's real rails (nothing
+flush against an edge), the source hint names the truth per software,
+and the console's tailed lines land timestamped like the user's log
+(`[HH:MM:SS] [SERVER] : message`).

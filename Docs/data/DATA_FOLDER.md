@@ -172,9 +172,12 @@ launcher/server/
     └── folamc-software.json         — sha256 + size + source url + fetched-at
 ```
 
-- The index is fetched from the running channel's asset repo
+- The index source order: the software's own live API where one is
+  verified (Vanilla → piston-meta, PaperMC → fill v3, Purpur → the
+  Purpur API, Fabric → fabric meta), then the channel's asset repo
   (`Fola-Org/FolaAssets` on Release, `Fola-Org/FolaAssets-BETA` on Beta)
-  at `server/<software>/index.json`; a stale cache still lists versions.
+  at `server/<software>/index.json`, then the stale cache. A live answer
+  is cached here too, so an offline launcher still lists versions.
 - Deleting a host removes only its `hosts/<name>/` folder — other hosts
   may share the same engine build in `html/download/`.
 - Rust-based engines (Pumpkin, Steel, Horizon, Sunrise) use the exact
