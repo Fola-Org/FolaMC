@@ -36,6 +36,8 @@ mod details;
 mod dialogs;
 mod engine;
 mod frosty;
+mod gallery;
+mod gallery_files;
 mod home_bg;
 pub(super) mod launch;
 mod modpack;
@@ -573,6 +575,7 @@ pub struct JavaClientView {
     /// The Console tab's fullscreen layer is open (the fullscreen button
     /// on the console header toggles it; it covers the whole client).
     console_fullscreen: bool,
+    gallery: Entity<gallery::Gallery>,
     skin_state: SkinState,
     // The fullscreen Settings page (three groups; see `settings`).
     settings: SettingsState,
@@ -1035,6 +1038,7 @@ impl JavaClientView {
             play_menu_open: false,
             console_copied_ms: None,
             console_fullscreen: false,
+            gallery: Self::new_gallery(engine::from_settings(stored.engine.as_deref()), cx),
             skin_state: SkinState::new(now),
             engine: engine::from_settings(stored.engine.as_deref()),
             settings: SettingsState::new(stored),
@@ -1248,6 +1252,9 @@ impl JavaClientView {
             self.selected_nav = nav;
             let now = self.now_ms();
             self.note_content_changed(now);
+        }
+        if nav == gallery::GALLERY_NAV {
+            self.gallery.update(cx, |gallery, cx| gallery.tab_opened(cx));
         }
         self.sync_discord_presence();
         cx.notify();
@@ -3537,14 +3544,7 @@ impl Render for JavaClientView {
                     }
                     2 => self.render_discover(now_ms, window, cx),
                     3 => self.render_skins_tab(now_ms, window, cx),
-                    4 => self.render_placeholder_tab(
-                        now_ms,
-                        "Gallery",
-                        "Screenshots and clips from your instances will show up here.",
-                        "photo_library",
-                        "gallery",
-                        cx,
-                    ),
+                    gallery::GALLERY_NAV => self.render_gallery_tab(),
                     _ => self.render_placeholder_tab(
                         now_ms,
                         "Servers",
@@ -3611,6 +3611,20 @@ impl Render for JavaClientView {
         } else {
             div().into_any_element()
         };
+        let gallery_viewer = if self.selected_nav == gallery::GALLERY_NAV && !chrome_destroyed {
+            self.gallery
+                .update(cx, |gallery, cx| gallery.render_viewer(window, cx))
+        } else {
+            None
+        };
+        // Decided here, not in the key listener: a dialog's own Escape has
+        // already closed it by the time the key reaches the root.
+        let gallery_has_escape = self.selected_nav == gallery::GALLERY_NAV
+            && !chrome_destroyed
+            && !self.dialogs.create_open
+            && !self.dialogs.import_open
+            && !self.dialogs.icon_editor_open
+            && !self.dialogs.add_account_open;
         // The Instance Group Select component (modpack_groupselect, §3.1):
         // opens on top of the create flow (which unmounts beneath it) and
         // asks where the new instance should live before completing
@@ -3758,7 +3772,16 @@ impl Render for JavaClientView {
                     }
                 }),
             )
+            .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
+                if ev.keystroke.key == "escape" && gallery_has_escape {
+                    this.gallery
+                        .update(cx, |gallery, cx| gallery.escape(window, cx));
+                }
+            }))
             .on_action(cx.listener(|this, _: &CreateInstanceQuick, _window, cx| {
+                if this.gallery.read(cx).viewer_open() {
+                    return;
+                }
                 // Quick-create only when no other dialog is open.
                 if !this.dialogs.create_open
                     && !this.dialogs.import_open
@@ -3822,6 +3845,7 @@ impl Render for JavaClientView {
             )
             .child(settings_page)
             .child(console_fullscreen)
+            .children(gallery_viewer)
             .child(java_remove_dialog)
             .child(beta_confirm_dialog)
             .child(leave_beta_confirm_dialog)

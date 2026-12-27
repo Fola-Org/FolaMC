@@ -28,5 +28,10 @@ chrono.workspace = true
 # The preparing flows drive launcher-core's async download helpers on a
 # current-thread runtime (same pattern as downloads.rs's blocking form).
 tokio = { version = "1", features = ["rt"] }
-# Decoding skin PNGs + pinning animated GIF icons to their first frame.
-image = { version = "0.25", default-features = false, features = ["png", "gif"] }
+# Decoding skin PNGs + the Gallery's pictures, and pinning animated GIF icons
+# to their first frame.
+image = { version = "0.25", default-features = false, features = ["png", "gif", "jpeg", "webp"] }
+
+[dev-dependencies]
+# Headless UI tests, as in folamc-ui-kit.
+gpui-kit = { workspace = true, features = ["test-support"] }

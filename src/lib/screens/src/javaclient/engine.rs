@@ -5,6 +5,7 @@
 use folamc_ui_kit::assets::Engine;
 use gpui_kit::Context;
 
+use super::gallery::GALLERY_NAV;
 use super::JavaClientView;
 use crate::launcher::data;
 
@@ -79,6 +80,10 @@ impl JavaClientView {
         self.create_group_open = false;
         self.dialogs.create_open = false;
         self.dialogs.import_open = false;
+        self.gallery = Self::new_gallery(engine, cx);
+        if self.selected_nav == GALLERY_NAV {
+            self.gallery.update(cx, |gallery, cx| gallery.tab_opened(cx));
+        }
         self.refresh_instances();
         self.note_content_changed(self.now_ms());
         cx.notify();

@@ -123,7 +123,7 @@ impl Activity {
         Self::new("Customizing their skin", Some("Skins".into()))
     }
 
-    /// Gallery tab (placeholder page today).
+    /// Gallery tab.
     pub fn gallery() -> Self {
         Self::new("Viewing the Gallery", Some("Screenshots & clips".into()))
     }
