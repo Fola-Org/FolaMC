@@ -381,6 +381,10 @@ impl JavaClientView {
         if self.export_dialog.busy {
             return;
         }
+        if self.engine == Engine::Rust {
+            self.submit_rust_export(cx);
+            return;
+        }
         let rel = self.export_dialog.rel.clone();
         let Some(det) = self.open_instance.clone() else {
             return;
@@ -465,6 +469,7 @@ impl JavaClientView {
         let selected_format = self.export_dialog.format;
         let sections = self.export_dialog.sections.clone();
         let busy = self.export_dialog.busy;
+        let is_rust = self.engine == Engine::Rust;
 
         let formats = [
             (ModpackFormat::Mrpack, "MRPACK", "Manifest + overrides, no jars"),
@@ -498,9 +503,20 @@ impl JavaClientView {
                 }),
             );
         }
+        if is_rust {
+            format_row = div().child(
+                FilterChip::new("java-export-fmt-HFMC", "HFMC")
+                    .icon(button_icon("inventory_2"))
+                    .selected(true),
+            );
+        }
 
         let mut checkboxes = div().flex().flex_col().gap(rem(6.0));
-        for section in ExportSection::ALL {
+        let offered: &[ExportSection] = match self.engine {
+            Engine::Java => &ExportSection::ALL,
+            Engine::Rust => &super::rust_packs::EXPORT_SECTIONS,
+        };
+        for section in offered.iter().copied() {
             let checked = sections.contains(&section);
             let section_for_toggle = section;
             checkboxes = checkboxes.child(
@@ -527,6 +543,10 @@ impl JavaClientView {
                     }
                 }),
             );
+        }
+
+        if is_rust {
+            checkboxes = checkboxes.child(self.rust_export_mod_data(cx));
         }
 
         let body = div()
@@ -577,7 +597,11 @@ impl JavaClientView {
             .child(
                 m3_type(div(), TypeRole::BodySmall)
                     .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                    .child("MRPACK / FMCPACK reference the mods in their manifest without bundling the jars; ZIP / FMCZIP bundle everything you pick."),
+                    .child(if is_rust {
+                        "HFMC names what comes from Horizon's list and bundles the rest. Worlds and screenshots stay here."
+                    } else {
+                        "MRPACK / FMCPACK reference the mods in their manifest without bundling the jars; ZIP / FMCZIP bundle everything you pick."
+                    }),
             );
 
         let dialog = MaterialDialog::new("java-export-dialog")
@@ -624,7 +648,7 @@ impl JavaClientView {
 
 /// A filesystem-friendly version of an instance name for the suggested
 /// export file name.
-fn slugish(name: &str) -> String {
+pub(super) fn slugish(name: &str) -> String {
     let mut out = String::new();
     for ch in name.trim().chars() {
         if ch.is_ascii_alphanumeric() {

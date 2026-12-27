@@ -247,9 +247,6 @@ impl JavaClientView {
     /// flow — the group pick then creates the instance and
     /// start_modpack_install takes over.
     pub(super) fn install_modpack_from_page(&mut self, cx: &mut Context<Self>) {
-        if self.rust_mode_blocks(cx) {
-            return;
-        }
         if self.mod_page.busy.is_some() {
             return;
         }
@@ -346,9 +343,6 @@ impl JavaClientView {
         instance_name: String,
         cx: &mut Context<Self>,
     ) {
-        if self.rust_mode_blocks(cx) {
-            return;
-        }
         let Some(file) = self.mod_page.picked_file() else {
             return;
         };
@@ -536,7 +530,9 @@ impl JavaClientView {
         let mut body = div().flex().flex_col().gap(rem(14.0));
 
         if let Some(files) = &files_snapshot {
-            if !files.game_versions.is_empty() && !files.loaders.is_empty() {
+            // Packs have no loader; Rust mode takes nothing else from here.
+            let shows_loader = !files.loaders.is_empty() && self.engine == Engine::Java;
+            if !files.game_versions.is_empty() && (shows_loader || self.engine == Engine::Rust) {
                 let gv_value = files
                     .game_versions
                     .get(self.mod_page.game_version)
@@ -609,7 +605,7 @@ impl JavaClientView {
                                     cx.notify();
                                 },
                             ))
-                            .child(menu_select(
+                            .children(shows_loader.then(|| menu_select(
                                 "java-mod-loader",
                                 "Loader",
                                 "extension",
@@ -632,7 +628,7 @@ impl JavaClientView {
                                     this.mod_page.file = 0;
                                     cx.notify();
                                 },
-                            ))
+                            )))
                             .child(menu_select(
                                 "java-mod-file",
                                 "Version",
@@ -710,7 +706,9 @@ impl JavaClientView {
         if let Some((game_version, loader)) = target.clone() {
             let is_pack =
                 item.kind == crate::launcher::java::catalog::CatalogKind::Modpack;
-            let section_title = if is_pack {
+            let section_title = if self.engine == Engine::Rust {
+                format!("Minecraft {game_version}")
+            } else if is_pack {
                 format!("{loader} · {game_version}")
             } else if self.mod_page.picking {
                 format!("Install into a {loader} {game_version} instance")
@@ -759,6 +757,10 @@ impl JavaClientView {
                                 ),
                         ),
                 );
+            } else if self.engine == Engine::Rust {
+                if self.mod_page.picking {
+                    content = content.child(self.rust_pack_rows(&game_version, cx));
+                }
             } else if self.mod_page.picking || self.mod_page.busy.is_some() {
                 let tiles = self.instance_tiles.clone();
                 let require_loader = item.kind
@@ -928,9 +930,6 @@ impl JavaClientView {
                     .child(install_label)
                     .when(!can_install, |b| b.disabled(true))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        if this.rust_mode_blocks(cx) {
-                            return;
-                        }
                         this.mod_page.picking = true;
                         cx.notify();
                     }))

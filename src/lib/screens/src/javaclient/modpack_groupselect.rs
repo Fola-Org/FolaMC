@@ -46,6 +46,8 @@ pub(super) struct ModpackGroupSelect {
     pub new_group_input: Option<Entity<InputState>>,
     /// Inline validation (empty / invalid / duplicate group names).
     pub error: Option<String>,
+    /// The Horizon modpack to install; it creates its instance itself.
+    pub rust_pack: Option<super::rust_packs::PackPlan>,
 }
 
 impl ModpackGroupSelect {
@@ -64,6 +66,7 @@ impl ModpackGroupSelect {
     pub(super) fn close(&mut self) {
         self.open = false;
         self.pending = None;
+        self.rust_pack = None;
         self.error = None;
     }
 
@@ -182,6 +185,12 @@ impl JavaClientView {
             self.save_layout(&lay);
             self.instances_layout = lay;
             group = Some(typed);
+        }
+        if let Some(pack) = self.dialogs.group_select.rust_pack.take() {
+            self.dialogs.group_select.close();
+            self.close_create_dialog(cx);
+            self.install_rust_pack(pack, group, cx);
+            return;
         }
         let cfg = pending.cfg.clone();
         let created = cfg.clone();

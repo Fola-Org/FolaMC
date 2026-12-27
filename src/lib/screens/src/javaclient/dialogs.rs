@@ -516,7 +516,9 @@ impl JavaClientView {
     }
 
     pub(super) fn open_import_dialog(&mut self, cx: &mut Context<Self>) {
-        if self.rust_mode_blocks(cx) {
+        // Other launchers only have Java instances; Rust ones come as files.
+        if self.engine == Engine::Rust {
+            self.pick_modpack(cx);
             return;
         }
         self.dialogs.import_open = true;
@@ -1291,20 +1293,21 @@ impl JavaClientView {
     }
 
     pub(super) fn pick_modpack(&mut self, cx: &mut Context<Self>) {
-        if self.rust_mode_blocks(cx) {
-            return;
-        }
+        let prompt = match self.engine {
+            Engine::Java => "Select a modpack (.mrpack, .zip, .fmcpack, .fmczip)",
+            Engine::Rust => "Select a modpack (.hfmc, .hpack)",
+        };
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Select a modpack (.mrpack, .zip, .fmcpack, .fmczip)".into()),
+            prompt: Some(prompt.into()),
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await {
                 if let Some(path) = paths.into_iter().next() {
                     let _ = this.update(cx, |view, cx| {
-                        view.create_instance_from_modpack(path, cx);
+                        view.open_modpack_file(path, cx);
                         cx.notify();
                     });
                 }
@@ -1381,7 +1384,7 @@ impl JavaClientView {
         cx.notify();
     }
 
-    fn create_instance_from_modpack(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    pub(super) fn create_instance_from_modpack(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if self.dialogs.creating {
             return;
         }
@@ -2206,7 +2209,10 @@ impl JavaClientView {
                     "java-opt-upload",
                     "upload_file",
                     "Upload a modpack",
-                    "Install a modpack from an .mrpack file on your device.",
+                    match self.engine {
+                        Engine::Java => "Install a modpack from an .mrpack file on your device.",
+                        Engine::Rust => "Install a modpack from an .hfmc or .hpack file on your device.",
+                    },
                     v,
                     |this, _window, cx| this.pick_modpack(cx),
                 ),

@@ -172,6 +172,7 @@ impl JavaClientView {
         self.live_games.show(engine);
         self.open_instance = None;
         self.console_fullscreen = false;
+        self.close_content_dialogs();
         self.play_menu_open = false;
         self.dropdown_open = false;
         self.open_menu = None;
