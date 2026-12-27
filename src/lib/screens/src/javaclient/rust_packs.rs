@@ -5,8 +5,7 @@ use std::path::Path;
 
 use super::modpack_groupselect::DestinationPending;
 use super::rust_content::{
-    body_text, message_box, native_mod_note, scrolling, section_label, COMING_SOON,
-    NATIVE_MODS_READY,
+    body_text, message_box, scrolling, section_label, COMING_SOON, NATIVE_MOD_WARNING,
 };
 use super::rust_page::plays_on;
 use super::*;
@@ -252,7 +251,7 @@ impl JavaClientView {
         body = body.child(body_text(facts.join(" · ")));
         if has_native {
             body = body
-                .child(message_box("warning", native_mod_note(), true))
+                .child(message_box("warning", NATIVE_MOD_WARNING, true))
                 .child(section_label("Native mods"))
                 .child(body_text(preview.native_mods.join(", ")));
         }
@@ -281,7 +280,7 @@ impl JavaClientView {
             .on_dismiss(move |_window, cx| {
                 let _ = view.update(cx, close);
             });
-        if has_native && NATIVE_MODS_READY {
+        if has_native {
             dialog = dialog.action(
                 material_button("java-rust-pack-native", ButtonVariant::Filled)
                     .child("Allow and install")

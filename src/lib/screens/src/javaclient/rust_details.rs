@@ -2,9 +2,7 @@
 //! removing, and adding files.
 
 use super::details::{DetailTab, OpenInstance};
-use super::rust_content::{
-    content_row, message_box, native_mod_note, section_label, NATIVE_MODS_READY,
-};
+use super::rust_content::{content_row, message_box, section_label};
 use super::rust_page::worlds_of;
 use super::*;
 use crate::launcher::rust::content::{
@@ -415,23 +413,18 @@ impl JavaClientView {
         results: Vec<anyhow::Result<InstalledContent>>,
         cx: &mut Context<Self>,
     ) {
-        let (mut added, mut off, mut native, mut errors) = (0, false, false, Vec::new());
+        let (mut added, mut off, mut errors) = (0, false, Vec::new());
         for result in results {
             match result {
                 Ok(item) => {
                     added += 1;
                     off |= item.enabled == Some(false);
-                    native |= item.native;
                 }
                 Err(e) => errors.push(format!("{e:#}")),
             }
         }
         if added > 0 {
-            let hint = match (native && !NATIVE_MODS_READY, off) {
-                (true, _) => native_mod_note(),
-                (false, true) => "Turn it on with its switch.",
-                (false, false) => "",
-            };
+            let hint = if off { "Turn it on with its switch." } else { "" };
             let text = format!("Added {added} item(s) to the instance. {hint}");
             self.set_notice(text.trim_end(), false, cx);
         }

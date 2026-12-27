@@ -9,7 +9,6 @@ use std::sync::{Arc, Mutex};
 use super::details::{detail_tabs, DetailTab};
 use super::launch::{push_capped, LiveGame};
 use super::rust_console::RustGame;
-use super::rust_content::{native_mod_note, NATIVE_MODS_READY};
 use super::rust_job::{JobKind, JobLink, JobProgress, JobStep, Question, RustJob};
 use super::*;
 use crate::launcher::java::launch::{self, LaunchAccount};
@@ -88,7 +87,6 @@ fn start(rel: &str, name: &str, link: &JobLink) -> Result<JobEnd> {
         })
         .collect();
     let mods = play::enabled_native_mods(rel)?;
-    ensure_playable(&mods, NATIVE_MODS_READY)?;
     let Some(consent) = consent_for(rel, &mods, link)? else {
         return Ok(JobEnd::Cancelled);
     };
@@ -116,14 +114,6 @@ fn start(rel: &str, name: &str, link: &JobLink) -> Result<JobEnd> {
     let child = spawn_horizon(&plan, &account)?;
     intro.insert(0, format!("Launching {name} — Horizon {}", ready.engine.version));
     Ok(JobEnd::Started(Box::new(Started { child, token: account.access_token, intro })))
-}
-
-fn ensure_playable(mods: &[NativeMod], ready: bool) -> Result<()> {
-    if ready || mods.is_empty() {
-        return Ok(());
-    }
-    let names: Vec<_> = mods.iter().map(|m| m.id.as_str()).collect();
-    bail!("{} Turn these off on the Mods tab: {}", native_mod_note(), names.join(", "))
 }
 
 /// The player's permission to build in `mods`: given before for exactly these
@@ -429,10 +419,7 @@ impl JavaClientView {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        consent_question, ensure_playable, native_progress, worlds_question, NativeMod,
-        NativeProgress,
-    };
+    use super::{consent_question, native_progress, worlds_question, NativeMod, NativeProgress};
 
     fn native_mod(id: &str) -> NativeMod {
         NativeMod {
@@ -441,17 +428,6 @@ mod tests {
             path: Default::default(),
             sha256: String::new(),
         }
-    }
-
-    #[test]
-    fn native_mods_stop_the_start_until_they_are_supported() {
-        let mods = [native_mod("wings")];
-
-        let error = ensure_playable(&mods, false).unwrap_err().to_string();
-
-        assert!(error.contains("wings"), "{error}");
-        assert!(ensure_playable(&mods, true).is_ok());
-        assert!(ensure_playable(&[], false).is_ok());
     }
 
     #[test]

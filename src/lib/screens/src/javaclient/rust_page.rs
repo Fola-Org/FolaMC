@@ -2,7 +2,7 @@
 //! CurseForge go in Rust mode.
 
 use super::rust_content::{
-    body_text, content_row, message_box, native_mod_note, scrolling, section_label,
+    body_text, content_row, message_box, scrolling, section_label, NATIVE_MOD_WARNING,
 };
 use super::rust_discover::day_label;
 use super::rust_packs::PackSource;
@@ -595,11 +595,7 @@ fn version_facts(index: &Index, project: &Project, version: &Version) -> Div {
     });
     let mut out = div().flex().flex_col().gap(rem(8.0)).child(body_text(facts.join(" · ")));
     if project.is_native() {
-        out = out.child(message_box(
-            "warning",
-            native_mod_note(),
-            false,
-        ));
+        out = out.child(message_box("warning", NATIVE_MOD_WARNING, false));
     }
     let needs: Vec<&str> = version
         .requirements()
