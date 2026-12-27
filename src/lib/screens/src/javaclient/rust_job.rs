@@ -2,6 +2,7 @@
 //! what its popup shows: the steps, the question that waits for an answer and
 //! the cancel switch. The work itself is in `rust_play`.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -13,6 +14,8 @@ use crate::launcher::rust::play::{SetupProgress, SetupStep};
 const ANSWER_POLL: Duration = Duration::from_millis(100);
 /// Longer messages do not fit beside a step's name.
 const DETAIL_CHARS: usize = 44;
+/// How many build output lines the Build Status panel keeps in memory.
+pub(super) const BUILD_LOG_LINES: usize = 300;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum JobKind {
@@ -79,6 +82,21 @@ pub(super) struct JobProgress {
     pub step: JobStep,
     pub fraction: f32,
     pub message: String,
+    /// The last lines of native/Horizon build output, oldest first.
+    pub lines: VecDeque<String>,
+    /// Total lines received, so a full ring buffer still signals new output.
+    pub line_count: u64,
+}
+
+impl JobProgress {
+    /// Append one compiler/tool line, dropping the oldest past the cap.
+    pub(super) fn push_line(&mut self, line: String) {
+        if self.lines.len() == BUILD_LOG_LINES {
+            self.lines.pop_front();
+        }
+        self.lines.push_back(line);
+        self.line_count = self.line_count.wrapping_add(1);
+    }
 }
 
 impl From<SetupProgress> for JobProgress {
@@ -87,6 +105,8 @@ impl From<SetupProgress> for JobProgress {
             step: update.step.into(),
             fraction: update.fraction,
             message: update.message,
+            lines: VecDeque::new(),
+            line_count: 0,
         }
     }
 }
@@ -162,6 +182,8 @@ impl JobLink {
                 step: JobStep::Account,
                 fraction: 0.0,
                 message: String::new(),
+                lines: VecDeque::new(),
+                line_count: 0,
             }),
             question: Mutex::default(),
             cancel: AtomicBool::new(false),
@@ -169,12 +191,27 @@ impl JobLink {
         }
     }
 
+    /// Step status updates keep the build lines already collected.
     pub(super) fn report(&self, progress: JobProgress) {
-        *locked(&self.progress) = progress;
+        let mut current = locked(&self.progress);
+        current.step = progress.step;
+        current.fraction = progress.fraction;
+        current.message = progress.message;
     }
 
     pub(super) fn enter(&self, step: JobStep) {
-        self.report(JobProgress { step, fraction: 0.0, message: String::new() });
+        self.report(JobProgress {
+            step,
+            fraction: 0.0,
+            message: String::new(),
+            lines: VecDeque::new(),
+            line_count: 0,
+        });
+    }
+
+    /// Keep one live build output line (from the builder's stdout or stderr).
+    pub(super) fn push_line(&self, line: &str) {
+        locked(&self.progress).push_line(line.trim().to_string());
     }
 
     pub(super) fn progress(&self) -> JobProgress {
@@ -241,6 +278,8 @@ pub(super) struct RustJob {
     pub error: Option<String>,
     /// The player was told, in Java mode, that a question waits.
     pub told: bool,
+    /// Whether the Build Status panel is open beside the Status Menu.
+    pub show_build: bool,
 }
 
 impl RustJob {
@@ -254,19 +293,31 @@ impl RustJob {
             running: true,
             error: None,
             told: false,
+            show_build: false,
         }
+    }
+
+    /// This job has a native/Horizon build step whose output can be shown.
+    pub(super) fn involves_build(&self) -> bool {
+        self.kind == JobKind::Play || self.link.progress().step == JobStep::Native
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{step_rows, JobKind, JobLink, JobProgress, JobStep, Question};
+    use super::{step_rows, JobKind, JobLink, JobProgress, JobStep, Question, BUILD_LOG_LINES};
     use crate::javaclient::preparing::StepStatus;
     use std::sync::Arc;
     use std::time::Duration;
 
     fn at(step: JobStep, fraction: f32, message: &str) -> JobProgress {
-        JobProgress { step, fraction, message: message.into() }
+        JobProgress {
+            step,
+            fraction,
+            message: message.into(),
+            lines: Default::default(),
+            line_count: 0,
+        }
     }
 
     fn question(title: &'static str) -> Question {
@@ -351,5 +402,30 @@ mod tests {
 
         assert!(!asked.join().unwrap());
         assert!(link.question().is_none());
+    }
+
+    #[test]
+    fn build_lines_are_capped_to_a_small_ring_buffer() {
+        let mut progress = at(JobStep::Native, 0.0, "");
+        for i in 0..BUILD_LOG_LINES + 5 {
+            progress.push_line(format!("line {i}"));
+        }
+        assert_eq!(progress.lines.len(), BUILD_LOG_LINES);
+        assert_eq!(progress.lines.front().map(String::as_str), Some("line 5"));
+        assert_eq!(progress.lines.back().map(String::as_str), Some("line 304"));
+        assert_eq!(progress.line_count, (BUILD_LOG_LINES + 5) as u64);
+    }
+
+    #[test]
+    fn step_updates_keep_the_build_lines() {
+        let link = JobLink::new();
+        link.push_line("  Compiling horizon v1.0.0  ");
+        link.report(at(JobStep::Native, 0.5, "Compiling"));
+        link.enter(JobStep::Start);
+
+        let progress = link.progress();
+        assert_eq!(progress.step, JobStep::Start);
+        assert_eq!(progress.lines, ["Compiling horizon v1.0.0"]);
+        assert_eq!(progress.line_count, 1);
     }
 }

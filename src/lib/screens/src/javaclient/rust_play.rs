@@ -163,7 +163,13 @@ fn build(
     link: &JobLink,
 ) -> Result<Option<NativeBuild>> {
     link.enter(JobStep::Native);
-    let mut progress = |update: NativeProgress| link.report(native_progress(update));
+    link.push_line("[FolaMC] Building native mods…");
+    let mut progress = |update: NativeProgress| {
+        if let NativeProgress::Line(line) = &update {
+            link.push_line(line);
+        }
+        link.report(native_progress(update));
+    };
     let mut backs_up = false;
     loop {
         let built = play::build_native(
@@ -191,7 +197,13 @@ fn native_progress(update: NativeProgress) -> JobProgress {
         ),
         NativeProgress::Line(line) => (0.0, line.trim().to_string()),
     };
-    JobProgress { step: JobStep::Native, fraction, message }
+    JobProgress {
+        step: JobStep::Native,
+        fraction,
+        message,
+        lines: Default::default(),
+        line_count: 0,
+    }
 }
 
 // ─── The view's side ────────────────────────────────────────────────────────
@@ -272,6 +284,7 @@ impl JavaClientView {
                     self.set_notice(format!("{} {what}: {error}", job.name), true, cx);
                 }
                 if job.open {
+                    job.link.push_line(&format!("[FolaMC] {error}"));
                     job.running = false;
                     job.error = Some(error);
                     self.rust_job = Some(job);

@@ -1,8 +1,17 @@
 //! The popup of a Rust job: the steps with Cancel, a question, or what went
-//! wrong with Retry.
+//! wrong with Retry. While a build-capable job is running, its Status Menu can
+//! sit beside a live Build Status panel with the builder's own output.
 
-use super::rust_job::{step_rows, JobKind, Question, RustJob};
+use super::rust_job::{step_rows, JobKind, JobProgress, JobStep, Question, RustJob};
 use super::*;
+
+/// How close the log's scroll position must be to the bottom to keep
+/// following new lines (GPUI's scroll offset is negative going down).
+const BUILD_LOG_FOLLOW_SLACK: Pixels = px(24.0);
+/// Width of each panel in the side-by-side build view.
+const SPLIT_PANEL_WIDTH: f32 = 440.0;
+/// The Build Status panel is taller than the Status Menu beside it.
+const BUILD_PANEL_HEIGHT: f32 = 520.0;
 
 impl JavaClientView {
     pub(super) fn render_rust_job_dialog(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -17,10 +26,12 @@ impl JavaClientView {
         };
         let is_running = job.running;
         let is_cancelling = job.link.is_cancelled();
+        let involves_build = job.involves_build();
+        let show_build = job.show_build && involves_build;
         let view = cx.entity().downgrade();
         let mut dialog = MaterialDialog::new("rust-job-dialog")
             .size(DialogSize::Medium)
-            .width(480.0)
+            .width(if show_build { SPLIT_PANEL_WIDTH } else { 480.0 })
             .headline(headline)
             .close_button("Close")
             .content(dialog_content(body))
@@ -41,40 +52,224 @@ impl JavaClientView {
                             cx.notify();
                         })),
                 ),
-            None if is_running => dialog
-                // Minimizes the dialog; the job itself keeps running and
-                // shows a live pill in the top bar.
-                .action(text_action(
-                    "rust-job-background",
-                    if job.kind == JobKind::Prepare {
-                        "Download in background"
-                    } else {
-                        "Continue in background"
-                    },
-                    cx,
-                    Self::close_rust_job,
-                ))
-                .action(text_action(
-                    "rust-job-cancel",
-                    if is_cancelling { "Cancelling…" } else { "Cancel" },
-                    cx,
-                    |this, cx| {
-                        if let Some(job) = &this.rust_job {
-                            job.link.cancel();
-                        }
-                        cx.notify();
-                    },
-                )),
-            None => dialog
-                .action(text_action("rust-job-close", "Close", cx, Self::close_rust_job))
-                .action(
-                    material_button("rust-job-retry", ButtonVariant::Filled)
-                        .icon(button_icon("refresh"))
-                        .child("Retry")
-                        .on_click(cx.listener(|this, _, _, cx| this.retry_rust_job(cx))),
-                ),
+            None if is_running => {
+                if involves_build {
+                    dialog = dialog.action(text_action(
+                        "rust-job-build",
+                        if show_build { "Hide build" } else { "Show build" },
+                        cx,
+                        Self::toggle_rust_build,
+                    ));
+                }
+                dialog
+                    // Minimizes the dialog; the job itself keeps running and
+                    // shows a live pill in the top bar.
+                    .action(text_action(
+                        "rust-job-background",
+                        if job.kind == JobKind::Prepare {
+                            "Download in background"
+                        } else {
+                            "Continue in background"
+                        },
+                        cx,
+                        Self::close_rust_job,
+                    ))
+                    .action(text_action(
+                        "rust-job-cancel",
+                        if is_cancelling { "Cancelling…" } else { "Cancel" },
+                        cx,
+                        |this, cx| {
+                            if let Some(job) = &this.rust_job {
+                                job.link.cancel();
+                            }
+                            cx.notify();
+                        },
+                    ))
+            }
+            None => {
+                if show_build {
+                    dialog = dialog.action(text_action(
+                        "rust-job-build",
+                        "Hide build",
+                        cx,
+                        Self::toggle_rust_build,
+                    ));
+                }
+                dialog
+                    .action(text_action("rust-job-close", "Close", cx, Self::close_rust_job))
+                    .action(
+                        material_button("rust-job-retry", ButtonVariant::Filled)
+                            .icon(button_icon("refresh"))
+                            .child("Retry")
+                            .on_click(cx.listener(|this, _, _, cx| this.retry_rust_job(cx))),
+                    )
+            }
         };
-        self.dialog_layer("rust-job-dialog", dialog, Self::close_rust_job, cx)
+        let surface = if show_build {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(rem(18.0))
+                .child(dialog)
+                .child(self.build_status_panel())
+                .into_any_element()
+        } else {
+            dialog.into_any_element()
+        };
+        self.dialog_layer("rust-job-dialog", surface, Self::close_rust_job, cx)
+    }
+
+    /// Toggle the right-hand Build Status panel for the active job.
+    pub(super) fn toggle_rust_build(&mut self, cx: &mut Context<Self>) {
+        let opened = self
+            .rust_job
+            .as_mut()
+            .filter(|job| job.involves_build())
+            .is_some_and(|job| {
+                job.show_build = !job.show_build;
+                job.show_build
+            });
+        if opened {
+            // A newly opened panel starts at the latest compiler line.
+            self.rust_build_scroll = ScrollHandle::new();
+            self.rust_build_seen = 0;
+        }
+        cx.notify();
+    }
+
+    /// The Material 3 card beside the Status Menu: live status and the
+    /// builder's own stdout/stderr in a scrollable monospace log.
+    fn build_status_panel(&mut self) -> AnyElement {
+        let (lines, count, status, status_role) = {
+            let Some(job) = self.rust_job.as_ref() else {
+                return div().into_any_element();
+            };
+            let progress = job.link.progress();
+            let lines = progress.lines.iter().cloned().collect::<Vec<_>>();
+            let count = progress.line_count;
+            let status = build_status_line(job, &progress);
+            (lines, count, status, status_ink(job, &progress))
+        };
+        // Follow new lines unless the player scrolled up to read earlier ones.
+        let scroll = &self.rust_build_scroll;
+        let at_bottom = scroll.offset().y <= BUILD_LOG_FOLLOW_SLACK - scroll.max_offset().y;
+        let first_lines = self.rust_build_seen == 0;
+        if count != self.rust_build_seen && (at_bottom || first_lines) {
+            scroll.scroll_to_bottom();
+        }
+        self.rust_build_seen = count;
+
+        let mut log = div().flex().flex_col().gap(px(2.0));
+        if lines.is_empty() {
+            log = log.child(
+                m3_type(div(), TypeRole::BodySmall)
+                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                    .child("Waiting for the native build to start…"),
+            );
+        } else {
+            for line in &lines {
+                log = log.child(
+                    m3_type(div(), TypeRole::BodySmall)
+                        .font_family(if cfg!(windows) { "Consolas" } else { "monospace" })
+                        .text_color(color(ColorRole::ON_SURFACE))
+                        .child(line.clone()),
+                );
+            }
+        }
+
+        MaterialCard::new("rust-job-build-status", CardVariant::Filled)
+            .w(px(SPLIT_PANEL_WIDTH))
+            .h(px(BUILD_PANEL_HEIGHT))
+            .rounded(px(28.0))
+            .child(
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .gap(rem(14.0))
+                    .p(rem(20.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(rem(10.0))
+                            .child(role_icon("terminal", 20.0, ColorRole::PRIMARY))
+                            .child(
+                                m3_type(div(), TypeRole::TitleMedium)
+                                    .text_color(color(ColorRole::ON_SURFACE))
+                                    .child("Build Status"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(rem(8.0))
+                            .child(
+                                div()
+                                    .size(px(8.0))
+                                    .rounded_full()
+                                    .bg(color(status_role))
+                                    .flex_shrink_0(),
+                            )
+                            .child(
+                                m3_type(div().min_w_0(), TypeRole::BodySmall)
+                                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                    .child(status),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("rust-job-build-log")
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .rounded(px(18.0))
+                            .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
+                            .p(rem(12.0))
+                            .overflow_y_scrollbar()
+                            .track_scroll(&self.rust_build_scroll)
+                            .child(log),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+fn build_status_line(job: &RustJob, progress: &JobProgress) -> String {
+    if let Some(error) = &job.error {
+        let first = error.lines().next().unwrap_or(error);
+        return format!("Stopped: {first}");
+    }
+    if job.link.is_cancelled() {
+        return "Cancelling the build…".to_string();
+    }
+    if progress.step == JobStep::Native {
+        return if progress.message.is_empty() {
+            "Building native mods…".to_string()
+        } else {
+            progress.message.clone()
+        };
+    }
+    if progress.step == JobStep::Start {
+        return "Build finished — starting the game…".to_string();
+    }
+    if progress.step == JobStep::Mods {
+        return "Checking the mods…".to_string();
+    }
+    "Waiting for the native build…".to_string()
+}
+
+fn status_ink(job: &RustJob, progress: &JobProgress) -> ColorRole {
+    if job.error.is_some() {
+        ColorRole::ERROR
+    } else if progress.step == JobStep::Start && job.running {
+        ColorRole::PRIMARY
+    } else {
+        ColorRole::ON_SURFACE_VARIANT
     }
 }
 
@@ -141,7 +336,7 @@ fn question_body(question: &Question) -> Div {
                 div()
                     .id("rust-job-question-items")
                     .max_h(px(220.0))
-                    .overflow_y_scroll()
+                    .overflow_y_scrollbar()
                     .p(rem(12.0))
                     .rounded(px(18.0))
                     .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))

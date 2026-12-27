@@ -613,6 +613,9 @@ pub struct JavaClientView {
     launches: Launches,
     live_games: engine::PerEngine<HashMap<String, LiveGame>>,
     rust_job: Option<rust_job::RustJob>,
+    /// Scroll position and last-seen line count of the Build Status log.
+    rust_build_scroll: ScrollHandle,
+    rust_build_seen: u64,
     profile_editor: ProfileEditor,
     // The Discover mod page (a mod's project content + install flow).
     mod_page: ModPage,
@@ -1101,6 +1104,8 @@ impl JavaClientView {
             launches: Launches::default(),
             live_games: engine::PerEngine::shown(engine::from_settings(stored.engine.as_deref())),
             rust_job: None,
+            rust_build_scroll: ScrollHandle::new(),
+            rust_build_seen: 0,
             profile_editor: ProfileEditor::new(),
             mod_page: ModPage::new(),
             rust_content: RustContent::new(),
