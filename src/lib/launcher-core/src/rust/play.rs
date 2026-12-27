@@ -63,6 +63,11 @@ pub fn signed_in_owner() -> Result<LaunchAccount> {
     Ok(account)
 }
 
+/// The Horizon build the instance at `rel` plays.
+pub fn engine_version(rel: &str) -> Result<String> {
+    Ok(content::instance_config(&instances::dir_of(rel)?)?.loader_version)
+}
+
 /// Make the instance at `rel` playable: download its engine and prepare the
 /// game files, each only when missing. Notes the engine's Minecraft version in
 /// the instance.
@@ -74,7 +79,7 @@ pub fn set_up(
 ) -> Result<Ready> {
     progress(starting(SetupStep::Account));
     require_owner(account)?;
-    let version = content::instance_config(&instances::dir_of(rel)?)?.loader_version;
+    let version = engine_version(rel)?;
     progress(starting(SetupStep::Engine));
     let engine = ensure_engine(&version, progress, cancel)?;
     let minecraft = engine.minecraft_version()?;

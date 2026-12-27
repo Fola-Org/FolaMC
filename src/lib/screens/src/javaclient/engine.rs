@@ -1,6 +1,5 @@
 //! Which engine the client screens are showing. Java and Rust share one
-//! view; Rust mode has its own (still empty) instances and can't start
-//! anything until the Rust engine is wired in.
+//! view; each has its own instances, groups and running games.
 
 use folamc_ui_kit::assets::Engine;
 use gpui_kit::Context;
@@ -76,6 +75,49 @@ pub(super) fn create_instance(
     }
 }
 
+/// One `T` for each engine: a Java and a Rust instance can have the same
+/// folder name. Reads as the one of the engine on screen.
+#[derive(Default)]
+pub(super) struct PerEngine<T> {
+    java: T,
+    rust: T,
+    shows_rust: bool,
+}
+
+impl<T: Default> PerEngine<T> {
+    pub(super) fn shown(engine: Engine) -> Self {
+        Self { shows_rust: engine == Engine::Rust, ..Default::default() }
+    }
+}
+
+impl<T> PerEngine<T> {
+    pub(super) fn show(&mut self, engine: Engine) {
+        self.shows_rust = engine == Engine::Rust;
+    }
+
+    pub(super) fn of(&self, engine: Engine) -> &T {
+        match engine {
+            Engine::Java => &self.java,
+            Engine::Rust => &self.rust,
+        }
+    }
+
+    pub(super) fn of_mut(&mut self, engine: Engine) -> &mut T {
+        match engine {
+            Engine::Java => &mut self.java,
+            Engine::Rust => &mut self.rust,
+        }
+    }
+}
+
+impl<T> std::ops::Deref for PerEngine<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        self.of(if self.shows_rust { Engine::Rust } else { Engine::Java })
+    }
+}
+
 impl JavaClientView {
     /// The instances folder of the engine on screen.
     pub(super) fn instances_base(&self) -> anyhow::Result<PathBuf> {
@@ -127,6 +169,7 @@ impl JavaClientView {
             return;
         }
         self.engine = engine;
+        self.live_games.show(engine);
         self.open_instance = None;
         self.console_fullscreen = false;
         self.play_menu_open = false;
@@ -135,7 +178,7 @@ impl JavaClientView {
         self.open_tile_menu_slug = None;
         self.open_group_menu_id = None;
         self.create_group_open = false;
-        self.dialogs.create_open = false;
+        self.close_create_dialog(cx);
         self.dialogs.import_open = false;
         self.gallery = Self::new_gallery(engine, cx);
         if self.selected_nav == GALLERY_NAV {
@@ -169,6 +212,16 @@ mod tests {
         for engine in [Engine::Java, Engine::Rust] {
             assert!(from_settings(Some(settings_id(engine))) == engine);
         }
+    }
+
+    #[test]
+    fn equal_folder_names_stay_apart() {
+        let mut names = PerEngine::<Vec<&str>>::default();
+        names.of_mut(Engine::Rust).push("pack");
+
+        assert!(names.is_empty() && names.of(Engine::Java).is_empty());
+        names.show(Engine::Rust);
+        assert_eq!(*names, ["pack"]);
     }
 
     #[test]

@@ -496,7 +496,7 @@ impl JavaClientView {
         cx: &mut Context<Self>,
     ) {
         if cfg.engine == rust_instances::ENGINE {
-            self.rust_mode_blocks(cx);
+            self.start_rust_job(super::rust_job::JobKind::Prepare, &rel, cx);
             return;
         }
         let version = cfg.game_version.clone();
@@ -2310,120 +2310,7 @@ impl JavaClientView {
             format!("{} — something went wrong", preparing.flow.title())
         };
 
-        let mut steps_col = div().flex().flex_col().gap(rem(14.0));
-        // The bouncy entrance token for the step rows (M3E expressive
-        // damping 0.65 — rows land with the jelly overshoot).
-        let bouncy_token = folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL;
-        for (step_idx, step) in preparing.steps.iter().enumerate() {
-            let (icon_el, frac, is_running) = match &step.status {
-                StepStatus::Pending => (
-                    role_icon("schedule", 20.0, ColorRole::ON_SURFACE_VARIANT).into_any_element(),
-                    None,
-                    false,
-                ),
-                StepStatus::Running(f) => {
-                    // The circular download animation — spins while the
-                    // step runs; the arc length grows with the fraction.
-                    (
-                        m3_circular_download(22.0, now_ms, *f).into_any_element(),
-                        Some(*f),
-                        true,
-                    )
-                }
-                StepStatus::Done => (
-                    role_icon("check_circle", 20.0, ColorRole::PRIMARY).into_any_element(),
-                    None,
-                    false,
-                ),
-                StepStatus::Failed(_) => (
-                    role_icon("error", 20.0, ColorRole::ERROR).into_any_element(),
-                    None,
-                    false,
-                ),
-            };
-
-            let mut row = div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(rem(8.0))
-                .opacity(match &step.status {
-                    StepStatus::Pending => 0.55,
-                    _ => 1.0,
-                })
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(rem(12.0))
-                        .child(
-                            div()
-                                .size(px(22.0))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(icon_el),
-                        )
-                        .child(
-                            m3_type(div(), TypeRole::BodyLarge)
-                                .text_color(color(match &step.status {
-                                    StepStatus::Failed(_) => ColorRole::ERROR,
-                                    _ => ColorRole::ON_SURFACE,
-                                }))
-                                .child(step.label.clone()),
-                        )
-                        .child(div().flex_1())
-                        .when(!step.detail.is_empty(), |row| {
-                            // Picture 4: the numbers at the right end of the
-                            // active row — "451 / 5129 files · 8%".
-                            row.child(
-                                m3_type(div(), TypeRole::LabelMedium)
-                                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                                    .child(step.detail.clone()),
-                            )
-                        }));
-
-            if is_running {
-                // The M3 Expressive linear indicator under the active row.
-                row = row.child(m3_linear_indicator(*frac.as_ref().unwrap_or(&0.0), now_ms));
-            }
-            if let StepStatus::Failed(message) = &step.status {
-                row = row.child(
-                    m3_type(div(), TypeRole::BodySmall)
-                        .text_color(color(ColorRole::ERROR))
-                        .child(message.clone()),
-                );
-            }
-            // Every step row enters on the bouncy spring, staggered 90ms
-            // apart — appear + slide-up with overshoot, never a static pop.
-            let delay_ms = 90 * step_idx as u64;
-            let row_anim = gpui_kit::Animation::new(std::time::Duration::from_millis(
-                delay_ms + bouncy_token.duration_ms,
-            ))
-            .with_easing(folamc_ui_kit::xml::motion::easing(bouncy_token));
-            let gate = if delay_ms == 0 {
-                0.0
-            } else {
-                (delay_ms as f32 / (delay_ms + bouncy_token.duration_ms) as f32).clamp(0.0, 0.9)
-            };
-            steps_col = steps_col.child(
-                div()
-                    .id(SharedString::from(format!("preparing-step-row-{step_idx}")))
-                    .with_animation("preparing-step-enter", row_anim, move |el, delta| {
-                        // Unclamped t: rows spring past their rest offset.
-                        let t = if gate > 0.0 {
-                            (delta - gate) / (1.0 - gate)
-                        } else {
-                            delta
-                        };
-                        el.mt(px(8.0 * (1.0 - t))).opacity(t.clamp(0.0, 1.0))
-                    })
-                    .child(row),
-            );
-        }
-
-        let mut body = div().flex().flex_col().gap(rem(16.0)).child(steps_col);
+        let mut body = div().flex().flex_col().gap(rem(16.0)).child(render_steps(&preparing.steps, now_ms));
         if let Some(message) = &error {
             body = body.child(
                 div()
@@ -2478,6 +2365,123 @@ impl JavaClientView {
         }
         dialog
     }
+}
+
+/// The step rows of a preparing dialog.
+pub(super) fn render_steps(steps: &[PreparingStep], now_ms: f64) -> Div {
+    let mut steps_col = div().flex().flex_col().gap(rem(14.0));
+    // The bouncy entrance token for the step rows (M3E expressive
+    // damping 0.65 — rows land with the jelly overshoot).
+    let bouncy_token = folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL;
+    for (step_idx, step) in steps.iter().enumerate() {
+        let (icon_el, frac, is_running) = match &step.status {
+            StepStatus::Pending => (
+                role_icon("schedule", 20.0, ColorRole::ON_SURFACE_VARIANT).into_any_element(),
+                None,
+                false,
+            ),
+            StepStatus::Running(f) => {
+                // The circular download animation — spins while the
+                // step runs; the arc length grows with the fraction.
+                (
+                    m3_circular_download(22.0, now_ms, *f).into_any_element(),
+                    Some(*f),
+                    true,
+                )
+            }
+            StepStatus::Done => (
+                role_icon("check_circle", 20.0, ColorRole::PRIMARY).into_any_element(),
+                None,
+                false,
+            ),
+            StepStatus::Failed(_) => (
+                role_icon("error", 20.0, ColorRole::ERROR).into_any_element(),
+                None,
+                false,
+            ),
+        };
+
+        let mut row = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(rem(8.0))
+            .opacity(match &step.status {
+                StepStatus::Pending => 0.55,
+                _ => 1.0,
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(rem(12.0))
+                    .child(
+                        div()
+                            .size(px(22.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon_el),
+                    )
+                    .child(
+                        m3_type(div(), TypeRole::BodyLarge)
+                            .text_color(color(match &step.status {
+                                StepStatus::Failed(_) => ColorRole::ERROR,
+                                _ => ColorRole::ON_SURFACE,
+                            }))
+                            .child(step.label.clone()),
+                    )
+                    .child(div().flex_1())
+                    .when(!step.detail.is_empty(), |row| {
+                        // Picture 4: the numbers at the right end of the
+                        // active row — "451 / 5129 files · 8%".
+                        row.child(
+                            m3_type(div(), TypeRole::LabelMedium)
+                                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                .child(step.detail.clone()),
+                        )
+                    }));
+
+        if is_running {
+            // The M3 Expressive linear indicator under the active row.
+            row = row.child(m3_linear_indicator(*frac.as_ref().unwrap_or(&0.0), now_ms));
+        }
+        if let StepStatus::Failed(message) = &step.status {
+            row = row.child(
+                m3_type(div(), TypeRole::BodySmall)
+                    .text_color(color(ColorRole::ERROR))
+                    .child(message.clone()),
+            );
+        }
+        // Every step row enters on the bouncy spring, staggered 90ms
+        // apart — appear + slide-up with overshoot, never a static pop.
+        let delay_ms = 90 * step_idx as u64;
+        let row_anim = gpui_kit::Animation::new(std::time::Duration::from_millis(
+            delay_ms + bouncy_token.duration_ms,
+        ))
+        .with_easing(folamc_ui_kit::xml::motion::easing(bouncy_token));
+        let gate = if delay_ms == 0 {
+            0.0
+        } else {
+            (delay_ms as f32 / (delay_ms + bouncy_token.duration_ms) as f32).clamp(0.0, 0.9)
+        };
+        steps_col = steps_col.child(
+            div()
+                .id(SharedString::from(format!("preparing-step-row-{step_idx}")))
+                .with_animation("preparing-step-enter", row_anim, move |el, delta| {
+                    // Unclamped t: rows spring past their rest offset.
+                    let t = if gate > 0.0 {
+                        (delta - gate) / (1.0 - gate)
+                    } else {
+                        delta
+                    };
+                    el.mt(px(8.0 * (1.0 - t))).opacity(t.clamp(0.0, 1.0))
+                })
+                .child(row),
+        );
+    }
+    steps_col
 }
 
 /// The circular download indicator: the MUI "circular with track" ring —

@@ -623,10 +623,7 @@ impl Render for Gallery {
 
 impl JavaClientView {
     pub(super) fn new_gallery(engine: Engine, cx: &mut Context<Self>) -> Entity<Gallery> {
-        let load: LoadFolders = match engine {
-            Engine::Java => Arc::new(load_gallery),
-            Engine::Rust => Arc::new(Vec::new),
-        };
+        let load: LoadFolders = Arc::new(move || load_gallery(engine));
         let gallery = cx.new(|_| Gallery::new(load));
         // The viewer layer is mounted by this view, not by the gallery's page.
         cx.observe(&gallery, |_, _, cx| cx.notify()).detach();

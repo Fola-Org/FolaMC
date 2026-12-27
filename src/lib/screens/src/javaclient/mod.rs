@@ -44,6 +44,12 @@ mod modpack;
 mod modpack_groupselect;
 mod modpage;
 mod preparing;
+mod rust_console;
+mod rust_create;
+mod rust_edit;
+mod rust_job;
+mod rust_job_dialog;
+mod rust_play;
 pub(crate) mod settings;
 mod skin3d;
 mod skin_create;
@@ -557,7 +563,8 @@ pub struct JavaClientView {
     // the running games (keyed by rel, each with its live console) and
     // the visual <instancename>.json editor.
     launches: Launches,
-    live_games: HashMap<String, LiveGame>,
+    live_games: engine::PerEngine<HashMap<String, LiveGame>>,
+    rust_job: Option<rust_job::RustJob>,
     profile_editor: ProfileEditor,
     // The Discover mod page (a mod's project content + install flow).
     mod_page: ModPage,
@@ -1029,7 +1036,8 @@ impl JavaClientView {
             content_anim_start_ms: now,
             dialogs,
             launches: Launches::default(),
-            live_games: HashMap::new(),
+            live_games: engine::PerEngine::shown(engine::from_settings(stored.engine.as_deref())),
+            rust_job: None,
             profile_editor: ProfileEditor::new(),
             mod_page: ModPage::new(),
             update_check: UpdateCheck::new(),
@@ -1084,6 +1092,8 @@ impl JavaClientView {
             });
         })
         .detach();
+
+        cx.on_app_quit(|this, cx| this.end_rust_job_on_quit(cx)).detach();
 
         // Startup fetch gating: work-offline starts from the disk cache and
         // auto-update-off keeps Discover on cached data until an explicit
@@ -3362,7 +3372,8 @@ impl Render for JavaClientView {
         // A running game keeps requesting frames — that is what makes the
         // Console tab stream (tick_live_games polls the child + shows new
         // lines each frame).
-        let games_live = self.tick_live_games(now_ms);
+        let games_live = self.tick_live_games(cx);
+        let rust_job_live = self.tick_rust_job(cx);
         let job_live = self.tick_modpack_job(now_ms);
         // The launching popup's indicators (the spinning circular ring +
         // the travelling linear bar) animate while it is open.
@@ -3411,6 +3422,7 @@ impl Render for JavaClientView {
                     && now_ms - self.settings.update.source_switched_ms < 600.0));
         if animating
             || games_live
+            || rust_job_live
             || job_live
             || launch_live
             || mod_page_live
@@ -3657,6 +3669,13 @@ impl Render for JavaClientView {
         } else {
             div().into_any_element()
         };
+        let shows_rust_job =
+            !shows_java_jobs && self.rust_job.as_ref().is_some_and(|job| job.open);
+        let rust_job_dialog = if shows_rust_job {
+            self.render_rust_job_dialog(cx)
+        } else {
+            div().into_any_element()
+        };
         let profile_editor_dialog = if self.profile_editor.open {
             self.render_profile_editor(window, cx).into_any_element()
         } else {
@@ -3848,6 +3867,7 @@ impl Render for JavaClientView {
             .child(preparing_dialog)
             .child(java_picker_dialog)
             .child(launching_dialog)
+            .child(rust_job_dialog)
             .child(profile_editor_dialog)
             .child(mod_page_dialog)
             .child(update_check_dialog)
@@ -3871,6 +3891,9 @@ impl Render for JavaClientView {
 
 impl Drop for JavaClientView {
     fn drop(&mut self) {
+        if let Some(job) = &self.rust_job {
+            job.link.cancel();
+        }
         // SUPER CHECK (thread leak): the icon workers block on the queue
         // condvar; wake them so they observe the shutdown flag and exit.
         self.icon_shutdown
