@@ -30,6 +30,8 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+pub mod catalog;
+
 use crate::config;
 
 // ─── Paths ─────────────────────────────────────────────────────────────────
