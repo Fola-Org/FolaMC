@@ -509,6 +509,12 @@ pub struct JavaClientView {
     open_server: Option<String>,
     /// The create-server wizard's text inputs (cleared when it closes).
     server_inputs: servers::ServerInputs,
+    /// The hosting menu's active tab (0 Overview · 1 Console · 2 Files · 3 Settings).
+    server_host_tab: u8,
+    /// The running server process + its tailed output.
+    server_proc: Option<servers::ServerProc>,
+    /// The Files tab's snapshot of the open host's folder.
+    server_files: Vec<servers::HostFile>,
     instance_entries: Vec<instances::InstanceEntry>,
     /// The Instances tab's persisted layout (group order + collapse).
     instances_layout: crate::launcher::java::layout::InstanceLayout,
@@ -1017,6 +1023,9 @@ impl JavaClientView {
             server_creating: None,
             open_server: None,
             server_inputs: Default::default(),
+            server_host_tab: 0,
+            server_proc: None,
+            server_files: Vec::new(),
             instance_entries: Vec::new(),
             instances_layout: Default::default(),
             open_tile_menu_slug: None,
@@ -3572,7 +3581,7 @@ impl Render for JavaClientView {
                     gallery::GALLERY_NAV => self.render_gallery_tab(),
                     5 => {
                         if self.open_server.is_some() {
-                            self.render_server_host_view(now_ms, cx)
+                            self.render_server_host_view(now_ms, window, cx)
                         } else {
                             self.render_servers_tab(now_ms, window, cx)
                         }

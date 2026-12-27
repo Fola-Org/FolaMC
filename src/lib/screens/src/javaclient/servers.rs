@@ -102,6 +102,8 @@ pub(super) struct ServerInputs {
     pub motd: Option<Entity<InputState>>,
     pub seed: Option<Entity<InputState>>,
     pub world_source: Option<Entity<InputState>>,
+    /// The hosting Settings tab's MOTD editor.
+    pub settings_motd: Option<Entity<InputState>>,
 }
 
 impl JavaClientView {
@@ -138,6 +140,9 @@ impl JavaClientView {
     /// Close the wizard.
     pub(super) fn close_server_wizard(&mut self, cx: &mut Context<Self>) {
         self.server_wizard = None;
+        // The inputs re-seed from the next wizard's defaults — a stale
+        // field must never leak into a fresh wizard.
+        self.server_inputs = Default::default();
         cx.notify();
     }
 
@@ -1261,28 +1266,231 @@ fn segmented_choice_row(
         .into_any_element()
 }
 
-// ─── The hosting detail (basic shell — the full hosting menu follows) ──────
+// ─── The hosting menu ──────────────────────────────────────────────────────
+
+/// A running server process + its tailed output.
+pub(super) struct ServerProc {
+    pub child: std::process::Child,
+    pub logs: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    /// The host this process belongs to.
+    pub host: String,
+}
+
+/// One entry of the host folder listing (the Files tab).
+#[derive(Clone, PartialEq, Debug)]
+pub(super) struct HostFile {
+    pub name: String,
+    pub size: u64,
+    pub is_dir: bool,
+}
+
+/// The hosting navigation — a server-hosting panel's tabs in the
+/// Instance menu's theme.
+const HOST_TABS: [(&str, &str); 4] = [
+    ("Overview", "home"),
+    ("Console", "terminal"),
+    ("Files", "folder"),
+    ("Settings", "settings"),
+];
 
 impl JavaClientView {
     /// Open a server card's hosting view.
     pub(super) fn open_server_host(&mut self, name: &str, cx: &mut Context<Self>) {
         self.open_server = Some(name.to_string());
+        self.server_host_tab = 0;
+        self.refresh_server_files();
         cx.notify();
     }
 
-    /// Back to the server list.
+    /// Back to the server list (the process keeps running).
     pub(super) fn close_server_host(&mut self, cx: &mut Context<Self>) {
         self.open_server = None;
         cx.notify();
     }
 
-    /// The open server's view — the hosting menu's shell with the
-    /// Overview facts (Console / Files / Settings land in the hosting
-    /// menu part).
-    pub(super) fn render_server_host_view(&mut self, now_ms: f64, cx: &mut Context<Self>) -> AnyElement {
+    /// Snapshot the open host's folder for the Files tab.
+    fn refresh_server_files(&mut self) {
+        self.server_files.clear();
+        let Some(name) = self.open_server.clone() else {
+            return;
+        };
+        let Ok(dir) = launcher_core::server::host_dir(&name) else {
+            return;
+        };
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            return;
+        };
+        let mut files: Vec<HostFile> = entries
+            .flatten()
+            .map(|entry| {
+                let is_dir = entry.path().is_dir();
+                let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                HostFile {
+                    name: entry.file_name().to_string_lossy().to_string(),
+                    size,
+                    is_dir,
+                }
+            })
+            .collect();
+        files.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.cmp(&b.name)));
+        self.server_files = files;
+    }
+
+    /// Start the open host's engine — the SHARED jar, run in the host's
+    /// own folder so the world and properties land there.
+    pub(super) fn start_server(&mut self, cx: &mut Context<Self>) {
+        let Some(name) = self.open_server.clone() else {
+            return;
+        };
+        if self.server_proc.is_some() {
+            self.set_notice("The server is already running.", true, cx);
+            return;
+        }
+        let Ok(host) = launcher_core::server::host::load(&name) else {
+            self.set_notice("The server's manifest could not be read.", true, cx);
+            return;
+        };
+        let Ok(host_path) = launcher_core::server::host_dir(&name) else {
+            self.set_notice("The server's folder could not be resolved.", true, cx);
+            return;
+        };
+        let engine = launcher_core::server::store::engine_path(
+            host.software,
+            &host.engine_version,
+            &host.engine_file,
+        );
+        let Ok(engine) = engine else {
+            self.set_notice("The shared engine could not be resolved.", true, cx);
+            return;
+        };
+        if !engine.is_file() {
+            self.set_notice(
+                "The shared engine is missing — recreate the server to download it.",
+                true,
+                cx,
+            );
+            return;
+        }
+
+        let mut command = if host.software.java_based() {
+            let Some((java, _major, _label)) =
+                crate::launcher::java::javamanager::detect_any_java()
+            else {
+                self.set_notice("No Java runtime found — install one in Settings.", true, cx);
+                return;
+            };
+            let mut command = std::process::Command::new(java);
+            command.arg("-Xms1G").arg("-Xmx2G").arg("-jar").arg(&engine).arg("nogui");
+            command
+        } else {
+            let mut command = std::process::Command::new(&engine);
+            command.arg("nogui");
+            command
+        };
+        command
+            .current_dir(&host_path)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .stdin(std::process::Stdio::null());
+
+        match command.spawn() {
+            Ok(mut child) => {
+                let logs = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+                if let Some(stdout) = child.stdout.take() {
+                    let logs = logs.clone();
+                    std::thread::spawn(move || {
+                        use std::io::BufRead;
+                        let reader = std::io::BufReader::new(stdout);
+                        for line in reader.lines().map_while(Result::ok) {
+                            let mut buffer = logs.lock().unwrap();
+                            if buffer.len() > 500 {
+                                buffer.remove(0);
+                            }
+                            buffer.push(line);
+                        }
+                    });
+                }
+                if let Some(stderr) = child.stderr.take() {
+                    let logs = logs.clone();
+                    std::thread::spawn(move || {
+                        use std::io::BufRead;
+                        let reader = std::io::BufReader::new(stderr);
+                        for line in reader.lines().map_while(Result::ok) {
+                            let mut buffer = logs.lock().unwrap();
+                            if buffer.len() > 500 {
+                                buffer.remove(0);
+                            }
+                            buffer.push(line);
+                        }
+                    });
+                }
+                self.server_proc = Some(ServerProc {
+                    child,
+                    logs,
+                    host: name.clone(),
+                });
+                self.server_host_tab = 1;
+                self.set_notice(format!("Started — {name}"), false, cx);
+            }
+            Err(err) => {
+                self.set_notice(format!("The server did not start — {err}"), true, cx);
+            }
+        }
+    }
+
+    /// Stop the running server process.
+    pub(super) fn stop_server(&mut self, cx: &mut Context<Self>) {
+        let Some(mut proc) = self.server_proc.take() else {
+            return;
+        };
+        let name = proc.host.clone();
+        let _ = proc.child.kill();
+        let _ = proc.child.wait();
+        self.set_notice(format!("Stopped — {name}"), false, cx);
+    }
+
+    /// Save the Settings tab's edits: rewrite the manifest and the
+    /// properties file from the edited host.
+    pub(super) fn save_server_settings(&mut self, edited: launcher_core::server::ServerHost, cx: &mut Context<Self>) {
+        let name = edited.name.clone();
+        let dir = launcher_core::server::host_dir(&name);
+        let Ok(dir) = dir else {
+            self.set_notice("The server's folder could not be resolved.", true, cx);
+            return;
+        };
+        let manifest = dir.join(launcher_core::server::host::HOST_MANIFEST_NAME);
+        let write_manifest = serde_json::to_string_pretty(&edited)
+            .map_err(|e| e.to_string())
+            .and_then(|text| std::fs::write(&manifest, text).map_err(|e| e.to_string()));
+        let write_props = std::fs::write(
+            dir.join("server.properties"),
+            launcher_core::server::host::properties_text(&edited),
+        )
+        .map_err(|e| e.to_string());
+        match write_manifest.and(write_props) {
+            Ok(()) => {
+                self.set_notice(format!("Saved — {name}"), false, cx);
+                self.reload_server_hosts(cx);
+            }
+            Err(err) => {
+                self.set_notice(format!("Not saved — {err}"), true, cx);
+            }
+        }
+    }
+
+    /// The open server's hosting menu — a hosting navigation bar
+    /// (Overview / Console / Files / Settings) in the Instance menu's
+    /// theme, with Start / Stop.
+    pub(super) fn render_server_host_view(&mut self, now_ms: f64, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = self.content_anim_progress(now_ms, 0).1.clamp(0.0, 1.0);
         let name = self.open_server.clone().unwrap_or_default();
         let host = launcher_core::server::host::load(&name).ok();
+        let running = self
+            .server_proc
+            .as_ref()
+            .map(|proc| proc.host == name)
+            .unwrap_or(false);
+        let active_tab = self.server_host_tab as usize;
 
         let header = div()
             .w_full()
@@ -1301,74 +1509,89 @@ impl JavaClientView {
                 m3_type(div(), TypeRole::HeadlineSmall)
                     .text_color(color(ColorRole::ON_SURFACE))
                     .child(name.clone()),
-            );
+            )
+            .child(
+                div().flex_1().child(
+                    div()
+                        .px(rem(10.0))
+                        .py(rem(3.0))
+                        .rounded_full()
+                        .bg(color(ColorRole::SECONDARY_CONTAINER))
+                        .child(
+                            m3_type(div(), TypeRole::LabelSmall)
+                                .text_color(color(ColorRole::ON_SECONDARY_CONTAINER))
+                                .child(if running { "Running" } else { "Stopped" }),
+                        ),
+                ),
+            )
+            .child(if running {
+                material_button("java-server-stop", ButtonVariant::Filled)
+                    .icon(button_icon("stop"))
+                    .child("Stop")
+                    .on_click(cx.listener(|this, _, _, cx| this.stop_server(cx)))
+            } else {
+                material_button("java-server-start", ButtonVariant::Filled)
+                    .icon(button_icon("play_arrow"))
+                    .child("Start")
+                    .on_click(cx.listener(|this, _, _, cx| this.start_server(cx)))
+            });
 
-        let body: AnyElement = match host {
-            Some(host) => {
-                let facts = [
-                    ("Software", host.software.label().to_string()),
-                    ("Minecraft", host.mc_version.clone()),
-                    (
-                        "Modloader",
-                        host.loader_version.clone().unwrap_or_else(|| "—".to_string()),
-                    ),
-                    ("World", match &host.world {
-                        launcher_core::server::WorldChoice::New => "New world".to_string(),
-                        launcher_core::server::WorldChoice::Existing { source } => {
-                            format!("Copied from {source}")
+        // The hosting navigation — vertical, the Instance menu's theme.
+        let mut nav = div().flex().flex_col().gap(rem(4.0));
+        for (idx, (label, icon)) in HOST_TABS.iter().enumerate() {
+            let selected = idx == active_tab;
+            nav = nav.child(
+                div()
+                    .id(format!("java-server-host-tab-{idx}"))
+                    .px(rem(14.0))
+                    .py(rem(10.0))
+                    .rounded(px(14.0))
+                    .cursor_pointer()
+                    .bg(if selected {
+                        color(ColorRole::SECONDARY_CONTAINER)
+                    } else {
+                        gpui_kit::rgb(0x000000).alpha(0.0)
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.server_host_tab = idx as u8;
+                        if idx == 2 {
+                            this.refresh_server_files();
                         }
-                    }),
-                    ("Game mode", host.game_mode.label().to_string()),
-                    ("Difficulty", host.difficulty.label().to_string()),
-                    ("Who can join", host.join.label().to_string()),
-                    (
-                        "Offline accounts",
-                        if host.offline_accounts { "Allowed".to_string() } else { "Blocked".to_string() },
-                    ),
-                ];
-                let mut list = div().flex().flex_col().gap(rem(8.0));
-                for (label, value) in facts {
-                    list = list.child(
+                        cx.notify();
+                    }))
+                    .child(
                         div()
                             .flex()
                             .flex_row()
                             .items_center()
-                            .justify_between()
-                            .px(rem(16.0))
-                            .py(rem(10.0))
-                            .rounded(px(16.0))
-                            .bg(color(ColorRole::SURFACE_CONTAINER))
+                            .gap(rem(10.0))
+                            .child(role_icon(
+                                icon,
+                                18.0,
+                                if selected {
+                                    ColorRole::ON_SECONDARY_CONTAINER
+                                } else {
+                                    ColorRole::ON_SURFACE_VARIANT
+                                },
+                            ))
                             .child(
-                                m3_type(div(), TypeRole::BodyMedium)
-                                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                                    .child(label),
-                            )
-                            .child(
-                                m3_type(div(), TypeRole::BodyMedium)
-                                    .text_color(color(ColorRole::ON_SURFACE))
-                                    .child(value),
+                                m3_type(div(), TypeRole::LabelLarge)
+                                    .text_color(if selected {
+                                        color(ColorRole::ON_SECONDARY_CONTAINER)
+                                    } else {
+                                        color(ColorRole::ON_SURFACE_VARIANT)
+                                    })
+                                    .child(label.to_string()),
                             ),
-                    );
-                }
-                div()
-                    .id("java-server-host-facts")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(list)
-                    .into_any_element()
-            }
-            None => div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    m3_type(div(), TypeRole::BodyLarge)
-                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                        .child("This server's manifest could not be read."),
-                )
-                .into_any_element(),
+                    ),
+            );
+        }
+
+        let content = match active_tab {
+            0 => self.render_server_overview(&host, cx),
+            1 => self.render_server_console(&name, cx),
+            2 => self.render_server_files(cx),
+            _ => self.render_server_settings(host.as_ref(), window, cx),
         };
 
         div()
@@ -1378,8 +1601,340 @@ impl JavaClientView {
             .gap(rem(14.0))
             .pl(rem(4.0))
             .child(header)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_row()
+                    .gap(rem(16.0))
+                    .child(div().flex().flex_col().child(nav))
+                    .child(div().flex_1().min_w_0().flex().flex_col().child(content)),
+            )
+            .into_any_element()
+    }
+
+    /// Overview — the host's facts.
+    fn render_server_overview(
+        &mut self,
+        host: &Option<launcher_core::server::ServerHost>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let _ = cx;
+        let Some(host) = host else {
+            return m3_type(div(), TypeRole::BodyLarge)
+                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                .child("This server's manifest could not be read.")
+                .into_any_element();
+        };
+        let facts = [
+            ("Software", host.software.label().to_string()),
+            ("Minecraft", host.mc_version.clone()),
+            (
+                "Modloader",
+                host.loader_version.clone().unwrap_or_else(|| "—".to_string()),
+            ),
+            ("Engine", format!("{} (shared)", host.engine_file)),
+            (
+                "World",
+                match &host.world {
+                    launcher_core::server::WorldChoice::New => "New world".to_string(),
+                    launcher_core::server::WorldChoice::Existing { source } => {
+                        format!("Copied from {source}")
+                    }
+                },
+            ),
+            ("Game mode", host.game_mode.label().to_string()),
+            ("Difficulty", host.difficulty.label().to_string()),
+            ("Who can join", host.join.label().to_string()),
+            (
+                "Offline accounts",
+                if host.offline_accounts {
+                    "Allowed".to_string()
+                } else {
+                    "Blocked".to_string()
+                },
+            ),
+            (
+                "Folder",
+                launcher_core::server::host_dir(&host.name)
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default(),
+            ),
+        ];
+        let mut list = div().flex().flex_col().gap(rem(8.0));
+        for (label, value) in facts {
+            list = list.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .px(rem(16.0))
+                    .py(rem(10.0))
+                    .rounded(px(16.0))
+                    .bg(color(ColorRole::SURFACE_CONTAINER))
+                    .child(
+                        m3_type(div(), TypeRole::BodyMedium)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .child(label),
+                    )
+                    .child(
+                        m3_type(div(), TypeRole::BodyMedium)
+                            .text_color(color(ColorRole::ON_SURFACE))
+                            .child(value),
+                    ),
+            );
+        }
+        div()
+            .id("java-server-overview")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(list)
+            .into_any_element()
+    }
+
+    /// Console — the live server output.
+    fn render_server_console(&mut self, name: &str, cx: &mut Context<Self>) -> AnyElement {
+        let _ = cx;
+        let lines: Vec<String> = match self.server_proc.as_ref() {
+            Some(proc) if proc.host == name => proc.logs.lock().map(|l| l.clone()).unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        let body: AnyElement = if lines.is_empty() {
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    m3_type(div(), TypeRole::BodyMedium)
+                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                        .child("The console is quiet — start the server to see its output here."),
+                )
+                .into_any_element()
+        } else {
+            let mut col = div().flex().flex_col().gap(px(2.0)).p(rem(12.0));
+            for line in lines.iter().rev().take(200).rev() {
+                col = col.child(
+                    m3_type(div(), TypeRole::BodySmall)
+                        .text_color(color(ColorRole::ON_SURFACE))
+                        .child(line.clone()),
+                );
+            }
+            div()
+                .id("java-server-console")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(col)
+                .into_any_element()
+        };
+        div()
+            .flex_1()
+            .min_h_0()
+            .rounded(px(16.0))
+            .bg(color(ColorRole::SURFACE_CONTAINER))
+            .flex()
+            .flex_col()
             .child(body)
             .into_any_element()
+    }
+
+    /// Files — the host folder's listing + open-folder.
+    fn render_server_files(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let files = self.server_files.clone();
+        let mut list = div().flex().flex_col().gap(rem(4.0));
+        for file in &files {
+            let size = if file.is_dir {
+                "folder".to_string()
+            } else {
+                format!("{} B", file.size)
+            };
+            list = list.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(rem(10.0))
+                    .px(rem(12.0))
+                    .py(rem(8.0))
+                    .rounded(px(12.0))
+                    .child(role_icon(
+                        if file.is_dir { "folder" } else { "description" },
+                        18.0,
+                        ColorRole::ON_SURFACE_VARIANT,
+                    ))
+                    .child(
+                        m3_type(div().flex_1(), TypeRole::BodyMedium)
+                            .text_color(color(ColorRole::ON_SURFACE))
+                            .child(file.name.clone()),
+                    )
+                    .child(
+                        m3_type(div(), TypeRole::LabelSmall)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .child(size),
+                    ),
+            );
+        }
+        let name = self.open_server.clone().unwrap_or_default();
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap(rem(10.0))
+            .child(
+                material_button("java-server-open-folder", ButtonVariant::Tonal)
+                    .icon(button_icon("folder_open"))
+                    .child("Open server folder")
+                    .on_click(cx.listener(move |_this, _, _window, cx| {
+                        if let Ok(dir) = launcher_core::server::host_dir(&name) {
+                            cx.spawn(async move |_this, _cx| {
+                                let _ = gallery_files::reveal_in_file_manager(&dir);
+                            })
+                            .detach();
+                        }
+                    })),
+            )
+            .child(
+                div()
+                    .id("java-server-files")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(list),
+            )
+            .into_any_element()
+    }
+
+    /// Settings — the mutable properties: MOTD (with a Save), the join
+    /// policy and offline accounts (applied and saved instantly).
+    fn render_server_settings(
+        &mut self,
+        host: Option<&launcher_core::server::ServerHost>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(host) = host.cloned() else {
+            return m3_type(div(), TypeRole::BodyLarge)
+                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                .child("This server's manifest could not be read.")
+                .into_any_element();
+        };
+        let view = cx.entity().downgrade();
+        let join = host.join;
+        let offline = host.offline_accounts;
+        let motd_input = Self::ensure_server_input(
+            &mut self.server_inputs.settings_motd,
+            window,
+            cx,
+            host.motd.clone(),
+            |this, _value, cx| {
+                // The value is read at Save time; no per-keystroke write.
+                let _ = this;
+                cx.notify();
+            },
+        );
+        let motd_for_save = motd_input.clone();
+        div()
+            .id("java-server-settings")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(rem(12.0))
+            .child(
+                m3_type(div(), TypeRole::TitleMedium)
+                    .text_color(color(ColorRole::ON_SURFACE))
+                    .child("Server rules"),
+            )
+            .child(
+                TextField::new("java-server-set-motd", &motd_input)
+                    .label("Message of the day")
+                    .w_full(),
+            )
+            .child(
+                material_button("java-server-set-save-motd", ButtonVariant::Filled)
+                    .icon(button_icon("save"))
+                    .child("Save message of the day")
+                    .on_click(cx.listener(move |this, _, _window, cx| {
+                        let value = motd_for_save.read(cx).value().to_string();
+                        this.apply_server_setting(|host| host.motd = value, cx);
+                    })),
+            )
+            .child(
+                m3_type(div(), TypeRole::LabelLarge)
+                    .text_color(color(ColorRole::ON_SURFACE))
+                    .child("Who can join the server"),
+            )
+            .child(
+                div().flex().flex_row().flex_wrap().gap(rem(8.0)).child(
+                    FilterChip::new("java-server-set-join-friends", "Friend only")
+                        .selected(join == launcher_core::server::JoinPolicy::Friends)
+                        .on_toggle({
+                            let view = view.clone();
+                            move |_next, _window, cx| {
+                                let _ = view.update(cx, |this, cx| {
+                                    this.apply_server_setting(
+                                        |host| {
+                                            host.join = launcher_core::server::JoinPolicy::Friends;
+                                        },
+                                        cx,
+                                    );
+                                });
+                            }
+                        }),
+                ).child(
+                    FilterChip::new("java-server-set-join-everyone", "Everyone with the address")
+                        .selected(join == launcher_core::server::JoinPolicy::Everyone)
+                        .on_toggle({
+                            let view = view.clone();
+                            move |_next, _window, cx| {
+                                let _ = view.update(cx, |this, cx| {
+                                    this.apply_server_setting(
+                                        |host| {
+                                            host.join = launcher_core::server::JoinPolicy::Everyone;
+                                        },
+                                        cx,
+                                    );
+                                });
+                            }
+                        }),
+                ),
+            )
+            .child(
+                MaterialCheckbox::new("java-server-set-offline", "Allow offline accounts")
+                    .checked(offline)
+                    .on_change({
+                        let view = view.clone();
+                        move |state: &CheckboxState, _window, cx| {
+                            let on = *state == CheckboxState::Checked;
+                            let _ = view.update(cx, |this, cx| {
+                                this.apply_server_setting(|host| host.offline_accounts = on, cx);
+                            });
+                        }
+                    }),
+            )
+            .into_any_element()
+    }
+
+    /// Apply one settings edit to the stored host draft and save it.
+    fn apply_server_setting(
+        &mut self,
+        edit: impl FnOnce(&mut launcher_core::server::ServerHost),
+        cx: &mut Context<Self>,
+    ) {
+        let Some(name) = self.open_server.clone() else {
+            return;
+        };
+        let Ok(mut host) = launcher_core::server::host::load(&name) else {
+            return;
+        };
+        edit(&mut host);
+        self.save_server_settings(host, cx);
     }
 }
 
@@ -1403,7 +1958,10 @@ impl JavaClientView {
                 mib(creating.total)
             )
         } else if creating.downloaded > 0 {
-            format!("{} · the engine is downloaded once and shared", mib(creating.downloaded))
+            format!(
+                "{} · the engine is downloaded once and shared",
+                mib(creating.downloaded)
+            )
         } else {
             "The engine is downloaded once and shared by every host.".to_string()
         };
