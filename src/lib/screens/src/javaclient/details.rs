@@ -504,6 +504,9 @@ impl JavaClientView {
         if !tab.supports_add() {
             return;
         }
+        if self.is_busy_rust(&det.rel, cx) {
+            return;
+        }
         if self.engine == Engine::Rust && tab != DetailTab::World {
             self.import_rust_files(det.rel, tab, cx);
             return;
@@ -600,6 +603,9 @@ impl JavaClientView {
         };
         let target = dir.join(name);
         if !target.is_file() && !target.is_dir() {
+            return;
+        }
+        if self.is_busy_rust(&det.rel, cx) {
             return;
         }
         let result = if target.is_dir() {

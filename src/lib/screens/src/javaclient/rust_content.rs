@@ -252,15 +252,6 @@ impl JavaClientView {
         cx.notify();
     }
 
-    /// Changing the files of a running game breaks it.
-    pub(super) fn rust_game_blocks(&mut self, rel: &str, cx: &mut Context<Self>) -> bool {
-        let is_running = self.live_games.get(rel).is_some_and(|game| game.is_running());
-        if is_running {
-            self.set_notice("Close the game first.", true, cx);
-        }
-        is_running
-    }
-
     /// Close what belongs to the engine that was on screen: both engines can
     /// have an instance with the same folder name.
     pub(super) fn close_content_dialogs(&mut self) {
@@ -272,7 +263,7 @@ impl JavaClientView {
         state.pack = None;
         state.confirm = None;
         state.updates = None;
-        state.installed = InstalledList::default();
+        state.installed.reset();
         self.discover_items_dirty = true;
         if self.dialogs.group_select.rust_pack.is_some() {
             self.dialogs.group_select.close();

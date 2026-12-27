@@ -321,6 +321,7 @@ impl JavaClientView {
                         // The Instance Group Select component
                         // (modpack_groupselect) takes it from here — the
                         // group pick happens in its own dialog.
+                        this.dialogs.group_select.rust_pack = None;
                         this.dialogs.group_select.pending =
                             Some(super::modpack_groupselect::DestinationPending {
                                 cfg,

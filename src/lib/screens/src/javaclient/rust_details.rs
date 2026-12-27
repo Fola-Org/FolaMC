@@ -2,7 +2,9 @@
 //! removing, and adding files.
 
 use super::details::{DetailTab, OpenInstance};
-use super::rust_content::{content_row, message_box, section_label};
+use super::rust_content::{
+    content_row, message_box, native_mod_note, section_label, NATIVE_MODS_READY,
+};
 use super::rust_page::worlds_of;
 use super::*;
 use crate::launcher::rust::content::{
@@ -22,6 +24,14 @@ pub(super) struct InstalledList {
     /// A reading that is no longer the newest is dropped.
     generation: u64,
     stale: bool,
+}
+
+impl InstalledList {
+    /// Keeps the generation: reads still running must not land in the next
+    /// list.
+    pub(super) fn reset(&mut self) {
+        *self = Self { generation: self.generation, ..Self::default() };
+    }
 }
 
 /// The catalog kind a tab holds. Worlds hold data packs.
@@ -253,7 +263,7 @@ impl JavaClientView {
         on: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.rust_game_blocks(&rel, cx) {
+        if self.is_busy_rust(&rel, cx) {
             return;
         }
         let names = [format!("{} {}", item.name, item.version)];
@@ -280,7 +290,7 @@ impl JavaClientView {
         item: InstalledContent,
         cx: &mut Context<Self>,
     ) {
-        if self.rust_game_blocks(&rel, cx) {
+        if self.is_busy_rust(&rel, cx) {
             return;
         }
         cx.spawn(async move |this, cx| {
@@ -295,6 +305,9 @@ impl JavaClientView {
                 }
                 let name = item.name.clone();
                 let go = move |this: &mut Self, cx: &mut Context<Self>| {
+                    if this.is_busy_rust(&rel, cx) {
+                        return;
+                    }
                     let name = item.name.clone();
                     let done = format!("Deleted {name}");
                     this.change_installed(
@@ -362,7 +375,7 @@ impl JavaClientView {
         world: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if self.rust_game_blocks(&rel, cx) {
+        if self.is_busy_rust(&rel, cx) {
             return;
         }
         let prompt = match kind {
@@ -402,19 +415,25 @@ impl JavaClientView {
         results: Vec<anyhow::Result<InstalledContent>>,
         cx: &mut Context<Self>,
     ) {
-        let (mut added, mut off, mut errors) = (0, false, Vec::new());
+        let (mut added, mut off, mut native, mut errors) = (0, false, false, Vec::new());
         for result in results {
             match result {
                 Ok(item) => {
                     added += 1;
                     off |= item.enabled == Some(false);
+                    native |= item.native;
                 }
                 Err(e) => errors.push(format!("{e:#}")),
             }
         }
         if added > 0 {
-            let hint = if off { ". Turn it on with its switch." } else { "" };
-            self.set_notice(format!("Added {added} item(s) to the instance{hint}"), false, cx);
+            let hint = match (native && !NATIVE_MODS_READY, off) {
+                (true, _) => native_mod_note(),
+                (false, true) => "Turn it on with its switch.",
+                (false, false) => "",
+            };
+            let text = format!("Added {added} item(s) to the instance. {hint}");
+            self.set_notice(text.trim_end(), false, cx);
         }
         if !errors.is_empty() {
             self.set_notice(format!("Could not add content: {}", errors.join("; ")), true, cx);

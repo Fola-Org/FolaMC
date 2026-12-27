@@ -3638,7 +3638,7 @@ impl Render for JavaClientView {
         // the create flow and must not fight it for the modal layer).
         let create_dialog = if self.dialogs.create_open
             && !self.dialogs.version_picker_open
-            && !self.dialogs.group_select.open
+            && !self.dialogs.group_select.is_open_for(self.engine)
         {
             self.render_create_dialog(window, cx).into_any_element()
         } else {

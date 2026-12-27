@@ -151,6 +151,12 @@ impl JavaClientView {
 
     /// The preview's yes: pick the group next.
     fn accept_rust_pack(&mut self, allow_native: bool, cx: &mut Context<Self>) {
+        let destination = &self.dialogs.group_select;
+        if destination.open && !destination.is_open_for(Engine::Rust) {
+            let text = "A Java modpack is waiting for its group. Finish or cancel it in Java mode first.";
+            self.set_notice(text, true, cx);
+            return;
+        }
         let Some(plan) = self.rust_content.pack.take() else {
             return;
         };

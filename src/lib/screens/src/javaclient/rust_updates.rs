@@ -1,7 +1,9 @@
 //! The update check of a Rust instance: Horizon content against the index,
 //! resource packs against Modrinth and CurseForge.
 
-use super::rust_content::{content_row, message_box, scrolling, TaskHandle};
+use super::rust_content::{
+    content_row, message_box, native_mod_note, scrolling, TaskHandle, NATIVE_MODS_READY,
+};
 use super::*;
 use crate::launcher::rust::content::{
     find_catalog_updates_blocking, find_updates_blocking, plan_blocking, update_blocking,
@@ -138,12 +140,24 @@ impl JavaClientView {
         .detach();
     }
 
+    /// Native updates stay out until native mods are supported.
+    fn apply_all_rust_updates(&mut self, updates: &[Newer], cx: &mut Context<Self>) {
+        let usable = |update: &&Newer| NATIVE_MODS_READY || update.native().is_empty();
+        let picked: Vec<Newer> = updates.iter().filter(usable).cloned().collect();
+        if picked.len() < updates.len() {
+            self.set_notice(native_mod_note(), false, cx);
+        }
+        if !picked.is_empty() {
+            self.apply_rust_updates(picked, cx);
+        }
+    }
+
     fn apply_rust_updates(&mut self, picked: Vec<Newer>, cx: &mut Context<Self>) {
         let Some(state) = &self.rust_content.updates else {
             return;
         };
         let (rel, index) = (state.rel.clone(), state.index.clone());
-        if self.rust_game_blocks(&rel, cx) {
+        if self.is_busy_rust(&rel, cx) {
             return;
         }
         let native: Vec<String> = picked.iter().flat_map(|u| u.native().to_vec()).collect();
@@ -238,7 +252,7 @@ impl JavaClientView {
                     .icon(button_icon("download"))
                     .child("Update all")
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.apply_rust_updates(updates.clone(), cx);
+                        this.apply_all_rust_updates(&updates, cx);
                     })),
             );
         }

@@ -142,7 +142,7 @@ impl JavaClientView {
         version: String,
         cx: &mut Context<Self>,
     ) {
-        if self.rust_game_blocks(&rel, cx) {
+        if self.is_busy_rust(&rel, cx) {
             return;
         }
         let Some(loaded) = self.rust_content.index.clone() else {
@@ -484,7 +484,7 @@ impl JavaClientView {
         world: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if self.rust_game_blocks(&rel, cx) {
+        if self.is_busy_rust(&rel, cx) {
             return;
         }
         let (Some(file), Some((game_version, loader))) =

@@ -468,14 +468,6 @@ impl Render for ModeSelectView {
                                     },
                                     cx,
                                 )),
-                            )
-                            .child(
-                                div()
-                                    .mt(px(8.0))
-                                    .text_size(px(12.0))
-                                    .text_color(rust_body)
-                                    .text_center()
-                                    .child("Preview: the Rust engine can't start games yet."),
                             ),
                     )
                     // ================= JAVA CARD =================

@@ -2276,7 +2276,11 @@ impl JavaClientView {
                     .child("Choose instance type"),
             )
             .child(row(custom_card, modpack_card))
-            .child(row(upload_card, import_card))
+            .child(match is_java {
+                true => row(upload_card, import_card),
+                // Other launchers have no Rust instances to import.
+                false => row(upload_card, div().into_any_element()),
+            })
             .into_any_element()
     }
 
