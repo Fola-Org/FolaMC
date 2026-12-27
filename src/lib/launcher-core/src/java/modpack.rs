@@ -152,7 +152,7 @@ impl ExportSection {
 
 /// Read an entry's bytes out of an already-parsed zip (method 0 stored /
 /// 8 deflate), crc-verified.
-fn read_zip_entry(data: &[u8], entry: &ZipEntry) -> Result<Vec<u8>> {
+pub(crate) fn read_zip_entry(data: &[u8], entry: &ZipEntry) -> Result<Vec<u8>> {
     let start = entry.data_offset as usize;
     let end = start + entry.compressed_size as usize;
     anyhow::ensure!(end <= data.len(), "truncated zip entry {}", entry.name);
