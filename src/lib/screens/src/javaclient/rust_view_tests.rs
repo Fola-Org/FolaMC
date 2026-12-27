@@ -1,12 +1,13 @@
 //! The Rust screens drawn without a window: no account, no connection.
 
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{px, size, Entity, TestAppContext, VisualTestContext};
 
 use super::dialogs::CreatePage;
+use super::launch::LiveGame;
 use super::rust_job::{JobKind, JobStep, Question, RustJob};
 use super::rust_play::Started;
 use super::{engine, JavaClientView};
@@ -175,6 +176,105 @@ fn a_crash_is_told_and_other_games_are_watched_too(cx: &mut TestAppContext) {
         let lines = Arc::clone(&games["quits"].lines);
         assert!(lines.lock().unwrap().last().unwrap().contains("exited (code 0)"));
         assert!(view.live_games.of(engine::other(Engine::Rust)).is_empty());
+    });
+}
+
+/// A program that runs until its input closes.
+fn waiting_program() -> std::process::Child {
+    let (program, args): (&str, &[&str]) =
+        if cfg!(windows) { ("cmd", &["/Q", "/K"]) } else { ("cat", &[]) };
+    Command::new(program)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+#[gpui_kit::test]
+fn a_java_game_of_the_same_name_is_left_alone(cx: &mut TestAppContext) {
+    let (view, cx) = open_rust(cx);
+    view.update(cx, |view, cx| {
+        view.show_rust_game("survival", "Survival", started(waiting_program()), cx);
+        let java = LiveGame {
+            rel: "survival".into(),
+            name: "Java survival".into(),
+            pid: 0,
+            child: Arc::new(Mutex::new(Some(waiting_program()))),
+            lines: Default::default(),
+            gateway: None,
+            rust: None,
+        };
+        view.live_games.of_mut(Engine::Java).insert("survival".into(), java);
+        assert_eq!(view.live_games.get("survival").unwrap().name, "Survival");
+        assert_eq!(view.busy_rust_instances(), ["survival"]);
+
+        view.stop_live_game("survival", cx);
+    });
+    let give_up = Instant::now() + Duration::from_secs(20);
+    let is_running = |view: &JavaClientView, engine| view.live_games.of(engine)["survival"].is_running();
+    while view.update(cx, |view, cx| {
+        view.tick_live_games(cx);
+        is_running(view, Engine::Rust)
+    }) {
+        assert!(Instant::now() < give_up, "Stop ends the game");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    view.update(cx, |view, cx| {
+        assert!(is_running(view, Engine::Java), "only the Rust game was stopped");
+        assert!(view.busy_rust_instances().is_empty());
+        view.live_games.show(Engine::Java);
+        view.stop_live_game("survival", cx);
+        assert!(view.rust_job.is_none() && !view.launches.is_open());
+        let told: Vec<&str> = view.notices.iter().map(|n| n.msg.as_ref()).collect();
+        assert!(!told.iter().any(|msg| msg.contains("Horizon")), "a stop is no crash: {told:?}");
+    });
+}
+
+#[gpui_kit::test]
+fn a_java_launch_of_the_same_name_does_not_block_play(cx: &mut TestAppContext) {
+    let (view, cx) = open_rust(cx);
+    view.update(cx, |view, cx| {
+        assert!(view.launches.begin("twin"));
+        assert!(view.busy_rust_instances().is_empty());
+
+        let mut other = RustJob::new(JobKind::Prepare, "twin", "Twin");
+        other.running = false;
+        view.rust_job = Some(other);
+        view.start_launch("twin", cx);
+
+        let job = view.rust_job.as_ref().unwrap();
+        assert!(job.running && job.kind == JobKind::Play);
+        assert_eq!(view.busy_rust_instances(), ["twin"]);
+        // No account is asked for and no connection is made here.
+        job.link.cancel();
+        view.rust_job = None;
+    });
+}
+
+#[gpui_kit::test]
+fn a_busy_instance_keeps_its_folder_and_version(cx: &mut TestAppContext) {
+    let (view, cx) = open_rust(cx);
+    let cfg = instances::new_config("Busy", "26.4.1", "one", 3);
+    let rel = instances::create_in_group(&cfg, Some("Busy group")).unwrap();
+    view.update(cx, |view, cx| {
+        view.refresh_instances();
+        view.rust_job = Some(RustJob::new(JobKind::Prepare, &rel, "Busy"));
+
+        view.move_instance_to_group(&rel, None, cx);
+        view.delete_instance_tile(&rel, cx);
+        view.delete_instance_group("Busy group", cx);
+        view.profile_editor.rel = rel.clone();
+        view.submit_rust_editor("two".into(), cx);
+
+        assert!(instances::dir_of(&rel).unwrap().join("instance.json").is_file());
+        assert_eq!(crate::launcher::rust::play::engine_version(&rel).unwrap(), "one");
+
+        view.rust_job = None;
+        view.move_instance_to_group(&rel, None, cx);
+        assert!(!instances::dir_of(&rel).unwrap().exists());
     });
 }
 

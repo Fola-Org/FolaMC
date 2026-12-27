@@ -224,7 +224,7 @@ pub(super) struct Launches {
 
 impl Launches {
     /// Show the popup of `rel`; true when a new launch has to run for it.
-    fn begin(&mut self, rel: &str) -> bool {
+    pub(super) fn begin(&mut self, rel: &str) -> bool {
         self.close();
         self.shown = Some(rel.to_string());
         if self.by_rel.get(rel).is_some_and(|ui| ui.running) {
@@ -284,12 +284,6 @@ impl Launches {
                 Some(error)
             }
         }
-    }
-
-    /// The instances (`rel`) whose launch is on its way.
-    pub(super) fn running(&self) -> impl Iterator<Item = &String> {
-        let launches = self.by_rel.iter().filter(|(_, ui)| ui.running);
-        launches.map(|(rel, _)| rel)
     }
 
     pub(super) fn is_open(&self) -> bool {

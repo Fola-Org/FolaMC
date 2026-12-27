@@ -1634,6 +1634,9 @@ impl JavaClientView {
         let Some(dup) = self.dup_move.take() else {
             return;
         };
+        if self.is_busy_rust(&dup.rel, cx) {
+            return;
+        }
         let Ok(base) = self.instances_base() else {
             return;
         };
@@ -1803,6 +1806,9 @@ impl JavaClientView {
         group: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        if self.is_busy_rust(rel, cx) {
+            return;
+        }
         let Ok(base) = self.instances_base() else {
             return;
         };
@@ -1892,6 +1898,9 @@ impl JavaClientView {
 
     /// Delete a group folder (its instances move to the root = No group).
     pub(super) fn delete_instance_group(&mut self, group: &str, cx: &mut Context<Self>) {
+        if self.is_busy_rust(group, cx) {
+            return;
+        }
         let Ok(base) = self.instances_base() else {
             return;
         };
@@ -1936,6 +1945,9 @@ impl JavaClientView {
 
     /// Delete one instance (its folder under instances/).
     pub(super) fn delete_instance_tile(&mut self, rel: &str, cx: &mut Context<Self>) {
+        if self.is_busy_rust(rel, cx) {
+            return;
+        }
         let Ok(base) = self.instances_base() else {
             return;
         };

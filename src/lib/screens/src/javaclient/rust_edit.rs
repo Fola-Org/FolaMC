@@ -6,6 +6,7 @@ use gpui_kit::component::input::InputState;
 use super::*;
 use crate::launcher::java::launch::{resolve_icon, IconRef};
 use crate::launcher::rust::instances as rust_instances;
+use crate::launcher::rust::play;
 
 const VERSION_MENU: &str = "rust-edit-version";
 
@@ -77,6 +78,11 @@ impl JavaClientView {
     }
 
     pub(super) fn submit_rust_editor(&mut self, version: String, cx: &mut Context<Self>) {
+        let rel = self.profile_editor.rel.clone();
+        let current = play::engine_version(&rel).unwrap_or_default();
+        if version != current && self.is_busy_rust(&rel, cx) {
+            return;
+        }
         let editor = &mut self.profile_editor;
         let name = editor
             .name_input

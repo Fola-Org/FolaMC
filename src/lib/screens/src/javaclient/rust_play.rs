@@ -12,10 +12,11 @@ use super::rust_console::RustGame;
 use super::rust_job::{JobKind, JobLink, JobProgress, JobStep, Question, RustJob};
 use super::*;
 use crate::launcher::java::launch::{self, LaunchAccount};
-use crate::launcher::rust::launch::{plan_launch, require_owner, spawn_horizon, HorizonOptions};
+use crate::launcher::rust::launch::{plan_launch, require_owner, spawn_horizon};
 use crate::launcher::rust::native::{
     NativeBuild, NativeConsent, NativeDirs, NativeError, NativeMod, NativeProgress,
 };
+use crate::launcher::rust::options::horizon_options;
 use crate::launcher::rust::play::{self, Ready, SetupProgress};
 use crate::launcher::rust::release::Cancelled;
 
@@ -41,6 +42,9 @@ pub(super) struct Started {
 // ─── The work (on a background thread) ──────────────────────────────────────
 
 fn run_job(kind: JobKind, rel: &str, name: &str, link: &JobLink) -> Result<JobEnd> {
+    if link.is_cancelled() {
+        return Ok(JobEnd::Cancelled);
+    }
     let done = match kind {
         JobKind::Prepare => prepare(rel, link).map(|_| JobEnd::Prepared),
         JobKind::Play => start(rel, name, link),
@@ -99,17 +103,15 @@ fn start(rel: &str, name: &str, link: &JobLink) -> Result<JobEnd> {
     };
 
     link.enter(JobStep::Start);
-    let plan = plan_launch(&client, &ready.resources, rel, &options(), &link.cancel)?;
+    let settings = crate::launcher::data::load_settings().unwrap_or_default();
+    let options = horizon_options(&settings.horizon);
+    let plan = plan_launch(&client, &ready.resources, rel, &options, &link.cancel)?;
     if link.is_cancelled() {
         bail!(Cancelled);
     }
     let child = spawn_horizon(&plan, &account)?;
     intro.insert(0, format!("Launching {name} — Horizon {}", ready.engine.version));
     Ok(JobEnd::Started(Box::new(Started { child, token: account.access_token, intro })))
-}
-
-fn options() -> HorizonOptions {
-    HorizonOptions::default()
 }
 
 /// The player's permission to build in `mods`: given before for exactly these
@@ -203,6 +205,11 @@ impl JavaClientView {
                 self.set_notice(busy, true, cx);
             }
             cx.notify();
+            return;
+        }
+        if let Some(removing) = &self.settings.rust.removing {
+            let busy = format!("{removing} is still being removed. Try again in a moment.");
+            self.set_notice(busy, true, cx);
             return;
         }
         let games = self.live_games.of(Engine::Rust);
@@ -308,6 +315,31 @@ impl JavaClientView {
             false,
             cx,
         );
+    }
+
+    /// The Rust instances that play, start or are being prepared, in either
+    /// mode. Java instances with the same folder name are not among them.
+    pub(super) fn busy_rust_instances(&self) -> Vec<String> {
+        let games = self.live_games.of(Engine::Rust).values();
+        let playing = games.filter(|game| game.is_running()).map(|game| game.rel.clone());
+        let job = self.rust_job.iter().filter(|job| job.running);
+        playing.chain(job.map(|job| job.rel.clone())).collect()
+    }
+
+    /// True, after saying so, when the Rust instance or group at `rel` has to
+    /// stay as it is: the running game or job counts on its folder and build.
+    pub(super) fn is_busy_rust(&mut self, rel: &str, cx: &mut Context<Self>) -> bool {
+        let in_group = format!("{rel}/");
+        let busy = self.engine == Engine::Rust
+            && self
+                .busy_rust_instances()
+                .iter()
+                .any(|busy| busy == rel || busy.starts_with(&in_group));
+        if busy {
+            let message = format!("{rel} is in use. Stop the game or cancel its preparation first.");
+            self.set_notice(message, true, cx);
+        }
+        busy
     }
 
     /// Switch to the Console tab when `rel` of `engine` is open.

@@ -10,7 +10,7 @@ pub(in crate::javaclient) struct RustUi {
     storage: Option<Result<RustStorage, String>>,
     measuring: bool,
     /// What is being removed right now.
-    removing: Option<String>,
+    pub(in crate::javaclient) removing: Option<String>,
     /// What waits for the answer of the remove dialog.
     confirm: Option<Removal>,
 }
@@ -148,15 +148,6 @@ fn row_text(title: &str, supporting: String) -> Div {
 }
 
 impl JavaClientView {
-    /// The instances that play or start right now.
-    fn running_instances(&self) -> Vec<String> {
-        let playing = self.live_games.values().filter(|game| game.is_running());
-        playing
-            .map(|game| game.rel.clone())
-            .chain(self.launches.running().cloned())
-            .collect()
-    }
-
     /// Measure the Rust engine's folders on the background executor.
     pub(super) fn start_rust_storage_scan(&mut self, cx: &mut Context<Self>) {
         if self.settings.rust.measuring {
@@ -209,6 +200,12 @@ impl JavaClientView {
     }
 
     fn clean_up_rust_storage(&mut self, cx: &mut Context<Self>) {
+        if let Some(job) = self.rust_job.as_ref().filter(|job| job.running) {
+            let busy = format!("{} has to finish or be cancelled first.", job.name);
+            self.settings.status = Some((busy, true));
+            cx.notify();
+            return;
+        }
         let work = || {
             let freed = storage::clean_up(&StorageDirs::of_launcher()?)?;
             Ok(match freed {
@@ -223,7 +220,7 @@ impl JavaClientView {
         let Some(removal) = self.settings.rust.confirm.take() else {
             return;
         };
-        let running = self.running_instances();
+        let running = self.busy_rust_instances();
         let label = removal.label();
         let done = format!("Removed {label}.");
         let work = move || removal.run(&running).map(|()| done);
@@ -293,7 +290,7 @@ impl JavaClientView {
         if folders.is_empty() {
             return quiet_line(nothing);
         }
-        let running = self.running_instances();
+        let running = self.busy_rust_instances();
         folders.iter().fold(m3_list(), |list, folder| {
             list.child(self.rust_storage_row(folder, &running, cx))
         })
