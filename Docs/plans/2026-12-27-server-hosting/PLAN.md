@@ -45,7 +45,7 @@ folamc/launcher/server/
   clear "software list unavailable — check your connection" state.
 - Deleting a host never touches `html/download` — other hosts may share it.
 
-## 2. The software catalogue (19 entries, 6 categories)
+## 2. The software catalogue (20 entries, 6 categories)
 
 | Category | Software (slug) |
 | --- | --- |
@@ -130,7 +130,7 @@ like the Instance details menu (same rail look, same page transitions):
 | # | Part | Commit |
 | --- | --- | --- |
 | 1 | This plan | `Server: the plan — a hosting tab, a shared software store, a two-page create wizard` |
-| 2 | Core model: software table, categories, `ServerHost`, paths, serde | `Server: the model — 19 software entries, 6 categories, the host manifest, serde + tests` |
+| 2 | Core model: software table, categories, `ServerHost`, paths, serde | `Server: the model — 20 software entries, 6 categories, the host manifest, serde + tests` |
 | 3 | Catalogue: per-software `index.json` fetch, cache, parse | `Server: the catalogue — each software's version index, fetched from the channel's asset repo and cached` |
 | 4 | Shared store: download-once, sha-verify, reuse, size | `Server: the shared store — one download per software+version, shared by every host` |
 | 5 | Host create / list / delete: properties, eula, world, start scripts | `Server: the host — create writes properties, eula, world and start scripts; list and delete` |
