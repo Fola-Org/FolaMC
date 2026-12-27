@@ -1640,7 +1640,7 @@ pub fn instance_delete_entry(rel: &str, category: &str, name: &str) -> String {
         // its provider origin row, so the update check forgets the mod
         // (best effort — the delete itself already succeeded).
         if category.eq_ignore_ascii_case("mods") {
-            let _ = modinstall::remove_origin_blocking(rel, name);
+            let _ = modinstall::remove_origin_blocking(&instances_base()?.join(rel), name);
         }
         Ok(json!({ "ok": true, "notice": format!("Deleted {name}") }).to_string())
     })
@@ -1833,8 +1833,8 @@ pub fn mod_install(rel: &str, kind: &str, file_json: &str, origin_json: &str) ->
         let kind = parse_kind(kind)?;
         let file = mod_file_from_json(&serde_json::from_str::<Value>(file_json)?)?;
         let origin: modinstall::InstalledOrigin = serde_json::from_str(origin_json)?;
-        let dest = modinstall::download_mod_into_instance_blocking(rel, kind, &file)?;
-        let _ = modinstall::record_origin_blocking(rel, &file.filename, &origin);
+        let dest = modinstall::download_mod_into_instance_blocking(&instances_base()?.join(rel), kind, &file)?;
+        let _ = modinstall::record_origin_blocking(&instances_base()?.join(rel), &file.filename, &origin);
         Ok(json!({ "ok": true, "path": dest }).to_string())
     })
 }
@@ -1848,7 +1848,7 @@ pub fn mod_updates_check(rel: &str) -> String {
         anyhow::ensure!(rel_is_valid(rel), "invalid instance path {rel:?}");
         let cfg = instance_cfg_of(rel)?;
         let mut updates = Vec::new();
-        for (filename, origin) in modinstall::load_origins_blocking(rel) {
+        for (filename, origin) in modinstall::load_origins_blocking(&instances_base()?.join(rel)) {
             let source = match origin.source.as_str() {
                 "curseforge" => catalog::CatalogSource::CurseForge,
                 _ => catalog::CatalogSource::Modrinth,
@@ -1887,7 +1887,7 @@ pub fn mod_update_apply(rel: &str, filename: &str) -> String {
         anyhow::ensure!(rel_is_valid(rel), "invalid instance path {rel:?}");
         anyhow::ensure!(!filename.is_empty(), "no file selected");
         let cfg = instance_cfg_of(rel)?;
-        let origin = modinstall::load_origins_blocking(rel)
+        let origin = modinstall::load_origins_blocking(&instances_base()?.join(rel))
             .into_iter()
             .find(|(name, _)| name == filename)
             .map(|(_, origin)| origin)
@@ -1904,7 +1904,7 @@ pub fn mod_update_apply(rel: &str, filename: &str) -> String {
             .next()
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("no newer file for this instance"))?;
-        modinstall::download_mod_into_instance_blocking(rel, catalog::CatalogKind::Mod, &newest)?;
+        modinstall::download_mod_into_instance_blocking(&instances_base()?.join(rel), catalog::CatalogKind::Mod, &newest)?;
         let recorded = modinstall::InstalledOrigin {
             source: origin.source,
             project_id: origin.project_id,
@@ -1912,7 +1912,7 @@ pub fn mod_update_apply(rel: &str, filename: &str) -> String {
             game_version: cfg.game_version.clone(),
             loader: cfg.loader.clone(),
         };
-        modinstall::record_origin_blocking(rel, &filename, &recorded)?;
+        modinstall::record_origin_blocking(&instances_base()?.join(rel), &filename, &recorded)?;
         Ok(json!({ "ok": true, "label": newest.label }).to_string())
     })
 }
@@ -3050,7 +3050,7 @@ mod tests {
                 "a failed download must not leave a file behind"
             );
             assert!(
-                modinstall::load_origins_blocking(&rel).is_empty(),
+                modinstall::load_origins_blocking(&instances_base().unwrap().join(&rel)).is_empty(),
                 "a failed install records no origin"
             );
 
@@ -3063,8 +3063,8 @@ mod tests {
                 game_version: "1.21.4".into(),
                 loader: "Fabric".into(),
             };
-            modinstall::record_origin_blocking(&rel, "test-1.0.jar", &recorded).unwrap();
-            let loaded = modinstall::load_origins_blocking(&rel);
+            modinstall::record_origin_blocking(&instances_base().unwrap().join(&rel), "test-1.0.jar", &recorded).unwrap();
+            let loaded = modinstall::load_origins_blocking(&instances_base().unwrap().join(&rel));
             assert_eq!(loaded.len(), 1);
             assert_eq!(loaded[0].0, "test-1.0.jar");
             assert_eq!(loaded[0].1, recorded);
