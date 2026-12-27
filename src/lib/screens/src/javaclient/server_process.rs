@@ -126,6 +126,22 @@ fn tail(stream: impl Read + Send + 'static, logs: Arc<Mutex<ServerLog>>) {
     });
 }
 
+/// Drop terminal control sequences (`ESC [ … letter`): the native engines
+/// color their lines even when no terminal reads them.
+fn strip_control_sequences(line: &str) -> String {
+    let mut plain = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            plain.push(c);
+        } else if chars.next_if_eq(&'[').is_some() {
+            // The sequence ends with its first character from `@` to `~`.
+            chars.by_ref().find(|c| ('@'..='~').contains(c));
+        }
+    }
+    plain
+}
+
 /// Every line lands as `[07:33:55] [SERVER] : message`.
 fn push_line(logs: &Mutex<ServerLog>, line: &str) {
     let Ok(mut log) = logs.lock() else {
@@ -134,6 +150,7 @@ fn push_line(logs: &Mutex<ServerLog>, line: &str) {
     if log.lines.len() >= MAX_LOG_LINES {
         log.lines.pop_front();
     }
+    let line = strip_control_sequences(line);
     let time = chrono::Local::now().format("%H:%M:%S");
     log.lines.push_back(format!("[{time}] [SERVER] : {line}"));
     log.received += 1;
@@ -252,7 +269,7 @@ impl JavaClientView {
 
 #[cfg(test)]
 mod tests {
-    use super::{push_line, ServerLog, ServerProc, MAX_LOG_LINES};
+    use super::{push_line, strip_control_sequences, ServerLog, ServerProc, MAX_LOG_LINES};
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
@@ -292,6 +309,20 @@ mod tests {
         assert!(!proc.is_running() && !proc.is_stopping());
         wait_until(|| logged(&proc, "got stop"));
         assert!(!proc.poll(), "the end is reported once");
+    }
+
+    #[test]
+    fn colored_lines_are_shown_as_plain_text() {
+        assert_eq!(
+            strip_control_sequences("\u{1b}[2m20:18:48\u{1b}[0m \u{1b}[32m INFO\u{1b}[0m Done"),
+            "20:18:48  INFO Done"
+        );
+        assert_eq!(
+            strip_control_sequences(" 10.02s [\u{1b}[0;1;34mInfo\u{1b}[0m] Saving"),
+            " 10.02s [Info] Saving"
+        );
+        assert_eq!(strip_control_sequences("[12:00] é [Server]"), "[12:00] é [Server]");
+        assert_eq!(strip_control_sequences("cut \u{1b}[3"), "cut ");
     }
 
     #[test]
