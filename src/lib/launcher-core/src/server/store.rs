@@ -125,11 +125,27 @@ pub fn store_size() -> u64 {
 /// is missing or broken. `progress` receives `(downloaded_bytes,
 /// total_bytes)` while a download streams (total 0 when unknown).
 /// Blocking — call it off the UI thread.
+///
+/// Hosts must reference the returned entry's version and file, not the
+/// listed build's.
 pub fn ensure(
     software: ServerSoftware,
     build: &SoftwareBuild,
+    loader_version: Option<&str>,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<StoredSoftware> {
+    // A source that lists versions without a download URL pins the exact
+    // artifact here, one request, only when a host is being created. The
+    // pinned version names the store folder.
+    let build = &if build.url.trim().is_empty() {
+        super::sources::resolve_build(
+            software,
+            &build.mc_version,
+            build.loader_version.as_deref().or(loader_version),
+        )?
+    } else {
+        build.clone()
+    };
     let dir = software_version_dir(software, &build.version)?;
     let mut entry = ensure_in(&dir, build, progress)?;
     entry.software = software;
@@ -143,19 +159,6 @@ pub(crate) fn ensure_in(
     build: &SoftwareBuild,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<StoredSoftware> {
-    // A live-source build lists versions with an empty URL — the exact
-    // artifact pins HERE, one request, only when a host is actually
-    // being created.
-    let build = if build.url.trim().is_empty() {
-        super::sources::resolve_build(
-            software_from_slug(dir),
-            &build.mc_version,
-            build.loader_version.as_deref(),
-        )?
-    } else {
-        build.clone()
-    };
-    let build = &build;
     let filename = if build.filename.trim().is_empty() {
         file_name_from_url(&build.url).unwrap_or_else(|| "server.jar".to_string())
     } else {
@@ -198,6 +201,7 @@ pub(crate) fn ensure_in(
             );
         }
     }
+    make_executable(&part)?;
     fs::rename(&part, &engine)?;
 
     let manifest = StoreManifest {
@@ -237,16 +241,16 @@ fn installed_in(dir: &Path) -> Option<StoredSoftware> {
     })
 }
 
-/// The software owning a store folder, from the folder's path shape
-/// (`html/download/<software>/<version>`).
-fn software_from_slug(dir: &Path) -> ServerSoftware {
-    // dir = html/download/<software>/<version> → its parent IS <software>.
-    dir.ancestors()
-        .nth(1)
-        .and_then(|store| store.file_name())
-        .and_then(|slug| slug.to_str())
-        .and_then(|slug| ServerSoftware::ALL.iter().copied().find(|s| s.slug() == slug))
-        .unwrap_or(ServerSoftware::Vanilla)
+/// The native engines start directly from the store.
+fn make_executable(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
 }
 
 /// The last path segment of a URL (its file name).
@@ -296,6 +300,7 @@ fn download_to_file(url: &str, dest: &Path, progress: &mut dyn FnMut(u64, u64)) 
         .with_context(|| format!("creating {}", dest.display()))?;
     rt.block_on(async {
         let client = reqwest::Client::builder()
+            .user_agent(super::sources::USER_AGENT)
             .timeout(Duration::from_secs(600))
             .build()?;
         let response = client.get(url).send().await?;
@@ -461,18 +466,6 @@ mod tests {
         );
         assert_eq!(file_name_from_url("https://x.y"), Some("x.y".to_string()));
         assert_eq!(file_name_from_url(""), None);
-    }
-
-    #[test]
-    fn the_software_is_read_from_the_store_folder_shape() {
-        let dir = temp_store("slug");
-        let version_dir = dir.join("html").join("download").join("purpur").join("1.21.4");
-        assert_eq!(software_from_slug(&version_dir), ServerSoftware::Purpur);
-        assert_eq!(
-            software_from_slug(&dir.join("nowhere").join("special")),
-            ServerSoftware::Vanilla
-        );
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

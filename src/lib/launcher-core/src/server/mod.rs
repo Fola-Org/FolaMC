@@ -32,6 +32,9 @@ use std::path::PathBuf;
 
 pub mod catalog;
 pub mod host;
+pub mod launch;
+pub mod settings;
+mod setup;
 pub mod sources;
 pub mod store;
 
@@ -271,6 +274,44 @@ impl ServerSoftware {
             self.category(),
             SoftwareCategory::Modded | SoftwareCategory::Hybrid
         )
+    }
+
+    /// Why this software cannot be created yet; `None` when it can.
+    pub fn unavailable_reason(self) -> Option<&'static str> {
+        match self {
+            ServerSoftware::Bedrock => {
+                Some("Bedrock ships as an archive with its own settings format")
+            }
+            ServerSoftware::CraftBukkit | ServerSoftware::Spigot => {
+                Some("SpigotMC offers no downloads — it has to be built with BuildTools")
+            }
+            ServerSoftware::Cardboard => {
+                Some("CardBoard is a Fabric mod — it needs a Fabric server around it")
+            }
+            ServerSoftware::Horizon | ServerSoftware::Sunrise => {
+                Some("this engine needs game files prepared before it can start")
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether the download is an installer that has to run in the host's
+    /// own folder, instead of a jar every host can share.
+    pub fn installs_into_host(self) -> bool {
+        matches!(
+            self,
+            ServerSoftware::Forge | ServerSoftware::NeoForge | ServerSoftware::Quilt
+        )
+    }
+
+    /// Whether the engine can keep strangers out ([`JoinPolicy::Friends`]).
+    pub fn supports_whitelist(self) -> bool {
+        self != ServerSoftware::Steel
+    }
+
+    /// Whether the engine opens a vanilla world folder.
+    pub fn supports_existing_world(self) -> bool {
+        self != ServerSoftware::Steel
     }
 
     /// Whether the Hardcore difficulty is offered for this software on

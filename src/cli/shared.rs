@@ -1188,7 +1188,7 @@ pub fn handle_server(mode: EngineMode, args: &[String], json_output: bool) -> Re
                 }
                 None => match mode {
                     EngineMode::Java => ServerSoftware::Paper,
-                    EngineMode::Rust => ServerSoftware::Horizon,
+                    EngineMode::Rust => ServerSoftware::Pumpkin,
                 },
             };
             if !parsed.has(&["--accept-eula"]) {
@@ -1250,32 +1250,6 @@ pub fn handle_server(mode: EngineMode, args: &[String], json_output: bool) -> Re
             if build.version.trim().is_empty() {
                 bail!("the {} index returned a build without a version", software.label());
             }
-            printer.status(format!(
-                "Ensuring the shared {} {} engine is in the store...",
-                software.label(),
-                build.version
-            ));
-            let mut last_percent = 0u64;
-            let mut progress = |done: u64, total: u64| {
-                if total > 0 {
-                    let percent = done.saturating_mul(100) / total;
-                    if percent >= last_percent + 20 || (done >= total && last_percent < 100) {
-                        last_percent = percent;
-                        if !json_output {
-                            eprintln!("  downloading... {percent}%");
-                        }
-                    }
-                }
-            };
-            let stored = server::store::ensure(software, &build, &mut progress)
-                .with_context(|| format!("ensuring the {} {} engine", software.label(), build.version))?;
-            let engine_file = stored
-                .path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .map(str::to_string)
-                .or_else(|| (!build.filename.trim().is_empty()).then(|| build.filename.clone()))
-                .unwrap_or_else(|| "server.jar".to_string());
             let game_mode = match parsed.value(&["--gamemode"]) {
                 Some(value) => parse_game_mode(value)?,
                 None => GameMode::default(),
@@ -1310,7 +1284,7 @@ pub fn handle_server(mode: EngineMode, args: &[String], json_output: bool) -> Re
                 .value(&["--motd"])
                 .map(str::to_string)
                 .unwrap_or_else(|| format!("A FolaMC {} server", software.label()));
-            let host = ServerHost {
+            let draft = ServerHost {
                 name: name.clone(),
                 software,
                 mc_version: mc_version.clone(),
@@ -1327,8 +1301,40 @@ pub fn handle_server(mode: EngineMode, args: &[String], json_output: bool) -> Re
                     .duration_since(UNIX_EPOCH)
                     .unwrap_or_default()
                     .as_secs(),
-                engine_version: build.version.clone(),
+                engine_version: String::new(),
+                engine_file: String::new(),
+            };
+            server::host::validate(&draft)?;
+            printer.status(format!(
+                "Ensuring the shared {} {} engine is in the store...",
+                software.label(),
+                build.version
+            ));
+            let mut last_percent = 0u64;
+            let mut progress = |done: u64, total: u64| {
+                if total > 0 {
+                    let percent = done.saturating_mul(100) / total;
+                    if percent >= last_percent + 20 || (done >= total && last_percent < 100) {
+                        last_percent = percent;
+                        if !json_output {
+                            eprintln!("  downloading... {percent}%");
+                        }
+                    }
+                }
+            };
+            let stored = server::store::ensure(software, &build, loader_version.as_deref(), &mut progress)
+                .with_context(|| format!("ensuring the {} {} engine", software.label(), build.version))?;
+            let engine_file = stored
+                .path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(str::to_string)
+                .or_else(|| (!build.filename.trim().is_empty()).then(|| build.filename.clone()))
+                .unwrap_or_else(|| "server.jar".to_string());
+            let host = ServerHost {
+                engine_version: stored.version.clone(),
                 engine_file: engine_file.clone(),
+                ..draft
             };
             let dir = server::host::create(&host).with_context(|| format!("creating server '{name}'"))?;
             let value = json!({
@@ -1346,7 +1352,7 @@ pub fn handle_server(mode: EngineMode, args: &[String], json_output: bool) -> Re
                     .map(|version| format!(", loader {version}"))
                     .unwrap_or_default();
                 printer.line(format!("  Minecraft: {mc_version}{loader_suffix}"));
-                printer.line(format!("  Engine: {} ({engine_file})", build.version));
+                printer.line(format!("  Engine: {} ({engine_file})", stored.version));
                 printer.line(format!("  Path: {}", dir.display()));
                 printer.line(format!("  Start with: folamc --{} --server start {name}", mode.as_str()));
             }
@@ -1361,43 +1367,19 @@ pub fn handle_server(mode: EngineMode, args: &[String], json_output: bool) -> Re
             let name = server::validate_host_name(&parsed.positionals[1])?;
             let host = server::host::load(&name).with_context(|| format!("loading server '{name}'"))?;
             let dir = server::host_dir(&name)?;
-            let engine = server::store::engine_path(host.software, &host.engine_version, &host.engine_file)?;
-            if !engine.is_file() {
-                bail!(
-                    "the {} {} engine is missing from the shared store ({}); recreate a server to download it",
-                    host.software.label(),
-                    host.engine_version,
-                    engine.display()
-                );
-            }
+            let mut command = server::launch::command(&host)?;
             printer.status(format!(
                 "Starting server '{}' ({} {}) - press Ctrl+C to stop...",
                 host.name,
                 host.software.label(),
                 host.engine_version
             ));
-            let mut command = if host.software.java_based() {
-                let Some((java, _, _)) = crate::launcher::java::javamanager::detect_any_java() else {
-                    bail!("no Java runtime was found; install Java or set JAVA_HOME before starting '{}'", host.name);
-                };
-                let mut command = Command::new(java);
-                command
-                    .arg("-Xms1G")
-                    .arg("-Xmx2G")
-                    .arg("-jar")
-                    .arg(&engine)
-                    .arg("nogui");
-                command
-            } else {
-                Command::new(&engine)
-            };
             if json_output {
                 // Keep stdout as the single JSON document: the server's
                 // console goes to stderr in JSON mode.
                 command.stdout(Stdio::piped()).stderr(Stdio::piped());
             }
             let mut child = command
-                .current_dir(&dir)
                 .spawn()
                 .with_context(|| format!("starting {name}"))?;
             let stream_threads: Vec<std::thread::JoinHandle<()>> = [

@@ -61,6 +61,7 @@ mod rust_view_tests;
 pub(crate) mod settings;
 mod skin3d;
 mod skin_create;
+mod server_process;
 pub(crate) mod servers;
 mod skins;
 use dialogs::{AddAccountMethod, JavaDialogs};
@@ -539,7 +540,15 @@ pub struct JavaClientView {
     /// The hosting menu's active tab (0 Overview · 1 Console · 2 Files · 3 Settings).
     server_host_tab: u8,
     /// The running server process + its tailed output.
-    server_proc: Option<servers::ServerProc>,
+    server_proc: Option<server_process::ServerProc>,
+    /// A server start in flight.
+    server_starting: bool,
+    /// Counts wizard openings, so a late version list never lands in the
+    /// next one.
+    server_wizard_run: u64,
+    server_console_scroll: ScrollHandle,
+    /// How many console lines the last drawn frame had.
+    server_console_seen: usize,
     /// The Files tab's snapshot of the open host's folder.
     server_files: Vec<servers::HostFile>,
     instance_entries: Vec<instances::InstanceEntry>,
@@ -1056,6 +1065,10 @@ impl JavaClientView {
             server_inputs: Default::default(),
             server_host_tab: 0,
             server_proc: None,
+            server_starting: false,
+            server_wizard_run: 0,
+            server_console_scroll: ScrollHandle::new(),
+            server_console_seen: 0,
             server_files: Vec::new(),
             instance_entries: Vec::new(),
             instances_layout: Default::default(),
@@ -3648,9 +3661,17 @@ impl Render for JavaClientView {
                     gallery::GALLERY_NAV => self.render_gallery_tab(),
                     5 => {
                         if self.open_server.is_some() {
-                            self.render_server_host_view(now_ms, window, cx)
+                            nav_transition(
+                                "java-server-host-nav",
+                                self.render_server_host_view(now_ms, window, cx),
+                                1.0,
+                            )
                         } else {
-                            self.render_servers_tab(now_ms, window, cx)
+                            nav_transition(
+                                "java-servers-nav",
+                                self.render_servers_tab(now_ms, window, cx),
+                                -1.0,
+                            )
                         }
                     }
                     _ => self.render_placeholder_tab(
@@ -4002,6 +4023,10 @@ impl Drop for JavaClientView {
     fn drop(&mut self) {
         if let Some(job) = &self.rust_job {
             job.link.cancel();
+        }
+        // The console dies with the launcher, so let the server save now.
+        if let Some(proc) = self.server_proc.as_mut() {
+            proc.request_stop();
         }
         // SUPER CHECK (thread leak): the icon workers block on the queue
         // condvar; wake them so they observe the shutdown flag and exit.
