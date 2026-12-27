@@ -31,11 +31,11 @@ enum JobEnd {
     Cancelled,
 }
 
-struct Started {
-    child: Child,
-    token: String,
-    /// What the console says first.
-    intro: Vec<String>,
+pub(super) struct Started {
+    pub child: Child,
+    pub token: String,
+    /// What the console says first; all but the first line are warnings.
+    pub intro: Vec<String>,
 }
 
 // ─── The work (on a background thread) ──────────────────────────────────────
@@ -275,7 +275,7 @@ impl JavaClientView {
         cx.notify();
     }
 
-    fn show_rust_game(
+    pub(super) fn show_rust_game(
         &mut self,
         rel: &str,
         name: &str,

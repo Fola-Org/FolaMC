@@ -1,0 +1,219 @@
+//! The Rust screens drawn without a window: no account, no connection.
+
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use gpui_kit::{px, size, Entity, TestAppContext, VisualTestContext};
+
+use super::dialogs::CreatePage;
+use super::rust_job::{JobKind, JobStep, Question, RustJob};
+use super::rust_play::Started;
+use super::{engine, JavaClientView};
+use crate::launcher::rust::instances;
+use crate::nav::RootNav;
+use folamc_ui_kit::assets::Engine;
+
+/// The view in Rust mode, on data of its own.
+fn open_rust(cx: &mut TestAppContext) -> (Entity<JavaClientView>, &mut VisualTestContext) {
+    static HOME: std::sync::Once = std::sync::Once::new();
+    HOME.call_once(|| {
+        let home = std::env::temp_dir().join(format!("folamc-rust-ui-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::env::set_var("FOLAMC_HOME", &home);
+        let mut settings = crate::launcher::data::load_settings().unwrap_or_default();
+        settings.engine = Some("rust".into());
+        settings.advanced.work_offline = true;
+        settings.updater.auto_check = false;
+        crate::launcher::data::save_settings(&settings).unwrap();
+    });
+    cx.update(gpui_kit::init);
+    let (view, cx) = cx.add_window_view(|_, cx| JavaClientView::new(nowhere(), cx));
+    cx.simulate_resize(size(px(1100.0), px(720.0)));
+    view.update(cx, |view, _| {
+        assert!(view.engine == Engine::Rust);
+        // As if the list were on its way: nothing is fetched here.
+        view.dialogs.rust.is_loading = true;
+    });
+    draw(cx);
+    (view, cx)
+}
+
+fn draw(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
+}
+
+fn started(child: std::process::Child) -> Started {
+    Started { child, token: "secret-token".into(), intro: vec!["Launching".into()] }
+}
+
+fn new_instance(name: &str) -> String {
+    let cfg = instances::new_config(name, "26.4.1", "nightly-2026-12-25-0342a42", 3);
+    instances::create_in_group(&cfg, None).unwrap()
+}
+
+#[gpui_kit::test]
+fn the_create_dialog_offers_both_providers_but_no_sunrise(cx: &mut TestAppContext) {
+    let (view, cx) = open_rust(cx);
+    view.update(cx, |view, cx| view.open_create_dialog(cx));
+    draw(cx);
+    view.update(cx, |view, cx| view.set_create_page(CreatePage::Custom, cx));
+    draw(cx);
+
+    view.update(cx, |view, cx| view.submit_rust_instance(cx));
+    draw(cx);
+
+    view.read_with(cx, |view, _| {
+        assert!(view.dialogs.status_error);
+        assert!(!view.dialogs.group_select.open);
+    });
+    view.update(cx, |view, cx| {
+        view.dialogs.version_picker_open = true;
+        cx.notify();
+    });
+    draw(cx);
+}
+
+#[gpui_kit::test]
+fn a_hidden_job_comes_back_with_its_question(cx: &mut TestAppContext) {
+    let (view, cx) = open_rust(cx);
+    let job = RustJob::new(JobKind::Play, "pack", "Pack");
+    let link = job.link.clone();
+    link.enter(JobStep::Mods);
+    view.update(cx, |view, cx| {
+        view.rust_job = Some(job);
+        view.close_rust_job(cx);
+        assert!(!view.rust_job.as_ref().unwrap().open, "it runs on, hidden");
+    });
+    let worker = link.clone();
+    let asked = std::thread::spawn(move || {
+        worker.ask(Question {
+            title: "Allow?",
+            text: "They run code.".into(),
+            items: vec!["wings 1.0".into()],
+            confirm: "Allow",
+        })
+    });
+    while link.question().is_none() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    draw(cx);
+    draw(cx);
+    assert!(view.read_with(cx, |view, _| view.rust_job.as_ref().unwrap().open));
+    view.update(cx, |view, cx| view.close_rust_job(cx));
+
+    assert!(!asked.join().unwrap(), "closing a question is a no");
+    assert!(!link.is_cancelled());
+}
+
+#[gpui_kit::test]
+fn a_failed_job_shows_its_error_until_it_is_closed(cx: &mut TestAppContext) {
+    let (view, cx) = open_rust(cx);
+    let mut job = RustJob::new(JobKind::Prepare, "pack", "Pack");
+    job.running = false;
+    job.error = Some("no space left".into());
+    view.update(cx, |view, _| view.rust_job = Some(job));
+    draw(cx);
+
+    view.update(cx, |view, cx| view.close_rust_job(cx));
+
+    assert!(view.read_with(cx, |view, _| view.rust_job.is_none()));
+}
+
+#[gpui_kit::test]
+fn preparing_without_an_account_says_so(cx: &mut TestAppContext) {
+    let (view, cx) = open_rust(cx);
+    let rel = new_instance("No account");
+    view.update(cx, |view, cx| {
+        view.refresh_instances();
+        let entry = view.instance_entries.iter().find(|e| e.slug == rel).unwrap();
+        let cfg = entry.cfg.clone();
+        view.prepare_new_instance(rel.clone(), &cfg, cx);
+    });
+    cx.run_until_parked();
+    draw(cx);
+
+    view.read_with(cx, |view, _| {
+        let job = view.rust_job.as_ref().expect("the popup stays");
+        assert_eq!(job.name, "No account");
+        assert!(job.error.as_ref().unwrap().contains("Microsoft account"));
+    });
+}
+
+#[gpui_kit::test]
+fn a_crash_is_told_and_other_games_are_watched_too(cx: &mut TestAppContext) {
+    let (view, cx) = open_rust(cx);
+    let run = |argument: &str| {
+        Command::new(std::env::current_exe().unwrap())
+            .arg(argument)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    view.update(cx, |view, cx| {
+        for (rel, argument) in [("crashes", "--no-such-option"), ("quits", "--list")] {
+            view.show_rust_game(rel, rel, started(run(argument)), cx);
+        }
+    });
+
+    let give_up = Instant::now() + Duration::from_secs(20);
+    while view.update(cx, |view, cx| view.tick_live_games(cx)) {
+        assert!(Instant::now() < give_up, "the games ended long ago");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    view.read_with(cx, |view, _| {
+        let told: Vec<&str> = view.notices.iter().map(|n| n.msg.as_ref()).collect();
+        assert!(told.iter().any(|msg| msg.starts_with("crashes: Horizon stopped")), "{told:?}");
+        assert!(!told.iter().any(|msg| msg.starts_with("quits: ")), "{told:?}");
+        let games = view.live_games.of(Engine::Rust);
+        let lines = Arc::clone(&games["quits"].lines);
+        assert!(lines.lock().unwrap().last().unwrap().contains("exited (code 0)"));
+        assert!(view.live_games.of(engine::other(Engine::Rust)).is_empty());
+    });
+}
+
+#[gpui_kit::test]
+fn a_rust_instance_is_renamed_in_the_editor(cx: &mut TestAppContext) {
+    let (view, cx) = open_rust(cx);
+    let rel = new_instance("Before");
+    view.update_in(cx, |view, window, cx| {
+        view.refresh_instances();
+        let cfg = view.instance_entries.iter().find(|e| e.slug == rel).unwrap().cfg.clone();
+        view.open_instance = Some(super::details::OpenInstance {
+            rel: rel.clone(),
+            cfg,
+            tab: 0,
+            tab_changed_ms: 0.0,
+            entries: Vec::new(),
+            console: None,
+            importing: false,
+        });
+        view.open_profile_editor(&rel, window, cx);
+        let input = view.profile_editor.name_input.clone().unwrap();
+        input.update(cx, |input, cx| input.set_value("After", window, cx));
+    });
+    draw(cx);
+
+    view.update(cx, |view, cx| view.submit_profile_editor(cx));
+
+    view.read_with(cx, |view, _| {
+        assert!(!view.profile_editor.open);
+        let entry = view.instance_entries.iter().find(|e| e.slug == rel).unwrap();
+        assert_eq!(entry.cfg.name, "After");
+        assert_eq!(entry.cfg.game_version, "26.4.1");
+    });
+}
+
+fn nowhere() -> RootNav {
+    RootNav {
+        open_mode_select: Arc::new(|_| {}),
+        open_login: Arc::new(|_| {}),
+        open_java_client: Arc::new(|_| {}),
+    }
+}

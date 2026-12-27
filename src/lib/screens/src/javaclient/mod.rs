@@ -50,6 +50,8 @@ mod rust_edit;
 mod rust_job;
 mod rust_job_dialog;
 mod rust_play;
+#[cfg(test)]
+mod rust_view_tests;
 pub(crate) mod settings;
 mod skin3d;
 mod skin_create;
