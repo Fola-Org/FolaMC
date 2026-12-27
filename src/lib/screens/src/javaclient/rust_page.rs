@@ -30,6 +30,22 @@ pub(super) fn plays_on(game: &str) -> &str {
     PREVIOUS_GAMES.iter().find(|(old, _)| *old == game).map_or(game, |(_, new)| new)
 }
 
+/// Which Minecraft a version is for, and whether the current one plays it.
+fn game_fact(kind: ContentKind, version: &Version) -> String {
+    let made_for = version.game.as_str();
+    let game = plays_on(made_for);
+    if game == made_for {
+        return format!("Minecraft {made_for}");
+    }
+    if !version.targets(kind, game) {
+        return format!("Only for Minecraft {made_for}");
+    }
+    match version.needs_build_check(kind, game) {
+        true => format!("Made for Minecraft {made_for}, may not build for {game}"),
+        false => format!("Made for Minecraft {made_for}, also plays on {game}"),
+    }
+}
+
 /// Markdown as readable text: the launcher has no Markdown view.
 fn plain_text(markdown: &str) -> String {
     let mut out: Vec<String> = Vec::new();
@@ -566,7 +582,7 @@ fn tag(name: &str, back: ColorRole, front: ColorRole) -> Div {
 
 /// What a version needs, and what changed in it.
 fn version_facts(index: &Index, project: &Project, version: &Version) -> Div {
-    let mut facts = vec![format!("Minecraft {}", plays_on(&version.game))];
+    let mut facts = vec![game_fact(project.kind, version)];
     if !version.published.is_empty() {
         facts.push(format!("published {}", day_label(&version.published)));
     }
@@ -604,7 +620,7 @@ fn version_facts(index: &Index, project: &Project, version: &Version) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{keep_packs, plain_text, plays_on, ModFiles};
+    use super::{game_fact, keep_packs, plain_text, plays_on, ContentKind, ModFiles, Version};
     use crate::launcher::java::modinstall::ModFile;
 
     #[test]
@@ -640,5 +656,27 @@ mod tests {
     fn older_projects_play_on_the_current_game() {
         assert_eq!(plays_on("26.4"), "26.4.1");
         assert_eq!(plays_on("26.4.1"), "26.4.1");
+    }
+
+    #[test]
+    fn the_page_says_which_minecraft_a_version_is_for() {
+        let version = |game: &str| -> Version {
+            serde_json::from_value(serde_json::json!({
+                "version": "1.0.0", "api": "0.2", "game": game,
+                "file": {"name": "a.hmod", "url": "", "size": 1, "sha256": ""},
+            }))
+            .unwrap()
+        };
+        let fact = |kind, game| game_fact(kind, &version(game));
+        assert_eq!(fact(ContentKind::NativeMod, "26.4.1"), "Minecraft 26.4.1");
+        assert_eq!(
+            fact(ContentKind::NativeMod, "26.3"),
+            "Made for Minecraft 26.3, may not build for 26.4.1"
+        );
+        assert_eq!(
+            fact(ContentKind::Mod, "26.3"),
+            "Made for Minecraft 26.3, also plays on 26.4.1"
+        );
+        assert_eq!(fact(ContentKind::Modpack, "26.3"), "Only for Minecraft 26.3");
     }
 }
