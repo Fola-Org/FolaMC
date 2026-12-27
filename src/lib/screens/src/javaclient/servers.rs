@@ -265,7 +265,9 @@ impl JavaClientView {
             .flex()
             .flex_col()
             .gap(rem(14.0))
-            .pl(rem(4.0))
+            // The Instances page's own rails — same page padding everywhere.
+            .px(rem(28.0))
+            .pt(rem(20.0))
             .child(header)
             .child(body)
             .when(self.server_wizard.is_some(), |col| {
@@ -499,6 +501,11 @@ impl JavaClientView {
             0 => self.render_server_software_page(cx),
             _ => self.render_server_setup_page(window, cx),
         };
+        // The kit caps the dialog surface but leaves content padding to
+        // the caller — every other dialog wears `dialog_content`'s side
+        // rails, and so does this one (the wizard used to sit flush
+        // against the dialog's left and right edges).
+        let body = dialog_content(body);
 
         let mut dialog = MaterialDialog::new("java-server-wizard")
             .size(DialogSize::Medium)
@@ -613,37 +620,69 @@ impl JavaClientView {
     fn render_server_software_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let wizard = self.server_wizard.clone().unwrap_or_default();
 
-        // The category chips.
-        let mut chips = div().flex().flex_row().flex_wrap().gap(rem(8.0));
-        for category in launcher_core::server::SoftwareCategory::ALL {
-            let selected = wizard.category == category;
-            chips = chips.child(
-                FilterChip::new(
-                    SharedString::from(
-                        format!("java-server-cat-{}", category.label()).leak(),
-                    ),
-                    category.label(),
+        // The category badge — the Instance menu's connected segmented
+        // strip (the Discover tab bar's exact anatomy): persistent icons,
+        // radio semantics, edge-to-edge fill. Never a loose chip row.
+        let mut category_group = ConnectedButtonGroup::new(
+            "java-server-cats",
+            "Software families",
+        );
+        {
+            let view = cx.entity().downgrade();
+            let selected_cat = wizard.category;
+            let cat_index = launcher_core::server::SoftwareCategory::ALL
+                .iter()
+                .position(|c| *c == selected_cat)
+                .unwrap_or(0);
+            category_group = category_group
+                .options(
+                    launcher_core::server::SoftwareCategory::ALL.iter().enumerate().map(|(i, c)| {
+                        (SharedString::from(i.to_string()), c.label())
+                    }),
                 )
-                .selected(selected)
-                .on_toggle(cx.listener(move |this, _next, _window, cx| {
-                    if let Some(wizard) = this.server_wizard.as_mut() {
-                        wizard.category = category;
-                        // Land on the first software of the family that
-                        // has an index, so the pickers fill immediately.
-                        if let Some((software, _)) = wizard
-                            .indexes
-                            .iter()
-                            .find(|(s, _)| s.category() == category)
-                        {
-                            wizard.software = *software;
-                            wizard.mc_version = String::new();
-                            wizard.loader_version = None;
+                .selected(SharedString::from(cat_index.to_string()))
+                .segmented()
+                .on_change(move |value: &SharedString, _window, cx| {
+                    let picked = value.as_ref();
+                    let _ = view.update(cx, |this, cx| {
+                        if let Ok(i) = picked.parse::<usize>() {
+                            if let Some(category) =
+                                launcher_core::server::SoftwareCategory::ALL.get(i).copied()
+                            {
+                                if let Some(wizard) = this.server_wizard.as_mut() {
+                                    wizard.category = category;
+                                    // Land on the first software of the
+                                    // family that has an index, so the
+                                    // pickers fill immediately.
+                                    if let Some((software, _)) = wizard
+                                        .indexes
+                                        .iter()
+                                        .find(|(s, _)| s.category() == category)
+                                    {
+                                        wizard.software = *software;
+                                        wizard.mc_version = String::new();
+                                        wizard.loader_version = None;
+                                    }
+                                }
+                                cx.notify();
+                            }
                         }
-                    }
-                    cx.notify();
-                })),
-            );
+                    });
+                });
+            for (i, category) in launcher_core::server::SoftwareCategory::ALL.iter().enumerate() {
+                category_group =
+                    category_group.icon(SharedString::from(i.to_string()), button_icon(category_icon(*category)));
+            }
         }
+        let chips = div()
+            .id("java-server-cats-scroll")
+            .w_full()
+            .flex()
+            .overflow_x_scroll()
+            .flex_row()
+            .items_center()
+            .pb(rem(2.0))
+            .child(category_group);
 
         // The software cards of the picked family.
         let mut cards = div().flex().flex_row().flex_wrap().gap(rem(10.0));
@@ -805,14 +844,33 @@ impl JavaClientView {
             div().into_any_element()
         };
 
-        let index_hint = if index.is_some() {
-            None
-        } else {
-            Some(
+        let index_hint = match (&index, launcher_core::server::sources::live_source_label(wizard.software)) {
+            (Some(index), live) => Some(
+                m3_type(div(), TypeRole::BodySmall)
+                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                    .child(format!(
+                        "Versions from {} · {} live entries{}",
+                        live.unwrap_or("the FolaAssets index"),
+                        index.builds.len(),
+                        if index.loader_versions.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" · {} loaders", index.loader_versions.len())
+                        }
+                    )),
+            ),
+            (None, Some(live)) => Some(
                 m3_type(div(), TypeRole::BodySmall)
                     .text_color(color(ColorRole::ERROR))
-                    .child("The version index for this software is unavailable — check your connection and reopen the wizard."),
-            )
+                    .child(format!(
+                        "{live} is not answering and no cached index exists — check the connection and reopen the wizard."
+                    )),
+            ),
+            (None, None) => Some(
+                m3_type(div(), TypeRole::BodySmall)
+                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                    .child("No verified direct source yet — this software waits for its index on FolaAssets."),
+            ),
         };
 
         div()
@@ -1613,7 +1671,9 @@ impl JavaClientView {
             .flex()
             .flex_col()
             .gap(rem(14.0))
-            .pl(rem(4.0))
+            // The Instances page's own rails — same page padding everywhere.
+            .px(rem(28.0))
+            .pt(rem(20.0))
             .child(header)
             .child(
                 div()
@@ -2011,5 +2071,18 @@ impl JavaClientView {
                     ),
             )
             .into_any_element()
+    }
+}
+
+/// The category's icon for the segmented strip — all catalog-confirmed
+/// Material Symbols.
+fn category_icon(category: launcher_core::server::SoftwareCategory) -> &'static str {
+    match category {
+        launcher_core::server::SoftwareCategory::Official => "shield",
+        launcher_core::server::SoftwareCategory::Plugin => "extension",
+        launcher_core::server::SoftwareCategory::OptimizedPlugin => "bolt",
+        launcher_core::server::SoftwareCategory::Modded => "deployed_code",
+        launcher_core::server::SoftwareCategory::Hybrid => "science",
+        launcher_core::server::SoftwareCategory::RustBased => "swords",
     }
 }
