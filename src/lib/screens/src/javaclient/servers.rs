@@ -79,6 +79,12 @@ impl ServerWizard {
 
 }
 
+/// The creation worker's messages to the UI.
+enum CreateMsg {
+    Progress(u64, u64),
+    Done(Result<(), String>),
+}
+
 /// A host creation in flight — the progress sheet.
 #[derive(Clone, PartialEq, Debug)]
 pub(super) struct Creating {
@@ -260,6 +266,7 @@ impl JavaClientView {
             .when(self.server_wizard.is_some(), |col| {
                 col.child(self.render_server_wizard(window, cx))
             })
+            .child(self.render_server_creating(now_ms, cx))
             .into_any_element()
     }
 
@@ -1134,32 +1141,87 @@ impl JavaClientView {
                 build.filename.clone()
             },
         };
-        // The shared store: reuse or download the engine ONCE.
-        let mut progress = |_downloaded: u64, _total: u64| {};
-        if let Err(err) =
-            launcher_core::server::store::ensure(wizard.software, &build, &mut progress)
-        {
-            self.set_notice(format!("Server not created — {err}"), true, cx);
-            return;
-        }
-        match launcher_core::server::host::create(&host) {
-            Ok(_dir) => {
-                self.close_server_wizard(cx);
-                self.reload_server_hosts(cx);
-                self.set_notice(
-                    format!(
-                        "Server created — {} {}",
-                        wizard.software.label(),
-                        wizard.mc_version
-                    ),
-                    false,
-                    cx,
-                );
+        // The shared store + the host write run off the UI thread; the
+        // tab shows the wavy progress sheet while they work.
+        let software = wizard.software;
+        let mc_version = wizard.mc_version.clone();
+        let label = software.label();
+        let (tx, rx) = std::sync::mpsc::channel::<CreateMsg>();
+        std::thread::spawn(move || {
+            let mut progress = |downloaded: u64, total: u64| {
+                let _ = tx.send(CreateMsg::Progress(downloaded, total));
+            };
+            if let Err(err) = launcher_core::server::store::ensure(software, &build, &mut progress) {
+                let _ = tx.send(CreateMsg::Done(Err(err.to_string())));
+                return;
             }
-            Err(err) => {
-                self.set_notice(format!("Server not created — {err}"), true, cx);
+            let outcome = launcher_core::server::host::create(&host)
+                .map(|_| ())
+                .map_err(|err| err.to_string());
+            let _ = tx.send(CreateMsg::Done(outcome));
+        });
+        self.server_creating = Some(Creating {
+            line: format!("Preparing {label} {mc_version}…"),
+            downloaded: 0,
+            total: 0,
+        });
+        self.close_server_wizard(cx);
+
+        // Poll the worker from the UI: progress updates the sheet, Done
+        // refreshes the list and lands the toast.
+        let was_label = label.to_string();
+        let was_mc = mc_version.clone();
+        let view = cx.entity().downgrade();
+        cx.spawn(async move |_this, cx| {
+            loop {
+                let mut finished: Option<Result<(), String>> = None;
+                loop {
+                    match rx.try_recv() {
+                        Ok(CreateMsg::Progress(downloaded, total)) => {
+                            let _ = view.update(cx, |this, cx| {
+                                if let Some(creating) = this.server_creating.as_mut() {
+                                    creating.downloaded = downloaded;
+                                    creating.total = total;
+                                }
+                                cx.notify();
+                            });
+                        }
+                        Ok(CreateMsg::Done(result)) => {
+                            finished = Some(result);
+                            break;
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            finished = Some(Err("the creation worker stopped".to_string()));
+                            break;
+                        }
+                    }
+                }
+                if let Some(result) = finished {
+                    let _ = view.update(cx, |this, cx| {
+                        this.server_creating = None;
+                        match result {
+                            Ok(()) => {
+                                this.reload_server_hosts(cx);
+                                this.set_notice(
+                                    format!("Server created — {was_label} {was_mc}"),
+                                    false,
+                                    cx,
+                                );
+                            }
+                            Err(err) => {
+                                this.set_notice(format!("Server not created — {err}"), true, cx);
+                            }
+                        }
+                    });
+                    break;
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(80))
+                    .await;
             }
-        }
+        })
+        .detach();
     }
 }
 
@@ -1317,6 +1379,65 @@ impl JavaClientView {
             .pl(rem(4.0))
             .child(header)
             .child(body)
+            .into_any_element()
+    }
+}
+
+impl JavaClientView {
+    /// The creation progress sheet — a centered card over a scrim with
+    /// the wavy indicator while the shared engine downloads.
+    pub(super) fn render_server_creating(&mut self, now_ms: f64, cx: &mut Context<Self>) -> AnyElement {
+        let Some(creating) = self.server_creating.clone() else {
+            return div().into_any_element();
+        };
+        let fraction = if creating.total > 0 {
+            (creating.downloaded as f32 / creating.total as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let mib = |bytes: u64| format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0));
+        let detail = if creating.total > 0 {
+            format!(
+                "{} of {} · the engine is downloaded once and shared",
+                mib(creating.downloaded),
+                mib(creating.total)
+            )
+        } else if creating.downloaded > 0 {
+            format!("{} · the engine is downloaded once and shared", mib(creating.downloaded))
+        } else {
+            "The engine is downloaded once and shared by every host.".to_string()
+        };
+        let _ = cx;
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(gpui_kit::rgb(0x000000).alpha(0.4))
+            .child(
+                div()
+                    .id("java-server-creating-card")
+                    .w(px(460.0))
+                    .flex()
+                    .flex_col()
+                    .gap(rem(12.0))
+                    .p(px(28.0))
+                    .rounded(px(28.0))
+                    .bg(color(ColorRole::SURFACE_CONTAINER_HIGH))
+                    .shadow_lg()
+                    .child(
+                        m3_type(div(), TypeRole::TitleMedium)
+                            .text_color(color(ColorRole::ON_SURFACE))
+                            .child(creating.line.clone()),
+                    )
+                    .child(preparing::m3_linear_indicator(fraction, now_ms))
+                    .child(
+                        m3_type(div(), TypeRole::BodySmall)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .child(detail),
+                    ),
+            )
             .into_any_element()
     }
 }

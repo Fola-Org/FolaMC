@@ -1783,6 +1783,11 @@ impl JavaClientView {
         if self.tick_tile_drag(now_ms) {
             animating = true;
         }
+        // A host creation in flight keeps the frame loop alive so the
+        // wavy progress indicator travels while the engine downloads.
+        if self.server_creating.is_some() {
+            animating = true;
+        }
         // The banner hold (Edit Group List): keep the frame loop alive
         // while the pointer is held so the REAL-TIME hold timer can arm
         // the drag on a still hold, and the pinned ghost rides the latest
