@@ -569,7 +569,7 @@ mod tests {
     use gpui_kit::{
         AnyWindowHandle, App, AppContext, Bounds, Context, InteractiveElement, IntoElement,
         ParentElement, Pixels, Point, Render, ScrollDelta, SharedString,
-        StatefulInteractiveElement, Styled, TestAppContext, Window, WindowBounds, WindowOptions,
+        Styled, TestAppContext, Window, WindowBounds, WindowOptions,
         div, point, px, size,
     };
     use std::ops::Range;
@@ -627,7 +627,7 @@ mod tests {
     fn wheel_notch_glides_instead_of_jumping(cx: &mut TestAppContext) {
         let window = open_tall_list(cx, 60);
         // 60 rows × 40px = 2400px of content in a 300px viewport.
-        cx.update_window(window, |_, window, cx| {
+        let _ = cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             let start = window.find("row-0").bounds().origin.y;
             assert_eq!(start, px(0.0), "the list starts unscrolled");
@@ -670,7 +670,7 @@ mod tests {
     #[gpui_kit::test]
     fn notches_accumulate_and_clamp_at_the_end(cx: &mut TestAppContext) {
         let window = open_tall_list(cx, 60);
-        cx.update_window(window, |_, window, cx| {
+        let _ = cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
 
             // A burst of notches accumulates into ONE glide target. The
@@ -743,7 +743,7 @@ mod tests {
     #[gpui_kit::test]
     fn scrollbar_thumb_drag_moves_the_list(cx: &mut TestAppContext) {
         let window = open_tall_list(cx, 60);
-        cx.update_window(window, |_, window, cx| {
+        let _ = cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
 
             // The slider strip hugs the pane's right edge; the rows are

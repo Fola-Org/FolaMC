@@ -164,9 +164,8 @@ mod tests {
     // Import explicitly, no globs: GPUI's `test` attribute macro shadows
     // Rust's built-in `#[test]` when glob-imported (see xml/render.rs).
     use super::{
-        easing, spring_policy, token, MotionToken, BUILTIN_TOKENS, EXPRESSIVE_BOUNCY_SPATIAL,
-        EXPRESSIVE_DEFAULT_SPATIAL, EXPRESSIVE_FAST_EFFECTS, EXPRESSIVE_FAST_SPATIAL,
-        EXPRESSIVE_SLOW_SPATIAL,
+        easing, token, BUILTIN_TOKENS, EXPRESSIVE_DEFAULT_SPATIAL, EXPRESSIVE_FAST_EFFECTS,
+        EXPRESSIVE_FAST_SPATIAL, EXPRESSIVE_SLOW_SPATIAL,
     };
 
     #[test]

@@ -501,7 +501,7 @@ fn paint_stop_dot(window: &mut Window, x: f32, y: f32) {
 /// MUI's cycle clock: `t` in 0..1 of a 2100ms cycle, delayed per bar.
 fn cycle_t(now_ms: f64, delay_ms: f64) -> f32 {
     const CYCLE_MS: f64 = 2100.0;
-    ((((now_ms + delay_ms) % CYCLE_MS) / CYCLE_MS) as f32)
+    (((now_ms + delay_ms) % CYCLE_MS) / CYCLE_MS) as f32
 }
 
 /// One MUI indeterminate edge: the keyframes run during the first 60%
