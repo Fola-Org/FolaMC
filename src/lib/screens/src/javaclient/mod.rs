@@ -42,6 +42,7 @@ mod modpage;
 mod preparing;
 pub(crate) mod settings;
 mod skin3d;
+mod skin_create;
 mod skins;
 use dialogs::{AddAccountMethod, JavaDialogs};
 use launch::{LaunchUi, LiveGame, ProfileEditor};
@@ -3653,6 +3654,11 @@ impl Render for JavaClientView {
         } else {
             div().into_any_element()
         };
+        let skin_create_dialog = if self.skin_state.draft.is_some() {
+            self.render_skin_create_dialog(window, cx)
+        } else {
+            div().into_any_element()
+        };
         // The modpack import job + the Export Instance popup.
         let modpack_job_dialog = if self.modpack_job.open {
             self.render_modpack_job_dialog(window, cx)
@@ -3740,6 +3746,7 @@ impl Render for JavaClientView {
                     && !this.dialogs.import_open
                     && !this.dialogs.icon_editor_open
                     && !this.dialogs.add_account_open
+                    && this.skin_state.draft.is_none()
                     && !this.settings.open
                 {
                     this.open_create_dialog(cx);
@@ -3813,6 +3820,7 @@ impl Render for JavaClientView {
             .child(update_check_dialog)
             .child(modpack_job_dialog)
             .child(export_dialog)
+            .child(skin_create_dialog)
             .child(if chrome_destroyed {
                 // The overlays belong to the launcher page (context menus,
                 // group dialogs, drag ghosts) — destroyed with it.

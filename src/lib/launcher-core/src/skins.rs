@@ -329,11 +329,31 @@ pub fn fetch_account_skin_blocking() -> Result<(PathBuf, SkinVariant, String)> {
     })
 }
 
+/// Mojang only takes 64x64 skins and the legacy 64x32 layout.
+fn check_uploadable(png: &[u8]) -> Result<()> {
+    let (width, height) = image::load_from_memory(png)
+        .map(|img| (img.width(), img.height()))
+        .context("the skin is not a readable image")?;
+    if width != 64 || (height != 64 && height != 32) {
+        bail!("Minecraft accounts only take 64x64 skins — this one is {width}x{height}");
+    }
+    Ok(())
+}
+
+/// Keep an uploaded skin in the skin cache and return its path.
+pub fn cache_uploaded_skin(png: &[u8]) -> Result<PathBuf> {
+    let hash = sha1_smol::Sha1::from(png).digest();
+    let path = skin_cache_path(&format!("uploaded-{hash}"))?;
+    std::fs::write(&path, png).context("caching the uploaded skin")?;
+    Ok(path)
+}
+
 /// Upload a skin PNG as the account's active skin (multipart POST to
 /// `…/profile/skins`: `variant` = classic/slim + `file` = the PNG). The
 /// multipart body is built by hand — reqwest's `multipart` feature is
 /// deliberately not pulled in for one boundary string.
 pub fn upload_skin_blocking(png: &[u8], slim: bool) -> Result<()> {
+    check_uploadable(png)?;
     let session = crate::auth::load_session().context("loading the active session")?;
     if session.mc_access_token.is_empty() {
         bail!("no signed-in Microsoft account — sign in to upload skins");
@@ -541,6 +561,21 @@ mod tests {
             "the answer must name the no-profile case, not a parse error: {error:#}"
         );
         server.join().expect("the mock server finished");
+    }
+
+    #[test]
+    fn only_skin_sizes_mojang_takes_are_uploadable() {
+        let png = |width, height| {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::new_rgba8(width, height)
+                .write_to(&mut bytes, image::ImageFormat::Png)
+                .unwrap();
+            bytes.into_inner()
+        };
+        assert!(check_uploadable(&png(64, 64)).is_ok());
+        assert!(check_uploadable(&png(64, 32)).is_ok());
+        assert!(check_uploadable(&png(128, 128)).is_err());
+        assert!(check_uploadable(b"not a png").is_err());
     }
 
     #[test]

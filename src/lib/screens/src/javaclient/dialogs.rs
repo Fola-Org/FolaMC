@@ -327,7 +327,7 @@ pub(super) fn status_line(status: Option<String>, is_error: bool) -> Option<Div>
                 .items_center()
                 .gap(rem(8.0))
                 .child(role_icon(icon_name, 16.0, role))
-                .child(msg),
+                .child(div().min_w_0().child(msg)),
             TypeRole::BodySmall,
         )
         .text_color(color(role)),

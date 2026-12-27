@@ -30,6 +30,7 @@ pub mod frosty;
 pub mod java;
 pub mod launcher_info;
 pub mod palette;
+pub mod saved_skins;
 pub mod skins;
 pub mod update;
 pub mod versions;

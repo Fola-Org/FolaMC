@@ -40,6 +40,9 @@ names resolve to the same folder, so the migration is a no-op there.
 folamc/
 ├── launcher.conf
 ├── settings.json
+├── skins/
+│   ├── index.json
+│   └── <id>.png
 └── Users/
     ├── login_session.json
     └── stored_session.json
@@ -105,6 +108,14 @@ The currently active session.
 ```
 
 `COOKIE` is persisted so authenticated CLI commands can read it without re-authenticating.
+
+## `skins/`
+
+The skins created in the Skins tab. Each PNG is a copy of the picked file; `index.json` lists them with their name and arm model.
+
+```json
+[{ "id": "uuid", "name": "Knight", "slim": false }]
+```
 
 ## `settings.json`
 

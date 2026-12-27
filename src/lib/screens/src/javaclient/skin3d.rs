@@ -78,7 +78,7 @@ impl SkinTexture {
         Self::decode(&bytes)
     }
 
-    fn decode(bytes: &[u8]) -> Option<Self> {
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
         let rgba = image::load_from_memory(bytes).ok()?.to_rgba8();
         let (w, h) = rgba.dimensions();
         if w < 64 || w % 64 != 0 {
@@ -1082,6 +1082,22 @@ mod tests {
                 "a quarter stride at {fps} fps ended at phase {}",
                 state.walk_phase
             );
+        }
+    }
+
+    #[test]
+    fn idle_spin_speed_does_not_depend_on_the_frame_rate() {
+        for fps in [30, 60, 144] {
+            let mut state = SkinState::new(0.0);
+            state.is_animating(5000.0);
+            let start = state.preview_yaw;
+            for frame in 1..=fps {
+                let now_ms = 5000.0 + frame as f64 * 1000.0 / fps as f64;
+                state.is_animating(now_ms);
+                state.is_animating(now_ms);
+            }
+            let turned = state.preview_yaw - start;
+            assert!((turned - 16.0).abs() < 0.1, "{fps} fps turned {turned} degrees");
         }
     }
 
