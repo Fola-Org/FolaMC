@@ -134,12 +134,10 @@ like the Instance details menu (same rail look, same page transitions):
 | 3 | Catalogue: per-software `index.json` fetch, cache, parse | `Server: the catalogue — each software's version index, fetched from the channel's asset repo and cached` |
 | 4 | Shared store: download-once, sha-verify, reuse, size | `Server: the shared store — one download per software+version, shared by every host` |
 | 5 | Host create / list / delete: properties, eula, world, start scripts | `Server: the host — create writes properties, eula, world and start scripts; list and delete` |
-| 6 | The Server tab: header, counts, empty state, server cards, animations | `Server: the tab — the hosting panel's landing page, animated like Instances` |
-| 7 | Wizard page 1 — Software Select | `Server: the wizard's first page — software categories, cards, Minecraft + modloader versions` |
-| 8 | Wizard page 2 — Setup | `Server: the wizard's second page — name, MOTD, world, seed, game mode, difficulty, join policy, EULA` |
-| 9 | Creation flow: download progress, host write, toast, refresh | `Server: the creation flow — the animated download-to-hosted pipeline` |
-| 10 | Hosting menu: Overview / Console / Files / Settings + Start/Stop | `Server: the hosting menu — a hosting navigation bar in the Instance menu's theme, with a live console` |
-| 11 | Docs (DATA_FOLDER.md) + the full check | `Server: the docs — the server data folder contract` |
+| 6 | The Server tab + the whole create wizard (both pages) | `Server: the tab and the create wizard — the hosting panel's pages` |
+| 7 | Creation flow: the background download + the wavy progress sheet | `Server: the creation flow — the animated download-to-hosted pipeline` |
+| 8 | Hosting menu: Overview / Console / Files / Settings + Start/Stop | `Server: the hosting menu — a hosting navigation bar in the Instance menu's theme, with a live console` |
+| 9 | Docs (DATA_FOLDER.md) + the full check | `Server: the docs — the server data folder contract` |
 
 ## 8. Animation requirements (MUST)
 
