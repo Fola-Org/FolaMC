@@ -310,6 +310,37 @@ fn a_rust_instance_is_renamed_in_the_editor(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui_kit::test]
+fn the_server_screens_draw(cx: &mut TestAppContext) {
+    use launcher_core::server::{host, ServerSoftware};
+    let (view, cx) = open_rust(cx);
+    let name = format!("Draw {}", std::process::id());
+    let manifest: launcher_core::server::ServerHost = serde_json::from_value(serde_json::json!({
+        "name": name,
+        "software": ServerSoftware::Paper,
+        "mc_version": "1.21.4"
+    }))
+    .unwrap();
+    let dir = launcher_core::server::host_dir(&name).unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    host::save(&manifest).unwrap();
+
+    view.update_in(cx, |view, window, cx| {
+        view.server_wizard = Some(Default::default());
+        for page in 0..2 {
+            view.server_wizard.as_mut().unwrap().page = page;
+            let _ = view.render_server_wizard(window, cx);
+        }
+        view.server_wizard = None;
+        view.open_server_host(&name, cx);
+        for tab in 0..4 {
+            view.server_host_tab = tab;
+            let _ = view.render_server_host_view(0.0, window, cx);
+        }
+        assert!(!view.server_running(&name));
+    });
+}
+
 fn nowhere() -> RootNav {
     RootNav {
         open_mode_select: Arc::new(|_| {}),

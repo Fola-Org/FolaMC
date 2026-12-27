@@ -85,7 +85,7 @@ pub struct SoftwareIndex {
 
 impl SoftwareIndex {
     /// The unique Minecraft versions the index serves, newest first
-    /// (by the [`super::parse_mc_version`] ordering, unknown shapes last).
+    /// (by the [`version_desc`] ordering).
     pub fn mc_versions(&self) -> Vec<String> {
         let mut versions: Vec<String> = self.builds.iter().map(|b| b.mc_version.clone()).collect();
         versions.sort_by(|a, b| version_desc(a, b));
@@ -136,17 +136,25 @@ impl SoftwareIndex {
     }
 }
 
-/// Order two version strings newest-first; unparseable shapes sink last.
+/// Order two version strings newest-first, number by number; a release
+/// comes before its own betas.
 fn version_desc(a: &str, b: &str) -> std::cmp::Ordering {
-    match (
-        super::parse_mc_version(a),
-        super::parse_mc_version(b),
-    ) {
-        (Some(va), Some(vb)) => vb.cmp(&va),
-        (Some(_), None) => std::cmp::Ordering::Less,
-        (None, Some(_)) => std::cmp::Ordering::Greater,
-        (None, None) => b.cmp(a),
-    }
+    version_numbers(b)
+        .cmp(&version_numbers(a))
+        .then_with(|| a.contains('-').cmp(&b.contains('-')))
+        .then_with(|| b.cmp(a))
+}
+
+/// The numbers before the first `-` suffix: `21.4.156-beta` → 21, 4, 156.
+/// A prefix like Arclight's `neoforge-1.0.1` is skipped.
+fn version_numbers(version: &str) -> Vec<u64> {
+    version
+        .split('-')
+        .find(|part| part.starts_with(|c: char| c.is_ascii_digit()))
+        .unwrap_or_default()
+        .split('.')
+        .filter_map(|number| number.parse().ok())
+        .collect()
 }
 
 /// The remote index URL on the channel's asset repo.
@@ -185,7 +193,7 @@ pub fn index_stale(software: ServerSoftware) -> bool {
 /// Blocking — call it off the UI thread.
 pub fn fetch_index(software: ServerSoftware, channel: UpdateChannel) -> Result<SoftwareIndex> {
     let url = index_url(software, channel);
-    let body = http_get_text(&url)
+    let body = super::sources::http_get_text(&url)
         .with_context(|| format!("downloading the {} index from {url}", software.label()))?;
     let index: SoftwareIndex = serde_json::from_str(&body)
         .with_context(|| format!("parsing the {} index", software.label()))?;
@@ -201,26 +209,27 @@ pub fn fetch_index(software: ServerSoftware, channel: UpdateChannel) -> Result<S
     Ok(index)
 }
 
-/// The index a wizard should show: the software's OWN live API first
-/// (where one is verified), then the channel's asset repo, then the
-/// cache — a network failure with a usable cache still returns the cache.
+/// The index a wizard should show: a fresh cache, then the software's OWN
+/// live API, then the channel's asset repo, then the stale cache — a
+/// network failure with a usable cache still returns the cache.
 pub fn load_index(software: ServerSoftware, channel: UpdateChannel) -> Result<SoftwareIndex> {
-    // The live source wins whenever it answers (and it re-caches).
+    if let Some(reason) = software.unavailable_reason() {
+        bail!("{} is not available yet: {reason}", software.label());
+    }
+    if !index_stale(software) {
+        if let Some(cached) = cached_index(software) {
+            return Ok(cached);
+        }
+    }
     if super::sources::has_live(software) {
         match super::sources::live_index(software) {
-            Ok(mut index) => {
-                index.software = software.slug().to_string();
+            Ok(index) => {
                 let _ = software_index_path(software)
                     .ok()
                     .and_then(|path| save_index_at(&path, &index).ok());
                 return Ok(index);
             }
             Err(err) => tracing::warn!("the live {} index failed: {err}", software.label()),
-        }
-    }
-    if !index_stale(software) {
-        if let Some(cached) = cached_index(software) {
-            return Ok(cached);
         }
     }
     match fetch_index(software, channel) {
@@ -250,26 +259,6 @@ fn save_index_at(path: &Path, index: &SoftwareIndex) -> Result<()> {
     fs::write(&tmp, text.as_bytes())?;
     fs::rename(&tmp, path)?;
     Ok(())
-}
-
-/// A small blocking GET → text. reqwest here is the async client (the
-/// crate's stream feature), so the call rides a throwaway current-thread
-/// runtime — the same shape `update.rs` uses.
-fn http_get_text(url: &str) -> Result<String> {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    rt.block_on(async {
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(30))
-            .build()?;
-        let response = client.get(url).send().await?;
-        let status = response.status();
-        if !status.is_success() {
-            bail!("HTTP {status} for {url}");
-        }
-        Ok(response.text().await?)
-    })
 }
 
 #[cfg(test)]
@@ -325,6 +314,30 @@ mod tests {
         );
         // A loader-less lookup never matches a loader build.
         assert!(index.find("1.21.4", None).is_none());
+    }
+
+    #[test]
+    fn versions_sort_by_number_and_put_releases_before_betas() {
+        let mut versions = vec![
+            "21.4.99-beta",
+            "21.4.156",
+            "21.4.156-beta",
+            "neoforge-1.0.1-8ec9529",
+            "forge-1.0.10",
+            "1060",
+        ];
+        versions.sort_by(|a, b| version_desc(a, b));
+        assert_eq!(
+            versions,
+            [
+                "1060",
+                "21.4.156",
+                "21.4.156-beta",
+                "21.4.99-beta",
+                "forge-1.0.10",
+                "neoforge-1.0.1-8ec9529",
+            ]
+        );
     }
 
     #[test]

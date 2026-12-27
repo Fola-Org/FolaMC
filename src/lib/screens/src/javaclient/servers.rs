@@ -8,7 +8,7 @@
 //! stagger entrance. The wizard is a `MaterialDialog` with the same shell
 //! as Create instance.
 
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{InputEvent, InputState};
 
 use super::*;
 
@@ -40,7 +40,9 @@ pub(super) struct ServerWizard {
     pub join: launcher_core::server::JoinPolicy,
     pub offline_accounts: bool,
     pub eula: bool,
-    /// The loaded version indexes, per software (filled on open).
+    /// Software whose version list could not be loaded, with the reason.
+    pub failed: Vec<(launcher_core::server::ServerSoftware, String)>,
+    /// The loaded version indexes, per software (they arrive after opening).
     pub indexes: Vec<(launcher_core::server::ServerSoftware, launcher_core::server::catalog::SoftwareIndex)>,
 }
 
@@ -62,6 +64,7 @@ impl Default for ServerWizard {
             join: launcher_core::server::JoinPolicy::Friends,
             offline_accounts: false,
             eula: false,
+            failed: Vec::new(),
             indexes: Vec::new(),
         }
     }
@@ -70,18 +73,113 @@ impl Default for ServerWizard {
 impl ServerWizard {
     /// The exact build the current picks resolve to, if the index has it.
     pub fn build(&self) -> Option<&launcher_core::server::catalog::SoftwareBuild> {
-        let (_, index) = self.indexes.iter().find(|(s, _)| *s == self.software)?;
-        if self.mc_version.is_empty() {
+        if self.mc_version.is_empty()
+            || (self.software.takes_loader() && self.loader_version.is_none())
+        {
             return None;
         }
-        index.find(&self.mc_version, self.loader_version.as_deref())
+        self.index()?
+            .find(&self.mc_version, self.loader_version.as_deref())
     }
 
+    fn index(&self) -> Option<&launcher_core::server::catalog::SoftwareIndex> {
+        self.indexes
+            .iter()
+            .find(|(software, _)| *software == self.software)
+            .map(|(_, index)| index)
+    }
+
+    /// Pick a software on its newest version, dropping the answers it
+    /// cannot honour.
+    pub fn pick_software(&mut self, software: launcher_core::server::ServerSoftware) {
+        self.software = software;
+        self.category = software.category();
+        self.world_existing &= software.supports_existing_world();
+        if !software.supports_whitelist() {
+            self.join = launcher_core::server::JoinPolicy::Everyone;
+        }
+        let newest = self
+            .index()
+            .and_then(|index| index.mc_versions().into_iter().next())
+            .unwrap_or_default();
+        self.pick_mc_version(newest);
+    }
+
+    /// Pick a Minecraft version with its newest modloader.
+    pub fn pick_mc_version(&mut self, mc_version: String) {
+        self.loader_version = self
+            .index()
+            .filter(|_| self.software.takes_loader())
+            .and_then(|index| {
+                index
+                    .loader_versions_for_picker(&mc_version)
+                    .into_iter()
+                    .next()
+            });
+        self.mc_version = mc_version;
+        if self.difficulty == launcher_core::server::Difficulty::Hardcore
+            && !self.software.supports_hardcore(&self.mc_version)
+        {
+            self.difficulty = launcher_core::server::Difficulty::Hard;
+        }
+    }
+
+    /// A version list arrived (or did not).
+    pub fn index_loaded(
+        &mut self,
+        software: launcher_core::server::ServerSoftware,
+        result: Result<launcher_core::server::catalog::SoftwareIndex, String>,
+    ) {
+        match result {
+            Ok(index) => self.indexes.push((software, index)),
+            Err(reason) => self.failed.push((software, reason)),
+        }
+        if self.software == software && self.mc_version.is_empty() {
+            self.pick_software(software);
+        }
+    }
+
+    /// The host these answers describe; the engine is filled in once it
+    /// is in the shared store.
+    fn host(&self, name: String) -> launcher_core::server::ServerHost {
+        launcher_core::server::ServerHost {
+            name,
+            software: self.software,
+            mc_version: self.mc_version.clone(),
+            loader_version: self.loader_version.clone(),
+            motd: self.motd.clone(),
+            world: if self.world_existing {
+                launcher_core::server::WorldChoice::Existing {
+                    source: self.world_source.trim().to_string(),
+                }
+            } else {
+                launcher_core::server::WorldChoice::New
+            },
+            seed: self.seed.clone(),
+            game_mode: self.game_mode,
+            difficulty: self.difficulty,
+            join: self.join,
+            offline_accounts: self.offline_accounts,
+            eula_accepted: self.eula,
+            created_unix: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0),
+            engine_version: String::new(),
+            engine_file: String::new(),
+        }
+    }
 }
+
+/// How near its end the console still counts as scrolled to the bottom.
+const CONSOLE_FOLLOW_SLACK: Pixels = px(24.0);
+const MINECRAFT_EULA_URL: &str = "https://aka.ms/MinecraftEULA";
 
 /// The creation worker's messages to the UI.
 enum CreateMsg {
     Progress(u64, u64),
+    /// The engine is in the store; the host folder is being set up.
+    Installing,
     Done(Result<(), String>),
 }
 
@@ -104,6 +202,8 @@ pub(super) struct ServerInputs {
     pub world_source: Option<Entity<InputState>>,
     /// The hosting Settings tab's MOTD editor.
     pub settings_motd: Option<Entity<InputState>>,
+    /// The hosting Console tab's command line.
+    pub command: Option<Entity<InputState>>,
 }
 
 impl JavaClientView {
@@ -115,25 +215,34 @@ impl JavaClientView {
 
     /// Open the create-server wizard on the Software Select page.
     pub(super) fn open_server_wizard(&mut self, cx: &mut Context<Self>) {
-        let mut wizard = ServerWizard::default();
-        // Warm the indexes for every software so the version pickers
-        // have data the moment a card is picked.
+        self.server_wizard = Some(ServerWizard::default());
+        self.server_wizard_run += 1;
+        let run = self.server_wizard_run;
         let channel = self.update_channel();
-        wizard.indexes = launcher_core::server::ServerSoftware::ALL
-            .iter()
-            .filter_map(|software| {
-                launcher_core::server::catalog::load_index(*software, channel)
-                    .ok()
-                    .map(|index| (*software, index))
+        // Every version list loads in the background; the pickers fill as
+        // the answers arrive.
+        for software in launcher_core::server::ServerSoftware::ALL
+            .into_iter()
+            .filter(|software| software.unavailable_reason().is_none())
+        {
+            let loading = cx.background_executor().spawn(async move {
+                launcher_core::server::catalog::load_index(software, channel)
+                    .map_err(|err| format!("{err:#}"))
+            });
+            cx.spawn(async move |this, cx| {
+                let result = loading.await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.server_wizard_run != run {
+                        return;
+                    }
+                    if let Some(wizard) = this.server_wizard.as_mut() {
+                        wizard.index_loaded(software, result);
+                        cx.notify();
+                    }
+                });
             })
-            .collect();
-        // Land on the first category that actually has an index, so the
-        // wizard never opens on an empty page.
-        if let Some((software, _)) = wizard.indexes.first() {
-            wizard.software = *software;
-            wizard.category = software.category();
+            .detach();
         }
-        self.server_wizard = Some(wizard);
         cx.notify();
     }
 
@@ -286,8 +395,11 @@ impl JavaClientView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let name = host.name.clone();
-        let server = launcher_core::server::ServerSoftware::Vanilla;
-        let _ = server;
+        let status_role = if self.server_running(&host.name) {
+            ColorRole::PRIMARY
+        } else {
+            ColorRole::OUTLINE_VARIANT
+        };
         div()
             .id(format!("java-server-card-{}", host.name))
             .w(px(304.0))
@@ -320,7 +432,7 @@ impl JavaClientView {
                         div()
                             .size(px(10.0))
                             .rounded_full()
-                            .bg(color(ColorRole::PRIMARY)),
+                            .bg(color(status_role)),
                     ),
             )
             .child(
@@ -650,18 +762,12 @@ impl JavaClientView {
                                 launcher_core::server::SoftwareCategory::ALL.get(i).copied()
                             {
                                 if let Some(wizard) = this.server_wizard.as_mut() {
-                                    wizard.category = category;
-                                    // Land on the first software of the
-                                    // family that has an index, so the
-                                    // pickers fill immediately.
-                                    if let Some((software, _)) = wizard
-                                        .indexes
-                                        .iter()
-                                        .find(|(s, _)| s.category() == category)
+                                    if let Some(software) =
+                                        launcher_core::server::ServerSoftware::ALL
+                                            .into_iter()
+                                            .find(|s| s.category() == category)
                                     {
-                                        wizard.software = *software;
-                                        wizard.mc_version = String::new();
-                                        wizard.loader_version = None;
+                                        wizard.pick_software(software);
                                     }
                                 }
                                 cx.notify();
@@ -691,7 +797,13 @@ impl JavaClientView {
             .filter(|s| s.category() == wizard.category)
         {
             let selected = wizard.software == software;
-            let has_index = wizard.indexes.iter().any(|(s, _)| *s == software);
+            let state = if software.unavailable_reason().is_some() {
+                Some("Not available yet")
+            } else if wizard.failed.iter().any(|(s, _)| *s == software) {
+                Some("Versions unavailable")
+            } else {
+                None
+            };
             let label = software.label();
             cards = cards.child(
                 MaterialCard::new(
@@ -705,9 +817,7 @@ impl JavaClientView {
                 .accessibility_label(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(wizard) = this.server_wizard.as_mut() {
-                        wizard.software = software;
-                        wizard.mc_version = String::new();
-                        wizard.loader_version = None;
+                        wizard.pick_software(software);
                     }
                     cx.notify();
                 }))
@@ -716,11 +826,11 @@ impl JavaClientView {
                         m3_type(div(), TypeRole::LabelLarge)
                             .text_color(color(ColorRole::ON_SURFACE))
                             .child(label),
-                    ).when(!has_index, |col| {
+                    ).when_some(state, |col, state| {
                         col.child(
                             m3_type(div(), TypeRole::LabelSmall)
                                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                                .child("Index offline"),
+                                .child(state),
                         )
                     }),
                 ),
@@ -766,7 +876,7 @@ impl JavaClientView {
             );
         let mc_menu = MaterialMenu::new("java-server-mc-version-menu")
             .max_height(320.0)
-            .items(mc_versions.iter().take(60).map(|version| {
+            .items(mc_versions.iter().map(|version| {
                 let picked = version.clone();
                 let selected = picked == wizard.mc_version;
                 MaterialMenuItem::new(picked.clone())
@@ -774,8 +884,7 @@ impl JavaClientView {
                     .leading(button_icon("deployed_code"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(wizard) = this.server_wizard.as_mut() {
-                            wizard.mc_version = picked.clone();
-                            wizard.loader_version = None;
+                            wizard.pick_mc_version(picked.clone());
                         }
                         cx.notify();
                     }))
@@ -810,7 +919,7 @@ impl JavaClientView {
                 );
             let lv_menu = MaterialMenu::new("java-server-loader-version-menu")
                 .max_height(320.0)
-                .items(loader_versions.iter().take(60).map(|version| {
+                .items(loader_versions.iter().map(|version| {
                     let picked = version.clone();
                     let selected = Some(picked.clone()) == wizard.loader_version;
                     MaterialMenuItem::new(picked.clone())
@@ -859,18 +968,31 @@ impl JavaClientView {
                         }
                     )),
             ),
-            (None, Some(live)) => Some(
-                m3_type(div(), TypeRole::BodySmall)
-                    .text_color(color(ColorRole::ERROR))
-                    .child(format!(
-                        "{live} is not answering and no cached index exists — check the connection and reopen the wizard."
-                    )),
-            ),
-            (None, None) => Some(
-                m3_type(div(), TypeRole::BodySmall)
-                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                    .child("No verified direct source yet — this software waits for its index on FolaAssets."),
-            ),
+            (None, live) => {
+                let failure = wizard
+                    .failed
+                    .iter()
+                    .find(|(software, _)| *software == wizard.software);
+                let (role, line) = match (wizard.software.unavailable_reason(), failure) {
+                    (Some(reason), _) => (
+                        ColorRole::ON_SURFACE_VARIANT,
+                        format!("{} is not available yet — {reason}.", wizard.software.label()),
+                    ),
+                    (None, Some((_, reason))) => (
+                        ColorRole::ERROR,
+                        format!("The versions could not be loaded — {reason}"),
+                    ),
+                    (None, None) => (
+                        ColorRole::ON_SURFACE_VARIANT,
+                        format!("Loading versions from {}…", live.unwrap_or("the FolaAssets index")),
+                    ),
+                };
+                Some(
+                    m3_type(div(), TypeRole::BodySmall)
+                        .text_color(color(role))
+                        .child(line),
+                )
+            }
         };
 
         div()
@@ -917,16 +1039,19 @@ impl JavaClientView {
                     }
                     cx.notify();
                 })),
-        ).child(
-            FilterChip::new("java-server-world-existing", "Existing World")
-                .selected(wizard.world_existing)
-                .on_toggle(cx.listener(|this, _next, _window, cx| {
-                    if let Some(wizard) = this.server_wizard.as_mut() {
-                        wizard.world_existing = true;
-                    }
-                    cx.notify();
-                })),
-        );
+        )
+        .when(wizard.software.supports_existing_world(), |row| {
+            row.child(
+                FilterChip::new("java-server-world-existing", "Existing World")
+                    .selected(wizard.world_existing)
+                    .on_toggle(cx.listener(|this, _next, _window, cx| {
+                        if let Some(wizard) = this.server_wizard.as_mut() {
+                            wizard.world_existing = true;
+                        }
+                        cx.notify();
+                    })),
+            )
+        });
         let world_picker = if wizard.world_existing {
             let world_input = self.server_world_input(window, cx);
             div()
@@ -951,20 +1076,25 @@ impl JavaClientView {
                                     multiple: false,
                                     prompt: Some("Select a world folder".into()),
                                 });
-                                cx.spawn(async move |this, cx| {
+                                let input = this.server_inputs.world_source.clone();
+                                cx.spawn_in(window, async move |_this, cx| {
                                     if let Ok(Ok(Some(paths))) = receiver.await {
-                                        if let Some(path) = paths.into_iter().next() {
-                                            let _ = this.update(cx, |this, cx| {
-                                                if let Some(wizard) = this.server_wizard.as_mut() {
-                                                    wizard.world_source = path.display().to_string();
-                                                }
-                                                cx.notify();
+                                        if let (Some(path), Some(input)) =
+                                            (paths.into_iter().next(), input)
+                                        {
+                                            // The field's observer hands
+                                            // the path to the wizard.
+                                            let _ = input.update_in(cx, |state, window, cx| {
+                                                state.set_value(
+                                                    path.display().to_string(),
+                                                    window,
+                                                    cx,
+                                                );
                                             });
                                         }
                                     }
                                 })
                                 .detach();
-                                let _ = (this, window);
                             })),
                     ),
                 )
@@ -1019,6 +1149,7 @@ impl JavaClientView {
             "Who can join the server",
             [launcher_core::server::JoinPolicy::Friends, launcher_core::server::JoinPolicy::Everyone]
                 .iter()
+                .filter(|j| !j.white_list() || wizard.software.supports_whitelist())
                 .map(|j| (j.label(), *j == wizard.join)),
             cx.entity().downgrade(),
             |this, picked, cx| {
@@ -1134,9 +1265,12 @@ impl JavaClientView {
                     )
                     .child(eula_checkbox)
                     .child(
-                        m3_type(div(), TypeRole::BodySmall)
-                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                            .child("Read the Minecraft EULA at https://aka.ms/MinecraftEULA"),
+                        div().flex().child(
+                            material_button("java-server-eula-read", ButtonVariant::Text)
+                                .icon(button_icon("open_in_new"))
+                                .child("Read it")
+                                .on_click(|_, _, cx| cx.open_url(MINECRAFT_EULA_URL)),
+                        ),
                     ),
             )
             .into_any_element()
@@ -1168,10 +1302,14 @@ impl JavaClientView {
             return;
         };
 
-        // Everything below runs off the UI thread: pin the exact engine
-        // artifact (a live source lists versions with an empty URL —
-        // resolve_build pins it here, one request), ensure the shared
-        // store, then write the host folder with the PINNED file name.
+        let draft = wizard.host(name);
+        if let Err(err) = launcher_core::server::host::validate(&draft) {
+            self_set_error(self, &err.to_string(), cx);
+            return;
+        }
+
+        // Everything below runs off the UI thread: get the engine into the
+        // shared store, then write the host folder around it.
         let software = wizard.software;
         let mc_version = wizard.mc_version.clone();
         let label = software.label();
@@ -1180,58 +1318,30 @@ impl JavaClientView {
         let sheet_line = format!("Preparing {label} {mc_version}…");
         let (tx, rx) = std::sync::mpsc::channel::<CreateMsg>();
         std::thread::spawn(move || {
-            let pinned = if index_build.url.trim().is_empty() {
-                launcher_core::server::sources::resolve_build(
-                    software,
-                    &index_build.mc_version,
-                    index_build.loader_version.as_deref(),
-                )
-            } else {
-                Ok(index_build.clone())
-            };
-            let build = match pinned {
-                Ok(build) => build,
-                Err(err) => {
-                    let _ = tx.send(CreateMsg::Done(Err(err.to_string())));
-                    return;
-                }
-            };
             let mut progress = |downloaded: u64, total: u64| {
                 let _ = tx.send(CreateMsg::Progress(downloaded, total));
             };
-            if let Err(err) = launcher_core::server::store::ensure(software, &build, &mut progress) {
-                let _ = tx.send(CreateMsg::Done(Err(err.to_string())));
-                return;
-            }
-            let host = launcher_core::server::ServerHost {
-                name,
+            let outcome = launcher_core::server::store::ensure(
                 software,
-                mc_version,
-                loader_version: wizard.loader_version.clone(),
-                motd: wizard.motd.clone(),
-                world: if wizard.world_existing {
-                    launcher_core::server::WorldChoice::Existing {
-                        source: wizard.world_source.clone(),
-                    }
-                } else {
-                    launcher_core::server::WorldChoice::New
-                },
-                seed: wizard.seed.clone(),
-                game_mode: wizard.game_mode,
-                difficulty: wizard.difficulty,
-                join: wizard.join,
-                offline_accounts: wizard.offline_accounts,
-                eula_accepted: true,
-                created_unix: std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0),
-                engine_version: build.version.clone(),
-                engine_file: build.filename.clone(),
-            };
-            let outcome = launcher_core::server::host::create(&host)
-                .map(|_| ())
-                .map_err(|err| err.to_string());
+                &index_build,
+                draft.loader_version.as_deref(),
+                &mut progress,
+            )
+            .and_then(|engine| {
+                let engine_file = engine
+                    .path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let _ = tx.send(CreateMsg::Installing);
+                launcher_core::server::host::create(&launcher_core::server::ServerHost {
+                    engine_version: engine.version,
+                    engine_file,
+                    ..draft
+                })
+            })
+            .map(|_| ())
+            .map_err(|err| err.to_string());
             let _ = tx.send(CreateMsg::Done(outcome));
         });
         self.server_creating = Some(Creating {
@@ -1254,6 +1364,15 @@ impl JavaClientView {
                                 if let Some(creating) = this.server_creating.as_mut() {
                                     creating.downloaded = downloaded;
                                     creating.total = total;
+                                }
+                                cx.notify();
+                            });
+                        }
+                        Ok(CreateMsg::Installing) => {
+                            let line = format!("Setting up {was_label} {was_mc}…");
+                            let _ = view.update(cx, |this, cx| {
+                                if let Some(creating) = this.server_creating.as_mut() {
+                                    creating.line = line;
                                 }
                                 cx.notify();
                             });
@@ -1340,14 +1459,6 @@ fn segmented_choice_row(
 
 // ─── The hosting menu ──────────────────────────────────────────────────────
 
-/// A running server process + its tailed output.
-pub(super) struct ServerProc {
-    pub child: std::process::Child,
-    pub logs: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
-    /// The host this process belongs to.
-    pub host: String,
-}
-
 /// One entry of the host folder listing (the Files tab).
 #[derive(Clone, PartialEq, Debug)]
 pub(super) struct HostFile {
@@ -1370,6 +1481,11 @@ impl JavaClientView {
     pub(super) fn open_server_host(&mut self, name: &str, cx: &mut Context<Self>) {
         self.open_server = Some(name.to_string());
         self.server_host_tab = 0;
+        // The fields re-seed from this host, never from the last one.
+        self.server_inputs.settings_motd = None;
+        self.server_inputs.command = None;
+        self.server_console_scroll = ScrollHandle::new();
+        self.server_console_seen = 0;
         self.refresh_server_files();
         cx.notify();
     }
@@ -1408,147 +1524,11 @@ impl JavaClientView {
         self.server_files = files;
     }
 
-    /// Start the open host's engine — the SHARED jar, run in the host's
-    /// own folder so the world and properties land there.
-    pub(super) fn start_server(&mut self, cx: &mut Context<Self>) {
-        let Some(name) = self.open_server.clone() else {
-            return;
-        };
-        if self.server_proc.is_some() {
-            self.set_notice("The server is already running.", true, cx);
-            return;
-        }
-        let Ok(host) = launcher_core::server::host::load(&name) else {
-            self.set_notice("The server's manifest could not be read.", true, cx);
-            return;
-        };
-        let Ok(host_path) = launcher_core::server::host_dir(&name) else {
-            self.set_notice("The server's folder could not be resolved.", true, cx);
-            return;
-        };
-        let engine = launcher_core::server::store::engine_path(
-            host.software,
-            &host.engine_version,
-            &host.engine_file,
-        );
-        let Ok(engine) = engine else {
-            self.set_notice("The shared engine could not be resolved.", true, cx);
-            return;
-        };
-        if !engine.is_file() {
-            self.set_notice(
-                "The shared engine is missing — recreate the server to download it.",
-                true,
-                cx,
-            );
-            return;
-        }
-
-        let mut command = if host.software.java_based() {
-            let Some((java, _major, _label)) =
-                crate::launcher::java::javamanager::detect_any_java()
-            else {
-                self.set_notice("No Java runtime found — install one in Settings.", true, cx);
-                return;
-            };
-            let mut command = std::process::Command::new(java);
-            command.arg("-Xms1G").arg("-Xmx2G").arg("-jar").arg(&engine).arg("nogui");
-            command
-        } else {
-            let mut command = std::process::Command::new(&engine);
-            command.arg("nogui");
-            command
-        };
-        command
-            .current_dir(&host_path)
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .stdin(std::process::Stdio::null());
-
-        match command.spawn() {
-            Ok(mut child) => {
-                let logs = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-                // Every tailed line lands in the console's own format:
-                // [07:33:55] [SERVER] : message (the log format the user
-                // showed), stdout and stderr alike.
-                let stamp_line = |line: String| {
-                    format!(
-                        "[{}] [SERVER] : {line}",
-                        chrono::Local::now().format("%H:%M:%S")
-                    )
-                };
-                if let Some(stdout) = child.stdout.take() {
-                    let logs = logs.clone();
-                    std::thread::spawn(move || {
-                        use std::io::BufRead;
-                        let reader = std::io::BufReader::new(stdout);
-                        for line in reader.lines().map_while(Result::ok) {
-                            let mut buffer = logs.lock().unwrap();
-                            if buffer.len() > 500 {
-                                buffer.remove(0);
-                            }
-                            buffer.push(stamp_line(line));
-                        }
-                    });
-                }
-                if let Some(stderr) = child.stderr.take() {
-                    let logs = logs.clone();
-                    std::thread::spawn(move || {
-                        use std::io::BufRead;
-                        let reader = std::io::BufReader::new(stderr);
-                        for line in reader.lines().map_while(Result::ok) {
-                            let mut buffer = logs.lock().unwrap();
-                            if buffer.len() > 500 {
-                                buffer.remove(0);
-                            }
-                            buffer.push(stamp_line(line));
-                        }
-                    });
-                }
-                self.server_proc = Some(ServerProc {
-                    child,
-                    logs,
-                    host: name.clone(),
-                });
-                self.server_host_tab = 1;
-                self.set_notice(format!("Started — {name}"), false, cx);
-            }
-            Err(err) => {
-                self.set_notice(format!("The server did not start — {err}"), true, cx);
-            }
-        }
-    }
-
-    /// Stop the running server process.
-    pub(super) fn stop_server(&mut self, cx: &mut Context<Self>) {
-        let Some(mut proc) = self.server_proc.take() else {
-            return;
-        };
-        let name = proc.host.clone();
-        let _ = proc.child.kill();
-        let _ = proc.child.wait();
-        self.set_notice(format!("Stopped — {name}"), false, cx);
-    }
-
     /// Save the Settings tab's edits: rewrite the manifest and the
     /// properties file from the edited host.
     pub(super) fn save_server_settings(&mut self, edited: launcher_core::server::ServerHost, cx: &mut Context<Self>) {
         let name = edited.name.clone();
-        let dir = launcher_core::server::host_dir(&name);
-        let Ok(dir) = dir else {
-            self.set_notice("The server's folder could not be resolved.", true, cx);
-            return;
-        };
-        let manifest = dir.join(launcher_core::server::host::HOST_MANIFEST_NAME);
-        let write_manifest = serde_json::to_string_pretty(&edited)
-            .map_err(|e| e.to_string())
-            .and_then(|text| std::fs::write(&manifest, text).map_err(|e| e.to_string()));
-        let write_props = std::fs::write(
-            dir.join("server.properties"),
-            launcher_core::server::host::properties_text(&edited),
-        )
-        .map_err(|e| e.to_string());
-        match write_manifest.and(write_props) {
+        match launcher_core::server::host::save(&edited) {
             Ok(()) => {
                 self.set_notice(format!("Saved — {name}"), false, cx);
                 self.reload_server_hosts(cx);
@@ -1566,11 +1546,14 @@ impl JavaClientView {
         let p = self.content_anim_progress(now_ms, 0).1.clamp(0.0, 1.0);
         let name = self.open_server.clone().unwrap_or_default();
         let host = launcher_core::server::host::load(&name).ok();
-        let running = self
-            .server_proc
-            .as_ref()
-            .map(|proc| proc.host == name)
-            .unwrap_or(false);
+        let running = self.server_running(&name);
+        let stopping = self.server_process(&name).is_some_and(|proc| proc.is_stopping());
+        let status = match (running, stopping, self.server_starting) {
+            (true, true, _) => "Stopping",
+            (true, false, _) => "Running",
+            (false, _, true) => "Starting",
+            (false, _, false) => "Stopped",
+        };
         let active_tab = self.server_host_tab as usize;
 
         let header = div()
@@ -1601,7 +1584,7 @@ impl JavaClientView {
                         .child(
                             m3_type(div(), TypeRole::LabelSmall)
                                 .text_color(color(ColorRole::ON_SECONDARY_CONTAINER))
-                                .child(if running { "Running" } else { "Stopped" }),
+                                .child(status),
                         ),
                 ),
             )
@@ -1609,68 +1592,39 @@ impl JavaClientView {
                 material_button("java-server-stop", ButtonVariant::Filled)
                     .icon(button_icon("stop"))
                     .child("Stop")
+                    .disabled(stopping)
                     .on_click(cx.listener(|this, _, _, cx| this.stop_server(cx)))
             } else {
                 material_button("java-server-start", ButtonVariant::Filled)
                     .icon(button_icon("play_arrow"))
                     .child("Start")
+                    .disabled(self.server_starting)
                     .on_click(cx.listener(|this, _, _, cx| this.start_server(cx)))
             });
 
-        // The hosting navigation — vertical, the Instance menu's theme.
-        let mut nav = div().flex().flex_col().gap(rem(4.0));
-        for (idx, (label, icon)) in HOST_TABS.iter().enumerate() {
-            let selected = idx == active_tab;
-            nav = nav.child(
-                div()
-                    .id(format!("java-server-host-tab-{idx}"))
-                    .px(rem(14.0))
-                    .py(rem(10.0))
-                    .rounded(px(14.0))
-                    .cursor_pointer()
-                    .bg(if selected {
-                        color(ColorRole::SECONDARY_CONTAINER)
-                    } else {
-                        gpui_kit::rgb(0x000000).alpha(0.0)
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.server_host_tab = idx as u8;
-                        if idx == 2 {
-                            this.refresh_server_files();
-                        }
+        // The hosting navigation — the Instance menu's own segmented strip.
+        let view = cx.entity().downgrade();
+        let mut nav = ConnectedButtonGroup::new("java-server-host-tabs", "Server sections")
+            .options(HOST_TABS.iter().map(|(label, _)| (*label, *label)))
+            .selected(HOST_TABS[active_tab.min(HOST_TABS.len() - 1)].0)
+            .segmented()
+            .on_change(move |value: &SharedString, _window, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    let picked = HOST_TABS.iter().position(|(label, _)| *label == value.as_ref());
+                    if let Some(tab) = picked {
+                        this.server_host_tab = tab as u8;
+                        this.refresh_server_files();
                         cx.notify();
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(rem(10.0))
-                            .child(role_icon(
-                                icon,
-                                18.0,
-                                if selected {
-                                    ColorRole::ON_SECONDARY_CONTAINER
-                                } else {
-                                    ColorRole::ON_SURFACE_VARIANT
-                                },
-                            ))
-                            .child(
-                                m3_type(div(), TypeRole::LabelLarge)
-                                    .text_color(if selected {
-                                        color(ColorRole::ON_SECONDARY_CONTAINER)
-                                    } else {
-                                        color(ColorRole::ON_SURFACE_VARIANT)
-                                    })
-                                    .child(label.to_string()),
-                            ),
-                    ),
-            );
+                    }
+                });
+            });
+        for (label, icon) in HOST_TABS {
+            nav = nav.icon(label, button_icon(icon));
         }
 
         let content = match active_tab {
             0 => self.render_server_overview(&host, cx),
-            1 => self.render_server_console(&name, cx),
+            1 => self.render_server_console(&name, window, cx),
             2 => self.render_server_files(cx),
             _ => self.render_server_settings(host.as_ref(), window, cx),
         };
@@ -1686,13 +1640,24 @@ impl JavaClientView {
             .child(header)
             .child(
                 div()
-                    .flex_1()
-                    .min_h_0()
+                    .id("java-server-host-tabs-row")
+                    .w_full()
+                    .min_w_0()
                     .flex()
                     .flex_row()
-                    .gap(rem(16.0))
-                    .child(div().flex().flex_col().child(nav))
-                    .child(div().flex_1().min_w_0().flex().flex_col().child(content)),
+                    .items_center()
+                    .child(nav),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .pb(rem(20.0))
+                    .child(content),
             )
             .into_any_element()
     }
@@ -1779,12 +1744,17 @@ impl JavaClientView {
     }
 
     /// Console — the live server output.
-    fn render_server_console(&mut self, name: &str, cx: &mut Context<Self>) -> AnyElement {
-        let _ = cx;
-        let lines: Vec<String> = match self.server_proc.as_ref() {
-            Some(proc) if proc.host == name => proc.logs.lock().map(|l| l.clone()).unwrap_or_default(),
-            _ => Vec::new(),
-        };
+    fn render_server_console(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let running = self.server_running(name);
+        let lines: Vec<String> = self
+            .server_process(name)
+            .and_then(|proc| proc.logs.lock().ok().map(|log| log.lines.iter().cloned().collect()))
+            .unwrap_or_default();
         let body: AnyElement = if lines.is_empty() {
             div()
                 .flex_1()
@@ -1806,23 +1776,97 @@ impl JavaClientView {
                         .child(line.clone()),
                 );
             }
+            // Follow new lines, unless the user scrolled up to read.
+            let received = self.server_process(name).map_or(0, |proc| proc.received());
+            let scroll = &self.server_console_scroll;
+            let at_bottom = scroll.offset().y <= CONSOLE_FOLLOW_SLACK - scroll.max_offset().y;
+            if received != self.server_console_seen && at_bottom {
+                scroll.scroll_to_bottom();
+            }
+            self.server_console_seen = received;
             div()
                 .id("java-server-console")
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .track_scroll(&self.server_console_scroll)
                 .child(col)
                 .into_any_element()
         };
+        let command_input = self.server_command_input(window, cx);
+        let input_for_send = command_input.clone();
         div()
             .flex_1()
             .min_h_0()
-            .rounded(px(16.0))
-            .bg(color(ColorRole::SURFACE_CONTAINER))
             .flex()
             .flex_col()
-            .child(body)
+            .gap(rem(10.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .rounded(px(16.0))
+                    .bg(color(ColorRole::SURFACE_CONTAINER))
+                    .flex()
+                    .flex_col()
+                    .child(body),
+            )
+            .when(running, |col| {
+                col.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(rem(8.0))
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                TextField::new("java-server-command", &command_input)
+                                    .label("Command, like: whitelist add PlayerName")
+                                    .w_full(),
+                            ),
+                        )
+                        .child(
+                            material_button("java-server-command-send", ButtonVariant::Filled)
+                                .icon(button_icon("send"))
+                                .child("Send")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.submit_server_command(&input_for_send, window, cx);
+                                })),
+                        ),
+                )
+            })
             .into_any_element()
+    }
+
+    /// The console's command line; Enter sends it.
+    fn server_command_input(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        if let Some(input) = &self.server_inputs.command {
+            return input.clone();
+        }
+        let input = cx.new(|cx| InputState::new(window, cx));
+        cx.subscribe_in(&input, window, |this, input, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.submit_server_command(input, window, cx);
+            }
+        })
+        .detach();
+        self.server_inputs.command = Some(input.clone());
+        input
+    }
+
+    fn submit_server_command(
+        &mut self,
+        input: &Entity<InputState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let command = input.read(cx).value().to_string();
+        self.send_server_command(&command, cx);
+        input.update(cx, |state, cx| state.set_value("", window, cx));
     }
 
     /// Files — the host folder's listing + open-folder.
@@ -1908,6 +1952,8 @@ impl JavaClientView {
         };
         let view = cx.entity().downgrade();
         let join = host.join;
+        let running = self.server_running(&host.name);
+        let supports_whitelist = host.software.supports_whitelist();
         let offline = host.offline_accounts;
         let motd_input = Self::ensure_server_input(
             &mut self.server_inputs.settings_motd,
@@ -1934,6 +1980,13 @@ impl JavaClientView {
                     .text_color(color(ColorRole::ON_SURFACE))
                     .child("Server rules"),
             )
+            .when(running, |col| {
+                col.child(
+                    m3_type(div(), TypeRole::BodySmall)
+                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                        .child("Changes apply the next time the server starts."),
+                )
+            })
             .child(
                 TextField::new("java-server-set-motd", &motd_input)
                     .label("Message of the day")
@@ -1954,7 +2007,8 @@ impl JavaClientView {
                     .child("Who can join the server"),
             )
             .child(
-                div().flex().flex_row().flex_wrap().gap(rem(8.0)).child(
+                div().flex().flex_row().flex_wrap().gap(rem(8.0)).when(supports_whitelist, |row| {
+                    row.child(
                     FilterChip::new("java-server-set-join-friends", "Friend only")
                         .selected(join == launcher_core::server::JoinPolicy::Friends)
                         .on_toggle({
@@ -1970,7 +2024,8 @@ impl JavaClientView {
                                 });
                             }
                         }),
-                ).child(
+                    )
+                }).child(
                     FilterChip::new("java-server-set-join-everyone", "Everyone with the address")
                         .selected(join == launcher_core::server::JoinPolicy::Everyone)
                         .on_toggle({
@@ -2093,5 +2148,80 @@ fn category_icon(category: launcher_core::server::SoftwareCategory) -> &'static 
         launcher_core::server::SoftwareCategory::Modded => "deployed_code",
         launcher_core::server::SoftwareCategory::Hybrid => "science",
         launcher_core::server::SoftwareCategory::RustBased => "swords",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ServerWizard;
+    use launcher_core::server::catalog::{SoftwareBuild, SoftwareIndex};
+    use launcher_core::server::{Difficulty, JoinPolicy, ServerSoftware};
+
+    fn index(software: ServerSoftware, builds: &[(&str, Option<&str>)]) -> SoftwareIndex {
+        SoftwareIndex {
+            software: software.slug().to_string(),
+            updated_unix: 0,
+            builds: builds
+                .iter()
+                .map(|(mc_version, loader)| SoftwareBuild {
+                    version: mc_version.to_string(),
+                    mc_version: mc_version.to_string(),
+                    loader_version: loader.map(str::to_string),
+                    url: "https://x/engine.jar".to_string(),
+                    sha256: String::new(),
+                    size: 0,
+                    filename: "engine.jar".to_string(),
+                })
+                .collect(),
+            loader_versions: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_picked_software_lands_on_its_newest_versions() {
+        let mut wizard = ServerWizard::default();
+        let forge = index(
+            ServerSoftware::Forge,
+            &[("1.20.1", Some("47.4.0")), ("1.21.4", Some("54.0.1")), ("1.21.4", Some("54.1.0"))],
+        );
+        wizard.index_loaded(ServerSoftware::Forge, Ok(forge));
+        wizard.pick_software(ServerSoftware::Forge);
+        assert_eq!(wizard.mc_version, "1.21.4");
+        assert_eq!(wizard.loader_version.as_deref(), Some("54.1.0"));
+        assert!(wizard.build().is_some());
+        wizard.loader_version = None;
+        assert!(wizard.build().is_none(), "a modded server needs its modloader");
+    }
+
+    #[test]
+    fn versions_that_arrive_late_fill_the_open_page() {
+        let mut wizard = ServerWizard::default();
+        assert!(wizard.build().is_none());
+        let vanilla = index(ServerSoftware::Vanilla, &[("26.4.1", None)]);
+        wizard.index_loaded(ServerSoftware::Vanilla, Ok(vanilla));
+        assert_eq!(wizard.mc_version, "26.4.1");
+    }
+
+    #[test]
+    fn a_software_without_versions_never_keeps_the_last_ones() {
+        let mut wizard = ServerWizard::default();
+        let vanilla = index(ServerSoftware::Vanilla, &[("26.4.1", None)]);
+        wizard.index_loaded(ServerSoftware::Vanilla, Ok(vanilla));
+        wizard.pick_software(ServerSoftware::Spigot);
+        assert_eq!(wizard.software, ServerSoftware::Spigot);
+        assert!(wizard.build().is_none());
+    }
+
+    #[test]
+    fn answers_the_software_cannot_honour_are_dropped() {
+        let mut wizard = ServerWizard {
+            difficulty: Difficulty::Hardcore,
+            world_existing: true,
+            ..Default::default()
+        };
+        wizard.pick_software(ServerSoftware::Steel);
+        assert_eq!(wizard.difficulty, Difficulty::Hard);
+        assert_eq!(wizard.join, JoinPolicy::Everyone);
+        assert!(!wizard.world_existing);
     }
 }

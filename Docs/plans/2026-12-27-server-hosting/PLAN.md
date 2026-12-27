@@ -124,10 +124,13 @@ like the Instance details menu (same rail look, same page transitions):
 - **Overview:** the host's facts (software, versions, MOTD, world, join
   policy, folder path) + Start / Stop.
 - **Console:** the live server process output (the launcher spawns the
-  shared jar with the Java manager's runtime and tails stdout/stderr).
+  shared jar with the Java manager's runtime and tails stdout/stderr) and
+  a command line, like `whitelist add <player>`. Stop sends `stop`, so
+  the world is saved.
 - **Files:** the host folder's file list + "Open folder".
 - **Settings:** the mutable properties (MOTD, join policy, offline
-  accounts) with a Save that rewrites `server.properties`.
+  accounts) with a Save that updates those keys in the engine's own
+  settings file and keeps every other key.
 
 ## 7. Parts (each its own commit, each compilable + tested)
 
@@ -154,20 +157,27 @@ like the Instance details menu (same rail look, same page transitions):
 
 ## 9. The live catalogues (the follow-up)
 
-The user supplied each software's verified index source; the four with
-clean JSON APIs answer directly (`sources.rs`):
+These answer directly (`sources.rs`):
 
-| Software | Live index | Engine pinned by |
+| Software | Live index | Engine |
 | --- | --- | --- |
 | Minecraft Vanilla | piston-meta manifest v2 (releases) | the per-version JSON's `downloads.server` |
-| PaperMC | fill.papermc.io v3 project | the per-version latest build (URL + sha256) |
+| PaperMC, Folia | fill.papermc.io v3 project | the per-version latest build (URL + sha256) |
 | Purpur | api.purpurmc.org v2 project | `builds.latest` → the `/download` URL |
-| Fabric | meta.fabricmc.net game + loader lists | the deterministic `loader/{mc}/{loader}/server/jar` URL |
+| Pufferfish | ci.pufferfish.host jobs | the job's last successful artifact |
+| Leaf, Arclight, PumpkinMC, SteelMC | GitHub releases | the release asset (+ sha256 digest) |
+| Mohist | api.mohistmc.com | the picked build (+ sha256) |
+| Fabric | meta.fabricmc.net game + loader lists | `loader/{mc}/{loader}/{installer}/server/jar` |
+| Forge, NeoForge | their maven version lists | the installer, run once in the host folder |
+| Quilt | meta.quiltmc.org game + loader lists | the installer, run once in the host folder |
 
-Forge and NeoForge have verified version lists but installer-based
-engine artifacts — they stay on the asset-repo index until their
-artifact URLs are verified. Two-step by design: listing a dropdown is
-one request; the exact artifact pins only when a host is created.
+SteelMC is offered from Minecraft 26.3 on: its older releases take
+commands only from a real terminal, so they could not be stopped cleanly.
+
+Not available yet, and shown that way in the wizard: Bedrock (an archive
+with its own settings format), CraftBukkit and Spigot (built locally with
+BuildTools), CardBoard (a mod on a Fabric server), Horizon Server and
+Sunrise Server (prepared game files).
 
 The UI follow-ups (this part): the wizard's category badge is the
 Instance menu's connected segmented strip (picture 2), the dialog body

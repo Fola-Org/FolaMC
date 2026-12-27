@@ -713,6 +713,16 @@ pub fn detect_java_for_major(major: u32) -> Option<(PathBuf, u32, String)> {
     None
 }
 
+/// The runnable Java closest to `major` from above (managed runtimes win a
+/// tie). Returns `(exe, major, banner)`.
+pub fn detect_java_at_least(major: u32) -> Option<(PathBuf, u32, String)> {
+    all_java_candidates()
+        .into_iter()
+        .filter_map(|path| probe_java_info(&path).map(|(found, banner)| (path, found, banner)))
+        .filter(|(_, found, _)| *found >= major)
+        .min_by_key(|(_, found, _)| *found)
+}
+
 /// Parse the major version out of a `java -version` string
 /// (`17.0.9` → 17, `21.0.1` → 21, `1.8.0_402` → 8).
 pub fn java_major(version: &str) -> Option<u32> {

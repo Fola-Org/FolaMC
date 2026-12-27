@@ -152,7 +152,7 @@ folamc --java --settings language=en accent-color=blue
 | `prepare [--instance <slug\|name>]` | Prepare all instances, or one instance: client jar, libraries, assets and the mod loader. |
 | `play [--instance <slug\|name>] [--offline] [--offline-name <name>] [--width <n>] [--height <n>]` | Launch the newest (or named) prepared instance. Online launches refresh the active Microsoft session; offline launches use the active non-Microsoft account, or an offline profile in `offline-login` builds. |
 | `update [--beta] [--download] [--install]` | Check FolaMC's update channel; `--download` saves the installer and `--install` runs it. |
-| `server [list\|create <name>\|start <name>\|delete <name>]` | Manage dedicated Java server hosts (`paper`, `fabric`, `forge`, `vanilla`, ...). `create` accepts `--software`, `--mc-version`, `--loader-version`, `--motd`, `--seed`, `--gamemode`, `--difficulty`, `--join`, `--world`, `--offline-accounts`, and requires `--accept-eula`. |
+| `server [list\|create <name>\|start <name>\|delete <name>]` | Manage dedicated Java server hosts (`vanilla`, `paper`, `purpur`, `pufferfish`, `leaf`, `folia`, `forge`, `neoforge`, `fabric`, `quilt`, `arclight`, `mohist`). `create` accepts `--software`, `--mc-version`, `--loader-version`, `--motd`, `--seed`, `--gamemode`, `--difficulty`, `--join`, `--world`, `--offline-accounts`, and requires `--accept-eula`. |
 
 ### Rust engine commands (Horizon)
 
@@ -168,7 +168,7 @@ unpacked build in its own folder.
 | `prepare [--instance <slug\|name>] [--server-jar <path>] [--java-home <dir>] [--minecraft-dir <dir>] [--force] [--version-json <path>] [--client-jar <path>] [--libraries-dir <dir>] [--assets-dir <dir>]` | Run `horizon-prepare --check`; if resources are missing or `--force` is set, ensure the pinned Minecraft files and server jar, then run `horizon-prepare --prepare --complete --progress json` into `launcher/rust/resources`. |
 | `play [--instance <slug\|name>] [--fullscreen] [--width <n>] [--height <n>] [--player-dir <dir>] [--quick-play-singleplayer <world>] [--quick-play-multiplayer <host[:port]>] [--developer-single-player]` | Launch Horizon via `horizon-client` with prepared resources. Requires a Microsoft account session (passed as JSON on stdin with `--session-stdin`); `--developer-single-player` runs account-free single-player. Horizon's documented exit codes (`0`, `1`, `2`, `75`, `101`) and crash-report path are reported. |
 | `update` | Check the newest Horizon nightly. When a newer build exists, unpack it into a new build folder, keep the old one, activate the new build and mark instances for re-preparation. |
-| `server [list\|create <name>\|start <name>\|delete <name>]` | Manage dedicated Rust server hosts (`horizon`, `sunrise`, `pumpkin`, `steel`). `create` accepts the same options as Java mode. |
+| `server [list\|create <name>\|start <name>\|delete <name>]` | Manage dedicated Rust server hosts (`pumpkin`, `steel`). `create` accepts the same options as Java mode; `steel` has no whitelist, so it needs `--join everyone`. |
 
 ### Shared commands
 

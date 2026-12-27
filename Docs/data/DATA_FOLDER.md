@@ -200,7 +200,8 @@ launcher/server/
 ├── hosts/<server-name>/
 │   ├── folamc-server.json           — the host manifest (software, versions, the wizard's answers)
 │   ├── server.properties            — generated: motd, level-seed, gamemode, difficulty,
-│   │                                  hardcore, white-list (join policy), online-mode (offline accounts)
+│   │                                  hardcore, white-list (join policy), online-mode (offline accounts);
+│   │                                  PumpkinMC gets pumpkin.toml, SteelMC config/*.toml instead
 │   ├── eula.txt                     — eula=true (written only after the EULA checkbox)
 │   ├── world/                       — New World: empty · Existing World: the picked folder copied in
 │   ├── logs/                        — created on first run
@@ -212,12 +213,16 @@ launcher/server/
     └── folamc-software.json         — sha256 + size + source url + fetched-at
 ```
 
-- The index source order: the software's own live API where one is
-  verified (Vanilla → piston-meta, PaperMC → fill v3, Purpur → the
-  Purpur API, Fabric → fabric meta), then the channel's asset repo
-  (`Fola-Org/FolaAssets` on Release, `Fola-Org/FolaAssets-BETA` on Beta)
-  at `server/<software>/index.json`, then the stale cache. A live answer
-  is cached here too, so an offline launcher still lists versions.
+- The index source order: a cache younger than 24 h, then the software's
+  own live source (the table in `launcher-core/src/server/sources.rs`),
+  then the channel's asset repo (`Fola-Org/FolaAssets` on Release,
+  `Fola-Org/FolaAssets-BETA` on Beta) at `server/<software>/index.json`,
+  then the stale cache.
+- Forge, NeoForge and Quilt share only their installer: it runs once in
+  the new host folder and leaves its libraries there. Its output is in
+  `logs/installer.log`.
+- Bedrock, CraftBukkit, Spigot, CardBoard, Horizon Server and Sunrise
+  Server are listed but cannot be created yet.
 - Deleting a host removes only its `hosts/<name>/` folder — other hosts
   may share the same engine build in `html/download/`.
 - Rust-based engines (Pumpkin, Steel, Horizon, Sunrise) use the exact
