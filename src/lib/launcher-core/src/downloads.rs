@@ -405,6 +405,61 @@ pub struct LibraryFile {
     pub rel_path: String,
 }
 
+/// The folder under a library root that holds LWJGL, one folder per version.
+const LWJGL_DIR: &str = "LWJGL";
+
+impl LibraryFile {
+    /// Where the file goes under `root`: LWJGL into `LWJGL/<version>/`,
+    /// everything else at its maven path.
+    fn dest(&self, root: &Path) -> PathBuf {
+        let parts: Vec<&str> = self.rel_path.split('/').collect();
+        match parts.as_slice() {
+            ["org", "lwjgl", .., version, file] => root.join(LWJGL_DIR).join(version).join(file),
+            _ => root.join(&self.rel_path),
+        }
+    }
+
+    /// The copy on disk: at `dest`, or at the maven path where launchers up
+    /// to 0.1.1 kept LWJGL too.
+    fn installed(&self, root: &Path) -> Option<PathBuf> {
+        [self.dest(root), root.join(&self.rel_path)]
+            .into_iter()
+            .find(|path| path.is_file())
+    }
+}
+
+/// Is `path` an LWJGL file under `root`, in the version folders or at the
+/// old maven path?
+pub(crate) fn is_lwjgl_path(root: &Path, path: &Path) -> bool {
+    path.strip_prefix(root)
+        .is_ok_and(|rel| rel.starts_with(LWJGL_DIR) || rel.starts_with("org/lwjgl"))
+}
+
+/// Is `root` the launcher's own download folder, not one the user picked?
+fn is_default_download_dir(root: &Path) -> bool {
+    config::assets_download_dir().is_ok_and(|own| {
+        own == root
+            || matches!((own.canonicalize(), root.canonicalize()), (Ok(a), Ok(b)) if a == b)
+    })
+}
+
+/// The LWJGL jars `version` runs with under `root`. `None` when the version
+/// JSON is not cached, or when a folder the user picked lacks one of them.
+pub(crate) fn lwjgl_jars(root: &Path, version: &str) -> Option<Vec<PathBuf>> {
+    let detail = cached_version_json(version)?;
+    let named: Vec<LibraryFile> = detail
+        .get("libraries")?
+        .as_array()?
+        .iter()
+        .filter(|lib| library_allowed(lib))
+        .filter_map(artifact_file)
+        .filter(|file| file.rel_path.starts_with("org/lwjgl/"))
+        .collect();
+    let jars: Vec<PathBuf> = named.iter().filter_map(|f| f.installed(root)).collect();
+    let usable = jars.len() == named.len() || is_default_download_dir(root);
+    (!named.is_empty() && usable).then_some(jars)
+}
+
 /// The `downloads.artifact` of a library entry (the classpath jar).
 fn artifact_file(lib: &Value) -> Option<LibraryFile> {
     let artifact = lib.pointer("/downloads/artifact")?;
@@ -469,8 +524,16 @@ async fn fetch_library_file(
     file: &LibraryFile,
     dest_root: &Path,
 ) -> Result<(), String> {
-    let dest = dest_root.join(&file.rel_path);
+    let dest = file.dest(dest_root);
     if file_is_complete(&dest, &file.sha1, file.size) {
+        return Ok(());
+    }
+    let old = dest_root.join(&file.rel_path);
+    if old != dest && file_is_complete(&old, &file.sha1, file.size) {
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::copy(&old, &dest).map_err(|e| e.to_string())?;
         return Ok(());
     }
     let mut last_err = String::new();
@@ -541,7 +604,8 @@ pub struct LibrariesReport {
 /// Download the version's libraries: every rule-allowed
 /// `downloads.artifact` into the shared maven tree under
 /// `assets/download` (so the launch classpath's tree walk picks them up),
-/// and the per-OS `natives` classifier jars into `assets/natives`.
+/// and the per-OS `natives` classifier jars into `assets/natives`. LWJGL
+/// goes into `LWJGL/<version>/` in both.
 /// Already-complete files are verified (sha1 + size) and skipped.
 pub async fn download_libraries(version: &str) -> Result<LibrariesReport, String> {
     let detail = ensure_version_json(version).await?;
@@ -608,10 +672,7 @@ pub fn cached_natives_jars(version: &str) -> Vec<PathBuf> {
             continue;
         }
         if let Some(native) = natives_file(lib) {
-            let path = natives_root.join(&native.rel_path);
-            if path.is_file() {
-                out.push(path);
-            }
+            out.extend(native.installed(&natives_root));
         }
     }
     out

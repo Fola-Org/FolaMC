@@ -14,7 +14,9 @@
 //!         ├── objects/            Shared Minecraft asset objects (reused)
 //!         ├── versions/           Cached Mojang version package JSONs
 //!         ├── natives/            Cached per-OS natives jars (LWJGL, JInput)
+//!         │   └── LWJGL/<version>/
 //!         └── download/           MultiMC-style Maven jars
+//!             ├── LWJGL/<version>/  e.g. LWJGL/3.3.3/lwjgl-3.3.3.jar
 //!             └── com/mojang/...  e.g. com/mojang/minecraft/1.21.4/minecraft-1.21.4.jar
 //! ```
 

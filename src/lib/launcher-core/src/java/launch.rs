@@ -121,7 +121,8 @@ pub struct LaunchProfile {
     /// The asset index the game runs with.
     #[serde(rename = "INDEX")]
     pub index: String,
-    /// The libraries root (LWJGL + loader jars live under it, Maven-style).
+    /// The libraries root: loader jars Maven-style, LWJGL in
+    /// `LWJGL/<version>/`.
     #[serde(rename = "LWJGL")]
     pub lwjgl: String,
     /// Where the game's logs go (defaults to `<instance>/minecraft/logs`).
@@ -389,7 +390,7 @@ pub struct LaunchPlan {
     pub java_exe: PathBuf,
     /// JVM-level arguments (heap, encoding, the user's custom args).
     pub jvm_args: Vec<String>,
-    /// The classpath: client jar + every jar under the LWJGL root.
+    /// The classpath: client jar + [`library_classpath`].
     pub classpath: Vec<PathBuf>,
     /// The main class to run.
     pub main_class: String,
@@ -518,6 +519,21 @@ fn jars_under(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// The library jars a launch of `version` puts on the classpath: every jar
+/// under `root`, but of LWJGL only the version's own files — mixed LWJGL
+/// versions break the game. The whole tree is used for a custom folder
+/// without that full set, and while the version JSON is not cached.
+pub fn library_classpath(root: &Path, version: &str) -> Vec<PathBuf> {
+    let mut jars = jars_under(root);
+    if let Some(lwjgl) = downloads::lwjgl_jars(root, version) {
+        jars.retain(|path| !downloads::is_lwjgl_path(root, path));
+        jars.extend(lwjgl);
+        jars.sort();
+        jars.dedup();
+    }
+    jars
+}
+
 /// The main class per loader: Fabric / Quilt boot through their Knot
 /// client mains; Vanilla (and, best-effort, Forge / NeoForge before the
 /// engine's processor pipeline lands) runs the vanilla main. Shared
@@ -629,16 +645,16 @@ pub fn build_launch_plan(
         profile.client_jar_file
     );
 
-    // Classpath: the client jar first, then every jar under the LWJGL
+    // Classpath: the client jar first, then the jars under the LWJGL
     // root (the shared libraries tree — the version's own libraries,
-    // loader jars, their companions and LWJGL itself all live there,
-    // Maven-style). The client jar is often also inside the tree, so the
+    // loader jars and their companions live there Maven-style, LWJGL in
+    // `LWJGL/<version>/`). The client jar is often also inside the tree, so the
     // whole list is de-duplicated by canonical path — a jar twice on
     // `-cp` is noise in the console line and hides real problems.
     let mut classpath = vec![client_jar.clone()];
     let lwjgl_root = PathBuf::from(&profile.lwjgl);
     if lwjgl_root.is_dir() {
-        classpath.extend(jars_under(&lwjgl_root));
+        classpath.extend(library_classpath(&lwjgl_root, &cfg.game_version));
     }
     let mut seen = std::collections::HashSet::new();
     classpath.retain(|p| {

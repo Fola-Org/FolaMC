@@ -50,6 +50,29 @@ folamc/
 
 The whole tree is created automatically at startup by `data::ensure_initialized()`.
 
+## `launcher/assets/`
+
+Minecraft files shared by all instances.
+
+```
+launcher/assets/
+├── indexes/<id>.json          Asset index, named by its id (`36` for 26.4.1)
+├── objects/                   Asset objects, named by hash
+├── versions/<version>.json    Mojang version JSON
+├── natives/                   Per-OS native jars
+│   └── LWJGL/<version>/
+└── download/                  Library, loader and client jars, Maven-style
+    └── LWJGL/<version>/       e.g. LWJGL/3.3.3/lwjgl-3.3.3.jar
+```
+
+`<version>` is the version of the LWJGL file itself, so one Minecraft
+version can use two folders (`3.4.3-mojang` and `3.4.3-mojang-2.15.0`).
+A launch only gets the LWJGL files its Minecraft version names.
+
+Up to 0.1.1 the index was saved as `indexes/<version>.json` and LWJGL under
+`org/lwjgl/`. Files there are checked and copied to the new place when a
+version is prepared or launched. The old ones are not deleted.
+
 ## `launcher.conf`
 
 INI-style flat file that controls startup routing.

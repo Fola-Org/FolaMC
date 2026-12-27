@@ -228,8 +228,8 @@ pub fn build_game_plan(
 
     // The patched LWJGL component comes FIRST so its GLFW/OpenGL surface
     // shadows the game's stock LWJGL jars; then the client jar; then
-    // every jar under the profile's LWJGL root (loader jars + their
-    // companions live there, Maven-style — same shape as the desktop).
+    // the jars under the profile's LWJGL root (loader jars + their
+    // companions live there, Maven-style — same list as the desktop).
     let mut classpath: Vec<String> = Vec::new();
     for name in LWJGL_CLASSPATH_ORDER {
         let jar = content.lwjgl_jars.join(name);
@@ -243,9 +243,7 @@ pub fn build_game_plan(
     classpath.push(client_jar.to_string_lossy().to_string());
     let lwjgl_root = PathBuf::from(&profile.lwjgl);
     if lwjgl_root.is_dir() {
-        let mut jars = jars_under(&lwjgl_root);
-        jars.sort();
-        jars.dedup();
+        let jars = launch::library_classpath(&lwjgl_root, &cfg.game_version);
         classpath.extend(jars.iter().map(|p| p.to_string_lossy().to_string()));
     }
 
@@ -396,32 +394,6 @@ const LWJGL_CLASSPATH_ORDER: [&str; 12] = [
     "lwjgl-vulkan.jar",
     "lwjgl-3.3.3-merged-modules.jar",
 ];
-
-/// Collect every `.jar` under `dir`, recursively (the desktop's
-/// `jars_under`, replicated because it is private there — same order
-/// guarantees: the caller sorts).
-fn jars_under(dir: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(current) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&current) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                stack.push(path);
-            } else if path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("jar"))
-            {
-                out.push(path);
-            }
-        }
-    }
-    out
-}
 
 /// The folder of one instance, addressed by its rel to
 /// `java/instances/` — the same guard rails `update_instance_by_rel`
