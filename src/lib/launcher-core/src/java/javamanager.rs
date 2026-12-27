@@ -1049,14 +1049,9 @@ async fn download_archive_async(
 }
 
 /// Extract `archive` (`.zip` or `.tar.gz`/`.tgz`) into `dir`, refusing any
-<<<<<<< HEAD
 /// entry whose resolved path escapes `dir` (zip-slip). Shared by managed
 /// Java archives and the CLI's Horizon build unpacker.
 pub fn extract_archive(archive: &Path, dir: &Path) -> Result<()> {
-=======
-/// entry whose resolved path escapes `dir` (zip-slip).
-pub(crate) fn extract_archive(archive: &Path, dir: &Path) -> Result<()> {
->>>>>>> a45a1c234d355555330ae17dac6362a8b0110d44
     let name = archive
         .file_name()
         .and_then(|n| n.to_str())
