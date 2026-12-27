@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 pub mod catalog;
+pub mod store;
 
 use crate::config;
 

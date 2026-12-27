@@ -223,7 +223,7 @@ fn save_index_at(path: &Path, index: &SoftwareIndex) -> Result<()> {
 /// runtime — the same shape `update.rs` uses.
 fn http_get_text(url: &str) -> Result<String> {
     let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_time()
+        .enable_all()
         .build()?;
     rt.block_on(async {
         let client = reqwest::Client::builder()
