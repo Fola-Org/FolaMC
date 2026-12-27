@@ -99,6 +99,22 @@ fn a_game_that_refuses_its_options_still_says_why() {
 }
 
 #[test]
+fn the_player_is_counted_only_after_saying_yes() {
+    let engine = fake_engine("launch-ping");
+    std::fs::write(engine.dir.join("horizon-client.api"), api_reply("26.4.1", 1, &OPTIONS)).unwrap();
+    std::fs::write(engine.dir.join("exit"), "0").unwrap();
+    for count_me in [false, true] {
+        let options = HorizonOptions { count_me, ..Default::default() };
+        let plan = plan_launch(&engine.client(), &engine.dir, "ping", &options, &RUNNING).unwrap();
+
+        spawn_horizon(&plan, &account("msa")).unwrap().wait().unwrap();
+
+        let pinged = std::fs::read_to_string(engine.dir.join("ping")).unwrap();
+        assert_eq!(pinged, count_me.to_string());
+    }
+}
+
+#[test]
 fn other_accounts_never_start_the_game() {
     let engine = fake_engine("launch-owner");
     std::fs::write(engine.dir.join("horizon-client.api"), api_reply("26.4.1", 1, &OPTIONS)).unwrap();

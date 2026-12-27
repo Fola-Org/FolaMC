@@ -17,6 +17,7 @@ use crate::rust::prepare::api::LaunchApi;
 use crate::rust::prepare::process::hide_console;
 
 const CRASH_REPORT_LINE: &str = "Horizon: crash report saved to ";
+const NO_PING: &str = "HORIZON_NO_HEARTBEAT";
 const NOT_SIGNED_IN_LINE: &str = "Horizon: not signed in: ";
 
 /// Horizon is only for owners of Minecraft: Java Edition, so only for a
@@ -51,6 +52,8 @@ pub struct HorizonOptions {
     pub window_size: Option<(u32, u32)>,
     pub fullscreen: bool,
     pub quick_play: Option<QuickPlay>,
+    /// Allow Horizon's anonymous "I'm playing" ping.
+    pub count_me: bool,
 }
 
 /// A checked command that starts the game. Holds no account data.
@@ -60,6 +63,7 @@ pub struct HorizonLaunchPlan {
     pub args: Vec<OsString>,
     /// The instance's game folder, where the game runs and keeps everything.
     pub game_dir: PathBuf,
+    pub count_me: bool,
 }
 
 /// The game folder of the Rust instance at `rel` (`<name>` or `<group>/<name>`):
@@ -91,6 +95,7 @@ pub fn plan_launch(
         program: client.to_path_buf(),
         args: launch_args(&api, resources, &game_dir, options)?,
         game_dir,
+        count_me: options.count_me,
     })
 }
 
@@ -155,6 +160,11 @@ pub fn spawn_horizon(plan: &HorizonLaunchPlan, account: &LaunchAccount) -> Resul
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if plan.count_me {
+        command.env_remove(NO_PING);
+    } else {
+        command.env(NO_PING, "1");
+    }
     hide_console(&mut command);
     let mut child = command.spawn().context("Could not start Horizon")?;
     if let Some(mut stdin) = child.stdin.take() {
@@ -285,6 +295,7 @@ mod tests {
             window_size: Some((1280, 720)),
             fullscreen: true,
             quick_play: Some(QuickPlay::Server("example.org:25565".into())),
+            count_me: false,
         };
 
         assert_eq!(
@@ -302,7 +313,7 @@ mod tests {
         let wanted = HorizonOptions {
             window_size: Some((1280, 720)),
             fullscreen: true,
-            quick_play: None,
+            ..Default::default()
         };
 
         assert_eq!(

@@ -1148,6 +1148,9 @@ pub struct HorizonSettings {
     pub window_width: u32,
     pub window_height: u32,
     pub fullscreen: bool,
+    /// Let the game count this player at playhorizon.dev. Horizon counts by
+    /// default but tells its players; FolaMC asks instead.
+    pub count_me: bool,
 }
 
 impl Default for HorizonSettings {
@@ -1158,6 +1161,7 @@ impl Default for HorizonSettings {
             window_width: 1280,
             window_height: 720,
             fullscreen: false,
+            count_me: false,
         }
     }
 }

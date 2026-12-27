@@ -23,6 +23,7 @@ pub fn horizon_options(settings: &HorizonSettings) -> HorizonOptions {
         }),
         fullscreen: settings.fullscreen,
         quick_play: None,
+        count_me: settings.count_me,
     }
 }
 
@@ -64,12 +65,14 @@ mod tests {
     }
 
     #[test]
-    fn fullscreen_is_passed_on() {
+    fn the_switches_are_passed_on() {
         let settings = HorizonSettings {
             fullscreen: true,
+            count_me: true,
             ..Default::default()
         };
 
-        assert!(horizon_options(&settings).fullscreen);
+        let options = horizon_options(&settings);
+        assert!(options.fullscreen && options.count_me);
     }
 }

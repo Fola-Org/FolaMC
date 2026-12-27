@@ -50,6 +50,8 @@ fn value(args: &[String], option: &str) -> PathBuf {
 }
 
 fn play(beside: &Path) {
+    let ping = std::env::var_os("HORIZON_NO_HEARTBEAT").is_none();
+    std::fs::write(beside.join("ping"), ping.to_string()).unwrap();
     let mut session = String::new();
     if read(beside, "mode") != "deaf" {
         std::io::stdin().read_to_string(&mut session).unwrap();

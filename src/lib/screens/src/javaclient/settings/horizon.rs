@@ -125,13 +125,36 @@ impl JavaClientView {
                     this.save_settings_status("Fullscreen preference saved.", cx);
                 },
             ));
-        block_card(
-            "java-set-horizon-window-block",
-            "fullscreen",
-            "Window",
-            "How the window of every Horizon instance opens.",
-            body,
-        )
+        let count_me = switch_row(
+            cx,
+            "java-set-horizon-count",
+            "Count me as a player",
+            "On: once a minute the game sends its version, your system (such as Windows), whether your world is open to others, and a random number that changes every start. No account, name or world.",
+            self.settings.data.horizon.count_me,
+            |this, on, _window, cx| {
+                this.settings.data.horizon.count_me = *on;
+                this.save_settings_status("Player count preference saved.", cx);
+            },
+        );
+        div()
+            .flex()
+            .flex_col()
+            .gap(rem(12.0))
+            .child(block_card(
+                "java-set-horizon-window-block",
+                "fullscreen",
+                "Window",
+                "How the window of every Horizon instance opens.",
+                body,
+            ))
+            .child(block_card(
+                "java-set-horizon-data-block",
+                "public",
+                "Horizon's player count",
+                "Horizon shows how many people play right now on playhorizon.dev.",
+                count_me,
+            ))
+            .into_any_element()
     }
 
     pub(super) fn render_settings_sunrise(&self) -> AnyElement {
