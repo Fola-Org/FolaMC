@@ -110,7 +110,7 @@ pub(super) fn render_background_pill(
         .py(px(7.0))
         .rounded(px(18.0))
         .bg(color(ColorRole::SECONDARY_CONTAINER))
-        .hover(|el| el.bg(color(ColorRole::SECONDARY_CONTAINER_HIGH)))
+        .hover(|el| el.bg(color(ColorRole::SECONDARY_CONTAINER).opacity(0.88)))
         .child(
             div()
                 .flex()
