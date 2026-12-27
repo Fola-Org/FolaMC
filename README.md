@@ -1,16 +1,10 @@
-
-
-
-
 <div align="center">
-
 <img width="640" alt="Fola Banner" src="https://github.com/Fola-Org/FolaMC/blob/main/assets/fola_pink_nobg.png?raw=true" />
-
-
+  
 # FolaMC
 
 **A modern, high-performance Rust and Java Minecraft Launcher crafted with Material You (Material UI 3) design.**
-
+  
 [![GitHub Stars](https://img.shields.io/github/stars/Fola-Org/FolaMC?style=for-the-badge&logo=github&color=0B4F8A)](https://github.com/Fola-Org/FolaMC/stargazers)
 [![GitHub Forks](https://img.shields.io/github/forks/Fola-Org/FolaMC?style=for-the-badge&logo=github&color=1565C0)](https://github.com/Fola-Org/FolaMC/network/members)
 [![GitHub Issues](https://img.shields.io/github/issues/Fola-Org/FolaMC?style=for-the-badge&logo=github&color=1976D2)](https://github.com/Fola-Org/FolaMC/issues)
