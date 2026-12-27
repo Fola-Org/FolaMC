@@ -152,7 +152,7 @@ impl ExportSection {
 
 /// Read an entry's bytes out of an already-parsed zip (method 0 stored /
 /// 8 deflate), crc-verified.
-fn read_zip_entry(data: &[u8], entry: &ZipEntry) -> Result<Vec<u8>> {
+pub(crate) fn read_zip_entry(data: &[u8], entry: &ZipEntry) -> Result<Vec<u8>> {
     let start = entry.data_offset as usize;
     let end = start + entry.compressed_size as usize;
     anyhow::ensure!(end <= data.len(), "truncated zip entry {}", entry.name);
@@ -409,15 +409,15 @@ fn verify_sha1(path: &Path, expected: &str) -> Result<()> {
 // ─── Writing archives (export) ─────────────────────────────────────────────
 
 /// One in-memory file to archive.
-struct OutEntry {
-    name: String,
-    bytes: Vec<u8>,
+pub(crate) struct OutEntry {
+    pub(crate) name: String,
+    pub(crate) bytes: Vec<u8>,
 }
 
 /// A hand-rolled zip writer: local headers (deflate) + central directory
 /// + EOCD — the same shape `parse_zip_entries` reads back, and standard
 /// enough for every other zip tool.
-fn write_zip(entries: &[OutEntry], dest: &Path) -> Result<()> {
+pub(crate) fn write_zip(entries: &[OutEntry], dest: &Path) -> Result<()> {
     let mut out: Vec<u8> = Vec::new();
     let mut central: Vec<u8> = Vec::new();
     let mut count = 0u16;

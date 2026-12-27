@@ -160,8 +160,9 @@ pub(super) fn detail_tabs(cfg: &InstanceConfig) -> Vec<DetailTab> {
 // ─── Folder scans ───────────────────────────────────────────────────────────
 
 /// The instance's `minecraft/` folder (its working directory).
-fn instance_mc_dir(rel: &str) -> Option<PathBuf> {
-    let base = crate::launcher::config::java_instances_dir().ok()?;
+fn instance_mc_dir(cfg: &InstanceConfig, rel: &str) -> Option<PathBuf> {
+    let engine = engine::from_settings(Some(&cfg.engine));
+    let base = engine::instances_dir(engine).ok()?;
     let dir = base.join(rel).join("minecraft");
     dir.is_dir().then_some(dir)
 }
@@ -317,7 +318,7 @@ fn console_lines_tail(rows: &[String]) -> Div {
 /// Fill `det.entries` / `det.console` for the active tab (called on open,
 /// tab switch, import and delete — never during every render frame).
 fn rescan_details(det: &mut OpenInstance) {
-    let Some(mc) = instance_mc_dir(&det.rel) else {
+    let Some(mc) = instance_mc_dir(&det.cfg, &det.rel) else {
         det.entries = Vec::new();
         det.console = None;
         return;
@@ -389,7 +390,7 @@ impl JavaClientView {
     /// relative to `java/instances/`). Called by a plain click on a tile
     /// or a Home instance card, and by the tile menu's Open action.
     pub(super) fn open_instance_details(&mut self, rel: &str, cx: &mut Context<Self>) {
-        let Some(base) = crate::launcher::config::java_instances_dir().ok() else {
+        let Ok(base) = self.instances_base() else {
             return;
         };
         let dir = base.join(rel);
@@ -413,6 +414,7 @@ impl JavaClientView {
         };
         rescan_details(&mut det);
         self.open_instance = Some(det);
+        self.mark_rust_content_stale();
         self.note_content_changed(now);
         cx.notify();
     }
@@ -450,7 +452,7 @@ impl JavaClientView {
             return;
         };
         // Re-read the config so a finished prepare flips the status chip.
-        if let Ok(base) = crate::launcher::config::java_instances_dir() {
+        if let Ok(base) = self.instances_base() {
             if let Ok(raw) = std::fs::read_to_string(base.join(&det.rel).join("instance.json")) {
                 if let Ok(cfg) = serde_json::from_str::<InstanceConfig>(&raw) {
                     det.cfg = cfg;
@@ -459,6 +461,7 @@ impl JavaClientView {
         }
         rescan_details(&mut det);
         self.open_instance = Some(det);
+        self.mark_rust_content_stale();
     }
 
     /// The browse destination on Discover for a category (§8,
@@ -478,6 +481,7 @@ impl JavaClientView {
         self.set_selected_nav(2, cx);
         if self.discover_tab != target {
             self.discover_tab = target;
+            self.note_discover_tab(target);
             self.discover_items_dirty = true;
         }
         let now = self.now_ms();
@@ -498,6 +502,13 @@ impl JavaClientView {
             return;
         };
         if !tab.supports_add() {
+            return;
+        }
+        if self.is_busy_rust(&det.rel, cx) {
+            return;
+        }
+        if self.engine == Engine::Rust && tab != DetailTab::World {
+            self.import_rust_files(det.rel, tab, cx);
             return;
         }
         // Worlds import folders; every other category imports files.
@@ -526,12 +537,13 @@ impl JavaClientView {
         });
         let rel = det.rel.clone();
         let tab_for_route = tab;
+        let base = self.instances_base();
         self.set_details_importing(true, cx);
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await {
                 let result = cx
                     .background_executor()
-                    .spawn(async move { import_paths_blocking(&rel, tab_for_route, paths) })
+                    .spawn(async move { import_paths_blocking(&base?.join(&rel), tab_for_route, paths) })
                     .await;
                 let _ = this.update(cx, |this, cx| {
                     this.set_details_importing(false, cx);
@@ -580,7 +592,10 @@ impl JavaClientView {
         let Some(tab) = tabs.get(det.tab).copied() else {
             return;
         };
-        let Some(mc) = instance_mc_dir(&det.rel) else {
+        let Some(mc) = instance_mc_dir(&det.cfg, &det.rel) else {
+            return;
+        };
+        let Ok(base) = self.instances_base() else {
             return;
         };
         let Some(dir) = category_dir(&mc, tab) else {
@@ -588,6 +603,9 @@ impl JavaClientView {
         };
         let target = dir.join(name);
         if !target.is_file() && !target.is_dir() {
+            return;
+        }
+        if self.is_busy_rust(&det.rel, cx) {
             return;
         }
         let result = if target.is_dir() {
@@ -599,7 +617,8 @@ impl JavaClientView {
             Ok(()) => {
                 if tab == DetailTab::Mods {
                     let _ = crate::launcher::java::modinstall::remove_origin_blocking(
-                        &det.rel, name,
+                        &base.join(&det.rel),
+                        name,
                     );
                 }
                 self.rescan_open_details();
@@ -616,9 +635,12 @@ impl JavaClientView {
 /// Copy the picked paths into the instance's category folders (blocking —
 /// runs on the background executor). `.jar` files land in mods, `.zip`
 /// archives in resourcepacks, folders in saves.
-fn import_paths_blocking(rel: &str, tab: DetailTab, paths: Vec<PathBuf>) -> anyhow::Result<usize> {
-    let base = crate::launcher::config::java_instances_dir()?;
-    let mc = base.join(rel).join("minecraft");
+fn import_paths_blocking(
+    instance_dir: &Path,
+    tab: DetailTab,
+    paths: Vec<PathBuf>,
+) -> anyhow::Result<usize> {
+    let mc = instance_dir.join("minecraft");
     let mut count = 0usize;
     for path in paths {
         let dest_dir = match tab {
@@ -704,7 +726,7 @@ impl JavaClientView {
             let Some(det) = self.open_instance.as_ref() else {
                 return self.render_instances_tab(now_ms, cx);
             };
-            crate::launcher::config::java_instances_dir()
+            self.instances_base()
                 .map(|base| base.join(&det.rel).join("instance.json").is_file())
                 .unwrap_or(false)
         };
@@ -736,16 +758,11 @@ impl JavaClientView {
         let action_menu = {
             let view = cx.entity().downgrade();
             let rel_for_menu = det.rel.clone();
-            let version_for_build = cfg.game_version.clone();
-            let loader_for_build = cfg.loader.clone();
-            let loader_version_for_build = cfg.loader_version.clone();
             MaterialMenu::new("java-details-action-menu")
                 .item({
                     let view = view.clone();
                     let rel = rel_for_menu.clone();
-                    let version = version_for_build.clone();
-                    let loader_label = loader_for_build.clone();
-                    let loader_version = loader_version_for_build.clone();
+                    let cfg = cfg.clone();
                     menu_item(
                         "Repair",
                         "construction",
@@ -754,20 +771,7 @@ impl JavaClientView {
                         move |this, _window, cx| {
                             // Repair = (re-)run the prepare flow: download or
                             // verify the game files, then the Java picker.
-                            let loader = crate::launcher::java::loaders::LoaderKind::from_label(
-                                &loader_label,
-                            );
-                            if loader == crate::launcher::java::loaders::LoaderKind::Vanilla {
-                                this.start_vanilla_prepare(rel.clone(), version.clone(), cx);
-                            } else {
-                                this.start_modded_prepare(
-                                    rel.clone(),
-                                    loader,
-                                    loader_version.clone(),
-                                    version.clone(),
-                                    cx,
-                                );
-                            }
+                            this.prepare_new_instance(rel.clone(), &cfg, cx);
                         },
                     )
                 })
@@ -795,9 +799,7 @@ impl JavaClientView {
         // Captured by value for the main click — the cfg itself stays
         // borrowed for the header rows below.
         let main_prepared = cfg.prepared;
-        let main_loader = crate::launcher::java::loaders::LoaderKind::from_label(&cfg.loader);
-        let main_loader_version = cfg.loader_version.clone();
-        let main_version = cfg.game_version.clone();
+        let main_cfg = cfg.clone();
         let play_action = SplitButton::new(
             "java-details-play",
             main_label,
@@ -818,21 +820,7 @@ impl JavaClientView {
             } else {
                 // Same prepare flow as the Repair menu item — the main
                 // segment is the shortcut for it.
-                if main_loader == crate::launcher::java::loaders::LoaderKind::Vanilla {
-                    this.start_vanilla_prepare(
-                        rel_for_main.clone(),
-                        main_version.clone(),
-                        cx,
-                    );
-                } else {
-                    this.start_modded_prepare(
-                        rel_for_main.clone(),
-                        main_loader,
-                        main_loader_version.clone(),
-                        main_version.clone(),
-                        cx,
-                    );
-                }
+                this.prepare_new_instance(rel_for_main.clone(), &main_cfg, cx);
             }
         }));
         let group_label = match det.rel.split_once('/') {
@@ -988,17 +976,23 @@ impl JavaClientView {
                 ]);
                 // Mods also carry the update check against their
                 // providers (the fola-mods.json origin registry).
-                if active == DetailTab::Mods {
+                if active == DetailTab::Mods || self.engine == Engine::Rust {
                     let rel_for_updates = det.rel.clone();
                     menu = menu.item(
                         menu_item(
-                            "Check for mod updates",
+                            match self.engine {
+                                Engine::Java => "Check for mod updates",
+                                Engine::Rust => "Check for updates",
+                            },
                             "update",
                             false,
                             &view_menu,
                             move |this, _, cx| {
                                 let rel = rel_for_updates.clone();
-                                this.check_instance_updates(&rel, cx);
+                                match this.engine {
+                                    Engine::Java => this.check_instance_updates(&rel, cx),
+                                    Engine::Rust => this.check_rust_updates(&rel, cx),
+                                }
                             },
                         ),
                     );
@@ -1130,6 +1124,8 @@ impl JavaClientView {
     ) -> AnyElement {
         match tab {
             DetailTab::Console => self.render_details_console(det, cx),
+            DetailTab::Screenshots => self.render_details_list(tab, det, cx),
+            _ if self.engine == Engine::Rust => self.render_rust_content_tab(tab, det, cx),
             _ => self.render_details_list(tab, det, cx),
         }
     }
@@ -1486,7 +1482,7 @@ impl JavaClientView {
             .into_any_element()
     }
 
-    fn render_details_list(
+    pub(super) fn render_details_list(
         &mut self,
         tab: DetailTab,
         det: &OpenInstance,

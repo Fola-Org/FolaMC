@@ -22,6 +22,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use anyhow::Context as _;
+use folamc_ui_kit::assets::Engine;
 use gpui_kit::RenderImage;
 use image::{AnimationDecoder as _, ImageDecoder as _};
 
@@ -113,11 +114,11 @@ pub(super) struct Decoded {
 }
 
 /// Every Java instance on disk that has pictures.
-pub(super) fn load_gallery() -> Vec<GalleryFolder> {
-    let Ok(base) = crate::launcher::config::java_instances_dir() else {
+pub(super) fn load_gallery(engine: Engine) -> Vec<GalleryFolder> {
+    let Ok(base) = super::engine::instances_dir(engine) else {
         return Vec::new();
     };
-    let sources = super::preparing::scan_instance_tiles()
+    let sources = super::preparing::scan_instance_tiles(&base)
         .into_iter()
         .map(|tile| GallerySource {
             rel: tile.rel,

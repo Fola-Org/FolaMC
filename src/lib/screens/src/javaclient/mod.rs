@@ -44,6 +44,20 @@ mod modpack;
 mod modpack_groupselect;
 mod modpage;
 mod preparing;
+mod rust_console;
+mod rust_content;
+mod rust_create;
+mod rust_details;
+mod rust_discover;
+mod rust_edit;
+mod rust_job;
+mod rust_job_dialog;
+mod rust_packs;
+mod rust_page;
+mod rust_play;
+mod rust_updates;
+#[cfg(test)]
+mod rust_view_tests;
 pub(crate) mod settings;
 mod skin3d;
 mod skin_create;
@@ -53,6 +67,7 @@ use dialogs::{AddAccountMethod, JavaDialogs};
 use launch::{Launches, LiveGame, ProfileEditor};
 use modpack::{ExportDialog, ModpackJob};
 use modpage::{ModPage, UpdateCheck};
+use rust_content::RustContent;
 use settings::SettingsState;
 use skin3d::SkinTexture;
 use skins::SkinState;
@@ -323,13 +338,23 @@ pub(super) struct NotiDrag {
     pub dx: f32,
 }
 
+/// The page a catalog row opens.
+#[derive(Clone)]
+pub(super) enum RowTarget {
+    Catalog(Rc<CatalogItem>),
+    /// A project id of Horizon's index.
+    Horizon(String),
+}
+
 /// Precomputed display model for one catalog card row (perf/2): everything
 /// `catalog_card` needs is built once when the list is (re)filtered, so
 /// the render path does no RFC-3339 parsing, no `format!` label building and
 /// no repeated String clones per frame. The resolved icon cache path is
 /// precomputed too, so a visible row never touches the icon machinery.
 pub(super) struct CatalogRowVm {
-    pub item: Rc<CatalogItem>,
+    pub target: RowTarget,
+    pub kind: CatalogKind,
+    pub source_label: &'static str,
     pub title: String,
     pub author_label: String,
     pub description: String,
@@ -380,7 +405,9 @@ impl CatalogRowVm {
             description: item.description.clone(),
             icon_path,
             accent,
-            item,
+            kind: item.kind,
+            source_label: item.source.label(),
+            target: RowTarget::Catalog(item),
         }
     }
 }
@@ -574,10 +601,12 @@ pub struct JavaClientView {
     // the running games (keyed by rel, each with its live console) and
     // the visual <instancename>.json editor.
     launches: Launches,
-    live_games: HashMap<String, LiveGame>,
+    live_games: engine::PerEngine<HashMap<String, LiveGame>>,
+    rust_job: Option<rust_job::RustJob>,
     profile_editor: ProfileEditor,
     // The Discover mod page (a mod's project content + install flow).
     mod_page: ModPage,
+    rust_content: RustContent,
     // The "Mod updates" dialog (the details Mods tab's check).
     update_check: UpdateCheck,
     // The modpack import job + the Export Instance popup.
@@ -624,8 +653,7 @@ pub struct JavaClientView {
 /// column whose Install button can never shift between cards (the source
 /// label is truncated to a single line, so the group height is constant).
 fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientView>) -> AnyElement {
-    let item = Rc::clone(&row.item);
-    let item_for_click = Rc::clone(&row.item);
+    let target = row.target.clone();
     // Picture 4: the card wears a palette generated from its own logo —
     // the dominant icon color tints the surface (a translucent wash over
     // the theme surface, so dark and light themes both stay readable) and
@@ -648,7 +676,7 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
             .items_center()
             .justify_center()
             .child(role_icon(
-                match item.kind {
+                match row.kind {
                     CatalogKind::Modpack => "inventory_2",
                     CatalogKind::Shader => "auto_awesome",
                     CatalogKind::ResourcePack => "palette",
@@ -722,7 +750,7 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
                 .icon(button_icon("add"))
                 .child("Install")
                 .on_click(move |_, _, cx| {
-                    let item = Rc::clone(&item_for_click);
+                    let target = target.clone();
                     let _ = view.update(cx, |this, cx| {
                         // EVERY kind opens the content page (project
                         // details + version pickers from the provider).
@@ -730,7 +758,10 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
                         // pick a version here and choose the destination
                         // group in the next step, exactly like mods pick
                         // an instance.
-                        this.open_mod_page(item.clone(), cx);
+                        match target {
+                            RowTarget::Catalog(item) => this.open_mod_page(item, cx),
+                            RowTarget::Horizon(id) => this.open_rust_page(id, cx),
+                        }
                     });
                 }),
         )
@@ -739,7 +770,7 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                 .max_w(px(140.0))
                 .truncate()
-                .child(format!("{} · {}", item.source.label(), item.kind.label())),
+                .child(format!("{} · {}", row.source_label, row.kind.label())),
         );
 
     // Meta row: tags on the left, the numbers on the right — one aligned
@@ -1054,9 +1085,11 @@ impl JavaClientView {
             content_anim_start_ms: now,
             dialogs,
             launches: Launches::default(),
-            live_games: HashMap::new(),
+            live_games: engine::PerEngine::shown(engine::from_settings(stored.engine.as_deref())),
+            rust_job: None,
             profile_editor: ProfileEditor::new(),
             mod_page: ModPage::new(),
+            rust_content: RustContent::new(),
             update_check: UpdateCheck::new(),
             modpack_job: ModpackJob::new(),
             export_dialog: ExportDialog::new(),
@@ -1109,6 +1142,8 @@ impl JavaClientView {
             });
         })
         .detach();
+
+        cx.on_app_quit(|this, cx| this.end_rust_job_on_quit(cx)).detach();
 
         // Startup fetch gating: work-offline starts from the disk cache and
         // auto-update-off keeps Discover on cached data until an explicit
@@ -1196,14 +1231,7 @@ impl JavaClientView {
     fn presence_activity(&self) -> crate::launcher::discord::Activity {
         use crate::launcher::discord::Activity;
         if self.settings.open {
-            let section = self.settings.section.min(settings::SECTION_MAX);
-            let label = settings::SETTINGS_NAV_GROUPS
-                .iter()
-                .flat_map(|(_, items)| items.iter())
-                .find(|item| item.0 == section)
-                .map(|item| item.1)
-                .unwrap_or("Settings");
-            return Activity::settings(label);
+            return Activity::settings(settings::nav::title(self.engine, self.settings.section));
         }
         match self.selected_nav {
             0 => Activity::home(),
@@ -1366,21 +1394,17 @@ impl JavaClientView {
         }
     }
 
-    /// Re-scan `launcher/java/instances/` so the Home list reflects new,
+    /// Re-scan the current engine's instances so the Home list reflects new,
     /// imported or installed instances. Cheap (a directory scan of small
     /// JSON files); called after create/import/install land.
     pub(super) fn refresh_instances(&mut self) {
-        if self.engine == Engine::Rust {
-            self.instances = Vec::new();
-            self.instance_entries = Vec::new();
-            self.instance_tiles = Vec::new();
-            self.instances_layout = Default::default();
-            return;
-        }
-        self.instances = instances::load_java_instances();
-        self.instance_entries = instances::load_java_instance_entries();
-        self.instance_tiles = preparing::scan_instance_tiles();
-        self.instances_layout = crate::launcher::java::layout::load();
+        self.instance_entries = engine::load_entries(self.engine);
+        self.instances = self.instance_entries.iter().map(|e| e.cfg.clone()).collect();
+        self.instance_tiles = self
+            .instances_base()
+            .map(|base| preparing::scan_instance_tiles(&base))
+            .unwrap_or_default();
+        self.instances_layout = engine::load_layout(self.engine);
         // A finished prepare flow flips the open details view's status
         // chip; a moved/deleted instance re-resolves on the next render.
         if self.open_instance.is_some() {
@@ -2278,13 +2302,19 @@ impl JavaClientView {
             .child(
                 m3_type(div(), TypeRole::BodyMedium)
                     .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                    .child("Escaping another launcher?"),
+                    .child(match self.engine {
+                        Engine::Java => "Escaping another launcher?",
+                        Engine::Rust => "Already have a modpack?",
+                    }),
             )
             .child(
                 material_button("java-import-launcher", ButtonVariant::Tonal)
                     .button_size(ButtonSize::Medium)
                     .icon(button_icon("download"))
-                    .child("Import from launcher")
+                    .child(match self.engine {
+                        Engine::Java => "Import from launcher",
+                        Engine::Rust => "Import a modpack",
+                    })
                     .on_click(cx.listener(|this, _, _, cx| this.open_import_dialog(cx))),
             );
 
@@ -2671,7 +2701,11 @@ impl JavaClientView {
                                 .child(format!(
                                     "Loading {} from {}…",
                                     DISCOVER_TABS[tab].0,
-                                    source.label()
+                                    if self.shows_rust_index(tab) {
+                                        self.rust_content.provider.label()
+                                    } else {
+                                        source.label()
+                                    }
                                 )),
                         ),
                 )
@@ -2681,6 +2715,9 @@ impl JavaClientView {
 
         if self.discover_rows.is_empty() {
             let p = self.content_anim_progress(now_ms, 0).1.clamp(0.0, 1.0);
+            if self.shows_rust_index(tab) {
+                return self.render_rust_empty(tab, query, p, cx);
+            }
             let live_query = matches!(tab, 0 | 1 | 2 | 3 | 4) && !query.trim().is_empty();
             let (title, subtitle, icon_name) = if live_query {
                 if let Some(err) = self.live_search.error.clone() {
@@ -2826,7 +2863,7 @@ impl JavaClientView {
         let p = self.entrance_hero.sample(now_ms).clamp(0.0, 1.0);
         let view = cx.entity().downgrade();
 
-        let source = self.discover_source;
+        let source = self.catalog_source();
         let tab = self.discover_tab.min(DISCOVER_TABS.len() - 1);
         let sort_idx = self.discover_sort;
         let view_count = self.discover_view;
@@ -2839,16 +2876,25 @@ impl JavaClientView {
             4 => Some(CatalogKind::Shader),
             _ => None,
         };
-        let live_active = kind.is_some() && !query.trim().is_empty();
+        let rust_kind = kind.filter(|_| self.shows_rust_index(tab));
+        let live_active = kind.is_some() && rust_kind.is_none() && !query.trim().is_empty();
         if let Some(k) = kind {
             if live_active {
                 self.ensure_live_search(source, k, &query, cx);
             }
         }
-        let loading = kind.map(|k| self.loading_for(source, k)).unwrap_or(false)
-            || (live_active && self.live_search.loading);
-
-        self.ensure_discover_items(source, kind, &query, sort_idx, view_count);
+        if let Some(k) = rust_kind {
+            self.ensure_rust_rows(k, &query, view_count, cx);
+        } else {
+            self.ensure_discover_items(source, kind, &query, sort_idx, view_count);
+        }
+        let loading = match rust_kind {
+            Some(_) => self.rust_content.loading,
+            None => {
+                kind.map(|k| self.loading_for(source, k)).unwrap_or(false)
+                    || (live_active && self.live_search.loading)
+            }
+        };
         let total = self.discover_total;
 
         let heading = match tab {
@@ -2858,7 +2904,9 @@ impl JavaClientView {
         };
 
         // ── Header row: title block + result count ─────────────────────────
+        let is_placeholder = rust_kind.is_some() && !self.rust_content.provider.is_available();
         let result_count = match kind {
+            _ if is_placeholder => String::new(),
             Some(_) => format!("{total} projects"),
             None => "No feed yet".to_string(),
         };
@@ -2882,10 +2930,16 @@ impl JavaClientView {
                     .child(
                         m3_type(div(), TypeRole::BodyMedium)
                             .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                            .child(
-                                "Browse mods, modpacks, resource packs, data packs and shaders \
-                                 from Modrinth & CurseForge",
-                            ),
+                            .child(match self.engine {
+                                Engine::Java => {
+                                    "Browse mods, modpacks, resource packs, data packs and shaders \
+                                     from Modrinth & CurseForge"
+                                }
+                                Engine::Rust => {
+                                    "Browse mods, modpacks and shaders from Horizon, resource packs \
+                                     and data packs from Modrinth & CurseForge"
+                                }
+                            }),
                     ),
             )
             .child(
@@ -2941,8 +2995,8 @@ impl JavaClientView {
                             CatalogSource::Modrinth
                         };
                         let _ = view_source.update(cx, |this, cx| {
-                            if this.discover_source != picked {
-                                this.discover_source = picked;
+                            if this.catalog_source() != picked {
+                                this.set_catalog_source(picked);
                                 this.discover_items_dirty = true;
                                 let now = this.now_ms();
                                 this.note_content_changed(now);
@@ -2977,7 +3031,10 @@ impl JavaClientView {
             .items_center()
             .gap(rem(12.0))
             .child(search_field)
-            .child(source_switch);
+            .child(match rust_kind {
+                Some(_) => self.rust_source_switch(cx),
+                None => source_switch.into_any_element(),
+            });
 
         // ── Category tabs: the newer badge from the Instance menu ──────────
         // Pictures 3 + 4: the loose chip row is replaced by the ONE
@@ -3005,6 +3062,7 @@ impl JavaClientView {
                     if let Ok(i) = picked.parse::<usize>() {
                         if i < DISCOVER_TABS.len() && this.discover_tab != i {
                             this.discover_tab = i;
+                            this.note_discover_tab(i);
                             this.discover_items_dirty = true;
                             let now = this.now_ms();
                             this.note_content_changed(now);
@@ -3106,11 +3164,17 @@ impl JavaClientView {
                     .flex_row()
                     .items_center()
                     .gap(rem(8.0))
-                    .child(sort_popup)
+                    .child(match rust_kind {
+                        Some(k) => self.rust_filters(k, cx),
+                        None => sort_popup.into_any_element(),
+                    })
                     .child(view_popup),
             );
 
-        let mut content = div().flex_1().min_h_0().flex().flex_col();
+        let mut content = div().flex_1().min_h_0().flex().flex_col().gap(rem(10.0));
+        if rust_kind.is_some() {
+            content = content.children(self.rust_offline_notice(cx));
+        }
         content =
             content.child(self.render_discover_list(now_ms, loading, &query, source, tab, cx));
 
@@ -3141,7 +3205,7 @@ impl JavaClientView {
                     )
                     .child(search_row)
                     .child(tabs_shelf)
-                    .child(controls)
+                    .when(!is_placeholder, |el| el.child(controls))
                     .child(content),
             )
             .into_any_element()
@@ -3407,7 +3471,8 @@ impl Render for JavaClientView {
         // A running game keeps requesting frames — that is what makes the
         // Console tab stream (tick_live_games polls the child + shows new
         // lines each frame).
-        let games_live = self.tick_live_games(now_ms);
+        let games_live = self.tick_live_games(cx);
+        let rust_job_live = self.tick_rust_job(cx);
         let job_live = self.tick_modpack_job(now_ms);
         // The launching popup's indicators (the spinning circular ring +
         // the travelling linear bar) animate while it is open.
@@ -3434,9 +3499,9 @@ impl Render for JavaClientView {
                         _ => CatalogKind::Shader,
                     };
                     self.catalog
-                        .items(self.discover_source, kind)
+                        .items(self.catalog_source(), kind)
                         .is_empty()
-                        && self.loading_for(self.discover_source, kind)
+                        && self.loading_for(self.catalog_source(), kind)
                 }
                 _ => false,
             };
@@ -3456,9 +3521,11 @@ impl Render for JavaClientView {
                     && now_ms - self.settings.update.source_switched_ms < 600.0));
         if animating
             || games_live
+            || rust_job_live
             || job_live
             || launch_live
             || mod_page_live
+            || self.rust_content.is_live()
             || discover_live
             || noti_fading
             || update_live
@@ -3612,7 +3679,7 @@ impl Render for JavaClientView {
         // the create flow and must not fight it for the modal layer).
         let create_dialog = if self.dialogs.create_open
             && !self.dialogs.version_picker_open
-            && !self.dialogs.group_select.open
+            && !self.dialogs.group_select.is_open_for(self.engine)
         {
             self.render_create_dialog(window, cx).into_any_element()
         } else {
@@ -3673,7 +3740,7 @@ impl Render for JavaClientView {
         // A Java install keeps running after a switch to Rust; its dialogs
         // wait here until the user is back in Java.
         let shows_java_jobs = self.engine == Engine::Java;
-        let destination_dialog = if shows_java_jobs && self.dialogs.group_select.open {
+        let destination_dialog = if self.dialogs.group_select.is_open_for(self.engine) {
             self.render_modpack_groupselect(window, cx)
                 .into_any_element()
         } else {
@@ -3709,11 +3776,19 @@ impl Render for JavaClientView {
         } else {
             div().into_any_element()
         };
+        let shows_rust_job =
+            !shows_java_jobs && self.rust_job.as_ref().is_some_and(|job| job.open);
+        let rust_job_dialog = if shows_rust_job {
+            self.render_rust_job_dialog(cx)
+        } else {
+            div().into_any_element()
+        };
         let profile_editor_dialog = if self.profile_editor.open {
             self.render_profile_editor(window, cx).into_any_element()
         } else {
             div().into_any_element()
         };
+        let rust_dialogs = self.render_rust_dialogs(window, cx);
         // The Discover mod page (opened by a mod's Install button).
         let mod_page_dialog = if self.mod_page.open {
             self.render_mod_page(window, cx).into_any_element()
@@ -3749,6 +3824,8 @@ impl Render for JavaClientView {
         let java_remove_dialog = if self.settings.java_remove_confirm.is_some() {
             self.render_java_remove_dialog(window, cx)
                 .into_any_element()
+        } else if self.settings.rust.asks_to_remove() {
+            self.render_rust_remove_dialog(cx)
         } else {
             div().into_any_element()
         };
@@ -3898,8 +3975,10 @@ impl Render for JavaClientView {
             .child(preparing_dialog)
             .child(java_picker_dialog)
             .child(launching_dialog)
+            .child(rust_job_dialog)
             .child(profile_editor_dialog)
             .child(mod_page_dialog)
+            .children(rust_dialogs)
             .child(update_check_dialog)
             .child(modpack_job_dialog)
             .child(export_dialog)
@@ -3921,6 +4000,9 @@ impl Render for JavaClientView {
 
 impl Drop for JavaClientView {
     fn drop(&mut self) {
+        if let Some(job) = &self.rust_job {
+            job.link.cancel();
+        }
         // SUPER CHECK (thread leak): the icon workers block on the queue
         // condvar; wake them so they observe the shutdown flag and exit.
         self.icon_shutdown

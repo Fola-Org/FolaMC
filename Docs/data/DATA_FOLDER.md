@@ -77,6 +77,46 @@ Up to 0.1.1 the index was saved as `indexes/<version>.json` and LWJGL under
 `org/lwjgl/`. Files there are checked and copied to the new place when a
 version is prepared or launched. The old ones are not deleted.
 
+## `launcher/rust/`
+
+Everything of Rust mode. It never shares instances with `launcher/java/`.
+
+```
+launcher/rust/
+├── instances/                       Rust instances
+│   └── [<group>/]<instance>/
+│       ├── instance.json            `engine` is `rust`, `loader_version` the engine version
+│       └── minecraft/               The game folder: saves, mods, options, logs
+├── html/horizon/                    Horizon's mod index
+│   ├── download/<engine version>/   A downloaded engine, e.g. nightly-2026-12-25-0342a42
+│   └── staging/                     Modpacks while they are being installed
+├── prepared/
+│   ├── engine/<version>/            Game files prepared for the engine
+│   └── native/<name>/               Games built with native mods
+└── builder/                         Horizon's native mod builder
+    ├── launcher/<version>/          The builder's program
+    ├── home/                        Its toolchain and caches
+    ├── work/                        The mods of the build that runs
+    └── build.log                    The last build
+```
+
+`prepared/engine/<version>/` is `<minecraft>-s<schema>-o<output version>`, for
+example `26.4.1-s7-o31`. Every engine and instance that agrees on those three
+shares the folder. A build that finds the shared one incomplete gets its own,
+with `-<engine version>` at the end.
+
+`prepared/native/<name>/` is `<engine version>-<16 hex digits>`; the digits
+stand for the mods in the build.
+
+Folders that start with a dot are unfinished or being removed:
+`.tmp-<id>` (a download), `.<version>.partial` (a preparation that goes on
+where it stopped) and `.<name>.removed`.
+
+Settings ▸ Rust engine shows the sizes and removes engines, prepared files,
+native builds and the builder. Its clean-up only removes prepared files that
+no instance or installed engine needs, and native builds for engine versions
+that no instance plays.
+
 ## `launcher.conf`
 
 INI-style flat file that controls startup routing.
@@ -146,7 +186,7 @@ The skins created in the Skins tab. Each PNG is a copy of the picked file; `inde
 
 ## `settings.json`
 
-Non-routing user settings (engine choice, version, game args, auto-update). Loaded/saved via `data::load_settings()` / `data::save_settings()`.
+Non-routing user settings (engine choice, version, game args, auto-update). `horizon` holds how Horizon games start: `custom_window_size`, `window_width`, `window_height` and `fullscreen`. Loaded/saved via `data::load_settings()` / `data::save_settings()`.
 
 ## `launcher/server/`
 

@@ -1138,6 +1138,34 @@ impl Default for RustEngineSettings {
     }
 }
 
+/// How Horizon games start (Settings ▸ Horizon). `rust::options` turns it into
+/// launch options.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct HorizonSettings {
+    /// Off: the game picks its own window size.
+    pub custom_window_size: bool,
+    pub window_width: u32,
+    pub window_height: u32,
+    pub fullscreen: bool,
+    /// Let the game count this player at playhorizon.dev. Horizon counts by
+    /// default but tells its players; FolaMC asks instead.
+    pub count_me: bool,
+}
+
+impl Default for HorizonSettings {
+    fn default() -> Self {
+        Self {
+            custom_window_size: false,
+            // Horizon's own default.
+            window_width: 1280,
+            window_height: 720,
+            fullscreen: false,
+            count_me: false,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct LauncherSettings {
     pub engine: Option<String>,
@@ -1154,6 +1182,8 @@ pub struct LauncherSettings {
     pub java: JavaSettings,
     #[serde(default)]
     pub rust_engine: RustEngineSettings,
+    #[serde(default)]
+    pub horizon: HorizonSettings,
     /// Palettes the user saved from Appearance, in the order they were
     /// saved.
     #[serde(default)]
@@ -1175,6 +1205,7 @@ impl Default for LauncherSettings {
             advanced: AdvancedSettings::default(),
             java: JavaSettings::default(),
             rust_engine: RustEngineSettings::default(),
+            horizon: HorizonSettings::default(),
             custom_palettes: Vec::new(),
             updater: UpdaterSettings::default(),
         }
@@ -1337,6 +1368,24 @@ mod tests {
         // A malformed tint falls back to the default instead of panicking.
         back.appearance.frosty.tint = "not a colour".into();
         assert_eq!(back.appearance.frosty.tint_rgb(), 0xFFFFFF);
+    }
+
+    #[test]
+    fn settings_from_before_horizon_still_load() {
+        let mut saved = serde_json::to_value(LauncherSettings {
+            game_args: "--demo".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        saved.as_object_mut().unwrap().remove("horizon");
+        let old: LauncherSettings = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(old.horizon, HorizonSettings::default());
+        assert_eq!(old.game_args, "--demo");
+
+        saved["horizon"] = serde_json::json!({"fullscreen": true, "later": 1});
+        let partial: LauncherSettings = serde_json::from_value(saved).unwrap();
+        assert!(partial.horizon.fullscreen);
+        assert_eq!(partial.horizon.window_width, 1280);
     }
 
     #[test]

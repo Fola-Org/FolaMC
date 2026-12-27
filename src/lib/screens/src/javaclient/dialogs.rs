@@ -209,6 +209,8 @@ pub(super) struct JavaDialogs {
     pub preparing: preparing::PreparingState,
     /// The finalize "Do you want to install Java?" dialog.
     pub java_picker: preparing::JavaPickerState,
+    /// The create dialog's choices in Rust mode.
+    pub rust: super::rust_create::RustCreate,
 }
 
 impl JavaDialogs {
@@ -272,6 +274,7 @@ impl JavaDialogs {
             importing: false,
             preparing: preparing::PreparingState::new(),
             java_picker: preparing::JavaPickerState::new(),
+            rust: Default::default(),
         }
     }
 
@@ -477,8 +480,8 @@ fn option_card(
 
 impl JavaClientView {
     pub(super) fn open_create_dialog(&mut self, cx: &mut Context<Self>) {
-        if self.rust_mode_blocks(cx) {
-            return;
+        if self.engine == Engine::Rust {
+            self.load_rust_builds(cx);
         }
         let now = self.now_ms();
         self.dialogs.create_open = true;
@@ -486,6 +489,7 @@ impl JavaClientView {
         self.dialogs.page_t = M3Motion::spatial(0.0, now);
         self.dialogs.page_t.set_target(1.0, now);
         self.dialogs.version_picker_open = false;
+        self.dialogs.version_choices_dirty = true;
         self.dialogs.status = None;
         self.dialogs.status_error = false;
         self.note_content_changed(now);
@@ -512,7 +516,9 @@ impl JavaClientView {
     }
 
     pub(super) fn open_import_dialog(&mut self, cx: &mut Context<Self>) {
-        if self.rust_mode_blocks(cx) {
+        // Other launchers only have Java instances; Rust ones come as files.
+        if self.engine == Engine::Rust {
+            self.pick_modpack(cx);
             return;
         }
         self.dialogs.import_open = true;
@@ -1287,20 +1293,21 @@ impl JavaClientView {
     }
 
     pub(super) fn pick_modpack(&mut self, cx: &mut Context<Self>) {
-        if self.rust_mode_blocks(cx) {
-            return;
-        }
+        let prompt = match self.engine {
+            Engine::Java => "Select a modpack (.mrpack, .zip, .fmcpack, .fmczip)",
+            Engine::Rust => "Select a modpack (.hfmc, .hpack)",
+        };
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Select a modpack (.mrpack, .zip, .fmcpack, .fmczip)".into()),
+            prompt: Some(prompt.into()),
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await {
                 if let Some(path) = paths.into_iter().next() {
                     let _ = this.update(cx, |view, cx| {
-                        view.create_instance_from_modpack(path, cx);
+                        view.open_modpack_file(path, cx);
                         cx.notify();
                     });
                 }
@@ -1377,7 +1384,7 @@ impl JavaClientView {
         cx.notify();
     }
 
-    fn create_instance_from_modpack(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    pub(super) fn create_instance_from_modpack(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if self.dialogs.creating {
             return;
         }
@@ -1469,6 +1476,10 @@ impl JavaClientView {
         if self.dialogs.creating {
             return;
         }
+        if self.engine == Engine::Rust {
+            self.submit_rust_instance(cx);
+            return;
+        }
         let loader = self.dialogs.loader;
         let version = if self.dialogs.game_version.trim().is_empty() {
             self.catalog
@@ -1503,13 +1514,18 @@ impl JavaClientView {
                 .cloned()
                 .unwrap_or_else(|| "Latest".to_string())
         };
-        let mut cfg = InstanceConfig::new_java(
+        let cfg = InstanceConfig::new_java(
             name.clone(),
             loader.label(),
             version.clone(),
             loader_version.clone(),
             self.dialogs.icon_seed,
         );
+        self.choose_destination(cfg, cx);
+    }
+
+    /// Give the new instance the dialog's icon and ask for its group.
+    pub(super) fn choose_destination(&mut self, mut cfg: InstanceConfig, cx: &mut Context<Self>) {
         cfg.icon_bg = Some(format!(
             "#{:06X}",
             ICON_BACKGROUNDS[self.dialogs.icon_bg_idx % ICON_BACKGROUNDS.len()]
@@ -1534,6 +1550,13 @@ impl JavaClientView {
             return;
         }
         let filter = self.dialogs.version_search_query.trim().to_lowercase();
+        if self.engine == Engine::Rust {
+            let choices = self.dialogs.rust.choices(&filter);
+            self.dialogs.version_choices_total = choices.len();
+            self.dialogs.version_choices_cache = choices;
+            self.dialogs.version_choices_dirty = false;
+            return;
+        }
         let is_vanilla = self.dialogs.loader == LoaderKind::Vanilla;
         let mut all = Vec::new();
         if !self.catalog.versions.is_empty() {
@@ -1582,7 +1605,11 @@ impl JavaClientView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.dialogs.game_version = version;
+        if self.engine == Engine::Rust {
+            self.dialogs.rust.version = version;
+        } else {
+            self.dialogs.game_version = version;
+        }
         self.dialogs.version_picker_open = false;
         // Per-game-version loader lists (Forge, NeoForge) change with the
         // game version; fall back to the latest build.
@@ -1906,14 +1933,21 @@ impl JavaClientView {
             .pb(rem(8.0))
             .mt(px(10.0 * (1.0 - page_p)))
             .opacity((0.3 + 0.7 * page_p).clamp(0.0, 1.0))
-            .child(
-                m3_type(div(), TypeRole::TitleSmall)
-                    .text_color(color(ColorRole::ON_SURFACE))
-                    .child("Already know what you want to play?"),
-            )
-            .child(search_field);
+            // The search looks through the Java catalog.
+            .when(self.engine == Engine::Java, |container| {
+                container
+                    .child(
+                        m3_type(div(), TypeRole::TitleSmall)
+                            .text_color(color(ColorRole::ON_SURFACE))
+                            .child("Already know what you want to play?"),
+                    )
+                    .child(search_field)
+            });
 
-        let trimmed = query.trim().to_string();
+        let trimmed = match self.engine {
+            Engine::Java => query.trim().to_string(),
+            Engine::Rust => String::new(),
+        };
         if !trimmed.is_empty() {
             // perf/1: only re-filter when the debounced search actually marked
             // the results dirty — not on every keystroke render.
@@ -2129,6 +2163,7 @@ impl JavaClientView {
         }
 
         // Default chooser: divider + four option cards.
+        let is_java = self.engine == Engine::Java;
         let custom_card = {
             let v = view.clone();
             stagger_in(
@@ -2138,7 +2173,10 @@ impl JavaClientView {
                     "java-opt-custom",
                     "tune",
                     "Custom setup",
-                    "Start from scratch by picking a loader and game version.",
+                    match self.engine {
+                        Engine::Java => "Start from scratch by picking a loader and game version.",
+                        Engine::Rust => "Start from scratch by picking a Horizon version.",
+                    },
                     v,
                     |this, _window, cx| this.set_create_page(CreatePage::Custom, cx),
                 ),
@@ -2171,7 +2209,10 @@ impl JavaClientView {
                     "java-opt-upload",
                     "upload_file",
                     "Upload a modpack",
-                    "Install a modpack from an .mrpack file on your device.",
+                    match self.engine {
+                        Engine::Java => "Install a modpack from an .mrpack file on your device.",
+                        Engine::Rust => "Install a modpack from an .hfmc or .hpack file on your device.",
+                    },
                     v,
                     |this, _window, cx| this.pick_modpack(cx),
                 ),
@@ -2207,7 +2248,7 @@ impl JavaClientView {
         };
 
         container
-            .child(
+            .when(is_java, |container| container.child(
                 div()
                     .flex()
                     .flex_row()
@@ -2228,14 +2269,18 @@ impl JavaClientView {
                             .flex_1()
                             .child(MaterialDivider::new("java-create-or-r")),
                     ),
-            )
+            ))
             .child(
                 m3_type(div(), TypeRole::TitleSmall)
                     .text_color(color(ColorRole::ON_SURFACE))
                     .child("Choose instance type"),
             )
             .child(row(custom_card, modpack_card))
-            .child(row(upload_card, import_card))
+            .child(match is_java {
+                true => row(upload_card, import_card),
+                // Other launchers have no Rust instances to import.
+                false => row(upload_card, div().into_any_element()),
+            })
             .into_any_element()
     }
 
@@ -2246,8 +2291,11 @@ impl JavaClientView {
 
         let name_input = self.ensure_name_input(window, cx);
         let view = cx.entity().downgrade();
+        let is_rust = self.engine == Engine::Rust;
         let loader = self.dialogs.loader;
-        let version = if self.dialogs.game_version.trim().is_empty() {
+        let version = if is_rust {
+            self.rust_version_label()
+        } else if self.dialogs.game_version.trim().is_empty() {
             self.catalog
                 .versions
                 .iter()
@@ -2322,6 +2370,10 @@ impl JavaClientView {
             );
         }
 
+        if is_rust {
+            loader_row = self.render_rust_providers(cx);
+        }
+
         // m3/5: proper outlined-select anatomy — value left-aligned taking the
         // full width, chevron trailing with a fixed gap.
         let version_button = material_button("java-version-button", ButtonVariant::Outlined)
@@ -2349,7 +2401,7 @@ impl JavaClientView {
             .flex()
             .flex_col()
             .gap(rem(8.0))
-            .child(field_label("Game version"))
+            .child(field_label(if is_rust { "Horizon version" } else { "Game version" }))
             .child(version_button);
 
         // Version type flags (Vanilla only — modloaders stay on releases).
@@ -2401,7 +2453,9 @@ impl JavaClientView {
         // Loader version: a real version list for Fabric / Forge / Quilt /
         // NeoForge, fetched from each loader's metadata API and filtered by
         // the selected game version. Vanilla keeps the version type flags.
-        let loader_version_section = if loader == LoaderKind::Vanilla {
+        let loader_version_section = if is_rust {
+            self.render_rust_note()
+        } else if loader == LoaderKind::Vanilla {
             div()
                 .flex()
                 .flex_col()
@@ -2533,7 +2587,7 @@ impl JavaClientView {
                     .flex()
                     .flex_col()
                     .gap(rem(8.0))
-                    .child(field_label("Loader"))
+                    .child(field_label(if is_rust { "Provider" } else { "Loader" }))
                     .child(loader_row),
             )
             .child(version_field)
@@ -2982,10 +3036,14 @@ impl JavaClientView {
         let now = self.now_ms();
         let panel_p = self.dialogs.version_panel_t.sample(now).clamp(0.0, 1.0);
         let search = self.ensure_version_search_input(window, cx);
-        let is_vanilla = self.dialogs.loader == LoaderKind::Vanilla;
+        let is_rust = self.engine == Engine::Rust;
+        let is_vanilla = !is_rust && self.dialogs.loader == LoaderKind::Vanilla;
         self.ensure_version_choices();
         let total = self.dialogs.version_choices_total;
-        let loading_versions = self.loading_minecraft;
+        let loading_versions = match self.engine {
+            Engine::Java => self.loading_minecraft,
+            Engine::Rust => self.dialogs.rust.is_loading,
+        };
 
         // Type filter chips (Vanilla only; modloaders are release-only).
         let mut flags_row = div().flex().flex_row().flex_wrap().gap(rem(8.0));
@@ -3054,7 +3112,10 @@ impl JavaClientView {
                       _window: &mut Window,
                       cx: &mut Context<JavaClientView>| {
                     let view = cx.entity().downgrade();
-                    let current = this.dialogs.game_version.clone();
+                    let current = match this.engine {
+                        Engine::Java => this.dialogs.game_version.clone(),
+                        Engine::Rust => this.dialogs.rust.selected_version(),
+                    };
                     range
                         .map(|idx| {
                             let (ver, kind_label) = this.dialogs.version_choices_cache[idx].clone();
@@ -3132,7 +3193,10 @@ impl JavaClientView {
             let (icon_name, message) = if loading_versions {
                 (
                     "progress_activity",
-                    "Loading versions from Mojang…".to_string(),
+                    match self.engine {
+                        Engine::Java => "Loading versions from Mojang…".to_string(),
+                        Engine::Rust => "Loading the Horizon versions…".to_string(),
+                    },
                 )
             } else {
                 (
@@ -3197,7 +3261,7 @@ impl JavaClientView {
                     .child(
                         m3_type(div(), TypeRole::TitleLarge)
                             .text_color(color(ColorRole::ON_SURFACE))
-                            .child("Select game version"),
+                            .child(if is_rust { "Select Horizon version" } else { "Select game version" }),
                     )
                     .child(div().flex_1())
                     .child(

@@ -8,6 +8,9 @@
 //! - **Rust settings** (mobile engine): Mobile options (mobile only) /
 //!   Graphic engine (the Zalith renderer list)
 //!
+//! Rust mode shows Rust engine / Horizon / Sunrise instead of the Java group
+//! (`settings/nav.rs`).
+//!
 //! Everything persists through `settings.json` (`LauncherSettings`); every
 //! control writes through `save_settings_now`, so nothing is lost on a crash.
 //! Appearance applies the Material scheme live via
@@ -20,11 +23,16 @@ use crate::launcher::data::{CustomPalette, LauncherSettings};
 use crate::launcher::java::javamanager as jm;
 use crate::launcher::palette;
 use crate::launcher::downloads;
+use crate::launcher::rust::storage::folder_size as dir_size;
 use gpui_kit::base::slider::{SliderEvent, SliderState};
 use gpui_kit::PathPromptOptions;
 use gpui_kit_material::color::Scheme;
 use gpui_kit_material::theme;
 use std::path::Path;
+
+mod horizon;
+pub(super) mod nav;
+mod rust_engine;
 
 /// The three provider entries shown in Java Downloader, in the requested order.
 const JAVA_DOWNLOADER_PROVIDERS: [&str; 3] = ["mojang", "adoptium", "azul"];
@@ -48,8 +56,10 @@ pub(super) const SECTION_GRAPHIC_ENGINE: usize = 10;
 /// FolaAssets' releases, Beta reads FolaAssets-BETA's — the last group at
 /// the bottom of the nav.
 pub(super) const SECTION_UPDATE: usize = 11;
-/// The highest section id currently shipped (used to clamp deep links).
-pub(super) const SECTION_MAX: usize = SECTION_UPDATE;
+// Rust mode only (see `nav`).
+pub(super) const SECTION_RUST: usize = 12;
+pub(super) const SECTION_HORIZON: usize = 13;
+pub(super) const SECTION_SUNRISE: usize = 14;
 
 /// One nav entry: (section id, label, material symbol name).
 pub(super) type SettingsNavItem = (usize, &'static str, &'static str);
@@ -66,7 +76,8 @@ pub(super) const RUST_NAV_ITEMS: &[SettingsNavItem] = &[
 #[cfg(not(target_os = "android"))]
 pub(super) const RUST_NAV_ITEMS: &[SettingsNavItem] = &[];
 
-/// The settings navigation: three groups in the requested order, plus the
+/// The settings navigation of Java mode (`nav::groups` has both modes):
+/// three groups in the requested order, plus the
 /// Update group pinned at the very bottom (pictures 7-8). The "Rust
 /// settings" group renders only where it has entries (see
 /// [`RUST_NAV_ITEMS`] — Android only).
@@ -207,28 +218,6 @@ pub(crate) fn step_theme(scheme: Scheme, window: &mut Window, cx: &mut App) {
 }
 
 // ─── Storage report helpers ────────────────────────────────────────────────
-
-/// Recursive size of a directory tree (0 when it does not exist).
-pub(super) fn dir_size(path: &Path) -> u64 {
-    let mut total = 0u64;
-    let mut stack = vec![path.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let Ok(meta) = entry.metadata() else {
-                continue;
-            };
-            if meta.is_dir() {
-                stack.push(entry.path());
-            } else {
-                total += meta.len();
-            }
-        }
-    }
-    total
-}
 
 pub(super) fn human_bytes(n: u64) -> String {
     const KB: f64 = 1024.0;
@@ -401,6 +390,10 @@ pub(super) struct SettingsState {
     /// installs right away; a Beta build's channel is the BUILD itself,
     /// so leaving it swaps the binary — that deserves a confirm.)
     pub leave_beta_confirm_open: bool,
+
+    // ── Rust mode ──────────────────────────────────────────────────
+    pub rust: rust_engine::RustUi,
+    pub horizon: horizon::HorizonUi,
 }
 
 /// Live state of the Settings ▸ Update menu: the channel's release-page
@@ -498,6 +491,8 @@ impl SettingsState {
             update: UpdateUi::default(),
             beta_confirm_open: false,
             leave_beta_confirm_open: false,
+            rust: Default::default(),
+            horizon: Default::default(),
         }
     }
 
@@ -542,6 +537,8 @@ impl SettingsState {
         self.frosty_corner_slider = None;
         self.beta_confirm_open = false;
         self.leave_beta_confirm_open = false;
+        self.rust.close_dialog();
+        self.horizon = Default::default();
     }
 }
 
@@ -635,7 +632,7 @@ impl JavaClientView {
         self.banner_drag = None;
         self.settings.open = true;
         self.settings.closing = false;
-        self.settings.section = section.min(SECTION_MAX);
+        self.settings.section = nav::available(self.engine, section);
         // Reload from disk so the page always edits the persisted truth.
         self.settings.data = crate::launcher::data::load_settings().unwrap_or_default();
         self.settings.reset_live_controls();
@@ -655,6 +652,9 @@ impl JavaClientView {
         }
         if self.settings.section == SECTION_MINECRAFT {
             self.start_jar_scan(cx);
+        }
+        if self.settings.section == SECTION_RUST {
+            self.start_rust_storage_scan(cx);
         }
         if self.settings.section == SECTION_UPDATE {
             // Pictures 7-8: opening the menu refreshes the check — the
@@ -685,11 +685,8 @@ impl JavaClientView {
             let now = self.now_ms();
             // Slide toward the direction the nav moved (right for later
             // sections, left for earlier ones) and fade the new pane in.
-            self.settings_section_dir = if section > self.settings.section {
-                1.0
-            } else {
-                -1.0
-            };
+            self.settings_section_dir =
+                nav::direction(self.engine, self.settings.section, section);
             self.settings.section = section;
             self.settings_section_t = M3Motion::spatial(0.0, now);
             self.settings_section_t.set_target(1.0, now);
@@ -705,6 +702,9 @@ impl JavaClientView {
             }
             if section == SECTION_MINECRAFT && self.settings.jars.is_empty() {
                 self.start_jar_scan(cx);
+            }
+            if section == SECTION_RUST {
+                self.start_rust_storage_scan(cx);
             }
         }
         self.sync_discord_presence();
@@ -2106,6 +2106,11 @@ impl JavaClientView {
                 )
             });
 
+        // The engine can have changed since the section was picked.
+        let available = nav::available(self.engine, self.settings.section);
+        if available != self.settings.section {
+            self.set_settings_section(available, cx);
+        }
         let view = cx.entity().downgrade();
         let nav = self.render_settings_nav(view);
         let section = self.settings.section;
@@ -2198,7 +2203,7 @@ impl JavaClientView {
             .py(rem(8.0))
             .gap(rem(2.0));
 
-        for (group_idx, (group_label, items)) in SETTINGS_NAV_GROUPS.iter().enumerate() {
+        for (group_idx, (group_label, items)) in nav::groups(self.engine).iter().enumerate() {
             if items.is_empty() {
                 // Group not shipped yet (Java / Rust join with their commits).
                 continue;
@@ -2235,12 +2240,7 @@ impl JavaClientView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let title = SETTINGS_NAV_GROUPS
-            .iter()
-            .flat_map(|(_, items)| items.iter())
-            .find(|entry| entry.0 == section)
-            .map(|entry| entry.1)
-            .unwrap_or("Settings");
+        let title = nav::title(self.engine, section);
         let motion_p = self
             .settings_section_t
             .sample(self.now_ms())
@@ -2279,6 +2279,9 @@ impl JavaClientView {
             SECTION_MOBILE => self.render_settings_mobile_options(window, cx),
             SECTION_GRAPHIC_ENGINE => self.render_settings_graphic_engine(window, cx),
             SECTION_UPDATE => self.render_settings_update(cx),
+            SECTION_RUST => self.render_settings_rust(cx),
+            SECTION_HORIZON => self.render_settings_horizon(window, cx),
+            SECTION_SUNRISE => self.render_settings_sunrise(),
             _ => self.render_settings_troubleshoot(cx),
         };
 

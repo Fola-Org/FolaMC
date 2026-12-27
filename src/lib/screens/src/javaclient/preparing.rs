@@ -20,11 +20,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use folamc_ui_kit::assets::Engine;
 use super::*;
 use crate::launcher::java::assets::{self, ProgressHandle};
 use crate::launcher::java::layout;
 use crate::launcher::java::loaders::{self, LoaderKind, LoaderProgress};
+use crate::launcher::rust::instances as rust_instances;
 
 /// One row of the preparing dialog.
 #[derive(Clone, Debug, PartialEq)]
@@ -487,6 +487,27 @@ impl JavaClientView {
         .detach();
     }
 
+    /// The "Preparing …" dialog downloads an instance's game parts, then for
+    /// Java the Java picker finalizes.
+    pub(super) fn prepare_new_instance(
+        &mut self,
+        rel: String,
+        cfg: &InstanceConfig,
+        cx: &mut Context<Self>,
+    ) {
+        if cfg.engine == rust_instances::ENGINE {
+            self.start_rust_job(super::rust_job::JobKind::Prepare, &rel, cx);
+            return;
+        }
+        let version = cfg.game_version.clone();
+        match LoaderKind::from_label(&cfg.loader) {
+            LoaderKind::Vanilla => self.start_vanilla_prepare(rel, version, cx),
+            loader => {
+                self.start_modded_prepare(rel, loader, cfg.loader_version.clone(), version, cx)
+            }
+        }
+    }
+
     pub(super) fn retry_prepare(&mut self, cx: &mut Context<Self>) {
         let Some(rel_dir) = self.dialogs.preparing.rel_dir.clone() else {
             return;
@@ -774,16 +795,13 @@ pub(super) struct InstanceTile {
     pub cfg: instances::InstanceConfig,
 }
 
-/// Scan `java/instances/` into tiles: every direct child with an
+/// Scan an engine's instances folder into tiles: every direct child with an
 /// `instance.json` is a groupless instance; every sub-folder of a group
 /// folder with an `instance.json` is a grouped one. Group folders are
 /// recognized by having **no** `instance.json` of their own.
-pub(super) fn scan_instance_tiles() -> Vec<InstanceTile> {
+pub(super) fn scan_instance_tiles(base: &Path) -> Vec<InstanceTile> {
     let mut tiles = Vec::new();
-    let Ok(base) = crate::launcher::config::java_instances_dir() else {
-        return tiles;
-    };
-    let Ok(entries) = std::fs::read_dir(&base) else {
+    let Ok(entries) = std::fs::read_dir(base) else {
         return tiles;
     };
     for entry in entries.flatten() {
@@ -832,12 +850,9 @@ fn read_instance_cfg(dir: &Path) -> Option<instances::InstanceConfig> {
 
 /// The group folders on disk, in display order (persisted order in
 /// `instances-layout.json`; new folders append).
-fn group_folders(lay: &crate::launcher::java::layout::InstanceLayout) -> Vec<String> {
-    let Ok(base) = crate::launcher::config::java_instances_dir() else {
-        return Vec::new();
-    };
+fn group_folders(base: &Path, lay: &layout::InstanceLayout) -> Vec<String> {
     let mut on_disk: Vec<String> = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(&base) {
+    if let Ok(entries) = std::fs::read_dir(base) {
         for entry in entries.flatten() {
             let p = entry.path();
             if p.is_dir() && !p.join("instance.json").is_file() {
@@ -862,13 +877,11 @@ fn group_folders(lay: &crate::launcher::java::layout::InstanceLayout) -> Vec<Str
 }
 
 impl JavaClientView {
-    /// The groups the current engine shows. The folders on disk are the Java
-    /// ones, so Rust mode has none.
+    /// The groups of the current engine.
     pub(super) fn group_folders(&self) -> Vec<String> {
-        match self.engine {
-            Engine::Java => group_folders(&self.instances_layout),
-            Engine::Rust => Vec::new(),
-        }
+        self.instances_base()
+            .map(|base| group_folders(&base, &self.instances_layout))
+            .unwrap_or_default()
     }
 
     /// The Instances tab: header, one section per group folder (real
@@ -1621,7 +1634,10 @@ impl JavaClientView {
         let Some(dup) = self.dup_move.take() else {
             return;
         };
-        let Ok(base) = crate::launcher::config::java_instances_dir() else {
+        if self.is_busy_rust(&dup.rel, cx) {
+            return;
+        }
+        let Ok(base) = self.instances_base() else {
             return;
         };
         let name = dup.rel.rsplit('/').next().unwrap_or(&dup.rel).to_string();
@@ -1644,6 +1660,11 @@ impl JavaClientView {
         } else {
             typed
         };
+        if !self.can_name_folder(&new_name) {
+            self.set_notice(format!("{new_name} can't be an instance folder"), true, cx);
+            self.dup_move = Some(dup);
+            return;
+        }
         let to = dest_dir.join(&new_name);
         if !from.is_dir() {
             return;
@@ -1705,7 +1726,7 @@ impl JavaClientView {
             return div().into_any_element();
         };
         let name = dup.rel.rsplit('/').next().unwrap_or(&dup.rel).to_string();
-        let Ok(base) = crate::launcher::config::java_instances_dir() else {
+        let Ok(base) = self.instances_base() else {
             return div().into_any_element();
         };
         let dest_dir = match &dup.group {
@@ -1785,7 +1806,10 @@ impl JavaClientView {
         group: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let Ok(base) = crate::launcher::config::java_instances_dir() else {
+        if self.is_busy_rust(rel, cx) {
+            return;
+        }
+        let Ok(base) = self.instances_base() else {
             return;
         };
         let name = rel.rsplit('/').next().unwrap_or(rel).to_string();
@@ -1842,7 +1866,11 @@ impl JavaClientView {
         if name.is_empty() {
             return;
         }
-        let Ok(base) = crate::launcher::config::java_instances_dir() else {
+        if !self.can_name_folder(&name) {
+            self.set_notice(format!("{name} can't be a group name"), true, cx);
+            return;
+        }
+        let Ok(base) = self.instances_base() else {
             return;
         };
         let dir = base.join(&name);
@@ -1856,7 +1884,7 @@ impl JavaClientView {
         }
         let mut lay = self.instances_layout.clone();
         layout::add_group_named(&mut lay, &name);
-        let _ = layout::save(&lay);
+        self.save_layout(&lay);
         self.instances_layout = lay;
         self.refresh_instances();
         self.create_group_open = false;
@@ -1870,7 +1898,10 @@ impl JavaClientView {
 
     /// Delete a group folder (its instances move to the root = No group).
     pub(super) fn delete_instance_group(&mut self, group: &str, cx: &mut Context<Self>) {
-        let Ok(base) = crate::launcher::config::java_instances_dir() else {
+        if self.is_busy_rust(group, cx) {
+            return;
+        }
+        let Ok(base) = self.instances_base() else {
             return;
         };
         let dir = base.join(group);
@@ -1888,7 +1919,7 @@ impl JavaClientView {
             Ok(()) => {
                 let mut lay = self.instances_layout.clone();
                 layout::delete_group_by_name(&mut lay, group);
-                let _ = layout::save(&lay);
+                self.save_layout(&lay);
                 self.instances_layout = lay;
                 self.refresh_instances();
                 self.set_notice(
@@ -1907,14 +1938,17 @@ impl JavaClientView {
     pub(super) fn toggle_group_collapse(&mut self, group: &str, cx: &mut Context<Self>) {
         let mut lay = self.instances_layout.clone();
         layout::toggle_group_by_name(&mut lay, group);
-        let _ = layout::save(&lay);
+        self.save_layout(&lay);
         self.instances_layout = lay;
         cx.notify();
     }
 
     /// Delete one instance (its folder under instances/).
     pub(super) fn delete_instance_tile(&mut self, rel: &str, cx: &mut Context<Self>) {
-        let Ok(base) = crate::launcher::config::java_instances_dir() else {
+        if self.is_busy_rust(rel, cx) {
+            return;
+        }
+        let Ok(base) = self.instances_base() else {
             return;
         };
         let dir = base.join(rel);
@@ -2288,120 +2322,7 @@ impl JavaClientView {
             format!("{} — something went wrong", preparing.flow.title())
         };
 
-        let mut steps_col = div().flex().flex_col().gap(rem(14.0));
-        // The bouncy entrance token for the step rows (M3E expressive
-        // damping 0.65 — rows land with the jelly overshoot).
-        let bouncy_token = folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL;
-        for (step_idx, step) in preparing.steps.iter().enumerate() {
-            let (icon_el, frac, is_running) = match &step.status {
-                StepStatus::Pending => (
-                    role_icon("schedule", 20.0, ColorRole::ON_SURFACE_VARIANT).into_any_element(),
-                    None,
-                    false,
-                ),
-                StepStatus::Running(f) => {
-                    // The circular download animation — spins while the
-                    // step runs; the arc length grows with the fraction.
-                    (
-                        m3_circular_download(22.0, now_ms, *f).into_any_element(),
-                        Some(*f),
-                        true,
-                    )
-                }
-                StepStatus::Done => (
-                    role_icon("check_circle", 20.0, ColorRole::PRIMARY).into_any_element(),
-                    None,
-                    false,
-                ),
-                StepStatus::Failed(_) => (
-                    role_icon("error", 20.0, ColorRole::ERROR).into_any_element(),
-                    None,
-                    false,
-                ),
-            };
-
-            let mut row = div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(rem(8.0))
-                .opacity(match &step.status {
-                    StepStatus::Pending => 0.55,
-                    _ => 1.0,
-                })
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(rem(12.0))
-                        .child(
-                            div()
-                                .size(px(22.0))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(icon_el),
-                        )
-                        .child(
-                            m3_type(div(), TypeRole::BodyLarge)
-                                .text_color(color(match &step.status {
-                                    StepStatus::Failed(_) => ColorRole::ERROR,
-                                    _ => ColorRole::ON_SURFACE,
-                                }))
-                                .child(step.label.clone()),
-                        )
-                        .child(div().flex_1())
-                        .when(!step.detail.is_empty(), |row| {
-                            // Picture 4: the numbers at the right end of the
-                            // active row — "451 / 5129 files · 8%".
-                            row.child(
-                                m3_type(div(), TypeRole::LabelMedium)
-                                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                                    .child(step.detail.clone()),
-                            )
-                        }));
-
-            if is_running {
-                // The M3 Expressive linear indicator under the active row.
-                row = row.child(m3_linear_indicator(*frac.as_ref().unwrap_or(&0.0), now_ms));
-            }
-            if let StepStatus::Failed(message) = &step.status {
-                row = row.child(
-                    m3_type(div(), TypeRole::BodySmall)
-                        .text_color(color(ColorRole::ERROR))
-                        .child(message.clone()),
-                );
-            }
-            // Every step row enters on the bouncy spring, staggered 90ms
-            // apart — appear + slide-up with overshoot, never a static pop.
-            let delay_ms = 90 * step_idx as u64;
-            let row_anim = gpui_kit::Animation::new(std::time::Duration::from_millis(
-                delay_ms + bouncy_token.duration_ms,
-            ))
-            .with_easing(folamc_ui_kit::xml::motion::easing(bouncy_token));
-            let gate = if delay_ms == 0 {
-                0.0
-            } else {
-                (delay_ms as f32 / (delay_ms + bouncy_token.duration_ms) as f32).clamp(0.0, 0.9)
-            };
-            steps_col = steps_col.child(
-                div()
-                    .id(SharedString::from(format!("preparing-step-row-{step_idx}")))
-                    .with_animation("preparing-step-enter", row_anim, move |el, delta| {
-                        // Unclamped t: rows spring past their rest offset.
-                        let t = if gate > 0.0 {
-                            (delta - gate) / (1.0 - gate)
-                        } else {
-                            delta
-                        };
-                        el.mt(px(8.0 * (1.0 - t))).opacity(t.clamp(0.0, 1.0))
-                    })
-                    .child(row),
-            );
-        }
-
-        let mut body = div().flex().flex_col().gap(rem(16.0)).child(steps_col);
+        let mut body = div().flex().flex_col().gap(rem(16.0)).child(render_steps(&preparing.steps, now_ms));
         if let Some(message) = &error {
             body = body.child(
                 div()
@@ -2456,6 +2377,123 @@ impl JavaClientView {
         }
         dialog
     }
+}
+
+/// The step rows of a preparing dialog.
+pub(super) fn render_steps(steps: &[PreparingStep], now_ms: f64) -> Div {
+    let mut steps_col = div().flex().flex_col().gap(rem(14.0));
+    // The bouncy entrance token for the step rows (M3E expressive
+    // damping 0.65 — rows land with the jelly overshoot).
+    let bouncy_token = folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL;
+    for (step_idx, step) in steps.iter().enumerate() {
+        let (icon_el, frac, is_running) = match &step.status {
+            StepStatus::Pending => (
+                role_icon("schedule", 20.0, ColorRole::ON_SURFACE_VARIANT).into_any_element(),
+                None,
+                false,
+            ),
+            StepStatus::Running(f) => {
+                // The circular download animation — spins while the
+                // step runs; the arc length grows with the fraction.
+                (
+                    m3_circular_download(22.0, now_ms, *f).into_any_element(),
+                    Some(*f),
+                    true,
+                )
+            }
+            StepStatus::Done => (
+                role_icon("check_circle", 20.0, ColorRole::PRIMARY).into_any_element(),
+                None,
+                false,
+            ),
+            StepStatus::Failed(_) => (
+                role_icon("error", 20.0, ColorRole::ERROR).into_any_element(),
+                None,
+                false,
+            ),
+        };
+
+        let mut row = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(rem(8.0))
+            .opacity(match &step.status {
+                StepStatus::Pending => 0.55,
+                _ => 1.0,
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(rem(12.0))
+                    .child(
+                        div()
+                            .size(px(22.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon_el),
+                    )
+                    .child(
+                        m3_type(div(), TypeRole::BodyLarge)
+                            .text_color(color(match &step.status {
+                                StepStatus::Failed(_) => ColorRole::ERROR,
+                                _ => ColorRole::ON_SURFACE,
+                            }))
+                            .child(step.label.clone()),
+                    )
+                    .child(div().flex_1())
+                    .when(!step.detail.is_empty(), |row| {
+                        // Picture 4: the numbers at the right end of the
+                        // active row — "451 / 5129 files · 8%".
+                        row.child(
+                            m3_type(div(), TypeRole::LabelMedium)
+                                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                .child(step.detail.clone()),
+                        )
+                    }));
+
+        if is_running {
+            // The M3 Expressive linear indicator under the active row.
+            row = row.child(m3_linear_indicator(*frac.as_ref().unwrap_or(&0.0), now_ms));
+        }
+        if let StepStatus::Failed(message) = &step.status {
+            row = row.child(
+                m3_type(div(), TypeRole::BodySmall)
+                    .text_color(color(ColorRole::ERROR))
+                    .child(message.clone()),
+            );
+        }
+        // Every step row enters on the bouncy spring, staggered 90ms
+        // apart — appear + slide-up with overshoot, never a static pop.
+        let delay_ms = 90 * step_idx as u64;
+        let row_anim = gpui_kit::Animation::new(std::time::Duration::from_millis(
+            delay_ms + bouncy_token.duration_ms,
+        ))
+        .with_easing(folamc_ui_kit::xml::motion::easing(bouncy_token));
+        let gate = if delay_ms == 0 {
+            0.0
+        } else {
+            (delay_ms as f32 / (delay_ms + bouncy_token.duration_ms) as f32).clamp(0.0, 0.9)
+        };
+        steps_col = steps_col.child(
+            div()
+                .id(SharedString::from(format!("preparing-step-row-{step_idx}")))
+                .with_animation("preparing-step-enter", row_anim, move |el, delta| {
+                    // Unclamped t: rows spring past their rest offset.
+                    let t = if gate > 0.0 {
+                        (delta - gate) / (1.0 - gate)
+                    } else {
+                        delta
+                    };
+                    el.mt(px(8.0 * (1.0 - t))).opacity(t.clamp(0.0, 1.0))
+                })
+                .child(row),
+        );
+    }
+    steps_col
 }
 
 /// The circular download indicator: the MUI "circular with track" ring —
@@ -2741,9 +2779,6 @@ pub(super) fn provider_label(provider: &str) -> &'static str {
 
 impl JavaClientView {
     pub(super) fn open_create_group_dialog(&mut self, cx: &mut Context<Self>) {
-        if self.rust_mode_blocks(cx) {
-            return;
-        }
         self.create_group_open = true;
         cx.notify();
     }
@@ -3097,7 +3132,7 @@ impl JavaClientView {
                 ids.insert(to, drag.name.clone());
                 let mut lay = self.instances_layout.clone();
                 layout::set_group_order_by_name(&mut lay, &ids);
-                let _ = layout::save(&lay);
+                self.save_layout(&lay);
                 self.instances_layout = lay;
                 // The moved banner settles on the bouncy spring after the
                 // list reorders.
@@ -3168,14 +3203,14 @@ impl JavaClientView {
         self.ghost_y.value = f32::from(position.y);
         self.ghost_y.to = f32::from(position.y);
         self.ghost_y.unsettled = false;
+        let last_group = self.group_folders().len().saturating_sub(1);
         if let Some(drag) = &mut self.banner_drag {
             // Target index from the FROZEN geometry — stable while the
             // rows shift around the ghost. The pointer picks the row whose
             // center it is nearest to.
             let y_rel = f32::from(position.y) - drag.origin_y;
-            let max = group_folders(&self.instances_layout).len().saturating_sub(1);
             let target = (((y_rel - BANNER_ROW_H / 2.0) / drag.pitch).round() as i32)
-                .clamp(0, max as i32) as usize;
+                .clamp(0, last_group as i32) as usize;
             if target != drag.target_idx {
                 drag.target_idx = target;
                 changed = true;
@@ -3197,7 +3232,7 @@ impl JavaClientView {
         ids.swap(at, target as usize);
         let mut lay = self.instances_layout.clone();
         layout::set_group_order_by_name(&mut lay, &ids);
-        let _ = layout::save(&lay);
+        self.save_layout(&lay);
         self.instances_layout = lay;
         cx.notify();
     }

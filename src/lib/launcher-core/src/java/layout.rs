@@ -16,6 +16,7 @@
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use crate::config;
 
@@ -46,32 +47,40 @@ pub struct InstanceLayout {
 
 /// Load `instances-layout.json`; missing/corrupt → default (empty).
 pub fn load() -> InstanceLayout {
-    let path = match config::instances_layout_path() {
-        Ok(p) => p,
-        Err(_) => return InstanceLayout::default(),
-    };
-    let Ok(raw) = std::fs::read_to_string(&path) else {
+    match config::instances_layout_path() {
+        Ok(path) => load_from(&path),
+        Err(_) => InstanceLayout::default(),
+    }
+}
+
+/// [`load`] from another file.
+pub(crate) fn load_from(path: &Path) -> InstanceLayout {
+    let Ok(raw) = std::fs::read_to_string(path) else {
         return InstanceLayout::default();
     };
     if raw.trim().is_empty() {
         return InstanceLayout::default();
     }
     serde_json::from_str(&raw).unwrap_or_else(|e| {
-        tracing::warn!("instances-layout.json is malformed ({e}) — starting fresh");
+        tracing::warn!("{} is malformed ({e}) — starting fresh", path.display());
         InstanceLayout::default()
     })
 }
 
 /// Persist the layout (atomic tmp-rename).
 pub fn save(layout: &InstanceLayout) -> Result<()> {
-    let path = config::instances_layout_path()?;
+    save_to(&config::instances_layout_path()?, layout)
+}
+
+/// [`save`] to another file.
+pub(crate) fn save_to(path: &Path, layout: &InstanceLayout) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let tmp = path.with_extension("json.tmp");
     let json = serde_json::to_string_pretty(layout)?;
     std::fs::write(&tmp, format!("{json}\n"))?;
-    std::fs::rename(&tmp, &path)?;
+    std::fs::rename(&tmp, path)?;
     Ok(())
 }
 

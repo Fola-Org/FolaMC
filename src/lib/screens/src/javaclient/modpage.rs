@@ -16,6 +16,11 @@ use super::*;
 use crate::launcher::java::catalog::CatalogItem;
 use crate::launcher::java::modinstall::{self, InstalledOrigin, ModFile, ModFiles};
 
+fn java_instance_dir(rel: &str) -> anyhow::Result<PathBuf> {
+    anyhow::ensure!(!rel.is_empty(), "no instance selected");
+    Ok(crate::launcher::config::java_instances_dir()?.join(rel))
+}
+
 /// One available update the check found.
 #[derive(Clone, Debug)]
 pub(super) struct ModUpdate {
@@ -192,7 +197,10 @@ impl JavaClientView {
                     return;
                 }
                 match result {
-                    Ok(files) => {
+                    Ok(mut files) => {
+                        if this.engine == Engine::Rust {
+                            super::rust_page::keep_packs(&mut files);
+                        }
                         // Defaults: the item's primary loader when the
                         // provider has files for it, else the first loader;
                         // then the newest game version that loader covers.
@@ -242,9 +250,6 @@ impl JavaClientView {
     /// flow — the group pick then creates the instance and
     /// start_modpack_install takes over.
     pub(super) fn install_modpack_from_page(&mut self, cx: &mut Context<Self>) {
-        if self.rust_mode_blocks(cx) {
-            return;
-        }
         if self.mod_page.busy.is_some() {
             return;
         }
@@ -316,6 +321,7 @@ impl JavaClientView {
                         // The Instance Group Select component
                         // (modpack_groupselect) takes it from here — the
                         // group pick happens in its own dialog.
+                        this.dialogs.group_select.rust_pack = None;
                         this.dialogs.group_select.pending =
                             Some(super::modpack_groupselect::DestinationPending {
                                 cfg,
@@ -341,9 +347,6 @@ impl JavaClientView {
         instance_name: String,
         cx: &mut Context<Self>,
     ) {
-        if self.rust_mode_blocks(cx) {
-            return;
-        }
         let Some(file) = self.mod_page.picked_file() else {
             return;
         };
@@ -373,9 +376,10 @@ impl JavaClientView {
             let result: anyhow::Result<PathBuf> = cx
                 .background_executor()
                 .spawn(async move {
+                    let dir = java_instance_dir(&rel)?;
                     let dest =
-                        modinstall::download_mod_into_instance_blocking(&rel, kind, &file)?;
-                    let _ = modinstall::record_origin_blocking(&rel, &filename, &origin);
+                        modinstall::download_mod_into_instance_blocking(&dir, kind, &file)?;
+                    let _ = modinstall::record_origin_blocking(&dir, &filename, &origin);
                     anyhow::Ok(dest)
                 })
                 .await;
@@ -530,7 +534,9 @@ impl JavaClientView {
         let mut body = div().flex().flex_col().gap(rem(14.0));
 
         if let Some(files) = &files_snapshot {
-            if !files.game_versions.is_empty() && !files.loaders.is_empty() {
+            // Packs have no loader; Rust mode takes nothing else from here.
+            let shows_loader = !files.loaders.is_empty() && self.engine == Engine::Java;
+            if !files.game_versions.is_empty() && (shows_loader || self.engine == Engine::Rust) {
                 let gv_value = files
                     .game_versions
                     .get(self.mod_page.game_version)
@@ -603,7 +609,7 @@ impl JavaClientView {
                                     cx.notify();
                                 },
                             ))
-                            .child(menu_select(
+                            .children(shows_loader.then(|| menu_select(
                                 "java-mod-loader",
                                 "Loader",
                                 "extension",
@@ -626,7 +632,7 @@ impl JavaClientView {
                                     this.mod_page.file = 0;
                                     cx.notify();
                                 },
-                            ))
+                            )))
                             .child(menu_select(
                                 "java-mod-file",
                                 "Version",
@@ -704,7 +710,9 @@ impl JavaClientView {
         if let Some((game_version, loader)) = target.clone() {
             let is_pack =
                 item.kind == crate::launcher::java::catalog::CatalogKind::Modpack;
-            let section_title = if is_pack {
+            let section_title = if self.engine == Engine::Rust {
+                format!("Minecraft {game_version}")
+            } else if is_pack {
                 format!("{loader} · {game_version}")
             } else if self.mod_page.picking {
                 format!("Install into a {loader} {game_version} instance")
@@ -753,6 +761,10 @@ impl JavaClientView {
                                 ),
                         ),
                 );
+            } else if self.engine == Engine::Rust {
+                if self.mod_page.picking {
+                    content = content.child(self.rust_pack_rows(&game_version, cx));
+                }
             } else if self.mod_page.picking || self.mod_page.busy.is_some() {
                 let tiles = self.instance_tiles.clone();
                 let require_loader = item.kind
@@ -922,9 +934,6 @@ impl JavaClientView {
                     .child(install_label)
                     .when(!can_install, |b| b.disabled(true))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        if this.rust_mode_blocks(cx) {
-                            return;
-                        }
                         this.mod_page.picking = true;
                         cx.notify();
                     }))
@@ -981,7 +990,7 @@ impl JavaClientView {
             let result: anyhow::Result<Vec<ModUpdate>> = cx
                 .background_executor()
                 .spawn(async move {
-                    let origins = modinstall::load_origins_blocking(&rel_owned);
+                    let origins = modinstall::load_origins_blocking(&java_instance_dir(&rel_owned)?);
                     let mut updates = Vec::new();
                     for (filename, origin) in origins {
                         let source = match origin.source.as_str() {
@@ -1064,8 +1073,9 @@ impl JavaClientView {
             let result: anyhow::Result<()> = cx
                 .background_executor()
                 .spawn(async move {
+                    let dir = java_instance_dir(&rel)?;
                     modinstall::download_mod_into_instance_blocking(
-                        &rel,
+                        &dir,
                         crate::launcher::java::catalog::CatalogKind::Mod,
                         &update.file,
                     )?;
@@ -1076,7 +1086,7 @@ impl JavaClientView {
                         game_version,
                         loader,
                     };
-                    modinstall::record_origin_blocking(&rel, &update_file_name, &origin)?;
+                    modinstall::record_origin_blocking(&dir, &update_file_name, &origin)?;
                     anyhow::Ok(())
                 })
                 .await;

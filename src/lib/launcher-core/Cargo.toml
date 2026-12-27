@@ -33,6 +33,12 @@ sha1_smol = "1"
 lzma-rust = "0.1"
 sha2 = "0.10"
 
+# Horizon (rust/): release signatures, mod signatures, mod manifests.
+ed25519-dalek = "2"
+minisign-verify = "0.2"
+base64 = "0.22"
+toml = "0.8"
+
 # The launcher's own network stack. rustls (not native-tls/OpenSSL) so the
 # same crate also builds under the Android NDK with no host OpenSSL.
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }

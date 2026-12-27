@@ -17,7 +17,7 @@ use gpui_kit::component::input::InputState;
 
 use super::dialogs::{hover_text_button, stagger_in, status_line};
 use super::*;
-use crate::launcher::java::instances::{self, InstanceConfig};
+use crate::launcher::java::instances::InstanceConfig;
 
 /// A fully-configured instance creation waiting for its destination
 /// group (plan §3.1). `modpack` is Some for the "Upload modpack" flow
@@ -46,6 +46,8 @@ pub(super) struct ModpackGroupSelect {
     pub new_group_input: Option<Entity<InputState>>,
     /// Inline validation (empty / invalid / duplicate group names).
     pub error: Option<String>,
+    /// The Horizon modpack to install; it creates its instance itself.
+    pub rust_pack: Option<super::rust_packs::PackPlan>,
 }
 
 impl ModpackGroupSelect {
@@ -53,11 +55,18 @@ impl ModpackGroupSelect {
         Self::default()
     }
 
+    /// Open, with an instance for `engine`.
+    pub(super) fn is_open_for(&self, engine: Engine) -> bool {
+        let pending = self.pending.as_ref().map(|p| p.cfg.engine.as_str());
+        self.open && engine::from_settings(pending) == engine
+    }
+
     /// Cancel — the pending creation is dropped and the create dialog
     /// (still open underneath) comes back.
     pub(super) fn close(&mut self) {
         self.open = false;
         self.pending = None;
+        self.rust_pack = None;
         self.error = None;
     }
 
@@ -121,10 +130,13 @@ impl JavaClientView {
         if name.contains("..") || name.contains('/') || name.contains('\\') {
             return Err("Group names cannot contain / \\ or ..".into());
         }
+        if !self.can_name_folder(name) {
+            return Err(format!("{name} can't be a group name"));
+        }
         if existing.iter().any(|g| g == name) {
             return Err(format!("Group {name} already exists"));
         }
-        if let Ok(base) = crate::launcher::config::java_instances_dir() {
+        if let Ok(base) = self.instances_base() {
             if base.join(name).exists() {
                 return Err(format!("{name} already exists in instances/"));
             }
@@ -159,7 +171,7 @@ impl JavaClientView {
             }
             // Create the group folder + its persisted order entry, then
             // place the instance inside it.
-            if let Ok(base) = crate::launcher::config::java_instances_dir() {
+            if let Ok(base) = self.instances_base() {
                 let dir = base.join(&typed);
                 if let Err(e) = std::fs::create_dir_all(&dir) {
                     self.dialogs.group_select.error =
@@ -170,14 +182,18 @@ impl JavaClientView {
             }
             let mut lay = self.instances_layout.clone();
             crate::launcher::java::layout::add_group_named(&mut lay, &typed);
-            let _ = crate::launcher::java::layout::save(&lay);
+            self.save_layout(&lay);
             self.instances_layout = lay;
             group = Some(typed);
         }
+        if let Some(pack) = self.dialogs.group_select.rust_pack.take() {
+            self.dialogs.group_select.close();
+            self.close_create_dialog(cx);
+            self.install_rust_pack(pack, group, cx);
+            return;
+        }
         let cfg = pending.cfg.clone();
-        let loader_label = cfg.loader.clone();
-        let loader_version = cfg.loader_version.clone();
-        let version = cfg.game_version.clone();
+        let created = cfg.clone();
         let name = cfg.name.clone();
         let modpack = pending.modpack.clone();
         // perf/4: create on the background executor; show busy state
@@ -187,9 +203,7 @@ impl JavaClientView {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(
-                    async move { instances::create_java_instance_in_group(&cfg, group.as_deref()) },
-                )
+                .spawn(async move { engine::create_instance(&cfg, group.as_deref()) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.dialogs.creating = false;
@@ -208,23 +222,7 @@ impl JavaClientView {
                             }
                             None => {
                                 this.set_notice(format!("Created instance {name}"), false, cx);
-                                // The prepare flow takes over: the
-                                // "Preparing …" dialog downloads the game's
-                                // parts, then the Java picker finalizes.
-                                let loader = crate::launcher::java::loaders::LoaderKind::from_label(
-                                    &loader_label,
-                                );
-                                if loader == crate::launcher::java::loaders::LoaderKind::Vanilla {
-                                    this.start_vanilla_prepare(rel, version.clone(), cx);
-                                } else {
-                                    this.start_modded_prepare(
-                                        rel,
-                                        loader,
-                                        loader_version.clone(),
-                                        version.clone(),
-                                        cx,
-                                    );
-                                }
+                                this.prepare_new_instance(rel, &created, cx);
                             }
                         }
                     }

@@ -82,7 +82,7 @@ impl InstanceConfig {
     }
 }
 
-fn slugify(name: &str) -> String {
+pub(crate) fn slugify(name: &str) -> String {
     let mut out = String::new();
     let mut prev_dash = false;
     for ch in name.trim().chars() {
@@ -97,12 +97,15 @@ fn slugify(name: &str) -> String {
     let trimmed = out.trim_matches('-').to_string();
     if trimmed.is_empty() {
         "instance".to_string()
+    } else if crate::rust::index::names::is_device_name(&trimmed) {
+        // Windows can't use a folder called "con" or "aux".
+        format!("{trimmed}-instance")
     } else {
         trimmed
     }
 }
 
-fn unique_instance_dir(base: &Path, slug: &str) -> PathBuf {
+pub(crate) fn unique_instance_dir(base: &Path, slug: &str) -> PathBuf {
     let mut candidate = base.join(slug);
     let mut n = 2u32;
     while candidate.exists() {
@@ -151,10 +154,17 @@ pub fn load_java_instance_entries() -> Vec<InstanceEntry> {
     let Ok(base) = config::java_instances_dir() else {
         return Vec::new();
     };
-    let Ok(entries) = std::fs::read_dir(&base) else {
+    let mut out = entries_in(&base);
+    out.sort_by(|a, b| b.cfg.created_at.cmp(&a.cfg.created_at));
+    out
+}
+
+/// The instances directly in `dir`, unsorted.
+pub(crate) fn entries_in(dir: &Path) -> Vec<InstanceEntry> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
-    let mut out: Vec<InstanceEntry> = entries
+    entries
         .flatten()
         .map(|entry| {
             let slug = entry.file_name().to_string_lossy().to_string();
@@ -171,9 +181,7 @@ pub fn load_java_instance_entries() -> Vec<InstanceEntry> {
                 .ok()
                 .map(|cfg| InstanceEntry { slug, cfg })
         })
-        .collect();
-    out.sort_by(|a, b| b.cfg.created_at.cmp(&a.cfg.created_at));
-    out
+        .collect()
 }
 
 /// Update one instance's `instance.json` in place, addressed by its folder
@@ -269,10 +277,14 @@ pub fn update_instance_by_rel(rel: &str, edit: impl FnOnce(&mut InstanceConfig))
             .any(|c| c == std::path::Component::ParentDir),
         "invalid instance path {rel:?}"
     );
-    let path = config::java_instances_dir()?
-        .join(rel_path)
-        .join("instance.json");
-    anyhow::ensure!(path.is_file(), "instance {rel} has no instance.json");
+    update_config(&config::java_instances_dir()?.join(rel_path), edit)
+        .with_context(|| format!("updating instance {rel}"))
+}
+
+/// Edit the `instance.json` in the instance folder `dir`.
+pub(crate) fn update_config(dir: &Path, edit: impl FnOnce(&mut InstanceConfig)) -> Result<()> {
+    let path = dir.join("instance.json");
+    anyhow::ensure!(path.is_file(), "{} does not exist", path.display());
     let raw = std::fs::read_to_string(&path)?;
     let mut cfg: InstanceConfig = serde_json::from_str(&raw)?;
     edit(&mut cfg);
@@ -286,7 +298,15 @@ pub fn update_instance_by_rel(rel: &str, edit: impl FnOnce(&mut InstanceConfig))
 /// folder's path relative to `java/instances/` (so callers can address it
 /// with [`update_instance_by_rel`]) — `"<group>/<slug>"` or `"<slug>"`.
 pub fn create_java_instance_in_group(cfg: &InstanceConfig, group: Option<&str>) -> Result<String> {
-    let base = config::java_instances_dir()?;
+    create_in_group(&config::java_instances_dir()?, cfg, group)
+}
+
+/// [`create_java_instance_in_group`] under another instances folder.
+pub(crate) fn create_in_group(
+    base: &Path,
+    cfg: &InstanceConfig,
+    group: Option<&str>,
+) -> Result<String> {
     let root = match group.map(str::trim).filter(|g| !g.is_empty()) {
         Some(group) => {
             // A group folder must never collide with an instance folder.
@@ -303,19 +323,20 @@ pub fn create_java_instance_in_group(cfg: &InstanceConfig, group: Option<&str>) 
             dir
         }
         None => {
-            std::fs::create_dir_all(&base)?;
-            base.clone()
+            std::fs::create_dir_all(base)?;
+            base.to_path_buf()
         }
     };
     let dir = unique_instance_dir(&root, &slugify(&cfg.name));
     write_instance(&dir, cfg)?;
     let rel = dir
-        .strip_prefix(&base)
+        .strip_prefix(base)
         .unwrap_or(&dir)
         .to_string_lossy()
         .replace('\\', "/");
     tracing::info!(
-        "Created Java instance '{}' at {} (relative: {rel})",
+        "Created {} instance '{}' at {} (relative: {rel})",
+        cfg.engine,
         cfg.name,
         dir.display()
     );

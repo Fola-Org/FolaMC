@@ -19,7 +19,6 @@ use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use super::details::{detail_tabs, DetailTab};
 use super::*;
 use crate::launcher::java::assets::ProgressHandle;
 use crate::launcher::java::launch::{self, LaunchProfile, LAUNCHER_ICON_PRESETS};
@@ -42,7 +41,7 @@ fn empty_profile() -> LaunchProfile {
     }
 }
 
-fn push_capped(buf: &Arc<Mutex<Vec<String>>>, line: impl Into<String>) {
+pub(super) fn push_capped(buf: &Arc<Mutex<Vec<String>>>, line: impl Into<String>) {
     if let Ok(mut buf) = buf.lock() {
         buf.push(line.into());
         let overflow = buf.len().saturating_sub(CONSOLE_LINE_CAP);
@@ -85,6 +84,8 @@ pub(super) struct LiveGame {
     /// (`None` for every modern launch). Stopped when the game exits; the
     /// gateway's own idle timeout is the backstop if that is ever missed.
     pub gateway: Option<launcher_core::java::legacy_gateway::LegacyGateway>,
+    /// What only a Rust game has.
+    pub rust: Option<Arc<super::rust_console::RustGame>>,
 }
 
 impl LiveGame {
@@ -93,6 +94,30 @@ impl LiveGame {
             .lock()
             .map(|guard| guard.is_some())
             .unwrap_or(false)
+    }
+
+    /// Drop the handle of a game that exited and say so in its console.
+    /// Returns what the player should know about the end.
+    fn poll_exit(&self) -> Option<String> {
+        let mut child = self.child.lock().ok()?;
+        let status = child.as_mut()?.try_wait().ok()??;
+        if self.rust.as_ref().is_some_and(|game| !game.has_last_lines()) {
+            return None;
+        }
+        *child = None;
+        // The pre-1.6 sound gateway outlived its job — the game's boot was
+        // the only phase that talked to the bucket.
+        if let Some(gateway) = &self.gateway {
+            gateway.stop();
+        }
+        let code = match status.code() {
+            Some(code) => format!("code {code}"),
+            None => "a signal".into(),
+        };
+        push_capped(&self.lines, format!("[FolaMC] The game exited ({code})."));
+        let message = self.rust.as_ref()?.exit_message(status.code())?;
+        push_capped(&self.lines, format!("[FolaMC] {message}"));
+        Some(message)
     }
 }
 
@@ -199,7 +224,7 @@ pub(super) struct Launches {
 
 impl Launches {
     /// Show the popup of `rel`; true when a new launch has to run for it.
-    fn begin(&mut self, rel: &str) -> bool {
+    pub(super) fn begin(&mut self, rel: &str) -> bool {
         self.close();
         self.shown = Some(rel.to_string());
         if self.by_rel.get(rel).is_some_and(|ui| ui.running) {
@@ -310,6 +335,9 @@ pub(super) struct ProfileEditor {
     pub pending: Option<(&'static str, String)>,
     pub error: Option<String>,
     pub saving: bool,
+    /// The Horizon version, for a Rust instance: it has no other fields than
+    /// this, its icon and its name.
+    pub rust_version: Option<String>,
 }
 
 impl ProfileEditor {
@@ -330,6 +358,7 @@ impl ProfileEditor {
             pending: None,
             error: None,
             saving: false,
+            rust_version: None,
         }
     }
 }
@@ -339,7 +368,8 @@ impl ProfileEditor {
 impl JavaClientView {
     /// Play: run the launch pipeline for the open instance's `rel`.
     pub(super) fn start_launch(&mut self, rel: &str, cx: &mut Context<Self>) {
-        if self.rust_mode_blocks(cx) {
+        if self.engine == Engine::Rust {
+            self.start_rust_job(super::rust_job::JobKind::Play, rel, cx);
             return;
         }
         let Some(det) = self.open_instance.clone() else {
@@ -595,7 +625,7 @@ impl JavaClientView {
         let live_name = profile.name.clone();
         let live_gateway = plan.legacy_gateway.clone();
         let _ = this.update(cx, |this, cx| {
-            this.live_games.insert(
+            this.live_games.of_mut(Engine::Java).insert(
                 rel.to_string(),
                 LiveGame {
                     rel: rel.to_string(),
@@ -604,18 +634,12 @@ impl JavaClientView {
                     child: Arc::new(Mutex::new(Some(child))),
                     lines: Arc::clone(&lines),
                     gateway: live_gateway,
+                    rust: None,
                 },
             );
             // The spec: switch to the Console tab — the game's output
             // shows there, live.
-            if let Some(det) = this.open_instance.clone().filter(|det| det.rel == rel) {
-                if let Some(console_tab) = detail_tabs(&det.cfg)
-                    .iter()
-                    .position(|t| *t == DetailTab::Console)
-                {
-                    this.set_details_tab(console_tab, cx);
-                }
-            }
+            this.show_console_of(Engine::Java, rel, cx);
             this.set_notice(
                 format!(
                     "{} is starting — its output streams on the Console tab.",
@@ -637,6 +661,9 @@ impl JavaClientView {
         let Some(live) = self.live_games.get(rel).cloned() else {
             return;
         };
+        if let Some(game) = &live.rust {
+            game.set_stopped();
+        }
         if let Ok(mut guard) = live.child.lock() {
             if let Some(child) = guard.as_mut() {
                 let _ = child.kill();
@@ -655,41 +682,22 @@ impl JavaClientView {
     /// exited processes get their exit line + dropped handle. Returns
     /// true while any game runs (the caller keeps requesting frames —
     /// that is what makes the console stream).
-    pub(super) fn tick_live_games(&mut self, _now_ms: f64) -> bool {
-        let running: Vec<LiveGame> = self
-            .live_games
-            .values()
+    pub(super) fn tick_live_games(&mut self, cx: &mut Context<Self>) -> bool {
+        let running: Vec<LiveGame> = [Engine::Java, Engine::Rust]
+            .into_iter()
+            .flat_map(|engine| self.live_games.of(engine).values())
             .filter(|live| live.is_running())
             .cloned()
             .collect();
-        for live in running {
-            let exited = if let Ok(mut guard) = live.child.lock() {
-                match guard.as_mut().map(std::process::Child::try_wait) {
-                    Some(Ok(Some(status))) => {
-                        let code = status
-                            .code()
-                            .map(|c| format!("code {c}"))
-                            .unwrap_or_else(|| "a signal".into());
-                        push_capped(&live.lines, format!("[FolaMC] The game exited ({code})."));
-                        // The pre-1.6 sound gateway outlived its job —
-                        // the game's boot was the only phase that talked
-                        // to the bucket.
-                        if let Some(gateway) = &live.gateway {
-                            gateway.stop();
-                        }
-                        *guard = None;
-                        true
-                    }
-                    _ => false,
-                }
-            } else {
-                false
-            };
-            if !exited && live.is_running() {
-                return true;
+        for live in &running {
+            if let Some(warning) = live.rust.as_ref().and_then(|game| game.take_warning()) {
+                self.set_notice(format!("{}: {warning}", live.name), true, cx);
+            }
+            if let Some(message) = live.poll_exit() {
+                self.set_notice(format!("{}: {message}", live.name), true, cx);
             }
         }
-        false
+        running.iter().any(LiveGame::is_running)
     }
 
     /// The "Launching Minecraft" popup.
@@ -1009,6 +1017,10 @@ impl JavaClientView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.engine == Engine::Rust {
+            self.open_rust_editor(rel, window, cx);
+            return;
+        }
         let Some(base) = crate::launcher::config::java_instances_dir().ok() else {
             return;
         };
@@ -1055,6 +1067,7 @@ impl JavaClientView {
             pending: None,
             error: None,
             saving: false,
+            rust_version: None,
         };
         cx.notify();
     }
@@ -1139,6 +1152,10 @@ impl JavaClientView {
     /// Save the editor: write `<instancename>.json` and mirror the name +
     /// icon back into `instance.json` (so the tile + header follow).
     pub(super) fn submit_profile_editor(&mut self, cx: &mut Context<Self>) {
+        if let Some(version) = self.profile_editor.rust_version.clone() {
+            self.submit_rust_editor(version, cx);
+            return;
+        }
         let read = |input: &Option<Entity<InputState>>| -> String {
             input
                 .as_ref()
@@ -1259,7 +1276,9 @@ impl JavaClientView {
 
         // The icon preview + presets + custom-file action.
         let icon_value = editor.icon.clone();
+        let rust_version = editor.rust_version.clone();
         let preview: AnyElement = match launch::resolve_icon(&icon_value) {
+            _ if rust_version.is_some() && icon_value.is_empty() => self.render_kept_icon(),
             launch::IconRef::Preset {
                 symbol: symbol_name,
                 bg,
@@ -1625,40 +1644,46 @@ impl JavaClientView {
                             .variant(TextFieldVariant::Outlined)
                             .shape(TextFieldShape::Rounded),
                     ),
-            )
-            .child(path_field(
-                "java-profile-jar",
-                "CLIENT_JAR_FILE",
-                "deployed_code",
-                jar_input,
-                "jar",
-                view.clone(),
-            ))
-            .child(path_field(
-                "java-profile-index",
-                "INDEX",
-                "list_alt",
-                index_input,
-                "index",
-                view.clone(),
-            ))
-            .child(loader_row)
-            .child(path_field(
-                "java-profile-lwjgl",
-                "LWJGL",
-                "widgets",
-                lwjgl_input,
-                "lwjgl",
-                view.clone(),
-            ))
-            .child(path_field(
-                "java-profile-log",
-                "LOG",
-                "terminal",
-                log_input,
-                "log",
-                view.clone(),
-            ))
+            );
+        let is_rust = rust_version.is_some();
+        let body = match rust_version {
+            Some(version) => body.child(self.render_rust_version_row(&version, cx)),
+            None => body
+                .child(path_field(
+                    "java-profile-jar",
+                    "CLIENT_JAR_FILE",
+                    "deployed_code",
+                    jar_input,
+                    "jar",
+                    view.clone(),
+                ))
+                .child(path_field(
+                    "java-profile-index",
+                    "INDEX",
+                    "list_alt",
+                    index_input,
+                    "index",
+                    view.clone(),
+                ))
+                .child(loader_row)
+                .child(path_field(
+                    "java-profile-lwjgl",
+                    "LWJGL",
+                    "widgets",
+                    lwjgl_input,
+                    "lwjgl",
+                    view.clone(),
+                ))
+                .child(path_field(
+                    "java-profile-log",
+                    "LOG",
+                    "terminal",
+                    log_input,
+                    "log",
+                    view.clone(),
+                )),
+        };
+        let body = body
             .children(if let Some(error) = editor.error.clone() {
                 Some(
                     div()
@@ -1681,13 +1706,15 @@ impl JavaClientView {
             } else {
                 None
             })
-            .child(
-                m3_type(div(), TypeRole::BodySmall)
-                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                    .child(format!(
-                        "Saved to the instance's own {file_stem}.json — every launch reads it back."
-                    )),
-            );
+            .when(!is_rust, |body| {
+                body.child(
+                    m3_type(div(), TypeRole::BodySmall)
+                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                        .child(format!(
+                            "Saved to the instance's own {file_stem}.json — every launch reads it back."
+                        )),
+                )
+            });
 
         // The editor's body is taller than most dialogs (icon row + name
         // + four path fields + loader + footer): on a normal window the
