@@ -71,6 +71,8 @@ fn start(rel: &str, name: &str, link: &JobLink) -> Result<JobEnd> {
     link.enter(JobStep::Account);
     let online = launch::internet_online();
     let account = if online {
+        // Says what to do when nobody is signed in.
+        play::signed_in_owner()?;
         launch::refresh_active_account_blocking()?
     } else {
         launch::active_launch_account(true).context(OFFLINE_WITHOUT_ACCOUNT)?
