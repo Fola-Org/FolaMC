@@ -285,16 +285,14 @@ impl JavaClientView {
 
     /// The export dialog's extra choice in Rust mode.
     pub(super) fn rust_export_mod_data(&self, cx: &mut Context<Self>) -> AnyElement {
-        MaterialCheckbox::new(
-            "java-export-mod-data",
-            "Mod data (can hold passwords and other private things)",
-        )
-        .checked(self.rust_content.export_mod_data)
-        .on_change(cx.listener(|this, state: &CheckboxState, _, cx| {
-            this.rust_content.export_mod_data = matches!(state, CheckboxState::Checked);
-            cx.notify();
-        }))
-        .into_any_element()
+        let label = "Mod data (can hold passwords and other private things)";
+        let checkbox = MaterialCheckbox::new("java-export-mod-data", label)
+            .checked(self.rust_content.export_mod_data)
+            .on_change(cx.listener(|this, state: &CheckboxState, _, cx| {
+                this.rust_content.export_mod_data = matches!(state, CheckboxState::Checked);
+                cx.notify();
+            }));
+        super::modpack::labelled(label, checkbox).into_any_element()
     }
 
     /// Write the open export dialog's instance as `.hfmc`.

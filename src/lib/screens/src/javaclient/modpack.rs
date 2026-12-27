@@ -519,7 +519,8 @@ impl JavaClientView {
         for section in offered.iter().copied() {
             let checked = sections.contains(&section);
             let section_for_toggle = section;
-            checkboxes = checkboxes.child(
+            checkboxes = checkboxes.child(labelled(
+                section.label(),
                 MaterialCheckbox::new(
                     SharedString::from(format!(
                         "java-export-section-{}",
@@ -542,7 +543,7 @@ impl JavaClientView {
                         });
                     }
                 }),
-            );
+            ));
         }
 
         if is_rust {
@@ -644,6 +645,15 @@ impl JavaClientView {
             cx,
         )
     }
+}
+
+/// A checkbox with its text: the component only speaks its label.
+pub(super) fn labelled(label: &'static str, checkbox: MaterialCheckbox) -> Div {
+    div().flex().flex_row().items_center().gap(rem(10.0)).child(checkbox).child(
+        m3_type(div().flex_1().min_w_0(), TypeRole::BodyMedium)
+            .text_color(color(ColorRole::ON_SURFACE))
+            .child(label),
+    )
 }
 
 /// A filesystem-friendly version of an instance name for the suggested
