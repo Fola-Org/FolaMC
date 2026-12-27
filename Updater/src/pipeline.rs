@@ -20,9 +20,14 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+// Only the Windows retry loop sleeps between attempts, and only the
+// macOS dmg branch bails out early — each import rides with its user.
+#[cfg(target_os = "windows")]
 use std::time::Duration;
 
-use anyhow::{bail, Context, Result};
+#[cfg(target_os = "macos")]
+use anyhow::bail;
+use anyhow::{Context, Result};
 use launcher_core::update::{self, UpdateInfo};
 
 /// What the dialog renders from.
@@ -207,6 +212,7 @@ fn replace_install(install_dir: &Path, downloaded: &Path) -> Result<()> {
 
 /// Retry a file operation that the still-running launcher may block —
 /// it takes Windows a beat to release the exe after the launcher quits.
+#[cfg(target_os = "windows")]
 fn with_retries<T>(mut attempts: u8, mut op: impl FnMut() -> Result<T>) -> Result<T> {
     let mut last: Option<anyhow::Error> = None;
     while attempts > 0 {
@@ -231,6 +237,7 @@ fn with_retries<T>(mut attempts: u8, mut op: impl FnMut() -> Result<T>) -> Resul
 /// `updater.old.exe`), the cleanup then skips that renamed file, the new
 /// archive unpacks a fresh `updater.exe` in its place, and the stale
 /// `.old` is swept on a later run.
+#[cfg(target_os = "windows")]
 fn replace_windows(install_dir: &Path, downloaded: &Path) -> Result<()> {
     let updater_path = std::env::current_exe().unwrap_or_else(|_| install_dir.join("updater.exe"));
     let updater_old = updater_path.with_extension("exe.old");
@@ -341,6 +348,7 @@ fn sweep_stale_staging(install_dir: &Path) {
 /// mountpoint, its contents are copied over the install (the classic
 /// drag-over), and the image is detached. A `.zip` artifact follows the
 /// Linux swap path.
+#[cfg(target_os = "macos")]
 fn replace_macos(install_dir: &Path, downloaded: &Path) -> Result<()> {
     let is_dmg = downloaded
         .extension()
@@ -391,6 +399,10 @@ fn replace_macos(install_dir: &Path, downloaded: &Path) -> Result<()> {
 /// Remove every file and sub-folder INSIDE `dir` except the listed paths.
 /// Entries that refuse to go are skipped (the caller retries the whole
 /// pass); the fresh archive overwrites whatever remains.
+// Only the Windows swap uses the clear-and-reunpack dance (its running
+// updater.exe cannot be replaced in place); the other platforms swap by
+// rename, which needs no sweep.
+#[cfg(target_os = "windows")]
 fn clear_dir_except(dir: &Path, keep: &[PathBuf]) -> Result<()> {
     for entry in std::fs::read_dir(dir)
         .with_context(|| format!("reading {} for the replace step", dir.display()))?
