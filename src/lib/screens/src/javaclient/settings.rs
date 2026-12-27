@@ -1801,8 +1801,8 @@ impl JavaClientView {
     }
 
     /// Map a user's pinned-Java search text ("1.8", "8", "17.0.9", ...) to a
-    /// major offered by Java Downloader.
-    fn major_from_java_query(query: &str) -> Option<u32> {
+    /// major in `offered`.
+    fn major_from_java_query(query: &str, offered: &[u32]) -> Option<u32> {
         let q = query.trim();
         if q.is_empty() {
             return None;
@@ -1816,17 +1816,15 @@ impl JavaClientView {
             .chars()
             .take_while(|c| c.is_ascii_digit())
             .collect();
-        digits.parse::<u32>().ok().and_then(|major| {
-            if JAVA_MAJOR_CHOICES.contains(&major) {
-                Some(major)
-            } else {
-                None
-            }
-        })
+        digits
+            .parse::<u32>()
+            .ok()
+            .filter(|major| offered.contains(major))
     }
 
     pub(super) fn download_for_pin_query(&mut self, cx: &mut Context<Self>) {
-        let major = Self::major_from_java_query(&self.settings.java_pin_query);
+        let offered = jm::offered_majors(self.settings.java_sources.as_ref());
+        let major = Self::major_from_java_query(&self.settings.java_pin_query, &offered);
         self.open_java_downloader(None, major, cx);
     }
 
@@ -4041,7 +4039,7 @@ impl JavaClientView {
                     .child(
                         m3_type(div(), TypeRole::BodySmall)
                             .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                            .child("Mojang · Adoptium · Azul — all available Java versions, including 8, 11, 17, 21 and 25."),
+                            .child("Mojang has only the Java versions Minecraft needs. Adoptium and Azul have every version, including the newest."),
                     ),
             )
             .child(installed_list)
@@ -4365,7 +4363,8 @@ impl JavaClientView {
             },
         );
         let query = self.settings.java_pin_query.trim().to_string();
-        let query_major = Self::major_from_java_query(&query);
+        let offered_majors = jm::offered_majors(self.settings.java_sources.as_ref());
+        let query_major = Self::major_from_java_query(&query, &offered_majors);
 
         let mut pin_chips = div()
             .flex()
@@ -4373,7 +4372,7 @@ impl JavaClientView {
             .flex_wrap()
             .items_center()
             .gap(rem(6.0));
-        for major in JAVA_MAJOR_CHOICES {
+        for major in offered_majors.iter().copied() {
             let selected = query_major == Some(major);
             pin_chips = pin_chips.child(
                 material_button(
@@ -4474,7 +4473,7 @@ impl JavaClientView {
                 m3_type(div(), TypeRole::BodySmall)
                     .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                     .child(
-                        "Java versions: 8, 11, 17, 21, 25. Search by major or version (e.g. 1.8) to pin an installed Java, or press Download to open Java Downloader.",
+                        "Search by major or version (e.g. 1.8) to pin an installed Java, or press Download to open Java Downloader.",
                     ),
             );
         } else if pin_matches.is_empty() {

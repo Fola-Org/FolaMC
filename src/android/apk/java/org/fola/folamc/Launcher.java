@@ -180,12 +180,13 @@ public final class Launcher {
 
     /**
      * Whether the "Do you want to install java" dialog shows:
-     * {rel, game_version, wanted_major, show} — hidden when an installed
-     * Java already covers the wanted major.
+     * {rel, game_version, wanted_major, recommended:[{provider, version,
+     * size_mib}], show} — hidden when an installed Java already covers the
+     * wanted major.
      */
     public static native String javaPickerCheck(String rel, String gameVersion);
 
-    /** {stale, providers, recommended:[{provider, version, size_mib, link}]}. */
+    /** {stale, providers, offers:[{provider, version, size_mib}]}. */
     public static native String javaSourcesGet();
 
     /** Re-fetch the provider offers (blocking). */
@@ -194,9 +195,9 @@ public final class Launcher {
     /** {javas:[{provider, version, size_mib, location, exe}]} for Settings. */
     public static native String javaDownloaded();
 
-    /** Install a provider's recommended Java (worker thread); poll
+    /** Install one offered Java (worker thread); poll
      * {@link #javaInstallStatus()}. */
-    public static native String javaInstallStart(String provider);
+    public static native String javaInstallStart(String provider, String version);
 
     /** {running, provider, version, fraction, done, total, result, error}. */
     public static native String javaInstallStatus();

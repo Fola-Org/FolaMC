@@ -550,25 +550,15 @@ impl JavaPickerState {
 
 pub(super) use crate::launcher::java::javamanager as jm;
 
-/// Pick the cached version key to preselect: the one matching the instance's
-/// wanted Java major when the provider offers it, otherwise the first offer.
+/// The cached version key to preselect for the instance's wanted Java major.
 fn preferred_source_version(
     sources: &jm::JavaSources,
     provider: &str,
     wanted_major: Option<u32>,
 ) -> String {
-    let Some(map) = sources.java.source.get(provider) else {
-        return String::new();
-    };
-    if let Some(major) = wanted_major {
-        if let Some((key, _)) = map
-            .iter()
-            .find(|(_, entry)| jm::java_major(&entry.version) == Some(major))
-        {
-            return key.clone();
-        }
-    }
-    map.keys().next().cloned().unwrap_or_default()
+    jm::preferred_offer(sources, provider, wanted_major)
+        .map(|(key, _)| key.clone())
+        .unwrap_or_default()
 }
 
 impl JavaClientView {
@@ -607,7 +597,7 @@ impl JavaClientView {
             installing_provider: None,
             install_fraction: 0.0,
             selected_provider: default_provider,
-            selected_version: default_version,
+            selected_version: default_version.clone(),
         };
         if jm::sources_stale() {
             let exec = cx.background_executor().clone();
@@ -628,7 +618,9 @@ impl JavaClientView {
                             .and_then(|m| m.get(&selected_version))
                             .is_some();
                         this.dialogs.java_picker.sources = Some(sources.clone());
-                        if !still_valid {
+                        // An untouched preselection follows the fresh catalog,
+                        // which may now have the wanted major.
+                        if !still_valid || selected_version == default_version {
                             let fallback_version = preferred_source_version(
                                 &sources,
                                 &selected_provider,

@@ -10,6 +10,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.fola.folamc.Launcher;
@@ -23,15 +24,16 @@ import org.json.JSONObject;
 
 /**
  * The "Do you want to install java" picker (the desktop's java picker):
- * one card per provider — Mojang / Azul / Adoptium — with the
- * recommended version and size, an install progress per card while
- * {@link Launcher#javaInstallStart(String)} runs on a worker thread, and
+ * one card per offer with its version and size, an install progress per
+ * card while {@link Launcher#javaInstallStart(String, String)} runs on a
+ * worker thread, and
  * a Skip that leaves the instance on the detected runtime (the desktop's
  * "Java can be installed later from Settings ▸ Java install").
  *
- * Two modes: instance-bound ({@code rel} set — a successful install
- * records {@code java_path} on the instance) and standalone (Settings ▸
- * Java installation's "Install Java…").
+ * Two modes: instance-bound ({@code rel} set — one recommended offer per
+ * provider, and a successful install records {@code java_path} on the
+ * instance) and standalone (Settings ▸ Java installation's "Install
+ * Java…" — every offer).
  */
 public final class JavaPickerDialog extends Dialog implements Dialogs.Now {
 
@@ -47,6 +49,8 @@ public final class JavaPickerDialog extends Dialog implements Dialogs.Now {
     private TextView subtitle;
     private JSONObject sources;          // javaSourcesGet/Refresh payload
     private boolean finished;
+    /** False until an install runs: an older install's result is not ours. */
+    private boolean installSeen;
 
     public JavaPickerDialog(Activity activity, String rel, String gameVersion,
                             Runnable onClosed) {
@@ -102,7 +106,10 @@ public final class JavaPickerDialog extends Dialog implements Dialogs.Now {
             }
         });
 
-        setContentView(root);
+        ScrollView scroll = new ScrollView(activity);
+        scroll.addView(root, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        setContentView(scroll);
         Dialogs.frame(this, root, activity, 480);
         // The offers answer first; the poll loop only paints afterwards.
         loadSources(false);
@@ -136,6 +143,10 @@ public final class JavaPickerDialog extends Dialog implements Dialogs.Now {
             @Override
             public void onUi(String raw) {
                 try {
+                    if (installSeen) {
+                        // A repaint would drop the running row's progress.
+                        return;
+                    }
                     sources = raw == null ? new JSONObject() : new JSONObject(raw);
                     paint();
                     if (!force && sources.optBoolean("stale", false)) {
@@ -155,11 +166,14 @@ public final class JavaPickerDialog extends Dialog implements Dialogs.Now {
             // The first harness frame polls before loadSources answers.
             return;
         }
-        JSONArray recommended = sources.optJSONArray("recommended");
+        JSONArray offers = sources.optJSONArray("offers");
         String major = "";
         try {
             JSONObject check = new JSONObject(Launcher.javaPickerCheck(rel == null ? "" : rel,
                     gameVersion == null ? "" : gameVersion));
+            if (rel != null) {
+                offers = check.optJSONArray("recommended");
+            }
             if (check.has("wanted_major") && !check.isNull("wanted_major")) {
                 major = " — Java " + check.optInt("wanted_major", 17);
             }
@@ -172,7 +186,7 @@ public final class JavaPickerDialog extends Dialog implements Dialogs.Now {
                 + major + ". Pick a provider — or skip and pick one later "
                 + "in Settings \u25B8 Java installation.");
 
-        if (recommended == null || recommended.length() == 0) {
+        if (offers == null || offers.length() == 0) {
             providers.addView(Ui.text(activity,
                     "No provider offers cached yet — Refresh sources in "
                             + "Settings \u25B8 Java installation downloads them.",
@@ -180,16 +194,21 @@ public final class JavaPickerDialog extends Dialog implements Dialogs.Now {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             return;
         }
-        for (int i = 0; i < recommended.length(); i++) {
-            JSONObject offer = recommended.optJSONObject(i);
+        for (int i = 0; i < offers.length(); i++) {
+            JSONObject offer = offers.optJSONObject(i);
             if (offer != null) {
-                providers.addView(providerRow(theme, offer));
+                providers.addView(offerRow(theme, offer));
             }
         }
     }
 
-    /** One provider card: name, version + size, install progress on click. */
-    private LinearLayout providerRow(final FolaTheme.Spec theme, final JSONObject offer) {
+    /** The row tag of an offer, matched against the install status. */
+    private static String offerKey(JSONObject offer) {
+        return offer.optString("provider", "") + "/" + offer.optString("version", "");
+    }
+
+    /** One offer card: provider, version + size, install progress on click. */
+    private LinearLayout offerRow(final FolaTheme.Spec theme, final JSONObject offer) {
         final String provider = offer.optString("provider", "");
         LinearLayout row = Ui.row(activity);
         row.setBackground(Ui.ripple(activity, theme.surface, Ui.R_ROW));
@@ -230,13 +249,13 @@ public final class JavaPickerDialog extends Dialog implements Dialogs.Now {
         bar.setVisibility(View.GONE);
         row.addView(bar, barLp);
 
-        row.setTag(R.id.tag_provider, provider);
+        row.setTag(R.id.tag_provider, offerKey(offer));
         row.setTag(R.id.tag_progress_track, track);
         row.setTag(R.id.tag_progress_bar, bar);
         row.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                install(provider);
+                install(offer);
             }
         });
         return row;
@@ -256,11 +275,12 @@ public final class JavaPickerDialog extends Dialog implements Dialogs.Now {
     }
 
     /** Start the install; the poll loop paints the picked row's progress. */
-    private void install(final String provider) {
+    private void install(final JSONObject offer) {
         FolaApp.get().call(new FolaApp.LauncherCall<String>() {
             @Override
             public String run() throws Exception {
-                return Launcher.javaInstallStart(provider);
+                return Launcher.javaInstallStart(offer.optString("provider", ""),
+                        offer.optString("version", ""));
             }
         }, new FolaApp.Ui<String>() {
             @Override
@@ -268,7 +288,10 @@ public final class JavaPickerDialog extends Dialog implements Dialogs.Now {
                 JSONObject parsed = raw == null
                         ? new JSONObject() : parse(raw);
                 if (parsed.optBoolean("ok")) {
-                    disableRows(provider);
+                    disableRows(offerKey(offer));
+                    installSeen = true;
+                    ui.removeCallbacks(pollLoop);
+                    pollLoop.run();
                 } else {
                     subtitle.setText(parsed.optString("error",
                             "Could not start the install."));
@@ -287,7 +310,7 @@ public final class JavaPickerDialog extends Dialog implements Dialogs.Now {
                 boolean active = installing.equals(tag);
                 track.setVisibility(active ? View.VISIBLE : View.GONE);
                 bar.setVisibility(active ? View.VISIBLE : View.GONE);
-                row.setClickable(!active);
+                row.setClickable(false);
                 row.setAlpha(active ? 1f : 0.45f);
             }
         }
@@ -320,6 +343,9 @@ public final class JavaPickerDialog extends Dialog implements Dialogs.Now {
                     JSONObject status = raw == null
                             ? new JSONObject() : parse(raw);
                     if (!status.optBoolean("running", false)) {
+                        if (!installSeen) {
+                            return;
+                        }
                         if (status.has("result") && !status.isNull("result")) {
                             installSucceeded(status.optJSONObject("result"),
                                     status.optString("provider", ""));
@@ -330,6 +356,7 @@ public final class JavaPickerDialog extends Dialog implements Dialogs.Now {
                         }
                         return;
                     }
+                    installSeen = true;
                     paintProgress(status);
                     ui.postDelayed(pollLoop, POLL_MS);
                 }
@@ -362,7 +389,7 @@ public final class JavaPickerDialog extends Dialog implements Dialogs.Now {
         float fraction = (float) status.optDouble("fraction", 0.0);
         for (int i = 0; i < providers.getChildCount(); i++) {
             View row = providers.getChildAt(i);
-            if (!status.optString("provider", "").equals(row.getTag(R.id.tag_provider))) {
+            if (!offerKey(status).equals(row.getTag(R.id.tag_provider))) {
                 continue;
             }
             View track = (View) row.getTag(R.id.tag_progress_track);

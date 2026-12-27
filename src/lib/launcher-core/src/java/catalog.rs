@@ -1423,7 +1423,8 @@ mod tests {
 /// The Java major a game version wants, from the cached manifest entry's
 /// `javaVersion.majorVersion` (the manifest's versions list carries it
 /// when the package has been fetched; without a cached package the
-/// heuristic below applies: 1.20.5+ → 21, 1.18–1.20.4 → 17, older → 8).
+/// heuristic below applies: 26.x → 25, 1.20.5+ → 21, 1.18–1.20.4 → 17,
+/// 1.17 → 16, older → 8).
 pub fn java_major_for_version(version: &str) -> Option<u32> {
     // Heuristic from the version id first (works without network).
     let parts: Vec<&str> = version.split('.').collect();
@@ -1448,12 +1449,13 @@ pub fn java_major_for_version(version: &str) -> Option<u32> {
             }
         }
     }
-    // "26.4.1"-style future ids: the major is the first number.
+    // "26.4.1"-style ids count years, not Java versions: every 26.x
+    // version file asks for Java 25.
     version
         .split('.')
         .next()
         .and_then(|p| p.parse::<u32>().ok())
-        .map(|m| if m >= 21 { m } else { 17 })
+        .map(|year| if year >= 26 { 25 } else { 17 })
 }
 
 #[cfg(test)]
@@ -1472,6 +1474,10 @@ mod java_major_tests {
         assert_eq!(java_major_for_version("1.16.5"), Some(8));
         assert_eq!(java_major_for_version("1.17.1"), Some(16));
         assert_eq!(java_major_for_version("1.8.9"), Some(8));
-        assert_eq!(java_major_for_version("26.4.1"), Some(26));
+        // The 26.x numbering is the year, not the Java version: Mojang's
+        // version files ask for Java 25.
+        for version in ["26.1", "26.4", "26.4.1", "26.4-rc-1", "26.4-snapshot-2"] {
+            assert_eq!(java_major_for_version(version), Some(25), "{version}");
+        }
     }
 }

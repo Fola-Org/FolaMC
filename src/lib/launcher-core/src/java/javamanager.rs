@@ -29,7 +29,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use flate2::read::{DeflateDecoder, GzDecoder};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -722,6 +722,41 @@ pub fn java_major(version: &str) -> Option<u32> {
         return second.parse().ok();
     }
     first.parse().ok()
+}
+
+/// The offer of `provider` to preselect for a game that needs Java
+/// `wanted`: that major, else the closest newer one, else the newest.
+pub fn preferred_offer<'a>(
+    sources: &'a JavaSources,
+    provider: &str,
+    wanted: Option<u32>,
+) -> Option<(&'a String, &'a JavaSourceEntry)> {
+    let offers = sources.java.source.get(provider)?;
+    let major = |entry: &JavaSourceEntry| java_major(&entry.version).unwrap_or(0);
+    wanted
+        .and_then(|wanted| {
+            offers
+                .iter()
+                .filter(|(_, entry)| major(entry) >= wanted)
+                .min_by_key(|(_, entry)| major(entry))
+        })
+        .or_else(|| offers.iter().max_by_key(|(_, entry)| major(entry)))
+}
+
+/// Every Java major to offer: the core ones plus whatever the provider
+/// catalogs list, ascending.
+pub fn offered_majors(sources: Option<&JavaSources>) -> Vec<u32> {
+    let listed = sources
+        .into_iter()
+        .flat_map(|s| s.java.source.values())
+        .flat_map(|offers| offers.values())
+        .filter_map(|entry| java_major(&entry.version));
+    CORE_JAVA_MAJORS
+        .into_iter()
+        .chain(listed)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -1652,6 +1687,64 @@ mod tests {
         assert_eq!(java_major("1.8.0_402"), Some(8));
         assert_eq!(java_major("25"), Some(25));
         assert_eq!(java_major("garbage"), None);
+    }
+
+    fn sources_with(provider: &str, versions: &[&str]) -> JavaSources {
+        let offers = versions
+            .iter()
+            .map(|version| {
+                let entry = JavaSourceEntry {
+                    download_link: String::new(),
+                    version: version.to_string(),
+                    size: 0,
+                };
+                (version.to_string(), entry)
+            })
+            .collect();
+        let mut sources = JavaSources::default();
+        sources.java.source.insert(provider.to_string(), offers);
+        sources
+    }
+
+    #[test]
+    fn preferred_offer_never_falls_back_to_an_older_java() {
+        let sources = sources_with("mojang", &["16.0.1", "17.0.8", "21.0.7", "25.0.5", "8.0.202"]);
+        let pick = |wanted| preferred_offer(&sources, "mojang", wanted).map(|(key, _)| key.as_str());
+        assert_eq!(pick(Some(25)), Some("25.0.5"));
+        assert_eq!(pick(Some(8)), Some("8.0.202"));
+        assert_eq!(pick(Some(18)), Some("21.0.7"), "closest newer");
+        assert_eq!(pick(Some(26)), Some("25.0.5"), "newest when nothing is new enough");
+        assert_eq!(pick(None), Some("25.0.5"));
+        assert_eq!(preferred_offer(&sources, "azul", Some(25)), None);
+    }
+
+    #[test]
+    fn offered_majors_include_every_catalog_version() {
+        let sources = sources_with("azul", &["8.0.492", "24.0.2", "26.0.2", "27.0.1"]);
+        assert_eq!(offered_majors(Some(&sources)), [8, 11, 17, 21, 24, 25, 26, 27]);
+        assert_eq!(offered_majors(None), CORE_JAVA_MAJORS);
+    }
+
+    /// `cargo test -p launcher-core -- --ignored live_catalogs`.
+    #[test]
+    #[ignore = "queries the Java providers"]
+    fn live_catalogs_offer_java_25_and_26() {
+        let client = crate::java::catalog::http_client().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut sources = JavaSources::default();
+        for provider in PROVIDERS {
+            let offers = rt.block_on(provider_all_offers(client.clone(), provider)).unwrap();
+            sources.java.source.insert(provider.to_string(), offers);
+        }
+        let wanted = crate::java::catalog::java_major_for_version("26.4");
+        for provider in PROVIDERS {
+            let (_, entry) = preferred_offer(&sources, provider, wanted).unwrap();
+            assert_eq!(java_major(&entry.version), Some(25), "{provider}");
+        }
+        assert!(offered_majors(Some(&sources)).contains(&26));
     }
 
     #[test]

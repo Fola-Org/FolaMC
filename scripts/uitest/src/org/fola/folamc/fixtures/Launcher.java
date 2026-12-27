@@ -281,7 +281,12 @@ public final class Launcher {
 
     public static String javaPickerCheck(String rel, String gameVersion) {
         return "{\"rel\":\"" + rel + "\",\"game_version\":\"" + gameVersion + "\","
-                + "\"wanted_major\":21,\"show\":true}";
+                + "\"wanted_major\":25,\"show\":true,"
+                + "\"recommended\":["
+                + "{\"provider\":\"mojang\",\"version\":\"25.0.5\",\"size_mib\":0},"
+                + "{\"provider\":\"azul\",\"version\":\"25.0.5\",\"size_mib\":0},"
+                + "{\"provider\":\"adoptium\",\"version\":\"25.0.5\",\"size_mib\":49}"
+                + "]}";
     }
 
     public static String javaSourcesGet() {
@@ -294,13 +299,10 @@ public final class Launcher {
 
     private static String javaSources() {
         return "{\"stale\":false,\"providers\":[\"mojang\",\"azul\",\"adoptium\"],"
-                + "\"recommended\":["
-                + "{\"provider\":\"mojang\",\"version\":\"21.0.5\",\"size_mib\":190,"
-                + "\"link\":\"https://example/mojang\"},"
-                + "{\"provider\":\"azul\",\"version\":\"21.0.3\",\"size_mib\":185,"
-                + "\"link\":\"https://example/azul\"},"
-                + "{\"provider\":\"adoptium\",\"version\":\"21.0.2\",\"size_mib\":188,"
-                + "\"link\":\"https://example/adoptium\"}"
+                + "\"offers\":["
+                + "{\"provider\":\"mojang\",\"version\":\"25.0.5\",\"size_mib\":0},"
+                + "{\"provider\":\"azul\",\"version\":\"26.0.2\",\"size_mib\":0},"
+                + "{\"provider\":\"adoptium\",\"version\":\"26.0.2\",\"size_mib\":49}"
                 + "]}";
     }
 
@@ -310,7 +312,7 @@ public final class Launcher {
                 + "\"exe\":\"/data/…/JavaManager/java/azul-21.0.3/bin/java\"}]}";
     }
 
-    public static String javaInstallStart(String provider) {
+    public static String javaInstallStart(String provider, String version) {
         return "{\"ok\":true,\"started\":true}";
     }
 

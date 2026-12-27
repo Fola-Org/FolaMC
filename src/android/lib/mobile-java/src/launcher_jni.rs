@@ -1179,25 +1179,42 @@ struct JavaInstallSnapshot {
 static JAVA_INSTALL: std::sync::Mutex<Option<JavaInstallSnapshot>> =
     std::sync::Mutex::new(None);
 
-/// The recommended offer per provider — the desktop picks the first map
-/// entry (`pick_java_provider`'s `.iter().next()`).
-fn recommended_offers(sources: &javamanager::JavaSources) -> Vec<Value> {
+fn offer_json(provider: &str, version: &str, entry: &javamanager::JavaSourceEntry) -> Value {
+    json!({
+        "provider": provider,
+        "version": version,
+        "size_mib": entry.size,
+    })
+}
+
+/// The offer per provider for a game that needs Java `wanted` — the
+/// desktop picker's preselection.
+fn recommended_offers(sources: &javamanager::JavaSources, wanted: Option<u32>) -> Vec<Value> {
     javamanager::PROVIDERS
         .iter()
         .filter_map(|provider| {
-            sources
+            javamanager::preferred_offer(sources, provider, wanted)
+                .map(|(version, entry)| offer_json(provider, version, entry))
+        })
+        .collect()
+}
+
+/// Every offer, by provider then Java major.
+fn all_offers(sources: &javamanager::JavaSources) -> Vec<Value> {
+    javamanager::PROVIDERS
+        .iter()
+        .flat_map(|provider| {
+            let mut offers: Vec<_> = sources
                 .java
                 .source
                 .get(*provider)
-                .and_then(|m| m.iter().next())
-                .map(|(version, entry)| {
-                    json!({
-                        "provider": provider,
-                        "version": version,
-                        "size_mib": entry.size,
-                        "link": entry.download_link,
-                    })
-                })
+                .into_iter()
+                .flatten()
+                .collect();
+            offers.sort_by_key(|(_, entry)| javamanager::java_major(&entry.version));
+            offers
+                .into_iter()
+                .map(|(version, entry)| offer_json(provider, version, entry))
         })
         .collect()
 }
@@ -1217,6 +1234,10 @@ pub fn java_picker_check(rel: &str, game_version: &str) -> String {
         "rel": rel,
         "game_version": game_version,
         "wanted_major": wanted_major,
+        "recommended": recommended_offers(
+            &javamanager::load_sources().unwrap_or_default(),
+            wanted_major,
+        ),
         "show": !covered,
     })
     .to_string()
@@ -1228,7 +1249,7 @@ pub fn java_sources_get() -> String {
     json!({
         "stale": javamanager::sources_stale(),
         "providers": javamanager::PROVIDERS,
-        "recommended": recommended_offers(&sources),
+        "offers": all_offers(&sources),
     })
     .to_string()
 }
@@ -1241,7 +1262,7 @@ pub fn java_sources_refresh() -> String {
         Ok(json!({
             "stale": javamanager::sources_stale(),
             "providers": javamanager::PROVIDERS,
-            "recommended": recommended_offers(&sources),
+            "offers": all_offers(&sources),
         })
         .to_string())
     })
@@ -1269,10 +1290,9 @@ pub fn java_downloaded() -> String {
     json!({ "javas": javas }).to_string()
 }
 
-/// `Launcher.javaInstallStart(provider)` — install the provider's
-/// recommended Java on a worker thread with progress; the UI polls
-/// [`java_install_status`].
-pub fn java_install_start(provider: &str) -> String {
+/// `Launcher.javaInstallStart(provider, version)` — install one offer on a
+/// worker thread with progress; the UI polls [`java_install_status`].
+pub fn java_install_start(provider: &str, version: &str) -> String {
     ok_or(|| {
         anyhow::ensure!(
             javamanager::PROVIDERS.contains(&provider),
@@ -1283,11 +1303,17 @@ pub fn java_install_start(provider: &str) -> String {
             .java
             .source
             .get(provider)
-            .and_then(|m| m.iter().next())
+            .and_then(|m| m.get_key_value(version))
             .map(|(k, v)| (k.clone(), v.clone()))
-            .ok_or_else(|| anyhow::anyhow!("no {provider} offer in the cached sources"))?;
+            .ok_or_else(|| {
+                anyhow::anyhow!("no {provider} Java {version} in the cached sources")
+            })?;
         {
             let mut guard = JAVA_INSTALL.lock().unwrap_or_else(|p| p.into_inner());
+            anyhow::ensure!(
+                !guard.as_ref().is_some_and(|s| s.running),
+                "another Java is still installing"
+            );
             *guard = Some(JavaInstallSnapshot {
                 provider: provider.to_string(),
                 version: version.clone(),
@@ -2702,6 +2728,67 @@ mod tests {
             assert_eq!(status["running"], false);
             assert_eq!(status["done"], false);
             assert!(status["steps"].as_array().unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    fn java_picker_recommends_the_wanted_major_and_lists_every_offer() {
+        with_test_data_dir(|| {
+            let mut sources = javamanager::JavaSources::default();
+            for (provider, versions) in [
+                ("mojang", vec!["16.0.1", "25.0.5", "8.0.202"]),
+                ("azul", vec!["25.0.5", "26.0.2"]),
+            ] {
+                let offers = versions
+                    .into_iter()
+                    .map(|version| {
+                        let entry = javamanager::JavaSourceEntry {
+                            download_link: "https://example/java".into(),
+                            version: version.into(),
+                            size: 1,
+                        };
+                        (version.to_string(), entry)
+                    })
+                    .collect();
+                sources.java.source.insert(provider.into(), offers);
+            }
+            javamanager::save_sources(&sources).unwrap();
+            let versions = |list: &Value| -> Vec<String> {
+                list.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|o| format!("{} {}", o["provider"], o["version"]).replace('"', ""))
+                    .collect()
+            };
+
+            let check: Value =
+                serde_json::from_str(&java_picker_check("a/b", "26.4")).unwrap();
+            assert_eq!(check["wanted_major"], 25);
+            assert_eq!(versions(&check["recommended"]), ["mojang 25.0.5", "azul 25.0.5"]);
+
+            let listed: Value = serde_json::from_str(&java_sources_get()).unwrap();
+            assert_eq!(
+                versions(&listed["offers"]),
+                ["mojang 8.0.202", "mojang 16.0.1", "mojang 25.0.5", "azul 25.0.5", "azul 26.0.2"]
+            );
+
+            let missing: Value =
+                serde_json::from_str(&java_install_start("mojang", "26.0.2")).unwrap();
+            assert!(missing["error"].as_str().unwrap().contains("26.0.2"));
+
+            *JAVA_INSTALL.lock().unwrap() = Some(JavaInstallSnapshot {
+                provider: "azul".into(),
+                version: "26.0.2".into(),
+                running: true,
+                done: 0,
+                total: 0,
+                result: None,
+                error: None,
+            });
+            let second: Value =
+                serde_json::from_str(&java_install_start("mojang", "25.0.5")).unwrap();
+            *JAVA_INSTALL.lock().unwrap() = None;
+            assert!(second["error"].as_str().unwrap().contains("still installing"));
         });
     }
 

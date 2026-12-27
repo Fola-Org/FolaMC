@@ -1337,8 +1337,8 @@ public final class SettingsLayer extends FrameLayout {
             }
         });
         TextView caption = Ui.text(activity,
-                "Mojang \u00B7 Adoptium \u00B7 Azul \u2014 all available Java "
-                        + "versions, including 8, 11, 17, 21 and 25.",
+                "Mojang has only the Java versions Minecraft needs. Adoptium "
+                        + "and Azul have every version, including the newest.",
                 12, theme.onSurfaceVariant, false);
         LinearLayout.LayoutParams captionLp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);

@@ -609,16 +609,22 @@ pub extern "C" fn Java_org_fola_folamc_Launcher_javaDownloaded(
     guarded(env, "javaDownloaded", launcher_jni::java_downloaded)
 }
 
-/// `Launcher.javaInstallStart(provider)`.
+/// `Launcher.javaInstallStart(provider, version)`.
 #[no_mangle]
 pub extern "C" fn Java_org_fola_folamc_Launcher_javaInstallStart(
     env: JNIEnv,
     _class: JClass,
     provider: JString,
+    version: JString,
 ) -> JString {
-    let p = unsafe { jstring_to_string(env, provider) };
+    let (p, v) = unsafe {
+        (
+            jstring_to_string(env, provider),
+            jstring_to_string(env, version),
+        )
+    };
     guarded(env, "javaInstallStart", move || {
-        launcher_jni::java_install_start(&p)
+        launcher_jni::java_install_start(&p, &v)
     })
 }
 
