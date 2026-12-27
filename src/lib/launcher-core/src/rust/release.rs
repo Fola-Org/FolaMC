@@ -89,6 +89,18 @@ impl Engine {
         self.program("horizon-prepare")
     }
 
+    /// The Minecraft version the build plays, from its lock file.
+    pub fn minecraft_version(&self) -> Result<String> {
+        let unreadable = || format!("Horizon {}'s {LOCK_FILE} cannot be read", self.version);
+        let lock = std::fs::read(self.lock_file()).with_context(unreadable)?;
+        let lock: Value = serde_json::from_slice(&lock).with_context(unreadable)?;
+        lock.pointer("/minecraft/version")
+            .and_then(Value::as_str)
+            .filter(|version| is_folder_name(version))
+            .map(str::to_string)
+            .with_context(unreadable)
+    }
+
     /// The Minecraft files the build is made for.
     pub(crate) fn lock_file(&self) -> PathBuf {
         self.dir.join(LOCK_FILE)
@@ -148,6 +160,23 @@ pub fn installed_engines() -> Result<Vec<Engine>> {
         .collect();
     engines.sort_by(|a, b| b.version.cmp(&a.version));
     Ok(engines)
+}
+
+/// The build a new instance gets when nothing names one: the newest that can
+/// be downloaded, or without a connection the newest installed.
+pub fn default_engine_version(cancel: &AtomicBool) -> Result<String> {
+    let installed = installed_engines()?.into_iter().next().map(|engine| engine.version);
+    let listed = list_engine_releases(cancel)
+        .map(|releases| releases.into_iter().next().map(|release| release.version));
+    default_version(listed, installed)
+}
+
+fn default_version(listed: Result<Option<String>>, installed: Option<String>) -> Result<String> {
+    match (listed, installed) {
+        (Ok(Some(version)), _) | (_, Some(version)) => Ok(version),
+        (Ok(None), None) => bail!("Horizon has no version for this computer yet."),
+        (Err(e), None) => Err(e),
+    }
 }
 
 /// The installed build named `version`, if there is one.
@@ -539,6 +568,19 @@ mod tests {
             ["nightly-2026-12-25-0342a42", "nightly-2026-12-23-aaaaaaa"]
         );
         assert!(parse_releases(&releases, "horizon-windows-x64.zip").is_empty());
+    }
+
+    #[test]
+    fn the_default_is_the_newest_and_works_offline() {
+        let named = |name: &str| Some(name.to_string());
+        let chosen = |listed, installed| default_version(listed, installed).unwrap();
+
+        assert_eq!(chosen(Ok(named("new")), named("old")), "new");
+        assert_eq!(chosen(Err(anyhow!("offline")), named("old")), "old");
+        assert_eq!(chosen(Ok(None), named("old")), "old");
+        assert!(default_version(Ok(None), None).is_err());
+        let error = default_version(Err(anyhow!("offline")), None).unwrap_err();
+        assert_eq!(error.to_string(), "offline");
     }
 
     #[test]

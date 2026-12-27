@@ -18,6 +18,7 @@ use crate::java::modpack::{write_zip, OutEntry};
 use crate::rust::content::installed::{self, Entry, Record};
 use crate::rust::content::package::{Archive, ModInfo, MOD_MANIFEST};
 use crate::rust::content::{instance_config, instance_dir, switches, Checked, Progress};
+use crate::rust::instances;
 use crate::rust::index::{names, ContentKind, Index, Version, SUNRISE_NOT_YET};
 
 mod files;
@@ -26,8 +27,6 @@ pub(crate) mod hpack;
 
 use files::Role;
 
-const ENGINE: &str = "rust";
-const LOADER: &str = "Horizon";
 const MAX_ARCHIVE_BYTES: u64 = 640 << 20;
 
 /// The modpack files a Rust instance deals with.
@@ -390,10 +389,9 @@ fn switch_mods(instance: &Path, wanted: &HashSet<String>, allow_native: bool) ->
 
 fn new_config(name: &str, game: &str, engine: &str, icon: &hfmc::Icon) -> InstanceConfig {
     InstanceConfig {
-        engine: ENGINE.into(),
         icon_bg: icon.background.clone(),
         icon_symbol: icon.symbol.clone(),
-        ..InstanceConfig::new_java(name.trim(), LOADER, game, engine, icon.seed)
+        ..instances::new_config(name, game, engine, icon.seed)
     }
 }
 

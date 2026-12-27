@@ -2,6 +2,7 @@
 
 pub mod content;
 pub mod index;
+pub mod instances;
 pub mod launch;
 pub mod modpack;
 pub mod native;

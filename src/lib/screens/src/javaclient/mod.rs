@@ -1330,21 +1330,17 @@ impl JavaClientView {
         }
     }
 
-    /// Re-scan `launcher/java/instances/` so the Home list reflects new,
+    /// Re-scan the current engine's instances so the Home list reflects new,
     /// imported or installed instances. Cheap (a directory scan of small
     /// JSON files); called after create/import/install land.
     pub(super) fn refresh_instances(&mut self) {
-        if self.engine == Engine::Rust {
-            self.instances = Vec::new();
-            self.instance_entries = Vec::new();
-            self.instance_tiles = Vec::new();
-            self.instances_layout = Default::default();
-            return;
-        }
-        self.instances = instances::load_java_instances();
-        self.instance_entries = instances::load_java_instance_entries();
-        self.instance_tiles = preparing::scan_instance_tiles();
-        self.instances_layout = crate::launcher::java::layout::load();
+        self.instance_entries = engine::load_entries(self.engine);
+        self.instances = self.instance_entries.iter().map(|e| e.cfg.clone()).collect();
+        self.instance_tiles = self
+            .instances_base()
+            .map(|base| preparing::scan_instance_tiles(&base))
+            .unwrap_or_default();
+        self.instances_layout = engine::load_layout(self.engine);
         // A finished prepare flow flips the open details view's status
         // chip; a moved/deleted instance re-resolves on the next render.
         if self.open_instance.is_some() {
@@ -3625,7 +3621,7 @@ impl Render for JavaClientView {
         // A Java install keeps running after a switch to Rust; its dialogs
         // wait here until the user is back in Java.
         let shows_java_jobs = self.engine == Engine::Java;
-        let destination_dialog = if shows_java_jobs && self.dialogs.group_select.open {
+        let destination_dialog = if self.dialogs.group_select.is_open_for(self.engine) {
             self.render_modpack_groupselect(window, cx)
                 .into_any_element()
         } else {

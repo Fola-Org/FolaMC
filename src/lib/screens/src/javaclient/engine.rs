@@ -7,7 +7,11 @@ use gpui_kit::Context;
 
 use super::gallery::GALLERY_NAV;
 use super::JavaClientView;
-use crate::launcher::data;
+use crate::launcher::java::instances::{self, InstanceConfig, InstanceEntry};
+use crate::launcher::java::layout::{self, InstanceLayout};
+use crate::launcher::rust::instances as rust_instances;
+use crate::launcher::{config, data};
+use std::path::PathBuf;
 
 const RUST_UNAVAILABLE: &str = "The Rust engine isn't available yet.";
 
@@ -39,7 +43,60 @@ pub(super) fn other(engine: Engine) -> Engine {
     }
 }
 
+/// The folder an engine keeps its instances in.
+pub(super) fn instances_dir(engine: Engine) -> anyhow::Result<PathBuf> {
+    match engine {
+        Engine::Java => config::java_instances_dir(),
+        Engine::Rust => config::rust_instances_dir(),
+    }
+}
+
+pub(super) fn load_entries(engine: Engine) -> Vec<InstanceEntry> {
+    match engine {
+        Engine::Java => instances::load_java_instance_entries(),
+        Engine::Rust => rust_instances::load_entries(),
+    }
+}
+
+pub(super) fn load_layout(engine: Engine) -> InstanceLayout {
+    match engine {
+        Engine::Java => layout::load(),
+        Engine::Rust => rust_instances::load_layout(),
+    }
+}
+
+/// Create an instance for the engine its config names; returns its `rel`.
+pub(super) fn create_instance(
+    cfg: &InstanceConfig,
+    group: Option<&str>,
+) -> anyhow::Result<String> {
+    match from_settings(Some(&cfg.engine)) {
+        Engine::Java => instances::create_java_instance_in_group(cfg, group),
+        Engine::Rust => rust_instances::create_in_group(cfg, group),
+    }
+}
+
 impl JavaClientView {
+    /// The instances folder of the engine on screen.
+    pub(super) fn instances_base(&self) -> anyhow::Result<PathBuf> {
+        instances_dir(self.engine)
+    }
+
+    pub(super) fn save_layout(&self, layout: &InstanceLayout) {
+        let saved = match self.engine {
+            Engine::Java => layout::save(layout),
+            Engine::Rust => rust_instances::save_layout(layout),
+        };
+        if let Err(e) = saved {
+            tracing::warn!("saving the {} groups: {e}", label(self.engine));
+        }
+    }
+
+    /// Rust instances are found by paths that mean the same on every system.
+    pub(super) fn can_name_folder(&self, name: &str) -> bool {
+        self.engine == Engine::Java || rust_instances::is_folder_name(name)
+    }
+
     /// The top bar's "Move to …" button: remember the other engine, show it.
     pub(super) fn switch_engine(&mut self, cx: &mut Context<Self>) {
         let next = other(self.engine);

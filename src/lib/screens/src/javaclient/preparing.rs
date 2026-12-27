@@ -20,11 +20,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use folamc_ui_kit::assets::Engine;
 use super::*;
 use crate::launcher::java::assets::{self, ProgressHandle};
 use crate::launcher::java::layout;
 use crate::launcher::java::loaders::{self, LoaderKind, LoaderProgress};
+use crate::launcher::rust::instances as rust_instances;
 
 /// One row of the preparing dialog.
 #[derive(Clone, Debug, PartialEq)]
@@ -487,6 +487,27 @@ impl JavaClientView {
         .detach();
     }
 
+    /// The "Preparing …" dialog downloads an instance's game parts, then for
+    /// Java the Java picker finalizes.
+    pub(super) fn prepare_new_instance(
+        &mut self,
+        rel: String,
+        cfg: &InstanceConfig,
+        cx: &mut Context<Self>,
+    ) {
+        if cfg.engine == rust_instances::ENGINE {
+            self.rust_mode_blocks(cx);
+            return;
+        }
+        let version = cfg.game_version.clone();
+        match LoaderKind::from_label(&cfg.loader) {
+            LoaderKind::Vanilla => self.start_vanilla_prepare(rel, version, cx),
+            loader => {
+                self.start_modded_prepare(rel, loader, cfg.loader_version.clone(), version, cx)
+            }
+        }
+    }
+
     pub(super) fn retry_prepare(&mut self, cx: &mut Context<Self>) {
         let Some(rel_dir) = self.dialogs.preparing.rel_dir.clone() else {
             return;
@@ -774,16 +795,13 @@ pub(super) struct InstanceTile {
     pub cfg: instances::InstanceConfig,
 }
 
-/// Scan `java/instances/` into tiles: every direct child with an
+/// Scan an engine's instances folder into tiles: every direct child with an
 /// `instance.json` is a groupless instance; every sub-folder of a group
 /// folder with an `instance.json` is a grouped one. Group folders are
 /// recognized by having **no** `instance.json` of their own.
-pub(super) fn scan_instance_tiles() -> Vec<InstanceTile> {
+pub(super) fn scan_instance_tiles(base: &Path) -> Vec<InstanceTile> {
     let mut tiles = Vec::new();
-    let Ok(base) = crate::launcher::config::java_instances_dir() else {
-        return tiles;
-    };
-    let Ok(entries) = std::fs::read_dir(&base) else {
+    let Ok(entries) = std::fs::read_dir(base) else {
         return tiles;
     };
     for entry in entries.flatten() {
@@ -832,12 +850,9 @@ fn read_instance_cfg(dir: &Path) -> Option<instances::InstanceConfig> {
 
 /// The group folders on disk, in display order (persisted order in
 /// `instances-layout.json`; new folders append).
-fn group_folders(lay: &crate::launcher::java::layout::InstanceLayout) -> Vec<String> {
-    let Ok(base) = crate::launcher::config::java_instances_dir() else {
-        return Vec::new();
-    };
+fn group_folders(base: &Path, lay: &layout::InstanceLayout) -> Vec<String> {
     let mut on_disk: Vec<String> = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(&base) {
+    if let Ok(entries) = std::fs::read_dir(base) {
         for entry in entries.flatten() {
             let p = entry.path();
             if p.is_dir() && !p.join("instance.json").is_file() {
@@ -862,13 +877,11 @@ fn group_folders(lay: &crate::launcher::java::layout::InstanceLayout) -> Vec<Str
 }
 
 impl JavaClientView {
-    /// The groups the current engine shows. The folders on disk are the Java
-    /// ones, so Rust mode has none.
+    /// The groups of the current engine.
     pub(super) fn group_folders(&self) -> Vec<String> {
-        match self.engine {
-            Engine::Java => group_folders(&self.instances_layout),
-            Engine::Rust => Vec::new(),
-        }
+        self.instances_base()
+            .map(|base| group_folders(&base, &self.instances_layout))
+            .unwrap_or_default()
     }
 
     /// The Instances tab: header, one section per group folder (real
@@ -1621,7 +1634,7 @@ impl JavaClientView {
         let Some(dup) = self.dup_move.take() else {
             return;
         };
-        let Ok(base) = crate::launcher::config::java_instances_dir() else {
+        let Ok(base) = self.instances_base() else {
             return;
         };
         let name = dup.rel.rsplit('/').next().unwrap_or(&dup.rel).to_string();
@@ -1644,6 +1657,11 @@ impl JavaClientView {
         } else {
             typed
         };
+        if !self.can_name_folder(&new_name) {
+            self.set_notice(format!("{new_name} can't be an instance folder"), true, cx);
+            self.dup_move = Some(dup);
+            return;
+        }
         let to = dest_dir.join(&new_name);
         if !from.is_dir() {
             return;
@@ -1705,7 +1723,7 @@ impl JavaClientView {
             return div().into_any_element();
         };
         let name = dup.rel.rsplit('/').next().unwrap_or(&dup.rel).to_string();
-        let Ok(base) = crate::launcher::config::java_instances_dir() else {
+        let Ok(base) = self.instances_base() else {
             return div().into_any_element();
         };
         let dest_dir = match &dup.group {
@@ -1785,7 +1803,7 @@ impl JavaClientView {
         group: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let Ok(base) = crate::launcher::config::java_instances_dir() else {
+        let Ok(base) = self.instances_base() else {
             return;
         };
         let name = rel.rsplit('/').next().unwrap_or(rel).to_string();
@@ -1842,7 +1860,11 @@ impl JavaClientView {
         if name.is_empty() {
             return;
         }
-        let Ok(base) = crate::launcher::config::java_instances_dir() else {
+        if !self.can_name_folder(&name) {
+            self.set_notice(format!("{name} can't be a group name"), true, cx);
+            return;
+        }
+        let Ok(base) = self.instances_base() else {
             return;
         };
         let dir = base.join(&name);
@@ -1856,7 +1878,7 @@ impl JavaClientView {
         }
         let mut lay = self.instances_layout.clone();
         layout::add_group_named(&mut lay, &name);
-        let _ = layout::save(&lay);
+        self.save_layout(&lay);
         self.instances_layout = lay;
         self.refresh_instances();
         self.create_group_open = false;
@@ -1870,7 +1892,7 @@ impl JavaClientView {
 
     /// Delete a group folder (its instances move to the root = No group).
     pub(super) fn delete_instance_group(&mut self, group: &str, cx: &mut Context<Self>) {
-        let Ok(base) = crate::launcher::config::java_instances_dir() else {
+        let Ok(base) = self.instances_base() else {
             return;
         };
         let dir = base.join(group);
@@ -1888,7 +1910,7 @@ impl JavaClientView {
             Ok(()) => {
                 let mut lay = self.instances_layout.clone();
                 layout::delete_group_by_name(&mut lay, group);
-                let _ = layout::save(&lay);
+                self.save_layout(&lay);
                 self.instances_layout = lay;
                 self.refresh_instances();
                 self.set_notice(
@@ -1907,14 +1929,14 @@ impl JavaClientView {
     pub(super) fn toggle_group_collapse(&mut self, group: &str, cx: &mut Context<Self>) {
         let mut lay = self.instances_layout.clone();
         layout::toggle_group_by_name(&mut lay, group);
-        let _ = layout::save(&lay);
+        self.save_layout(&lay);
         self.instances_layout = lay;
         cx.notify();
     }
 
     /// Delete one instance (its folder under instances/).
     pub(super) fn delete_instance_tile(&mut self, rel: &str, cx: &mut Context<Self>) {
-        let Ok(base) = crate::launcher::config::java_instances_dir() else {
+        let Ok(base) = self.instances_base() else {
             return;
         };
         let dir = base.join(rel);
@@ -2741,9 +2763,6 @@ pub(super) fn provider_label(provider: &str) -> &'static str {
 
 impl JavaClientView {
     pub(super) fn open_create_group_dialog(&mut self, cx: &mut Context<Self>) {
-        if self.rust_mode_blocks(cx) {
-            return;
-        }
         self.create_group_open = true;
         cx.notify();
     }
@@ -3097,7 +3116,7 @@ impl JavaClientView {
                 ids.insert(to, drag.name.clone());
                 let mut lay = self.instances_layout.clone();
                 layout::set_group_order_by_name(&mut lay, &ids);
-                let _ = layout::save(&lay);
+                self.save_layout(&lay);
                 self.instances_layout = lay;
                 // The moved banner settles on the bouncy spring after the
                 // list reorders.
@@ -3168,14 +3187,14 @@ impl JavaClientView {
         self.ghost_y.value = f32::from(position.y);
         self.ghost_y.to = f32::from(position.y);
         self.ghost_y.unsettled = false;
+        let last_group = self.group_folders().len().saturating_sub(1);
         if let Some(drag) = &mut self.banner_drag {
             // Target index from the FROZEN geometry — stable while the
             // rows shift around the ghost. The pointer picks the row whose
             // center it is nearest to.
             let y_rel = f32::from(position.y) - drag.origin_y;
-            let max = group_folders(&self.instances_layout).len().saturating_sub(1);
             let target = (((y_rel - BANNER_ROW_H / 2.0) / drag.pitch).round() as i32)
-                .clamp(0, max as i32) as usize;
+                .clamp(0, last_group as i32) as usize;
             if target != drag.target_idx {
                 drag.target_idx = target;
                 changed = true;
@@ -3197,7 +3216,7 @@ impl JavaClientView {
         ids.swap(at, target as usize);
         let mut lay = self.instances_layout.clone();
         layout::set_group_order_by_name(&mut lay, &ids);
-        let _ = layout::save(&lay);
+        self.save_layout(&lay);
         self.instances_layout = lay;
         cx.notify();
     }

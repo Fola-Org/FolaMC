@@ -148,6 +148,12 @@ pub fn instances_layout_path() -> Result<PathBuf> {
     Ok(launcher_root()?.join("instances-layout.json"))
 }
 
+/// `.../folamc/launcher/rust/instances-layout.json` — the same for the Rust
+/// instances.
+pub fn rust_instances_layout_path() -> Result<PathBuf> {
+    Ok(launcher_root()?.join("rust").join("instances-layout.json"))
+}
+
 /// Create every launcher directory (instances, shared assets, jar download root).
 pub fn ensure_layout() -> Result<()> {
     for dir in [

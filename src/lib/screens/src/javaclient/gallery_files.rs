@@ -117,7 +117,7 @@ pub(super) fn load_gallery() -> Vec<GalleryFolder> {
     let Ok(base) = crate::launcher::config::java_instances_dir() else {
         return Vec::new();
     };
-    let sources = super::preparing::scan_instance_tiles()
+    let sources = super::preparing::scan_instance_tiles(&base)
         .into_iter()
         .map(|tile| GallerySource {
             rel: tile.rel,
