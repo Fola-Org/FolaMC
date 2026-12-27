@@ -1468,6 +1468,15 @@ impl JavaClientView {
         match command.spawn() {
             Ok(mut child) => {
                 let logs = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+                // Every tailed line lands in the console's own format:
+                // [07:33:55] [SERVER] : message (the log format the user
+                // showed), stdout and stderr alike.
+                let stamp_line = |line: String| {
+                    format!(
+                        "[{}] [SERVER] : {line}",
+                        chrono::Local::now().format("%H:%M:%S")
+                    )
+                };
                 if let Some(stdout) = child.stdout.take() {
                     let logs = logs.clone();
                     std::thread::spawn(move || {
@@ -1478,7 +1487,7 @@ impl JavaClientView {
                             if buffer.len() > 500 {
                                 buffer.remove(0);
                             }
-                            buffer.push(line);
+                            buffer.push(stamp_line(line));
                         }
                     });
                 }
@@ -1492,7 +1501,7 @@ impl JavaClientView {
                             if buffer.len() > 500 {
                                 buffer.remove(0);
                             }
-                            buffer.push(line);
+                            buffer.push(stamp_line(line));
                         }
                     });
                 }
