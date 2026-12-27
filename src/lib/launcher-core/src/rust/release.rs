@@ -54,7 +54,8 @@ struct Asset {
 /// A Horizon build that can be downloaded for this computer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EngineRelease {
-    /// FolaMC's name for the build and its folder: `nightly-<date>-<commit>`.
+    /// Horizon's full name for the build (`nightly-<date>-<commit>`), also the
+    /// name of its folder. The build's signed mod SDK is found by it.
     pub version: String,
     /// `2026-12-25`.
     pub date: String,

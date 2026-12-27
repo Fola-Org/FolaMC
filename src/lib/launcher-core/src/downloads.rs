@@ -382,7 +382,7 @@ fn rule_matches(rule: &Value) -> bool {
 
 /// The classic rules dance: absent rules allow everything; present rules
 /// default to disallowed and the LAST matching rule wins.
-fn library_allowed(lib: &Value) -> bool {
+pub(crate) fn library_allowed(lib: &Value) -> bool {
     let Some(rules) = lib.get("rules").and_then(|r| r.as_array()) else {
         return true;
     };
@@ -411,7 +411,7 @@ const LWJGL_DIR: &str = "LWJGL";
 impl LibraryFile {
     /// Where the file goes under `root`: LWJGL into `LWJGL/<version>/`,
     /// everything else at its maven path.
-    fn dest(&self, root: &Path) -> PathBuf {
+    pub(crate) fn dest(&self, root: &Path) -> PathBuf {
         let parts: Vec<&str> = self.rel_path.split('/').collect();
         match parts.as_slice() {
             ["org", "lwjgl", .., version, file] => root.join(LWJGL_DIR).join(version).join(file),
@@ -461,7 +461,7 @@ pub(crate) fn lwjgl_jars(root: &Path, version: &str) -> Option<Vec<PathBuf>> {
 }
 
 /// The `downloads.artifact` of a library entry (the classpath jar).
-fn artifact_file(lib: &Value) -> Option<LibraryFile> {
+pub(crate) fn artifact_file(lib: &Value) -> Option<LibraryFile> {
     let artifact = lib.pointer("/downloads/artifact")?;
     Some(LibraryFile {
         url: artifact.get("url")?.as_str()?.to_string(),
@@ -519,7 +519,7 @@ fn file_is_complete(path: &Path, sha1: &str, size: u64) -> bool {
 }
 
 /// Download one library file unless a complete copy is already there.
-async fn fetch_library_file(
+pub(crate) async fn fetch_library_file(
     client: &reqwest::Client,
     file: &LibraryFile,
     dest_root: &Path,

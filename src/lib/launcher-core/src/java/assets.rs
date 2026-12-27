@@ -170,7 +170,7 @@ pub fn index_id(version: &str) -> String {
 }
 
 /// Can `id` be used as a file name without leaving its folder?
-fn is_file_name(id: &str) -> bool {
+pub(crate) fn is_file_name(id: &str) -> bool {
     !id.is_empty() && !id.contains(['/', '\\', ':']) && !id.contains("..")
 }
 
@@ -295,7 +295,7 @@ pub fn sync_legacy_resources_blocking(game_dir: &std::path::Path, version: &str)
 
 /// The `(hash, size)` of every object of `index` the shared store does not
 /// hold at its full size.
-fn missing_objects(index: &Value) -> Result<Vec<(String, u64)>> {
+pub(crate) fn missing_objects(index: &Value) -> Result<Vec<(String, u64)>> {
     let objects = index
         .get("objects")
         .and_then(|o| o.as_object())
@@ -318,7 +318,7 @@ fn missing_objects(index: &Value) -> Result<Vec<(String, u64)>> {
 
 /// Write `dest` through a temp file of its own, so nobody ever sees a
 /// half-written file and parallel downloads cannot mix.
-fn write_file(dest: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_file(dest: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -457,7 +457,7 @@ const OBJECT_WORKERS: usize = 8;
 /// This many failures in a row mean the host is unreachable: give up
 /// instead of waiting out a timeout for every object.
 const MAX_FAILURES_IN_A_ROW: usize = 8;
-const OBJECT_BASE: &str = "https://resources.download.minecraft.net";
+pub(crate) const OBJECT_BASE: &str = "https://resources.download.minecraft.net";
 
 async fn fetch_object(client: &reqwest::Client, url: &str, size: u64) -> Result<Vec<u8>> {
     let res = client
@@ -645,7 +645,7 @@ pub fn prepare_vanilla_blocking(
     })
 }
 
-fn sha1_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha1_hex(bytes: &[u8]) -> String {
     let mut hasher = Sha1::new();
     hasher.update(bytes);
     hasher.digest().to_string()

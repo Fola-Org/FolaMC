@@ -46,6 +46,10 @@ struct State {
     broken: Vec<String>,
     /// Paths that send their head and then nothing.
     stalled: Vec<String>,
+    /// Paths that answer 404 once.
+    failing_once: Vec<String>,
+    /// Paths that answer a second late.
+    slow: Vec<String>,
     requests: Vec<String>,
 }
 
@@ -84,6 +88,14 @@ impl Server {
         self.state.lock().unwrap().stalled.push(path.to_string());
     }
 
+    pub fn fail_once(&self, path: &str) {
+        self.state.lock().unwrap().failing_once.push(path.to_string());
+    }
+
+    pub fn slow_down(&self, path: &str) {
+        self.state.lock().unwrap().slow.push(path.to_string());
+    }
+
     pub fn requests(&self) -> Vec<String> {
         self.state.lock().unwrap().requests.clone()
     }
@@ -100,15 +112,23 @@ fn answer(mut stream: TcpStream, state: &Mutex<State>) {
     }
     let request = String::from_utf8_lossy(&request).to_string();
     let path = request.split(' ').nth(1).unwrap_or("/").to_string();
-    let (body, broken, stalled) = {
+    let (body, broken, stalled, slow) = {
         let mut state = state.lock().unwrap();
         state.requests.push(path.clone());
+        let failing = state.failing_once.iter().position(|p| *p == path);
+        if let Some(at) = failing {
+            state.failing_once.remove(at);
+        }
         (
-            state.files.get(&path).cloned(),
+            state.files.get(&path).cloned().filter(|_| failing.is_none()),
             state.broken.contains(&path),
             state.stalled.contains(&path),
+            state.slow.contains(&path),
         )
     };
+    if slow {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
     let Some(body) = body else {
         let _ = stream
             .write_all(b"HTTP/1.1 404 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -148,10 +168,15 @@ pub fn archive(files: &[(&str, &[u8])]) -> Vec<u8> {
         .iter()
         .map(|(name, body)| (format!("horizon-build/{name}"), *body))
         .collect();
+    pack(&files)
+}
+
+/// An archive for this platform with `files` as they are named.
+pub fn pack(files: &[(String, &[u8])]) -> Vec<u8> {
     if archive_name().ends_with(".zip") {
-        zip(&files)
+        zip(files)
     } else {
-        tar_gz(&files)
+        tar_gz(files)
     }
 }
 
@@ -253,7 +278,8 @@ fn fake_program() -> &'static PathBuf {
     })
 }
 
-pub const PREPARE_OPTIONS: [&str; 11] = [
+pub const PREPARE_OPTIONS: [&str; 12] = [
+    "--minecraft-dir",
     "--prepare",
     "--server-jar",
     "--version-json",
