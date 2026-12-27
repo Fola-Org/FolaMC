@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 pub mod catalog;
+pub mod host;
 pub mod store;
 
 use crate::config;
@@ -487,6 +488,14 @@ pub struct ServerHost {
     /// Unix seconds the host was created.
     #[serde(default)]
     pub created_unix: u64,
+    /// The shared store's build version this host references
+    /// (`1.21.4-121`) — the folder under `html/download/<software>/`.
+    #[serde(default)]
+    pub engine_version: String,
+    /// The engine's file name inside that shared folder — what the start
+    /// scripts launch. Never copied into the host.
+    #[serde(default)]
+    pub engine_file: String,
 }
 
 /// The longest server name the wizard accepts.
@@ -597,6 +606,8 @@ mod tests {
             offline_accounts: false,
             eula_accepted: true,
             created_unix: 1_700_000_000,
+            engine_version: "1.21.4-121".to_string(),
+            engine_file: "paper-1.21.4-121.jar".to_string(),
         };
         let json = serde_json::to_string(&host).unwrap();
         let back: ServerHost = serde_json::from_str(&json).unwrap();
