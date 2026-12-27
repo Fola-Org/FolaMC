@@ -53,16 +53,6 @@ impl ModpackGroupSelect {
         Self::default()
     }
 
-    /// Open for the pending instance — defaults to No group. Works with
-    /// zero groups (Create new group and No group are always offered).
-    pub(super) fn open_for(&mut self, pending: DestinationPending) {
-        self.open = true;
-        self.pending = Some(pending);
-        self.group = None;
-        self.new_group = false;
-        self.error = None;
-    }
-
     /// Cancel — the pending creation is dropped and the create dialog
     /// (still open underneath) comes back.
     pub(super) fn close(&mut self) {

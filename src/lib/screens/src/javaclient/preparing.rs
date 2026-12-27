@@ -674,7 +674,6 @@ impl JavaClientView {
     }
 
     /// Install the provider + version currently chosen in the two dropdowns.
-    /// The download/progress/finalize path mirrors `pick_java_provider`.
     pub(super) fn install_selected_java(&mut self, cx: &mut Context<Self>) {
         if self.dialogs.java_picker.installing_provider.is_some() {
             return;
@@ -729,72 +728,6 @@ impl JavaClientView {
                 match result {
                     Ok(entry) => {
                         if let Some(exe) = jm::installed_java_exe(&provider, &entry.version) {
-                            let _ = instances::update_instance_by_rel(&rel_dir, |cfg| {
-                                cfg.java_path = Some(exe.to_string_lossy().to_string());
-                            });
-                        }
-                        this.refresh_instances();
-                        this.set_notice(format!("Java {} installed", entry.version), false, cx);
-                        this.dialogs.java_picker.open = false;
-                    }
-                    Err(e) => {
-                        tracing::error!("Java install failed: {e}");
-                        this.set_notice(format!("Java install failed: {e}"), true, cx);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub(super) fn pick_java_provider(&mut self, provider: &'static str, cx: &mut Context<Self>) {
-        if self.dialogs.java_picker.installing_provider.is_some() {
-            return;
-        }
-        let Some(sources) = self.dialogs.java_picker.sources.clone() else {
-            return;
-        };
-        let Some((version, entry)) = sources
-            .java
-            .source
-            .get(provider)
-            .and_then(|m| m.iter().next().map(|(k, v)| (k.clone(), v.clone())))
-        else {
-            return;
-        };
-        let Some(rel_dir) = self.dialogs.java_picker.rel_dir.clone() else {
-            return;
-        };
-
-        self.dialogs.java_picker.installing_provider = Some(provider.to_string());
-        self.dialogs.java_picker.install_fraction = 0.0;
-        cx.notify();
-
-        let progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let total = Arc::new(std::sync::atomic::AtomicU64::new(0));
-        self.java_picker_progress = Some((Arc::clone(&progress), Arc::clone(&total)));
-
-        let exec = cx.background_executor().clone();
-        let link = entry.download_link.clone();
-        cx.spawn(async move |this, cx| {
-            let result = exec.spawn(async move {
-                jm::install_with_progress(provider, &version, &link, {
-                    let progress = Arc::clone(&progress);
-                    let total = Arc::clone(&total);
-                    move |done, tot| {
-                        progress.store(done, std::sync::atomic::Ordering::Relaxed);
-                        total.store(tot, std::sync::atomic::Ordering::Relaxed);
-                    }
-                })
-            });
-            let result = result.await;
-            let _ = this.update(cx, |this, cx| {
-                this.dialogs.java_picker.installing_provider = None;
-                this.java_picker_progress = None;
-                match result {
-                    Ok(entry) => {
-                        if let Some(exe) = jm::installed_java_exe(provider, &entry.version) {
                             let _ = instances::update_instance_by_rel(&rel_dir, |cfg| {
                                 cfg.java_path = Some(exe.to_string_lossy().to_string());
                             });

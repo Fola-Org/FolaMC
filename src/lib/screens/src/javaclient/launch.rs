@@ -142,6 +142,10 @@ impl LaunchStep {
 /// The "Launching Minecraft" popup.
 pub(super) struct LaunchUi {
     pub open: bool,
+    /// The instance folder the launch started for — the offline prompt's
+    /// continue re-reads it after the profile step, so it only exists on
+    /// the offline-login feature (the online path carries its own copy).
+    #[cfg(feature = "offline-login")]
     pub rel: String,
     pub step: LaunchStep,
     /// The profile step 1 loaded (kept for the offline prompt's continue).
@@ -158,6 +162,7 @@ impl LaunchUi {
     pub(super) fn new() -> Self {
         Self {
             open: false,
+            #[cfg(feature = "offline-login")]
             rel: String::new(),
             step: LaunchStep::Profile,
             profile: None,
@@ -245,6 +250,7 @@ impl JavaClientView {
         let cfg = det.cfg.clone();
         self.launch = LaunchUi {
             open: true,
+            #[cfg(feature = "offline-login")]
             rel: rel.to_string(),
             step: LaunchStep::Profile,
             profile: None,
@@ -633,7 +639,7 @@ impl JavaClientView {
     /// The "Launching Minecraft" popup.
     pub(super) fn render_launching_dialog(
         &mut self,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let view = cx.entity().downgrade();
@@ -785,7 +791,7 @@ impl JavaClientView {
         // for this launch and play.
         #[cfg(feature = "offline-login")]
         if offline_prompt {
-            let input = self.ensure_offline_launch_input(window, cx);
+            let input = self.ensure_offline_launch_input(_window, cx);
             let field = TextField::new("java-launch-offline-name", &input)
                 .label("Player name")
                 .w_full()
