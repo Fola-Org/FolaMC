@@ -105,11 +105,22 @@ impl ServerWizard {
         self.pick_mc_version(newest);
     }
 
+    /// Switch to a category's first available software. The version answers
+    /// reset cleanly and fill as soon as that software's index is loaded.
+    pub fn pick_category(&mut self, category: launcher_core::server::SoftwareCategory) {
+        if let Some(software) = launcher_core::server::ServerSoftware::ALL
+            .into_iter()
+            .find(|s| s.category() == category && s.unavailable_reason().is_none())
+        {
+            self.pick_software(software);
+        }
+    }
+
     /// Pick a Minecraft version with its newest modloader.
     pub fn pick_mc_version(&mut self, mc_version: String) {
         self.loader_version = self
             .index()
-            .filter(|_| self.software.takes_loader())
+            .filter(|_| !mc_version.is_empty() && self.software.takes_loader())
             .and_then(|index| {
                 index
                     .loader_versions_for_picker(&mc_version)
@@ -252,6 +263,12 @@ impl JavaClientView {
         // The inputs re-seed from the next wizard's defaults — a stale
         // field must never leak into a fresh wizard.
         self.server_inputs = Default::default();
+        if matches!(
+            self.open_menu,
+            Some("java-server-mc-version-popup" | "java-server-loader-version-popup")
+        ) {
+            self.open_menu = None;
+        }
         cx.notify();
     }
 
@@ -642,7 +659,7 @@ impl JavaClientView {
             let ready = self
                 .server_wizard
                 .as_ref()
-                .map(|w| w.build().is_some())
+                .map(|w| w.software.unavailable_reason().is_none() && w.build().is_some())
                 .unwrap_or(false);
             let mut next = material_button("java-server-wizard-next", ButtonVariant::Filled)
                 .icon(button_icon("arrow_forward"))
@@ -762,14 +779,9 @@ impl JavaClientView {
                                 launcher_core::server::SoftwareCategory::ALL.get(i).copied()
                             {
                                 if let Some(wizard) = this.server_wizard.as_mut() {
-                                    if let Some(software) =
-                                        launcher_core::server::ServerSoftware::ALL
-                                            .into_iter()
-                                            .find(|s| s.category() == category)
-                                    {
-                                        wizard.pick_software(software);
-                                    }
+                                    wizard.pick_category(category);
                                 }
+                                this.open_menu = None;
                                 cx.notify();
                             }
                         }
@@ -819,6 +831,7 @@ impl JavaClientView {
                     if let Some(wizard) = this.server_wizard.as_mut() {
                         wizard.pick_software(software);
                     }
+                    this.open_menu = None;
                     cx.notify();
                 }))
                 .child(
@@ -837,7 +850,9 @@ impl JavaClientView {
             );
         }
 
-        // The version pickers for the picked software.
+        // The version pickers for the picked software. Unavailable software
+        // has no version list — hide the pickers instead of leaving empty
+        // dropdowns behind, and disable any picker with no entries to show.
         let index = wizard
             .indexes
             .iter()
@@ -852,55 +867,14 @@ impl JavaClientView {
             .map(|index| index.loader_versions_for_picker(&wizard.mc_version))
             .unwrap_or_default();
 
-        // The Minecraft version outlined-select.
-        let mc_trigger = material_button("java-server-mc-version", ButtonVariant::Outlined)
-            .w_full()
-            .button_size(ButtonSize::Medium)
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(rem(12.0))
-                    .child(
-                        m3_type(div().flex_1(), TypeRole::BodyLarge)
-                            .text_color(color(ColorRole::ON_SURFACE))
-                            .child(if wizard.mc_version.is_empty() {
-                                "Minecraft version".to_string()
-                            } else {
-                                wizard.mc_version.clone()
-                            }),
-                    )
-                    .child(button_icon("expand_more")),
-            );
-        let mc_menu = MaterialMenu::new("java-server-mc-version-menu")
-            .max_height(320.0)
-            .items(mc_versions.iter().map(|version| {
-                let picked = version.clone();
-                let selected = picked == wizard.mc_version;
-                MaterialMenuItem::new(picked.clone())
-                    .selected(selected)
-                    .leading(button_icon("deployed_code"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(wizard) = this.server_wizard.as_mut() {
-                            wizard.pick_mc_version(picked.clone());
-                        }
-                        cx.notify();
-                    }))
-            }));
-        let mc_popup = MenuPopup::new("java-server-mc-version-popup", mc_trigger, mc_menu)
-            .anchor(Anchor::BottomRight)
-            .open(self.open_menu == Some("java-server-mc-version-popup"))
-            .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-                this.set_menu_open("java-server-mc-version-popup", *open, cx);
-            }));
-
-        // The modloader version outlined-select (Modded/Hybrid only).
-        let loader_section = if wizard.software.takes_loader() {
-            let lv_trigger = material_button("java-server-loader-version", ButtonVariant::Outlined)
+        let version_section = if wizard.software.unavailable_reason().is_some() {
+            None
+        } else {
+            // The Minecraft version outlined-select.
+            let mc_trigger = material_button("java-server-mc-version", ButtonVariant::Outlined)
                 .w_full()
                 .button_size(ButtonSize::Medium)
+                .when(mc_versions.is_empty(), |b| b.disabled(true))
                 .child(
                     div()
                         .w_full()
@@ -911,46 +885,113 @@ impl JavaClientView {
                         .child(
                             m3_type(div().flex_1(), TypeRole::BodyLarge)
                                 .text_color(color(ColorRole::ON_SURFACE))
-                                .child(wizard.loader_version.clone().unwrap_or_else(|| {
-                                    "Modloader version".to_string()
-                                })),
+                                .child(if wizard.mc_version.is_empty() {
+                                    "Minecraft version".to_string()
+                                } else {
+                                    wizard.mc_version.clone()
+                                }),
                         )
                         .child(button_icon("expand_more")),
                 );
-            let lv_menu = MaterialMenu::new("java-server-loader-version-menu")
+            let mc_menu = MaterialMenu::new("java-server-mc-version-menu")
                 .max_height(320.0)
-                .items(loader_versions.iter().map(|version| {
+                .items(mc_versions.iter().map(|version| {
                     let picked = version.clone();
-                    let selected = Some(picked.clone()) == wizard.loader_version;
+                    let selected = picked == wizard.mc_version;
                     MaterialMenuItem::new(picked.clone())
                         .selected(selected)
-                        .leading(button_icon("extension"))
+                        .leading(button_icon("deployed_code"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(wizard) = this.server_wizard.as_mut() {
-                                wizard.loader_version = Some(picked.clone());
+                                wizard.pick_mc_version(picked.clone());
                             }
+                            this.open_menu = None;
                             cx.notify();
                         }))
                 }));
-            let lv_popup = MenuPopup::new("java-server-loader-version-popup", lv_trigger, lv_menu)
+            let mc_popup = MenuPopup::new("java-server-mc-version-popup", mc_trigger, mc_menu)
                 .anchor(Anchor::BottomRight)
-                .open(self.open_menu == Some("java-server-loader-version-popup"))
+                .open(self.open_menu == Some("java-server-mc-version-popup"))
                 .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-                    this.set_menu_open("java-server-loader-version-popup", *open, cx);
+                    this.set_menu_open("java-server-mc-version-popup", *open, cx);
                 }));
-            div()
-                .flex()
-                .flex_col()
-                .gap(rem(8.0))
-                .child(
-                    m3_type(div(), TypeRole::LabelLarge)
-                        .text_color(color(ColorRole::ON_SURFACE))
-                        .child("Modloader version"),
+
+            // The modloader version outlined-select (Modded/Hybrid only).
+            let loader_section = if wizard.software.takes_loader() {
+                let lv_trigger =
+                    material_button("java-server-loader-version", ButtonVariant::Outlined)
+                        .w_full()
+                        .button_size(ButtonSize::Medium)
+                        .when(loader_versions.is_empty(), |b| b.disabled(true))
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(rem(12.0))
+                                .child(
+                                    m3_type(div().flex_1(), TypeRole::BodyLarge)
+                                        .text_color(color(ColorRole::ON_SURFACE))
+                                        .child(wizard.loader_version.clone().unwrap_or_else(|| {
+                                            "Modloader version".to_string()
+                                        })),
+                                )
+                                .child(button_icon("expand_more")),
+                        );
+                let lv_menu = MaterialMenu::new("java-server-loader-version-menu")
+                    .max_height(320.0)
+                    .items(loader_versions.iter().map(|version| {
+                        let picked = version.clone();
+                        let selected = Some(picked.clone()) == wizard.loader_version;
+                        MaterialMenuItem::new(picked.clone())
+                            .selected(selected)
+                            .leading(button_icon("extension"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(wizard) = this.server_wizard.as_mut() {
+                                    wizard.loader_version = Some(picked.clone());
+                                }
+                                this.open_menu = None;
+                                cx.notify();
+                            }))
+                    }));
+                let lv_popup =
+                    MenuPopup::new("java-server-loader-version-popup", lv_trigger, lv_menu)
+                        .anchor(Anchor::BottomRight)
+                        .open(self.open_menu == Some("java-server-loader-version-popup"))
+                        .on_open_change(cx.listener(|this, open: &bool, _, cx| {
+                            this.set_menu_open("java-server-loader-version-popup", *open, cx);
+                        }));
+                Some(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(rem(8.0))
+                        .child(
+                            m3_type(div(), TypeRole::LabelLarge)
+                                .text_color(color(ColorRole::ON_SURFACE))
+                                .child("Modloader version"),
+                        )
+                        .child(lv_popup),
                 )
-                .child(lv_popup)
-                .into_any_element()
-        } else {
-            div().into_any_element()
+            } else {
+                None
+            };
+
+            Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(rem(8.0))
+                    .child(
+                        m3_type(div(), TypeRole::LabelLarge)
+                            .text_color(color(ColorRole::ON_SURFACE))
+                            .child("Minecraft version"),
+                    )
+                    .child(mc_popup)
+                    .when_some(loader_section, |col, loader| col.child(loader))
+                    .into_any_element(),
+            )
         };
 
         let index_hint = match (&index, launcher_core::server::sources::live_source_label(wizard.software)) {
@@ -1006,13 +1047,7 @@ impl JavaClientView {
             )
             .child(chips)
             .child(cards)
-            .child(
-                m3_type(div(), TypeRole::LabelLarge)
-                    .text_color(color(ColorRole::ON_SURFACE))
-                    .child("Minecraft version"),
-            )
-            .child(mc_popup)
-            .child(loader_section)
+            .when_some(version_section, |col, versions| col.child(versions))
             .when_some(index_hint, |col, hint| col.child(hint))
             .into_any_element()
     }
@@ -2143,7 +2178,6 @@ impl JavaClientView {
 fn category_icon(category: launcher_core::server::SoftwareCategory) -> &'static str {
     match category {
         launcher_core::server::SoftwareCategory::Official => "shield",
-        launcher_core::server::SoftwareCategory::Plugin => "extension",
         launcher_core::server::SoftwareCategory::OptimizedPlugin => "bolt",
         launcher_core::server::SoftwareCategory::Modded => "deployed_code",
         launcher_core::server::SoftwareCategory::Hybrid => "science",
@@ -2207,9 +2241,50 @@ mod tests {
         let mut wizard = ServerWizard::default();
         let vanilla = index(ServerSoftware::Vanilla, &[("26.4.1", None)]);
         wizard.index_loaded(ServerSoftware::Vanilla, Ok(vanilla));
-        wizard.pick_software(ServerSoftware::Spigot);
-        assert_eq!(wizard.software, ServerSoftware::Spigot);
+        assert_eq!(wizard.mc_version, "26.4.1");
+        wizard.pick_software(ServerSoftware::Bedrock);
+        assert_eq!(wizard.software, ServerSoftware::Bedrock);
+        assert!(wizard.software.unavailable_reason().is_some());
+        assert!(wizard.mc_version.is_empty());
+        assert!(wizard.loader_version.is_none());
         assert!(wizard.build().is_none());
+    }
+
+    #[test]
+    fn switching_categories_picks_an_available_default() {
+        use launcher_core::server::SoftwareCategory;
+
+        let mut wizard = ServerWizard::default();
+        let forge = index(ServerSoftware::Forge, &[("1.21.4", Some("54.1.0"))]);
+        wizard.index_loaded(ServerSoftware::Forge, Ok(forge));
+        wizard.pick_category(SoftwareCategory::Modded);
+        assert_eq!(wizard.category, SoftwareCategory::Modded);
+        assert_eq!(wizard.software, ServerSoftware::Forge);
+        assert_eq!(wizard.mc_version, "1.21.4");
+        assert_eq!(wizard.loader_version.as_deref(), Some("54.1.0"));
+
+        // Switching to a loader-less family clears the modloader answer.
+        let paper = index(ServerSoftware::Paper, &[("1.21.4", None)]);
+        wizard.index_loaded(ServerSoftware::Paper, Ok(paper));
+        wizard.pick_category(SoftwareCategory::OptimizedPlugin);
+        assert_eq!(wizard.software, ServerSoftware::Paper);
+        assert_eq!(wizard.mc_version, "1.21.4");
+        assert!(wizard.loader_version.is_none());
+        assert!(wizard.build().is_some());
+
+        // A category whose index has not arrived yet waits for it to fill.
+        wizard.pick_category(SoftwareCategory::Hybrid);
+        assert_eq!(wizard.software, ServerSoftware::Arclight);
+        assert!(wizard.mc_version.is_empty());
+        assert!(wizard.build().is_none());
+        let arclight = index(
+            ServerSoftware::Arclight,
+            &[("1.21.1", Some("neoforge-1.0.1"))],
+        );
+        wizard.index_loaded(ServerSoftware::Arclight, Ok(arclight));
+        assert_eq!(wizard.mc_version, "1.21.1");
+        assert_eq!(wizard.loader_version.as_deref(), Some("neoforge-1.0.1"));
+        assert!(wizard.build().is_some());
     }
 
     #[test]

@@ -1022,8 +1022,6 @@ fn parse_software(input: &str) -> Option<ServerSoftware> {
     match needle.as_str() {
         "minecraft" | "vanilla" => Some(ServerSoftware::Vanilla),
         "bedrock" => Some(ServerSoftware::Bedrock),
-        "bukkit" | "craftbukkit" => Some(ServerSoftware::CraftBukkit),
-        "spigot" => Some(ServerSoftware::Spigot),
         "paper" | "papermc" => Some(ServerSoftware::Paper),
         "purpur" => Some(ServerSoftware::Purpur),
         "pufferfish" => Some(ServerSoftware::Pufferfish),
@@ -1035,7 +1033,6 @@ fn parse_software(input: &str) -> Option<ServerSoftware> {
         "quilt" => Some(ServerSoftware::Quilt),
         "arclight" => Some(ServerSoftware::Arclight),
         "mohist" => Some(ServerSoftware::Mohist),
-        "cardboard" => Some(ServerSoftware::Cardboard),
         "pumpkin" | "pumpkinmc" => Some(ServerSoftware::Pumpkin),
         "steel" | "steelmc" => Some(ServerSoftware::Steel),
         "horizon" | "horizon-server" => Some(ServerSoftware::Horizon),

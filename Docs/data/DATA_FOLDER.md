@@ -221,8 +221,8 @@ launcher/server/
 - Forge, NeoForge and Quilt share only their installer: it runs once in
   the new host folder and leaves its libraries there. Its output is in
   `logs/installer.log`.
-- Bedrock, CraftBukkit, Spigot, CardBoard, Horizon Server and Sunrise
-  Server are listed but cannot be created yet.
+- Bedrock, Horizon Server and Sunrise Server are listed but cannot be
+  created yet.
 - Deleting a host removes only its `hosts/<name>/` folder — other hosts
   may share the same engine build in `html/download/`.
 - Rust-based engines (Pumpkin, Steel, Horizon, Sunrise) use the exact

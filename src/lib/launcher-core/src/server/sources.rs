@@ -64,12 +64,7 @@ pub fn live_source_label(software: ServerSoftware) -> Option<&'static str> {
         ServerSoftware::Mohist => Some("Mohist API"),
         ServerSoftware::Pumpkin => Some("Pumpkin releases"),
         ServerSoftware::Steel => Some("SteelMC releases"),
-        ServerSoftware::Bedrock
-        | ServerSoftware::CraftBukkit
-        | ServerSoftware::Spigot
-        | ServerSoftware::Cardboard
-        | ServerSoftware::Horizon
-        | ServerSoftware::Sunrise => None,
+        ServerSoftware::Bedrock | ServerSoftware::Horizon | ServerSoftware::Sunrise => None,
     }
 }
 

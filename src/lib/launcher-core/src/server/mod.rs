@@ -80,18 +80,16 @@ pub fn host_dir(name: &str) -> Result<PathBuf> {
 
 // ─── Software categories ───────────────────────────────────────────────────
 
-/// The six software families the wizard's first page groups by.
+/// The five software families the wizard's first page groups by.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum SoftwareCategory {
     /// Mojang's own servers: Vanilla + Bedrock.
     Official,
-    /// The classic plugin servers: CraftBukkit, Spigot.
-    Plugin,
     /// The performance plugin servers: Paper, Purpur, Pufferfish, Leaf, Folia.
     OptimizedPlugin,
     /// The modded servers: Forge, NeoForge, Fabric, Quilt.
     Modded,
-    /// Forge + plugin hybrids: Arclight, Mohist, CardBoard.
+    /// Forge + plugin hybrids: Arclight, Mohist.
     Hybrid,
     /// The Rust-written engines: Pumpkin, Steel, Horizon, Sunrise.
     RustBased,
@@ -99,9 +97,8 @@ pub enum SoftwareCategory {
 
 impl SoftwareCategory {
     /// Every category, in the wizard's display order.
-    pub const ALL: [SoftwareCategory; 6] = [
+    pub const ALL: [SoftwareCategory; 5] = [
         SoftwareCategory::Official,
-        SoftwareCategory::Plugin,
         SoftwareCategory::OptimizedPlugin,
         SoftwareCategory::Modded,
         SoftwareCategory::Hybrid,
@@ -112,7 +109,6 @@ impl SoftwareCategory {
     pub fn label(self) -> &'static str {
         match self {
             SoftwareCategory::Official => "Official",
-            SoftwareCategory::Plugin => "Plugin Server",
             SoftwareCategory::OptimizedPlugin => "Optimized Plugin Server",
             SoftwareCategory::Modded => "Modded Server",
             SoftwareCategory::Hybrid => "Hybrid Server",
@@ -123,7 +119,7 @@ impl SoftwareCategory {
 
 // ─── Software ──────────────────────────────────────────────────────────────
 
-/// Every server software the wizard offers — 20 entries across the six
+/// Every server software the wizard offers — 17 entries across the five
 /// [`SoftwareCategory`] families. Serialized as its snake_case slug
 /// (`"paper"`, `"steel"`…), so a manifest reads the same as the folders.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -131,8 +127,6 @@ impl SoftwareCategory {
 pub enum ServerSoftware {
     Vanilla,
     Bedrock,
-    CraftBukkit,
-    Spigot,
     Paper,
     Purpur,
     Pufferfish,
@@ -144,7 +138,6 @@ pub enum ServerSoftware {
     Quilt,
     Arclight,
     Mohist,
-    Cardboard,
     Pumpkin,
     Steel,
     Horizon,
@@ -153,11 +146,9 @@ pub enum ServerSoftware {
 
 impl ServerSoftware {
     /// Every software, in the catalogue's display order.
-    pub const ALL: [ServerSoftware; 20] = [
+    pub const ALL: [ServerSoftware; 17] = [
         ServerSoftware::Vanilla,
         ServerSoftware::Bedrock,
-        ServerSoftware::CraftBukkit,
-        ServerSoftware::Spigot,
         ServerSoftware::Paper,
         ServerSoftware::Purpur,
         ServerSoftware::Pufferfish,
@@ -169,7 +160,6 @@ impl ServerSoftware {
         ServerSoftware::Quilt,
         ServerSoftware::Arclight,
         ServerSoftware::Mohist,
-        ServerSoftware::Cardboard,
         ServerSoftware::Pumpkin,
         ServerSoftware::Steel,
         ServerSoftware::Horizon,
@@ -181,8 +171,6 @@ impl ServerSoftware {
         match self {
             ServerSoftware::Vanilla => "vanilla",
             ServerSoftware::Bedrock => "bedrock",
-            ServerSoftware::CraftBukkit => "craftbukkit",
-            ServerSoftware::Spigot => "spigot",
             ServerSoftware::Paper => "paper",
             ServerSoftware::Purpur => "purpur",
             ServerSoftware::Pufferfish => "pufferfish",
@@ -194,7 +182,6 @@ impl ServerSoftware {
             ServerSoftware::Quilt => "quilt",
             ServerSoftware::Arclight => "arclight",
             ServerSoftware::Mohist => "mohist",
-            ServerSoftware::Cardboard => "cardboard",
             ServerSoftware::Pumpkin => "pumpkin",
             ServerSoftware::Steel => "steelmc",
             ServerSoftware::Horizon => "horizon",
@@ -207,8 +194,6 @@ impl ServerSoftware {
         match self {
             ServerSoftware::Vanilla => "Minecraft Vanilla",
             ServerSoftware::Bedrock => "Minecraft Bedrock",
-            ServerSoftware::CraftBukkit => "CraftBukkit",
-            ServerSoftware::Spigot => "Spigot",
             ServerSoftware::Paper => "PaperMC",
             ServerSoftware::Purpur => "Purpur",
             ServerSoftware::Pufferfish => "Pufferfish",
@@ -220,7 +205,6 @@ impl ServerSoftware {
             ServerSoftware::Quilt => "Quilt",
             ServerSoftware::Arclight => "Arclight",
             ServerSoftware::Mohist => "Mohist",
-            ServerSoftware::Cardboard => "CardBoard",
             ServerSoftware::Pumpkin => "PumpkinMC",
             ServerSoftware::Steel => "SteelMC",
             ServerSoftware::Horizon => "Horizon Server",
@@ -232,7 +216,6 @@ impl ServerSoftware {
     pub fn category(self) -> SoftwareCategory {
         match self {
             ServerSoftware::Vanilla | ServerSoftware::Bedrock => SoftwareCategory::Official,
-            ServerSoftware::CraftBukkit | ServerSoftware::Spigot => SoftwareCategory::Plugin,
             ServerSoftware::Paper
             | ServerSoftware::Purpur
             | ServerSoftware::Pufferfish
@@ -242,9 +225,7 @@ impl ServerSoftware {
             | ServerSoftware::NeoForge
             | ServerSoftware::Fabric
             | ServerSoftware::Quilt => SoftwareCategory::Modded,
-            ServerSoftware::Arclight | ServerSoftware::Mohist | ServerSoftware::Cardboard => {
-                SoftwareCategory::Hybrid
-            }
+            ServerSoftware::Arclight | ServerSoftware::Mohist => SoftwareCategory::Hybrid,
             ServerSoftware::Pumpkin
             | ServerSoftware::Steel
             | ServerSoftware::Horizon
@@ -281,12 +262,6 @@ impl ServerSoftware {
         match self {
             ServerSoftware::Bedrock => {
                 Some("Bedrock ships as an archive with its own settings format")
-            }
-            ServerSoftware::CraftBukkit | ServerSoftware::Spigot => {
-                Some("SpigotMC offers no downloads — it has to be built with BuildTools")
-            }
-            ServerSoftware::Cardboard => {
-                Some("CardBoard is a Fabric mod — it needs a Fabric server around it")
             }
             ServerSoftware::Horizon | ServerSoftware::Sunrise => {
                 Some("this engine needs game files prepared before it can start")
@@ -568,7 +543,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_catalogue_has_20_unique_entries() {
+    fn the_catalogue_has_17_unique_entries() {
         let mut slugs = Vec::new();
         let mut labels = Vec::new();
         for software in ServerSoftware::ALL {
@@ -579,8 +554,8 @@ mod tests {
         labels.sort_unstable();
         slugs.dedup();
         labels.dedup();
-        assert_eq!(slugs.len(), 20, "every slug is unique");
-        assert_eq!(labels.len(), 20, "every label is unique");
+        assert_eq!(slugs.len(), 17, "every slug is unique");
+        assert_eq!(labels.len(), 17, "every label is unique");
     }
 
     #[test]
@@ -588,15 +563,14 @@ mod tests {
         let count =
             |category| ServerSoftware::ALL.iter().filter(|s| s.category() == category).count();
         assert_eq!(count(SoftwareCategory::Official), 2);
-        assert_eq!(count(SoftwareCategory::Plugin), 2);
         assert_eq!(count(SoftwareCategory::OptimizedPlugin), 5);
         assert_eq!(count(SoftwareCategory::Modded), 4);
-        assert_eq!(count(SoftwareCategory::Hybrid), 3);
+        assert_eq!(count(SoftwareCategory::Hybrid), 2);
         assert_eq!(count(SoftwareCategory::RustBased), 4);
         assert_eq!(
             ServerSoftware::ALL.len(),
-            2 + 2 + 5 + 4 + 3 + 4,
-            "the six families cover every entry"
+            2 + 5 + 4 + 2 + 4,
+            "the five families cover every entry"
         );
     }
 
