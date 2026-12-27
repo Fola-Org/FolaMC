@@ -1,12 +1,12 @@
 //! The content page of a Horizon project, and where packs from Modrinth and
 //! CurseForge go in Rust mode.
 
-use super::rust_content::{body_text, content_row, message_box, section_label};
+use super::rust_content::{body_text, content_row, message_box, scrolling, section_label};
 use super::rust_discover::day_label;
 use super::rust_packs::PackSource;
 use super::settings::human_bytes;
 use super::*;
-use crate::launcher::java::modinstall::InstalledOrigin;
+use crate::launcher::java::modinstall::{InstalledOrigin, ModFiles};
 use crate::launcher::rust::content::{
     install_blocking, install_catalog_pack_blocking, pack_games, plan_blocking, InstallRequest,
 };
@@ -72,6 +72,14 @@ fn without_links(line: &str) -> String {
         rest = &link[end + 1..];
     }
     out + rest
+}
+
+/// Some projects also come as a Java mod; Horizon only reads the packs.
+pub(super) fn keep_packs(files: &mut ModFiles) {
+    files.files.retain(|file| file.filename.to_ascii_lowercase().ends_with(".zip"));
+    files.loaders.clear();
+    let left = &files.files;
+    files.game_versions.retain(|game| left.iter().any(|file| file.game_versions.contains(game)));
 }
 
 /// Why nobody can install this version, whatever the instance.
@@ -202,7 +210,11 @@ impl JavaClientView {
         );
     }
 
-    pub(super) fn render_rust_page(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_rust_page(
+        &mut self,
+        room: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let page = self.rust_content.page.as_ref()?;
         let (id, picked, picking) = (page.id.clone(), page.version, page.picking);
         let page_error = page.error.clone();
@@ -259,7 +271,7 @@ impl JavaClientView {
             .width(720.0)
             .headline(project.name.clone())
             .close_button("Close")
-            .content(dialog_content(content))
+            .content(scrolling("java-rust-page-scroll", room, content))
             .action(
                 material_button("java-rust-page-close", ButtonVariant::Text)
                     .child("Close")
@@ -592,7 +604,30 @@ fn version_facts(index: &Index, project: &Project, version: &Version) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{plain_text, plays_on};
+    use super::{keep_packs, plain_text, plays_on, ModFiles};
+    use crate::launcher::java::modinstall::ModFile;
+
+    #[test]
+    fn a_pack_that_is_also_a_java_mod_only_offers_the_pack() {
+        let file = |filename: &str, game: &str| ModFile {
+            label: filename.into(),
+            filename: filename.into(),
+            url: String::new(),
+            size: 1,
+            game_versions: vec![game.into()],
+            loaders: vec!["Fabric".into()],
+            date_published: String::new(),
+            downloads: 0,
+        };
+        let mut files = ModFiles {
+            files: vec![file("a.jar", "26.4"), file("a.zip", "26.3")],
+            game_versions: vec!["26.4".into(), "26.3".into()],
+            loaders: vec!["Fabric".into()],
+        };
+        keep_packs(&mut files);
+        assert_eq!(files.game_versions, ["26.3"]);
+        assert_eq!(files.matching("26.3", "Any")[0].filename, "a.zip");
+    }
 
     #[test]
     fn markdown_reads_as_text() {

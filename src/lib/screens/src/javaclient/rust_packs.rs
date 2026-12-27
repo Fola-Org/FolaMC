@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use super::modpack_groupselect::DestinationPending;
-use super::rust_content::{body_text, message_box, section_label, COMING_SOON};
+use super::rust_content::{body_text, message_box, scrolling, section_label, COMING_SOON};
 use super::rust_page::plays_on;
 use super::*;
 use crate::launcher::java::launch::active_launch_account;
@@ -222,7 +222,11 @@ impl JavaClientView {
         }
     }
 
-    pub(super) fn render_rust_pack(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_rust_pack(
+        &mut self,
+        room: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let preview = self.rust_content.pack.as_ref()?.preview.clone();
         let has_native = !preview.native_mods.is_empty();
         let mut facts = vec![format!("Minecraft {}", preview.game_version)];
@@ -255,7 +259,7 @@ impl JavaClientView {
             .size(DialogSize::Medium)
             .width(560.0)
             .headline(format!("{} {}", preview.name, preview.version).trim().to_string())
-            .content(dialog_content(body))
+            .content(scrolling("java-rust-pack-scroll", room, body))
             .action(
                 material_button("java-rust-pack-cancel", ButtonVariant::Text)
                     .child("Cancel")

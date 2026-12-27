@@ -2268,13 +2268,19 @@ impl JavaClientView {
             .child(
                 m3_type(div(), TypeRole::BodyMedium)
                     .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                    .child("Escaping another launcher?"),
+                    .child(match self.engine {
+                        Engine::Java => "Escaping another launcher?",
+                        Engine::Rust => "Already have a modpack?",
+                    }),
             )
             .child(
                 material_button("java-import-launcher", ButtonVariant::Tonal)
                     .button_size(ButtonSize::Medium)
                     .icon(button_icon("download"))
-                    .child("Import from launcher")
+                    .child(match self.engine {
+                        Engine::Java => "Import from launcher",
+                        Engine::Rust => "Import a modpack",
+                    })
                     .on_click(cx.listener(|this, _, _, cx| this.open_import_dialog(cx))),
             );
 
@@ -2864,7 +2870,9 @@ impl JavaClientView {
         };
 
         // ── Header row: title block + result count ─────────────────────────
+        let is_placeholder = rust_kind.is_some() && !self.rust_content.provider.is_available();
         let result_count = match kind {
+            _ if is_placeholder => String::new(),
             Some(_) => format!("{total} projects"),
             None => "No feed yet".to_string(),
         };
@@ -3163,7 +3171,7 @@ impl JavaClientView {
                     )
                     .child(search_row)
                     .child(tabs_shelf)
-                    .child(controls)
+                    .when(!is_placeholder, |el| el.child(controls))
                     .child(content),
             )
             .into_any_element()
@@ -3739,7 +3747,7 @@ impl Render for JavaClientView {
         } else {
             div().into_any_element()
         };
-        let rust_dialogs = self.render_rust_dialogs(cx);
+        let rust_dialogs = self.render_rust_dialogs(window, cx);
         // The Discover mod page (opened by a mod's Install button).
         let mod_page_dialog = if self.mod_page.open {
             self.render_mod_page(window, cx).into_any_element()

@@ -1,7 +1,7 @@
 //! The update check of a Rust instance: Horizon content against the index,
 //! resource packs against Modrinth and CurseForge.
 
-use super::rust_content::{content_row, message_box, TaskHandle};
+use super::rust_content::{content_row, message_box, scrolling, TaskHandle};
 use super::*;
 use crate::launcher::rust::content::{
     find_catalog_updates_blocking, find_updates_blocking, plan_blocking, update_blocking,
@@ -170,7 +170,11 @@ impl JavaClientView {
         }
     }
 
-    pub(super) fn render_rust_updates(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_rust_updates(
+        &mut self,
+        room: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let state = self.rust_content.updates.as_ref()?;
         let (checking, updates) = (state.checking, state.updates.clone());
         let mut body = div().flex().flex_col().gap(rem(12.0));
@@ -224,7 +228,7 @@ impl JavaClientView {
             .width(560.0)
             .headline("Updates")
             .close_button("Close")
-            .content(dialog_content(body))
+            .content(scrolling("java-rust-updates-scroll", room, body))
             .on_dismiss(move |_window, cx| {
                 let _ = view.update(cx, close);
             });

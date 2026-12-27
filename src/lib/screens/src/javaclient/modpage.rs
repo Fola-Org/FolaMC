@@ -197,7 +197,10 @@ impl JavaClientView {
                     return;
                 }
                 match result {
-                    Ok(files) => {
+                    Ok(mut files) => {
+                        if this.engine == Engine::Rust {
+                            super::rust_page::keep_packs(&mut files);
+                        }
                         // Defaults: the item's primary loader when the
                         // provider has files for it, else the first loader;
                         // then the newest game version that loader covers.

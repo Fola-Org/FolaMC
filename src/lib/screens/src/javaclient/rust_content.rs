@@ -16,6 +16,8 @@ use crate::launcher::rust::release::Cancelled;
 pub(super) const COMING_SOON: &str = "Coming in 0.1.3";
 /// The index is rebuilt hourly; a list this old is checked again.
 const STALE_MS: f64 = 600_000.0;
+/// The height a dialog needs besides its content: title, buttons, margins.
+const DIALOG_CHROME: Pixels = px(240.0);
 
 pub(super) struct RustContent {
     pub provider: Provider,
@@ -262,13 +264,18 @@ impl JavaClientView {
     }
 
     /// Every Rust mode content dialog that is open, the topmost last.
-    pub(super) fn render_rust_dialogs(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn render_rust_dialogs(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let room = window.viewport_size().height - DIALOG_CHROME;
         let mut layers = Vec::new();
-        layers.extend(self.render_rust_page(cx));
-        layers.extend(self.render_rust_updates(cx));
-        layers.extend(self.render_rust_pack(cx));
+        layers.extend(self.render_rust_page(room, cx));
+        layers.extend(self.render_rust_updates(room, cx));
+        layers.extend(self.render_rust_pack(room, cx));
         layers.extend(self.render_rust_task(cx));
-        layers.extend(self.render_rust_confirm(cx));
+        layers.extend(self.render_rust_confirm(room, cx));
         layers
     }
 
@@ -309,7 +316,7 @@ impl JavaClientView {
         cx.notify();
     }
 
-    fn render_rust_confirm(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_rust_confirm(&mut self, room: Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
         let confirm = self.rust_content.confirm.as_ref()?;
         let view = cx.entity().downgrade();
         let yes = confirm.yes.as_ref().map(|(label, _)| label.clone());
@@ -318,7 +325,7 @@ impl JavaClientView {
             .size(DialogSize::Medium)
             .width(480.0)
             .headline(confirm.title.clone())
-            .content(dialog_content(body_text(confirm.text.clone())))
+            .content(scrolling("java-rust-confirm-scroll", room, body_text(confirm.text.clone())))
             .action(
                 material_button("java-rust-confirm-no", ButtonVariant::Text)
                     .child(no)
@@ -345,6 +352,17 @@ impl JavaClientView {
 }
 
 // ─── Shared looks ───────────────────────────────────────────────────────────
+
+/// A dialog's content, scrolling once it is taller than `room`.
+pub(super) fn scrolling(id: &'static str, room: Pixels, content: impl IntoElement) -> AnyElement {
+    div()
+        .id(id)
+        .w_full()
+        .max_h(room.max(px(160.0)))
+        .overflow_y_scroll()
+        .child(dialog_content(content))
+        .into_any_element()
+}
 
 pub(super) fn body_text(text: impl Into<SharedString>) -> Div {
     m3_type(div(), TypeRole::BodyMedium)

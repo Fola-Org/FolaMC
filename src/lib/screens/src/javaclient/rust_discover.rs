@@ -117,7 +117,7 @@ impl JavaClientView {
 
     pub(super) fn rust_source_switch(&self, cx: &mut Context<Self>) -> AnyElement {
         let view = cx.entity().downgrade();
-        ConnectedButtonGroup::new("java-discover-provider", "Content source")
+        let switch = ConnectedButtonGroup::new("java-discover-provider", "Content source")
             .options(Provider::ALL.map(|provider| (provider_id(provider), provider.label())))
             .icon("horizon", button_icon("public"))
             .icon("sunrise", button_icon("light_mode"))
@@ -131,7 +131,14 @@ impl JavaClientView {
                         this.rust_filter_changed(cx);
                     }
                 });
-            })
+            });
+        // Without this row the segments would squeeze the search field away.
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .flex_shrink_0()
+            .child(switch)
             .into_any_element()
     }
 
