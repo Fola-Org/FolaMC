@@ -100,6 +100,15 @@ impl<'a> Reporter<'a> {
 /// One preparation at a time in this launcher.
 static PREPARING: Mutex<()> = Mutex::new(());
 
+/// Keeps preparations from starting; `None` while one runs.
+pub(crate) fn hold_preparations() -> Option<MutexGuard<'static, ()>> {
+    match PREPARING.try_lock() {
+        Ok(turn) => Some(turn),
+        Err(TryLockError::Poisoned(turn)) => Some(turn.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
+    }
+}
+
 fn wait_for_turn(cancel: &AtomicBool) -> Result<MutexGuard<'static, ()>> {
     const POLL: Duration = Duration::from_millis(100);
     loop {

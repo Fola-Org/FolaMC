@@ -189,7 +189,7 @@ pub fn build_with(
     build_new(helper, request, dirs, cancel, progress)
 }
 
-fn only_build() -> Result<MutexGuard<'static, ()>, NativeError> {
+pub(crate) fn only_build() -> Result<MutexGuard<'static, ()>, NativeError> {
     match BUILDING.try_lock() {
         Ok(guard) => Ok(guard),
         Err(TryLockError::Poisoned(poisoned)) => Ok(poisoned.into_inner()),

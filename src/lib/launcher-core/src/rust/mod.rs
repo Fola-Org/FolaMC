@@ -5,5 +5,7 @@ pub mod index;
 pub mod launch;
 pub mod modpack;
 pub mod native;
+pub mod options;
 pub mod prepare;
 pub mod release;
+pub mod storage;
