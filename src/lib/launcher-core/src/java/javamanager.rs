@@ -294,6 +294,8 @@ pub fn install(
         } else {
             let archive = download_archive(download_link, &tmp, on_progress)?;
             extract_archive(&archive, &tmp)?;
+            std::fs::remove_file(&archive)
+                .with_context(|| format!("removing {}", archive.display()))?;
             flatten_single_root(&tmp)?;
         }
 
