@@ -6,7 +6,7 @@ mod support;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ed25519_dalek::{Signer, SigningKey};
 use launcher_core::rust::native::{
-    fetch_helper, helper_asset, verify_sums, HelperSource, NativeDirs, NativeError, HORIZON_KEYS,
+    fetch_helper, helper_asset, verify_sums, HelperSource, NativeDirs, NativeError,
 };
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -35,17 +35,18 @@ const SIGNATURE: &str =
 
 #[test]
 fn horizons_own_signature_is_accepted_and_nothing_else() {
-    let sums = verify_sums("launcher@0.2.139", SUMS.as_bytes(), SIGNATURE, &HORIZON_KEYS).unwrap();
+    let keys = HelperSource::horizon().keys;
+    let sums = verify_sums("launcher@0.2.139", SUMS.as_bytes(), SIGNATURE.as_bytes(), &keys).unwrap();
     assert_eq!(sums.len(), 10);
     assert_eq!(sums["horizon-launcher-windows-x64.zip"][..8], *"aaccd786");
 
     let changed = SUMS.replacen('5', "6", 1);
-    let other_key = SigningKey::from_bytes(&[7; 32]).verifying_key().to_bytes();
+    let other_key = SigningKey::from_bytes(&[7; 32]).verifying_key();
     let refused = [
-        verify_sums("launcher@0.2.138", SUMS.as_bytes(), SIGNATURE, &HORIZON_KEYS),
-        verify_sums("launcher@0.2.139", changed.as_bytes(), SIGNATURE, &HORIZON_KEYS),
-        verify_sums("launcher@0.2.139", SUMS.as_bytes(), SIGNATURE, &[other_key]),
-        verify_sums("launcher@0.2.139", SUMS.as_bytes(), "", &HORIZON_KEYS),
+        verify_sums("launcher@0.2.138", SUMS.as_bytes(), SIGNATURE.as_bytes(), &keys),
+        verify_sums("launcher@0.2.139", changed.as_bytes(), SIGNATURE.as_bytes(), &keys),
+        verify_sums("launcher@0.2.139", SUMS.as_bytes(), SIGNATURE.as_bytes(), &[STANDARD.encode(other_key)]),
+        verify_sums("launcher@0.2.139", SUMS.as_bytes(), b"", &keys),
     ];
     assert!(refused.iter().all(Result::is_err));
 }
@@ -138,7 +139,7 @@ fn source(server: &Server, key: &SigningKey) -> HelperSource {
     HelperSource {
         releases: format!("{}/releases", server.url),
         downloads: format!("{}/download", server.url),
-        keys: vec![key.verifying_key().to_bytes()],
+        keys: vec![STANDARD.encode(key.verifying_key())],
     }
 }
 

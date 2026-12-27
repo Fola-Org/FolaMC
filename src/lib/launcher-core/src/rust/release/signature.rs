@@ -6,7 +6,7 @@ use base64::Engine as _;
 use ed25519_dalek::{Signature, VerifyingKey};
 
 /// Horizon's release keys (its crates/horizon-release-sign/release-keys.txt).
-pub(super) const RELEASE_KEYS: [&str; 2] = [
+pub(crate) const RELEASE_KEYS: [&str; 2] = [
     "MU4oiIQcCxkZvbwSjjXs7SySCuM6ywRQ3nGaJYZG0gw=",
     "m++JJAsVOqwwVfOArWR4yvwctB7mxJbeapvFs2ZcUfw=",
 ];
@@ -18,7 +18,7 @@ fn verifying_key(key: &str) -> Option<VerifyingKey> {
 
 /// Is `sums` signed for `tag`? `signatures` holds one base64 signature per
 /// line; one line by one of `keys` is enough.
-pub(super) fn is_signed(sums: &[u8], signatures: &[u8], tag: &str, keys: &[String]) -> bool {
+pub(crate) fn is_signed(sums: &[u8], signatures: &[u8], tag: &str, keys: &[String]) -> bool {
     let message = [format!("horizon release {tag}\n").as_bytes(), sums].concat();
     let keys: Vec<VerifyingKey> = keys.iter().filter_map(|key| verifying_key(key)).collect();
     String::from_utf8_lossy(signatures)

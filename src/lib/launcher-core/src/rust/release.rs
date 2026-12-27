@@ -6,7 +6,7 @@
 //! Every call here blocks: use a background executor.
 
 pub(crate) mod fetch;
-mod signature;
+pub(crate) mod signature;
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::Value;

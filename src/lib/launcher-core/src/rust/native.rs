@@ -14,7 +14,7 @@ mod publish;
 mod workspace;
 mod worlds;
 
-pub use helper::{fetch_helper, helper_asset, verify_sums, Helper, HelperSource, HORIZON_KEYS};
+pub use helper::{fetch_helper, helper_asset, verify_sums, Helper, HelperSource};
 pub use mods::{build_name, read_native_mods, NativeMod};
 pub use publish::{find_build, remove_build};
 

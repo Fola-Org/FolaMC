@@ -5,9 +5,8 @@ use super::mods::sha256;
 use super::{NativeDirs, NativeError, NativeProgress};
 use crate::java::catalog::http_download_client;
 use crate::java::javamanager::{extract_tar_stream, extract_zip};
+use crate::rust::release::signature::{is_signed, RELEASE_KEYS};
 use anyhow::{ensure, Context, Result};
-use base64::{engine::general_purpose::STANDARD, Engine};
-use ed25519_dalek::{Signature, VerifyingKey};
 use futures_util::future::{select, Either};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -16,17 +15,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-/// The keys Horizon signs its releases with.
-pub const HORIZON_KEYS: [[u8; 32]; 2] = [
-    [
-        0x31, 0x4e, 0x28, 0x88, 0x84, 0x1c, 0x0b, 0x19, 0x19, 0xbd, 0xbc, 0x12, 0x8e, 0x35, 0xec, 0xed,
-        0x2c, 0x92, 0x0a, 0xe3, 0x3a, 0xcb, 0x04, 0x50, 0xde, 0x71, 0x9a, 0x25, 0x86, 0x46, 0xd2, 0x0c,
-    ],
-    [
-        0x9b, 0xef, 0x89, 0x24, 0x0b, 0x15, 0x3a, 0xac, 0x30, 0x55, 0xf3, 0x80, 0xad, 0x64, 0x78, 0xca,
-        0xfc, 0x1c, 0xb4, 0x1e, 0xe6, 0xc4, 0x96, 0xde, 0x6a, 0x9b, 0xc5, 0xb3, 0x66, 0x5c, 0x51, 0xfc,
-    ],
-];
 const RELEASES: &str = "https://api.github.com/repos/horizon-rust/horizon/releases?per_page=100";
 const DOWNLOADS: &str = "https://github.com/horizon-rust/horizon/releases/download";
 const TAG: &str = "launcher@";
@@ -57,12 +45,12 @@ pub struct HelperSource {
     pub releases: String,
     /// Files are at `<downloads>/<tag>/<name>`.
     pub downloads: String,
-    pub keys: Vec<[u8; 32]>,
+    pub keys: Vec<String>,
 }
 
 impl HelperSource {
     pub fn horizon() -> Self {
-        Self { releases: RELEASES.into(), downloads: DOWNLOADS.into(), keys: HORIZON_KEYS.to_vec() }
+        Self { releases: RELEASES.into(), downloads: DOWNLOADS.into(), keys: RELEASE_KEYS.map(String::from).to_vec() }
     }
 
     fn file(&self, tag: &str, name: &str) -> String {
@@ -103,19 +91,10 @@ pub fn helper_asset() -> Option<&'static str> {
 pub fn verify_sums(
     tag: &str,
     sums: &[u8],
-    signatures: &str,
-    keys: &[[u8; 32]],
+    signatures: &[u8],
+    keys: &[String],
 ) -> Result<HashMap<String, String>> {
-    let message = [format!("horizon release {tag}\n").as_bytes(), sums].concat();
-    let signed = signatures
-        .lines()
-        .filter_map(|line| Signature::from_slice(&STANDARD.decode(line.trim()).ok()?).ok())
-        .any(|signature| {
-            keys.iter()
-                .filter_map(|key| VerifyingKey::from_bytes(key).ok())
-                .any(|key| key.verify_strict(&message, &signature).is_ok())
-        });
-    ensure!(signed, "{tag} is not signed by Horizon");
+    ensure!(is_signed(sums, signatures, tag, keys), "{tag} is not signed by Horizon");
     std::str::from_utf8(sums)?
         .lines()
         .map(|line| {
@@ -161,7 +140,7 @@ fn install_newest(
     let tag = newest(&list, asset)?;
     let sums = download(&source.file(&tag, SUMS), MAX_SUMS, cancel, &mut quiet)?;
     let signature = download(&source.file(&tag, SUMS_SIGNATURE), MAX_SUMS, cancel, &mut quiet)?;
-    let sums = verify_sums(&tag, &sums, &String::from_utf8_lossy(&signature), &source.keys)?;
+    let sums = verify_sums(&tag, &sums, &signature, &source.keys)?;
     let expected = sums.get(asset).with_context(|| format!("{tag} has no checksum for {asset}"))?;
     let archive = download(&source.file(&tag, asset), MAX_ARCHIVE, cancel, &mut |done, total| {
         progress(NativeProgress::Download { done, total });
