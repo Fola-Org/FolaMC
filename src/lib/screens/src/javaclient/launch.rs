@@ -388,6 +388,21 @@ impl JavaClientView {
                 return;
             }
         }
+        // Do not launch an instance whose preparation is still streaming;
+        // re-open its progress dialog instead (or point at the pill).
+        if self.dialogs.preparing.running {
+            if self.dialogs.preparing.rel_dir.as_deref() == Some(rel) {
+                self.dialogs.preparing.open = true;
+                cx.notify();
+            } else {
+                self.set_notice(
+                    "A preparation is still running — check the progress pill in the top bar.",
+                    true,
+                    cx,
+                );
+            }
+            return;
+        }
         let cfg = det.cfg.clone();
         cx.notify();
         if !self.launches.begin(rel) {

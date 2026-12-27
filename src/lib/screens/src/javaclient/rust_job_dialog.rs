@@ -1,7 +1,7 @@
 //! The popup of a Rust job: the steps with Cancel, a question, or what went
 //! wrong with Retry.
 
-use super::rust_job::{step_rows, Question, RustJob};
+use super::rust_job::{step_rows, JobKind, Question, RustJob};
 use super::*;
 
 impl JavaClientView {
@@ -41,17 +41,30 @@ impl JavaClientView {
                             cx.notify();
                         })),
                 ),
-            None if is_running => dialog.action(text_action(
-                "rust-job-cancel",
-                if is_cancelling { "Cancelling…" } else { "Cancel" },
-                cx,
-                |this, cx| {
-                    if let Some(job) = &this.rust_job {
-                        job.link.cancel();
-                    }
-                    cx.notify();
-                },
-            )),
+            None if is_running => dialog
+                // Minimizes the dialog; the job itself keeps running and
+                // shows a live pill in the top bar.
+                .action(text_action(
+                    "rust-job-background",
+                    if job.kind == JobKind::Prepare {
+                        "Download in background"
+                    } else {
+                        "Continue in background"
+                    },
+                    cx,
+                    Self::close_rust_job,
+                ))
+                .action(text_action(
+                    "rust-job-cancel",
+                    if is_cancelling { "Cancelling…" } else { "Cancel" },
+                    cx,
+                    |this, cx| {
+                        if let Some(job) = &this.rust_job {
+                            job.link.cancel();
+                        }
+                        cx.notify();
+                    },
+                )),
             None => dialog
                 .action(text_action("rust-job-close", "Close", cx, Self::close_rust_job))
                 .action(

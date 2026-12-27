@@ -195,9 +195,9 @@ impl PreparingState {
     }
 
     /// Read the progress handles into the step list (every tick while the
-    /// dialog is open).
+    /// flow runs, even when the dialog is minimized to the top-bar pill).
     pub(super) fn sync_steps(&mut self) {
-        if !self.open || !self.running {
+        if !self.running {
             return;
         }
         match self.flow {
@@ -382,6 +382,7 @@ impl JavaClientView {
             });
             let report = result.await;
             let _ = this.update(cx, |this, cx| {
+                let background = !this.dialogs.preparing.open;
                 this.dialogs.preparing.running = false;
                 match report {
                     Ok(report) => {
@@ -392,11 +393,22 @@ impl JavaClientView {
                         let gv = this.dialogs.preparing.game_version.clone();
                         this.dialogs.preparing.finish(Some(report.jar_path));
                         this.refresh_instances();
+                        if background {
+                            this.set_notice(
+                                "Preparation finished — you can now play the instance.",
+                                false,
+                                cx,
+                            );
+                        }
                         this.open_java_picker_with_version(rel_dir, gv, cx);
                     }
                     Err(e) => {
-                        tracing::error!("Vanilla prepare failed: {e}");
-                        this.dialogs.preparing.fail(format!("{e}"));
+                        let message = format!("{e}");
+                        tracing::error!("Vanilla prepare failed: {message}");
+                        if background {
+                            this.set_notice(format!("Preparation failed: {message}"), true, cx);
+                        }
+                        this.dialogs.preparing.fail(message);
                     }
                 }
                 cx.notify();
@@ -464,6 +476,7 @@ impl JavaClientView {
             });
             let result = result.await;
             let _ = this.update(cx, |this, cx| {
+                let background = !this.dialogs.preparing.open;
                 this.dialogs.preparing.running = false;
                 match result {
                     Ok(()) => {
@@ -474,11 +487,22 @@ impl JavaClientView {
                         let gv = this.dialogs.preparing.game_version.clone();
                         this.dialogs.preparing.finish(None);
                         this.refresh_instances();
+                        if background {
+                            this.set_notice(
+                                "Preparation finished — you can now play the instance.",
+                                false,
+                                cx,
+                            );
+                        }
                         this.open_java_picker_with_version(rel_dir, gv, cx);
                     }
                     Err(e) => {
-                        tracing::error!("{} prepare failed: {e}", loader.label());
-                        this.dialogs.preparing.fail(format!("{e}"));
+                        let message = format!("{e}");
+                        tracing::error!("{} prepare failed: {message}", loader.label());
+                        if background {
+                            this.set_notice(format!("Preparation failed: {message}"), true, cx);
+                        }
+                        this.dialogs.preparing.fail(message);
                     }
                 }
                 cx.notify();
@@ -497,6 +521,21 @@ impl JavaClientView {
     ) {
         if cfg.engine == rust_instances::ENGINE {
             self.start_rust_job(super::rust_job::JobKind::Prepare, &rel, cx);
+            return;
+        }
+        // An already-preparing instance re-opens its dialog instead of
+        // starting a second download over the same folder.
+        if self.dialogs.preparing.running {
+            if self.dialogs.preparing.rel_dir.as_deref() == Some(rel.as_str()) {
+                self.dialogs.preparing.open = true;
+                cx.notify();
+            } else {
+                self.set_notice(
+                    "Another instance is still being prepared — check the progress pill.",
+                    true,
+                    cx,
+                );
+            }
             return;
         }
         let version = cfg.game_version.clone();
@@ -529,11 +568,11 @@ impl JavaClientView {
     }
 
     pub(super) fn tick_preparing(&mut self) -> bool {
-        if !self.dialogs.preparing.open {
+        if !self.dialogs.preparing.running {
             return false;
         }
         self.dialogs.preparing.sync_steps();
-        self.dialogs.preparing.running
+        true
     }
 }
 
@@ -2342,6 +2381,9 @@ impl JavaClientView {
             .size(DialogSize::Medium)
             .width(480.0)
             .headline(title)
+            // X / Escape minimizes a running flow to the top-bar pill; the
+            // download itself is not cancelled.
+            .close_button("Close")
             .animation(DialogAnimation::SlideUp)
             .modal(self.dialogs.preparing.open)
             .content(dialog_content(body))
@@ -2357,7 +2399,14 @@ impl JavaClientView {
                 }
             });
 
-        if !running {
+        if running {
+            dialog = dialog.action(super::dialogs::hover_text_button(
+                material_button("java-preparing-background", ButtonVariant::Tonal)
+                    .icon(button_icon("download"))
+                    .child("Download in background")
+                    .on_click(cx.listener(|this, _, _, cx| this.close_preparing(cx))),
+            ));
+        } else {
             dialog = dialog
                 .action(super::dialogs::hover_text_button(
                     material_button("java-preparing-cancel", ButtonVariant::Text)

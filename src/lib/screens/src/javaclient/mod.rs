@@ -32,6 +32,7 @@ use crate::nav::RootNav;
 use folamc_ui_kit::assets::Engine;
 use std::ops::Range;
 
+mod background_progress;
 mod details;
 mod dialogs;
 mod engine;
@@ -2039,10 +2040,25 @@ impl JavaClientView {
                     .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                     .child(format!("v{version}")),
             );
+        // QoL 1: a running background download/prepare shows its live status
+        // in the empty center of the top bar; a click re-opens its dialog.
+        let now_ms = self.now_ms();
+        let pill = self.background_status().map(|status| {
+            background_progress::render_background_pill(&status, now_ms, cx)
+        });
+        let title_content = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .w_full()
+            .child(brand)
+            .when_some(pill, |row, pill| {
+                row.child(div().flex_1().flex().justify_center().child(pill))
+            });
 
         TopAppBar::new("java-top-bar", TopAppBarVariant::Small)
             .container(ColorRole::SURFACE_CONTAINER_LOW)
-            .title_content(brand)
+            .title_content(title_content)
             .action(
                 div()
                     .flex()
