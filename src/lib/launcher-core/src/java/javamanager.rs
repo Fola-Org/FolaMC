@@ -1483,13 +1483,12 @@ mod tests {
         let mut zip: Vec<u8> = Vec::new();
         let mut central: Vec<u8> = Vec::new();
         for (name, content) in files {
-            let mut deflated = Vec::new();
             let mut encoder = flate2::write::DeflateEncoder::new(
                 Vec::new(),
                 flate2::Compression::default(),
             );
             encoder.write_all(content).expect("deflate");
-            deflated = encoder.finish().expect("finish");
+            let deflated = encoder.finish().expect("finish");
             let crc = crc32(content);
             let local_offset = zip.len() as u32;
 

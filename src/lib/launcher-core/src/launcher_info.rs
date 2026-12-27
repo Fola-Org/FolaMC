@@ -233,7 +233,10 @@ mod tests {
         assert_eq!(back.channel, "beta");
         assert_eq!(back.os, std::env::consts::OS);
         assert_eq!(back.arch, std::env::consts::ARCH);
-        assert!(back.cpu_cores.is_some() || cfg!(target_arch = "unknown"));
+        // cpu_cores comes from available_parallelism() — Some unless the
+        // platform can't report parallelism (the old
+        // `cfg!(target_arch = "unknown")` was never a real cfg value).
+        assert!(back.cpu_cores.is_some() || std::thread::available_parallelism().is_err());
         assert_eq!(back.data_dir, home.to_string_lossy().to_string());
         assert!(!back.written_at.is_empty());
 
