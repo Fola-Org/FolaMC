@@ -82,7 +82,7 @@ impl InstanceConfig {
     }
 }
 
-fn slugify(name: &str) -> String {
+pub(crate) fn slugify(name: &str) -> String {
     let mut out = String::new();
     let mut prev_dash = false;
     for ch in name.trim().chars() {
@@ -102,7 +102,7 @@ fn slugify(name: &str) -> String {
     }
 }
 
-fn unique_instance_dir(base: &Path, slug: &str) -> PathBuf {
+pub(crate) fn unique_instance_dir(base: &Path, slug: &str) -> PathBuf {
     let mut candidate = base.join(slug);
     let mut n = 2u32;
     while candidate.exists() {

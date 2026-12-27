@@ -409,15 +409,15 @@ fn verify_sha1(path: &Path, expected: &str) -> Result<()> {
 // ─── Writing archives (export) ─────────────────────────────────────────────
 
 /// One in-memory file to archive.
-struct OutEntry {
-    name: String,
-    bytes: Vec<u8>,
+pub(crate) struct OutEntry {
+    pub(crate) name: String,
+    pub(crate) bytes: Vec<u8>,
 }
 
 /// A hand-rolled zip writer: local headers (deflate) + central directory
 /// + EOCD — the same shape `parse_zip_entries` reads back, and standard
 /// enough for every other zip tool.
-fn write_zip(entries: &[OutEntry], dest: &Path) -> Result<()> {
+pub(crate) fn write_zip(entries: &[OutEntry], dest: &Path) -> Result<()> {
     let mut out: Vec<u8> = Vec::new();
     let mut central: Vec<u8> = Vec::new();
     let mut count = 0u16;

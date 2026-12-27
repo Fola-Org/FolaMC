@@ -9,6 +9,9 @@ use crate::rust::index::{names, Requirement};
 
 pub(crate) const MANIFEST: &str = "horizon-modpack.toml";
 pub(crate) const FORMAT: u32 = 1;
+/// Biggest override, and all of them together.
+pub(crate) const MAX_OVERRIDE: u64 = 64 << 20;
+pub(crate) const MAX_OVERRIDES: u64 = 256 << 20;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -66,6 +69,19 @@ impl Manifest {
         }
         names::ensure_distinct(manifest.mods.iter().map(|entry| entry.id.as_str()))?;
         Ok(manifest)
+    }
+
+    /// What `overrides/` may hold: settings, resource packs, and the saved
+    /// settings of the pack's own mods.
+    pub(crate) fn allows(&self, path: &str) -> bool {
+        match path.split('/').collect::<Vec<_>>().as_slice() {
+            ["options.txt" | "horizon-graphics.txt" | "horizon-extras.txt"] => true,
+            ["resourcepacks", name] => name.ends_with(".zip"),
+            ["horizon-mods", ".horizon-mod-data", id, _, ..] => {
+                self.mods.iter().any(|entry| entry.id == *id)
+            }
+            _ => false,
+        }
     }
 
     /// Its mods as the index lists them.
