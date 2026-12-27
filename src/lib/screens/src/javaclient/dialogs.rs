@@ -1776,9 +1776,13 @@ impl JavaClientView {
         // the last option card ("Import instance") was clipped away. The
         // body now scrolls inside the capped surface, bounded to the
         // viewport height minus the headline/actions/margins.
+        // `overflow_y_scroll` is a StatefulInteractiveElement method, so
+        // the body carries an id — same as every scrolling console in
+        // details.rs.
         let vh = f32::from(window.viewport_size().height);
         let scroll_cap = px((vh - 300.0).max(320.0));
         let body = div()
+            .id("java-create-dialog-body")
             .w_full()
             .max_h(scroll_cap)
             .overflow_y_scroll()

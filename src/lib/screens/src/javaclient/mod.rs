@@ -11,6 +11,11 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use gpui_kit_material::icons::Icon as MaterialIcon;
+// The material theme `Scope` the frost panes paint their transparent
+// scheme through — imported explicitly so it wins over BOTH glob
+// imports above: `gpui_kit::*` also exports gpui's executor `Scope`,
+// whose `new` is private and which has no `.scheme()`.
+use gpui_kit_material::scope::Scope;
 use gpui_kit_material::prelude::*;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
