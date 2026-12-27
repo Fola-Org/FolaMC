@@ -77,6 +77,10 @@ pub struct SoftwareIndex {
     /// Every build the index serves.
     #[serde(default)]
     pub builds: Vec<SoftwareBuild>,
+    /// Loader versions that pair with ANY game version (Fabric's loaders
+    /// are software-wide). Empty for software whose loaders are per-build.
+    #[serde(default)]
+    pub loader_versions: Vec<String>,
 }
 
 impl SoftwareIndex {
@@ -103,13 +107,29 @@ impl SoftwareIndex {
         versions
     }
 
+    /// The wizard's loader picker list: the software-wide loaders when the
+    /// index carries them (Fabric), else the per-build ones.
+    pub fn loader_versions_for_picker(&self, _mc_version: &str) -> Vec<String> {
+        if !self.loader_versions.is_empty() {
+            return self.loader_versions.clone();
+        }
+        self.loader_versions(_mc_version)
+    }
+
     /// The exact build for a Minecraft version (+ loader version for
-    /// Modded/Hybrid software).
+    /// Modded/Hybrid software). A build with no loader of its own matches
+    /// any loader the index carries software-wide (Fabric).
     pub fn find(&self, mc_version: &str, loader_version: Option<&str>) -> Option<&SoftwareBuild> {
+        let software_wide = !self.loader_versions.is_empty();
         self.builds.iter().find(|b| {
             b.mc_version == mc_version
                 && match loader_version {
-                    Some(loader) => b.loader_version.as_deref() == Some(loader),
+                    Some(loader) => {
+                        b.loader_version.as_deref() == Some(loader)
+                            || (software_wide
+                                && b.loader_version.is_none()
+                                && self.loader_versions.iter().any(|l| l == loader))
+                    }
                     None => b.loader_version.is_none(),
                 }
         })
@@ -181,9 +201,23 @@ pub fn fetch_index(software: ServerSoftware, channel: UpdateChannel) -> Result<S
     Ok(index)
 }
 
-/// The cached index, fetched fresh when the cache is missing or stale.
-/// A network failure with a usable cache still returns the cache.
+/// The index a wizard should show: the software's OWN live API first
+/// (where one is verified), then the channel's asset repo, then the
+/// cache — a network failure with a usable cache still returns the cache.
 pub fn load_index(software: ServerSoftware, channel: UpdateChannel) -> Result<SoftwareIndex> {
+    // The live source wins whenever it answers (and it re-caches).
+    if super::sources::has_live(software) {
+        match super::sources::live_index(software) {
+            Ok(mut index) => {
+                index.software = software.slug().to_string();
+                let _ = software_index_path(software)
+                    .ok()
+                    .and_then(|path| save_index_at(&path, &index).ok());
+                return Ok(index);
+            }
+            Err(err) => tracing::warn!("the live {} index failed: {err}", software.label()),
+        }
+    }
     if !index_stale(software) {
         if let Some(cached) = cached_index(software) {
             return Ok(cached);

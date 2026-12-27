@@ -32,6 +32,7 @@ use std::path::PathBuf;
 
 pub mod catalog;
 pub mod host;
+pub mod sources;
 pub mod store;
 
 use crate::config;

@@ -700,7 +700,7 @@ impl JavaClientView {
             .unwrap_or_default();
         let loader_versions = index
             .as_ref()
-            .map(|index| index.loader_versions(&wizard.mc_version))
+            .map(|index| index.loader_versions_for_picker(&wizard.mc_version))
             .unwrap_or_default();
 
         // The Minecraft version outlined-select.
@@ -1084,10 +1084,8 @@ impl JavaClientView {
             .into_any_element()
     }
 
-    /// Create the host: validate, ensure the shared engine, write the
-    /// host folder, refresh the list, land a toast. (The animated
-    /// background pipeline — the wavy progress sheet — lands in the
-    /// creation-flow part; this is the direct path it replaces.)
+    /// Create the host: validate, pin the exact engine build, ensure the
+    /// shared store, write the host folder, refresh the list, land a toast.
     pub(super) fn submit_server_create(&mut self, cx: &mut Context<Self>) {
         let Some(wizard) = self.server_wizard.clone() else {
             return;
@@ -1103,7 +1101,7 @@ impl JavaClientView {
             self.set_notice("Server not created — the Minecraft EULA must be accepted.", true, cx);
             return;
         }
-        let Some(build) = wizard.build().cloned() else {
+        let Some(index_build) = wizard.build().cloned() else {
             self.set_notice(
                 "Server not created — pick the software and a Minecraft version first.",
                 true,
@@ -1111,48 +1109,35 @@ impl JavaClientView {
             );
             return;
         };
-        let host = launcher_core::server::ServerHost {
-            name,
-            software: wizard.software,
-            mc_version: wizard.mc_version.clone(),
-            loader_version: wizard.loader_version.clone(),
-            motd: wizard.motd.clone(),
-            world: if wizard.world_existing {
-                launcher_core::server::WorldChoice::Existing {
-                    source: wizard.world_source.clone(),
-                }
-            } else {
-                launcher_core::server::WorldChoice::New
-            },
-            seed: wizard.seed.clone(),
-            game_mode: wizard.game_mode,
-            difficulty: wizard.difficulty,
-            join: wizard.join,
-            offline_accounts: wizard.offline_accounts,
-            eula_accepted: true,
-            created_unix: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0),
-            engine_version: build.version.clone(),
-            engine_file: if build.filename.trim().is_empty() {
-                build
-                    .url
-                    .rsplit('/')
-                    .find(|s| !s.is_empty())
-                    .unwrap_or("server.jar")
-                    .to_string()
-            } else {
-                build.filename.clone()
-            },
-        };
-        // The shared store + the host write run off the UI thread; the
-        // tab shows the wavy progress sheet while they work.
+
+        // Everything below runs off the UI thread: pin the exact engine
+        // artifact (a live source lists versions with an empty URL —
+        // resolve_build pins it here, one request), ensure the shared
+        // store, then write the host folder with the PINNED file name.
         let software = wizard.software;
         let mc_version = wizard.mc_version.clone();
         let label = software.label();
+        let was_label = label.to_string();
+        let was_mc = mc_version.clone();
+        let sheet_line = format!("Preparing {label} {mc_version}…");
         let (tx, rx) = std::sync::mpsc::channel::<CreateMsg>();
         std::thread::spawn(move || {
+            let pinned = if index_build.url.trim().is_empty() {
+                launcher_core::server::sources::resolve_build(
+                    software,
+                    &index_build.mc_version,
+                    index_build.loader_version.as_deref(),
+                )
+            } else {
+                Ok(index_build.clone())
+            };
+            let build = match pinned {
+                Ok(build) => build,
+                Err(err) => {
+                    let _ = tx.send(CreateMsg::Done(Err(err.to_string())));
+                    return;
+                }
+            };
             let mut progress = |downloaded: u64, total: u64| {
                 let _ = tx.send(CreateMsg::Progress(downloaded, total));
             };
@@ -1160,13 +1145,39 @@ impl JavaClientView {
                 let _ = tx.send(CreateMsg::Done(Err(err.to_string())));
                 return;
             }
+            let host = launcher_core::server::ServerHost {
+                name,
+                software,
+                mc_version,
+                loader_version: wizard.loader_version.clone(),
+                motd: wizard.motd.clone(),
+                world: if wizard.world_existing {
+                    launcher_core::server::WorldChoice::Existing {
+                        source: wizard.world_source.clone(),
+                    }
+                } else {
+                    launcher_core::server::WorldChoice::New
+                },
+                seed: wizard.seed.clone(),
+                game_mode: wizard.game_mode,
+                difficulty: wizard.difficulty,
+                join: wizard.join,
+                offline_accounts: wizard.offline_accounts,
+                eula_accepted: true,
+                created_unix: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0),
+                engine_version: build.version.clone(),
+                engine_file: build.filename.clone(),
+            };
             let outcome = launcher_core::server::host::create(&host)
                 .map(|_| ())
                 .map_err(|err| err.to_string());
             let _ = tx.send(CreateMsg::Done(outcome));
         });
         self.server_creating = Some(Creating {
-            line: format!("Preparing {label} {mc_version}…"),
+            line: sheet_line,
             downloaded: 0,
             total: 0,
         });
@@ -1174,8 +1185,6 @@ impl JavaClientView {
 
         // Poll the worker from the UI: progress updates the sheet, Done
         // refreshes the list and lands the toast.
-        let was_label = label.to_string();
-        let was_mc = mc_version.clone();
         let view = cx.entity().downgrade();
         cx.spawn(async move |_this, cx| {
             loop {
@@ -1215,7 +1224,7 @@ impl JavaClientView {
                                 );
                             }
                             Err(err) => {
-                                this.set_notice(format!("Server not created — {err}"), true, cx);
+                                self_set_error(this, &err, cx);
                             }
                         }
                     });
@@ -1228,6 +1237,11 @@ impl JavaClientView {
         })
         .detach();
     }
+}
+
+/// The Done-error arm (kept as a fn so the closure above stays readable).
+fn self_set_error(this: &mut JavaClientView, err: &str, cx: &mut Context<JavaClientView>) {
+    this.set_notice(format!("Server not created — {err}"), true, cx);
 }
 
 /// A labelled row of choice chips (segmented single-select).

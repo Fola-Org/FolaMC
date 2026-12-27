@@ -143,6 +143,19 @@ pub(crate) fn ensure_in(
     build: &SoftwareBuild,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<StoredSoftware> {
+    // A live-source build lists versions with an empty URL — the exact
+    // artifact pins HERE, one request, only when a host is actually
+    // being created.
+    let build = if build.url.trim().is_empty() {
+        super::sources::resolve_build(
+            software_from_slug(dir),
+            &build.mc_version,
+            build.loader_version.as_deref(),
+        )?
+    } else {
+        build.clone()
+    };
+    let build = &build;
     let filename = if build.filename.trim().is_empty() {
         file_name_from_url(&build.url).unwrap_or_else(|| "server.jar".to_string())
     } else {
@@ -222,6 +235,18 @@ fn installed_in(dir: &Path) -> Option<StoredSoftware> {
         path: engine,
         size,
     })
+}
+
+/// The software owning a store folder, from the folder's path shape
+/// (`html/download/<software>/<version>`).
+fn software_from_slug(dir: &Path) -> ServerSoftware {
+    // dir = html/download/<software>/<version> → its parent IS <software>.
+    dir.ancestors()
+        .nth(1)
+        .and_then(|store| store.file_name())
+        .and_then(|slug| slug.to_str())
+        .and_then(|slug| ServerSoftware::ALL.iter().copied().find(|s| s.slug() == slug))
+        .unwrap_or(ServerSoftware::Vanilla)
 }
 
 /// The last path segment of a URL (its file name).
@@ -436,6 +461,18 @@ mod tests {
         );
         assert_eq!(file_name_from_url("https://x.y"), Some("x.y".to_string()));
         assert_eq!(file_name_from_url(""), None);
+    }
+
+    #[test]
+    fn the_software_is_read_from_the_store_folder_shape() {
+        let dir = temp_store("slug");
+        let version_dir = dir.join("html").join("download").join("purpur").join("1.21.4");
+        assert_eq!(software_from_slug(&version_dir), ServerSoftware::Purpur);
+        assert_eq!(
+            software_from_slug(&dir.join("nowhere").join("special")),
+            ServerSoftware::Vanilla
+        );
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
