@@ -4,12 +4,14 @@
 use std::path::Path;
 
 use super::modpack_groupselect::DestinationPending;
-use super::rust_content::{body_text, message_box, scrolling, section_label, COMING_SOON};
+use super::rust_content::{
+    body_text, message_box, native_mod_note, scrolling, section_label, COMING_SOON,
+    NATIVE_MODS_READY,
+};
 use super::rust_page::plays_on;
 use super::*;
 use crate::launcher::java::launch::active_launch_account;
 use crate::launcher::java::modpack::ExportSection;
-use crate::launcher::rust::content::NATIVE_MOD_WARNING;
 use crate::launcher::rust::index::{load_index_blocking, LoadedIndex, Provider};
 use crate::launcher::rust::instances as rust_instances;
 use crate::launcher::rust::launch::require_owner;
@@ -244,7 +246,7 @@ impl JavaClientView {
         body = body.child(body_text(facts.join(" · ")));
         if has_native {
             body = body
-                .child(message_box("warning", NATIVE_MOD_WARNING, true))
+                .child(message_box("warning", native_mod_note(), true))
                 .child(section_label("Native mods"))
                 .child(body_text(preview.native_mods.join(", ")));
         }
@@ -273,7 +275,7 @@ impl JavaClientView {
             .on_dismiss(move |_window, cx| {
                 let _ = view.update(cx, close);
             });
-        if has_native {
+        if has_native && NATIVE_MODS_READY {
             dialog = dialog.action(
                 material_button("java-rust-pack-native", ButtonVariant::Filled)
                     .child("Allow and install")

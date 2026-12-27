@@ -14,6 +14,10 @@ use crate::launcher::rust::index::{load_index_blocking, LoadedIndex, Provider, S
 use crate::launcher::rust::release::Cancelled;
 
 pub(super) const COMING_SOON: &str = "Coming in 0.1.3";
+/// Building native mods into the game is roadmap ticket 32. Until it is
+/// finished they can be browsed, but not installed, turned on or played.
+pub(super) const NATIVE_MODS_READY: bool = false;
+const NATIVE_MODS_NOT_YET: &str = "FolaMC can't play native mods yet. They are coming later.";
 /// The index is rebuilt hourly; a list this old is checked again.
 const STALE_MS: f64 = 600_000.0;
 /// The height a dialog needs besides its content: title, buttons, margins.
@@ -38,6 +42,14 @@ pub(super) struct RustContent {
     pub export_mod_data: bool,
     task: Option<RustTask>,
     confirm: Option<Confirm>,
+}
+
+/// What a player should know about native mods right now.
+pub(super) fn native_mod_note() -> &'static str {
+    match NATIVE_MODS_READY {
+        true => NATIVE_MOD_WARNING,
+        false => NATIVE_MODS_NOT_YET,
+    }
 }
 
 impl RustContent {
@@ -221,7 +233,11 @@ impl JavaClientView {
         answer: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        let text = format!("{NATIVE_MOD_WARNING}\n\n{}", names.join("\n"));
+        let text = format!("{}\n\n{}", native_mod_note(), names.join("\n"));
+        if !NATIVE_MODS_READY {
+            self.tell("Native mods aren't ready yet", text, cx);
+            return;
+        }
         self.ask("Allow native mods?", text, yes, answer, cx);
     }
 

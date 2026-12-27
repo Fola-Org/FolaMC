@@ -12,8 +12,6 @@ use crate::launcher::rust::instances as rust_instances;
 use crate::launcher::{config, data};
 use std::path::PathBuf;
 
-const RUST_UNAVAILABLE: &str = "The Rust engine isn't available yet.";
-
 pub(super) fn from_settings(engine: Option<&str>) -> Engine {
     match engine {
         Some("rust") => Engine::Rust,
@@ -188,19 +186,6 @@ impl JavaClientView {
         self.refresh_instances();
         self.note_content_changed(self.now_ms());
         cx.notify();
-    }
-
-    /// True in Rust mode, after telling the user why nothing happens. Every
-    /// action that creates, fills or starts an instance asks this first, so
-    /// Rust mode never touches the Java instances.
-    pub(super) fn rust_mode_blocks(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.engine != Engine::Rust {
-            return false;
-        }
-        if !self.notices.iter().any(|noti| noti.msg == RUST_UNAVAILABLE) {
-            self.set_notice(RUST_UNAVAILABLE, true, cx);
-        }
-        true
     }
 }
 

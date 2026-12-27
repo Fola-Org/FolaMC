@@ -1,7 +1,9 @@
 //! The content page of a Horizon project, and where packs from Modrinth and
 //! CurseForge go in Rust mode.
 
-use super::rust_content::{body_text, content_row, message_box, scrolling, section_label};
+use super::rust_content::{
+    body_text, content_row, message_box, native_mod_note, scrolling, section_label,
+};
 use super::rust_discover::day_label;
 use super::rust_packs::PackSource;
 use super::settings::human_bytes;
@@ -595,7 +597,7 @@ fn version_facts(index: &Index, project: &Project, version: &Version) -> Div {
     if project.is_native() {
         out = out.child(message_box(
             "warning",
-            crate::launcher::rust::content::NATIVE_MOD_WARNING,
+            native_mod_note(),
             false,
         ));
     }
