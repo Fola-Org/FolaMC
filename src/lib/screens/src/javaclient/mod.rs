@@ -29,10 +29,12 @@ use crate::launcher::java::catalog::{
 };
 use crate::launcher::java::instances::{self, InstanceConfig};
 use crate::nav::RootNav;
+use folamc_ui_kit::assets::Engine;
 use std::ops::Range;
 
 mod details;
 mod dialogs;
+mod engine;
 mod frosty;
 mod home_bg;
 pub(super) mod launch;
@@ -574,6 +576,7 @@ pub struct JavaClientView {
     skin_state: SkinState,
     // The fullscreen Settings page (three groups; see `settings`).
     settings: SettingsState,
+    engine: Engine,
     settings_panel_t: M3Motion,
     /// The Settings back arrow is held down (press feedback).
     settings_back_pressed: bool,
@@ -992,11 +995,11 @@ impl JavaClientView {
             notices: Vec::new(),
             noti_next_id: 1,
             noti_drag: None,
-            instances: instances::load_java_instances(),
-            instance_tiles: preparing::scan_instance_tiles(),
+            instances: Vec::new(),
+            instance_tiles: Vec::new(),
             open_instance: None,
-            instance_entries: instances::load_java_instance_entries(),
-            instances_layout: crate::launcher::java::layout::load(),
+            instance_entries: Vec::new(),
+            instances_layout: Default::default(),
             open_tile_menu_slug: None,
             open_group_menu_id: None,
             tile_menu_anchor: None,
@@ -1033,6 +1036,7 @@ impl JavaClientView {
             console_copied_ms: None,
             console_fullscreen: false,
             skin_state: SkinState::new(now),
+            engine: engine::from_settings(stored.engine.as_deref()),
             settings: SettingsState::new(stored),
             settings_panel_t: M3Motion::spatial(0.0, now),
             settings_back_pressed: false,
@@ -1046,6 +1050,7 @@ impl JavaClientView {
             entrance_hero: M3Motion::bouncy(0.0, now),
             entrance_footer: M3Motion::bouncy(0.0, now),
         };
+        view.refresh_instances();
 
         // QoL: probe for a JDK/JRE on the background executor; Home shows a
         // dismissible warning card while none is found (README: JDK 17/21).
@@ -1329,6 +1334,13 @@ impl JavaClientView {
     /// imported or installed instances. Cheap (a directory scan of small
     /// JSON files); called after create/import/install land.
     pub(super) fn refresh_instances(&mut self) {
+        if self.engine == Engine::Rust {
+            self.instances = Vec::new();
+            self.instance_entries = Vec::new();
+            self.instance_tiles = Vec::new();
+            self.instances_layout = Default::default();
+            return;
+        }
         self.instances = instances::load_java_instances();
         self.instance_entries = instances::load_java_instance_entries();
         self.instance_tiles = preparing::scan_instance_tiles();
@@ -1941,7 +1953,7 @@ impl JavaClientView {
                     .child(
                         m3_type(div(), TypeRole::LabelMedium)
                             .text_color(color(ColorRole::ON_SECONDARY_CONTAINER))
-                            .child("Java"),
+                            .child(engine::label(self.engine)),
                     ),
             )
             .child(
@@ -2025,12 +2037,15 @@ impl JavaClientView {
                         )
                     })
                     .child(
-                        // Move to Rust sits next to Account.
-                        material_button("java-move-rust", ButtonVariant::Tonal)
+                        // The engine switch sits next to Account.
+                        material_button("java-switch-engine", ButtonVariant::Tonal)
                             .button_size(ButtonSize::Small)
                             .icon(button_icon("swap_horiz"))
-                            .child("Move to Rust")
-                            .on_click(cx.listener(|this, _, _, cx| this.go_to_mode_select(cx))),
+                            .child(format!(
+                                "Move to {}",
+                                engine::label(engine::other(self.engine))
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| this.switch_engine(cx))),
                     )
                     .child(
                         IconButton::new("java-settings", button_icon("settings"), "Settings")
@@ -3600,7 +3615,10 @@ impl Render for JavaClientView {
         // opens on top of the create flow (which unmounts beneath it) and
         // asks where the new instance should live before completing
         // creation.
-        let destination_dialog = if self.dialogs.group_select.open {
+        // A Java install keeps running after a switch to Rust; its dialogs
+        // wait here until the user is back in Java.
+        let shows_java_jobs = self.engine == Engine::Java;
+        let destination_dialog = if shows_java_jobs && self.dialogs.group_select.open {
             self.render_modpack_groupselect(window, cx)
                 .into_any_element()
         } else {
@@ -3618,12 +3636,12 @@ impl Render for JavaClientView {
         // the finalize Java picker. The picker mounts above the preparing
         // dialog (it opens only after the flow closes it, so they never
         // compete — but both are modal layers, order matters anyway).
-        let preparing_dialog = if self.dialogs.preparing.open {
+        let preparing_dialog = if shows_java_jobs && self.dialogs.preparing.open {
             self.render_preparing_dialog(window, cx).into_any_element()
         } else {
             div().into_any_element()
         };
-        let java_picker_dialog = if self.dialogs.java_picker.open {
+        let java_picker_dialog = if shows_java_jobs && self.dialogs.java_picker.open {
             self.render_java_picker_dialog(window, cx)
                 .into_any_element()
         } else {
@@ -3631,7 +3649,7 @@ impl Render for JavaClientView {
         };
         // The "Launching Minecraft" popup and the visual profile editor
         // (both sit above the client page).
-        let launching_dialog = if self.launch.open {
+        let launching_dialog = if shows_java_jobs && self.launch.open {
             self.render_launching_dialog(window, cx).into_any_element()
         } else {
             div().into_any_element()
@@ -3660,7 +3678,7 @@ impl Render for JavaClientView {
             div().into_any_element()
         };
         // The modpack import job + the Export Instance popup.
-        let modpack_job_dialog = if self.modpack_job.open {
+        let modpack_job_dialog = if shows_java_jobs && self.modpack_job.open {
             self.render_modpack_job_dialog(window, cx)
                 .into_any_element()
         } else {

@@ -102,8 +102,6 @@ pub struct ModeSelectView {
     mouse_idle_secs: f32,
     rust_btn_pill: M3PillState,
     java_btn_pill: M3PillState,
-    /// Status message for the Rust card after a click: (message, is_error).
-    rust_note: Option<(String, bool)>,
     start_time: std::time::Instant,
     last_frame_time: std::time::Instant,
 }
@@ -123,7 +121,6 @@ impl ModeSelectView {
             mouse_idle_secs: 10.0,
             rust_btn_pill: M3PillState::new(0.0),
             java_btn_pill: M3PillState::new(0.0),
-            rust_note: None,
             start_time: std::time::Instant::now(),
             last_frame_time: std::time::Instant::now(),
         }
@@ -461,46 +458,25 @@ impl Render for ModeSelectView {
                                     |this, _window, cx| {
                                         if let Ok(mut s) = data::load_settings() {
                                             s.engine = Some("rust".into());
-                                            let _ = data::save_settings(&s);
+                                            if let Err(e) = data::save_settings(&s) {
+                                                tracing::error!("Could not save the engine choice: {e}");
+                                            }
                                         }
                                         let _ = data::set_enginepage_selected(true);
                                         tracing::info!("Engine selected: Rust");
-                                        // The Rust engine is its own project now
-                                        // — this repo is the launcher only.
-                                        // Choosing the mode just persists it.
-                                        this.rust_note = Some((
-                                            "Rust mode saved — the engine ships as a separate project."
-                                                .into(),
-                                            false,
-                                        ));
-                                        cx.notify();
+                                        this.parent.open_java_client(cx);
                                     },
                                     cx,
                                 )),
                             )
-                            // Engine status: what this card does now.
-                            .child({
-                                let (text, color) = if let Some((msg, is_error)) = &self.rust_note {
-                                    let color = if *is_error {
-                                        m3_rgba_hex(0xFFB4A8, 1.0)
-                                    } else {
-                                        rust_title
-                                    };
-                                    (msg.clone(), color)
-                                } else {
-                                    (
-                                        "The Rust engine ships as a separate project — the launcher stores this choice."
-                                            .to_string(),
-                                        rust_body,
-                                    )
-                                };
+                            .child(
                                 div()
                                     .mt(px(8.0))
                                     .text_size(px(12.0))
-                                    .text_color(color)
+                                    .text_color(rust_body)
                                     .text_center()
-                                    .child(text)
-                            }),
+                                    .child("Preview: the Rust engine can't start games yet."),
+                            ),
                     )
                     // ================= JAVA CARD =================
                     .child(

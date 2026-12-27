@@ -24,7 +24,7 @@
 | :--- | :--- |
 | **Material UI 3 Design** | Clean, adaptive, and responsive interface following Material You guidelines. |
 | **Java Edition First** | Instances, loaders, Modrinth + CurseForge discovery, skins and accounts for Minecraft: Java Edition. |
-| **Rust Mode Ready** | The launcher can store a Rust-engine choice; the engine itself ships as a separate project. |
+| **Rust Mode Ready** | Switch the launcher between Java and Rust. Rust mode can't start games yet; the engine itself ships as a separate project. |
 
 ---
 

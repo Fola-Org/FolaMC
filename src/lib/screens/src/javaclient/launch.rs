@@ -231,6 +231,9 @@ impl ProfileEditor {
 impl JavaClientView {
     /// Play: run the launch pipeline for the open instance's `rel`.
     pub(super) fn start_launch(&mut self, rel: &str, cx: &mut Context<Self>) {
+        if self.rust_mode_blocks(cx) {
+            return;
+        }
         let Some(det) = self.open_instance.clone() else {
             return;
         };

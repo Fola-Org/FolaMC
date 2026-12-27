@@ -81,17 +81,17 @@ impl RootView {
 
         // The returning-Microsoft jump: a signed-in Microsoft account skips
         // the login screen entirely — the launcher opens straight onto its
-        // destination (JavaClient when the Java engine was chosen before,
+        // destination (JavaClient when an engine was chosen before,
         // ModeSelect otherwise), exactly where the login screen's own
         // buttons lead. The login screen stays for the first sign-in, the
         // "Not now" path and signed-out returns.
         let returning_microsoft = crate::launcher::data::has_microsoft_account();
-        let java_engine_chosen = crate::launcher::data::load_settings()
-            .map(|s| s.engine.as_deref() == Some("java"))
+        let engine_chosen = crate::launcher::data::load_settings()
+            .map(|s| matches!(s.engine.as_deref(), Some("java" | "rust")))
             .unwrap_or(false);
 
         let (screen, login, mode_select, java_client) = if returning_microsoft {
-            if java_engine_chosen {
+            if engine_chosen {
                 // Straight into the launcher: the Java client on its Home
                 // tab, Discord presence included.
                 let jc = cx.new(|cx| JavaClientView::new(nav.clone(), cx));
@@ -255,9 +255,12 @@ impl RootView {
             let nav = Self::nav_handle(&this);
             self.java_client = Some(cx.new(|cx| JavaClientView::new(nav, cx)));
         } else if let Some(java_client) = self.java_client.clone() {
-            // Already created (returning from Select Mode): put its current
-            // screen back on Discord.
-            java_client.update(cx, |view, _cx| view.sync_discord_presence());
+            // Already created (returning from Select Mode): show the engine
+            // picked there and put its current screen back on Discord.
+            java_client.update(cx, |view, cx| {
+                view.sync_engine(cx);
+                view.sync_discord_presence();
+            });
         }
         cx.notify();
     }

@@ -477,6 +477,9 @@ fn option_card(
 
 impl JavaClientView {
     pub(super) fn open_create_dialog(&mut self, cx: &mut Context<Self>) {
+        if self.rust_mode_blocks(cx) {
+            return;
+        }
         let now = self.now_ms();
         self.dialogs.create_open = true;
         self.dialogs.page = CreatePage::Choose;
@@ -509,6 +512,9 @@ impl JavaClientView {
     }
 
     pub(super) fn open_import_dialog(&mut self, cx: &mut Context<Self>) {
+        if self.rust_mode_blocks(cx) {
+            return;
+        }
         self.dialogs.import_open = true;
         self.dialogs.import_add_mode = false;
         self.dialogs.status = None;
@@ -1281,6 +1287,9 @@ impl JavaClientView {
     }
 
     pub(super) fn pick_modpack(&mut self, cx: &mut Context<Self>) {
+        if self.rust_mode_blocks(cx) {
+            return;
+        }
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,

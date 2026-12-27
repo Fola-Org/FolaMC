@@ -20,6 +20,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use folamc_ui_kit::assets::Engine;
 use super::*;
 use crate::launcher::java::assets::{self, ProgressHandle};
 use crate::launcher::java::layout;
@@ -830,7 +831,7 @@ fn read_instance_cfg(dir: &Path) -> Option<instances::InstanceConfig> {
 
 /// The group folders on disk, in display order (persisted order in
 /// `instances-layout.json`; new folders append).
-pub(super) fn group_folders(lay: &crate::launcher::java::layout::InstanceLayout) -> Vec<String> {
+fn group_folders(lay: &crate::launcher::java::layout::InstanceLayout) -> Vec<String> {
     let Ok(base) = crate::launcher::config::java_instances_dir() else {
         return Vec::new();
     };
@@ -860,6 +861,15 @@ pub(super) fn group_folders(lay: &crate::launcher::java::layout::InstanceLayout)
 }
 
 impl JavaClientView {
+    /// The groups the current engine shows. The folders on disk are the Java
+    /// ones, so Rust mode has none.
+    pub(super) fn group_folders(&self) -> Vec<String> {
+        match self.engine {
+            Engine::Java => group_folders(&self.instances_layout),
+            Engine::Rust => Vec::new(),
+        }
+    }
+
     /// The Instances tab: header, one section per group folder (real
     /// folders under `java/instances/`), and the bottom "No group" section.
     pub(super) fn render_instances_tab(
@@ -868,7 +878,7 @@ impl JavaClientView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = self.content_anim_progress(now_ms, 0).1.clamp(0.0, 1.0);
-        let groups = group_folders(&self.instances_layout);
+        let groups = self.group_folders();
         let tiles = self.instance_tiles.clone();
         // §4: while a tile drag is armed, the group section under the
         // pointer highlights as a valid drop target (bounds were recorded
@@ -2730,6 +2740,9 @@ pub(super) fn provider_label(provider: &str) -> &'static str {
 
 impl JavaClientView {
     pub(super) fn open_create_group_dialog(&mut self, cx: &mut Context<Self>) {
+        if self.rust_mode_blocks(cx) {
+            return;
+        }
         self.create_group_open = true;
         cx.notify();
     }
@@ -2812,7 +2825,7 @@ impl JavaClientView {
     ) -> impl IntoElement {
         let view = cx.entity().downgrade();
         let now_ms = self.now_ms();
-        let groups = group_folders(&self.instances_layout);
+        let groups = self.group_folders();
         let dragging = self.banner_drag.clone();
 
         // Bounds are re-recorded every paint (the canvas sees the real
@@ -3075,7 +3088,7 @@ impl JavaClientView {
         // Apply the reorder: the dragged banner takes the index of the
         // banner under the release pointer.
         if let Some(drag) = self.banner_drag.take() {
-            let groups = group_folders(&self.instances_layout);
+            let groups = self.group_folders();
             let mut ids: Vec<String> = groups.clone();
             if let Some(from) = ids.iter().position(|g| g == &drag.name) {
                 ids.remove(from);
@@ -3118,7 +3131,7 @@ impl JavaClientView {
         // can no longer feed back into the bounds and jitter — the old
         // bounds-derived target made the whole list glitch the moment a
         // drag started (video 1).
-        let groups_len = group_folders(&self.instances_layout).len();
+        let groups_len = self.group_folders().len();
         let (origin_y, pitch) = match self.banner_bounds.lock().ok().map(|b| b.clone()) {
             Some(bounds) if bounds.len() >= 2 => {
                 let first = f32::from(bounds[0].1);
@@ -3171,7 +3184,7 @@ impl JavaClientView {
     }
 
     pub(super) fn move_group(&mut self, group: &str, dir: i32, cx: &mut Context<Self>) {
-        let groups = group_folders(&self.instances_layout);
+        let groups = self.group_folders();
         let Some(at) = groups.iter().position(|g| g == group) else {
             return;
         };

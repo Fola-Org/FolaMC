@@ -144,7 +144,7 @@ impl JavaClientView {
         };
         let mut group = self.dialogs.group_select.group.clone();
         if self.dialogs.group_select.new_group {
-            let existing = preparing::group_folders(&self.instances_layout);
+            let existing = self.group_folders();
             let typed = self
                 .dialogs
                 .group_select
@@ -261,7 +261,7 @@ impl JavaClientView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let view = cx.entity().downgrade();
-        let groups = preparing::group_folders(&self.instances_layout);
+        let groups = self.group_folders();
         let selected = self.dialogs.group_select.group.clone();
         let new_group = self.dialogs.group_select.new_group;
         let error = self.dialogs.group_select.error.clone();

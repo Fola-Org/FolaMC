@@ -242,6 +242,9 @@ impl JavaClientView {
     /// flow — the group pick then creates the instance and
     /// start_modpack_install takes over.
     pub(super) fn install_modpack_from_page(&mut self, cx: &mut Context<Self>) {
+        if self.rust_mode_blocks(cx) {
+            return;
+        }
         if self.mod_page.busy.is_some() {
             return;
         }
@@ -338,6 +341,9 @@ impl JavaClientView {
         instance_name: String,
         cx: &mut Context<Self>,
     ) {
+        if self.rust_mode_blocks(cx) {
+            return;
+        }
         let Some(file) = self.mod_page.picked_file() else {
             return;
         };
@@ -916,6 +922,9 @@ impl JavaClientView {
                     .child(install_label)
                     .when(!can_install, |b| b.disabled(true))
                     .on_click(cx.listener(|this, _, _, cx| {
+                        if this.rust_mode_blocks(cx) {
+                            return;
+                        }
                         this.mod_page.picking = true;
                         cx.notify();
                     }))
