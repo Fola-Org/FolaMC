@@ -66,6 +66,12 @@ fn pct(fraction: f32) -> u32 {
     (fraction.clamp(0.0, 1.0) * 100.0).floor() as u32
 }
 
+/// The caption for a step that counts files: "451 / 5129 files · 8%".
+pub(super) fn files_caption(done: u64, total: u64) -> String {
+    let percent = pct(done as f32 / total as f32);
+    format!("{done} / {total} files · {percent}%")
+}
+
 /// The caption for the client-jar step: it is one file, so it shows its
 /// byte progress ("25.1 MB / 25.6 MB · 98%") once the manifest size is
 /// known; nothing before the first byte.
@@ -248,12 +254,7 @@ impl PreparingState {
                     self.steps[3].detail = if snap.objects_total == 0 || snap.index_done && frac >= 1.0 {
                         String::new()
                     } else {
-                        format!(
-                            "{} / {} files · {}%",
-                            snap.objects_done,
-                            snap.objects_total,
-                            pct(frac)
-                        )
+                        files_caption(snap.objects_done, snap.objects_total)
                     };
                     self.steps[3].status = if snap.index_done && frac >= 1.0 {
                         StepStatus::Done
@@ -300,7 +301,7 @@ impl PreparingState {
                     String::new()
                 } else {
                     // The loader step fetches jars: "3 / 12 files · 25%".
-                    format!("{} / {} files · {}%", done, total, pct(frac))
+                    files_caption(done, total)
                 };
                 self.steps[3].status = if frac >= 1.0 {
                     StepStatus::Done

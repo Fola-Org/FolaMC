@@ -11,7 +11,7 @@
 //!     "ICON": "launcher:2",
 //!     "NAME": "Vanilla 1.0",
 //!     "CLIENT_JAR_FILE": ".../assets/download/com/mojang/minecraft/1.21.4/minecraft-1.21.4.jar",
-//!     "INDEX": ".../assets/indexes/1.21.4.json",
+//!     "INDEX": ".../assets/indexes/19.json",
 //!     "LWJGL": ".../assets/download",
 //!     "LOG": ".../instances/vanilla-1-0/minecraft/logs"
 //!   }
@@ -204,8 +204,7 @@ pub fn default_profile(instance_dir: &Path, cfg: &InstanceConfig) -> LaunchProfi
     let client_jar_file = downloads::client_jar_dest(&cfg.game_version)
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_default();
-    let index = config::assets_indexes_dir()
-        .map(|d| d.join(format!("{}.json", cfg.game_version)))
+    let index = crate::java::assets::index_path(&cfg.game_version)
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_default();
     let lwjgl = config::assets_download_dir()
@@ -651,11 +650,6 @@ pub fn build_launch_plan(
         seen.insert(key)
     });
 
-    // The version's package JSON, cached at prepare time: the real
-    // mainClass (launchwrapper pre-1.6), the real assetIndex id ("legacy"
-    // / "pre-1.6" instead of the version id) and the natives set.
-    let version_json = crate::downloads::cached_version_json(&cfg.game_version);
-
     // JVM args: heap (unless the user opted for Java's default), the
     // encoding Minecraft needs, the log4shell hardening (old versions
     // ship vulnerable log4j2 builds), then any custom args verbatim.
@@ -771,15 +765,7 @@ pub fn build_launch_plan(
     } else {
         // The assetIndex id the game expects is the package JSON's
         // (pre-1.6 indexes are named "legacy"/"pre-1.6", not "1.0").
-        let index_id = version_json
-            .as_ref()
-            .and_then(|json| {
-                json.pointer("/assetIndex/id")
-                    .and_then(|i| i.as_str())
-                    .map(str::to_string)
-            })
-            .filter(|id| !id.is_empty())
-            .unwrap_or_else(|| cfg.game_version.clone());
+        let index_id = crate::java::assets::index_id(&cfg.game_version);
         let mut args = vec![
             "--username".to_string(),
             account.username.clone(),
@@ -983,13 +969,19 @@ fn extract_natives(instance_dir: &Path, version: &str) -> Option<PathBuf> {
 /// Launch-time self-heal for instances prepared before the library
 /// pipeline existed (their classpath was a lone, duplicated client jar):
 /// cache the version's package JSON when missing and download the
-/// version's libraries. Best-effort — offline, the launch continues with
-/// whatever is on disk and the game's own error says what is missing.
+/// version's libraries, asset index and objects. Best-effort — offline,
+/// the launch continues with whatever is on disk and the game's own error
+/// says what is missing.
+/// `progress` follows the object downloads. Returns a message for the user
+/// when the game will start without some of its files.
 /// Blocking; call from a background executor.
-pub fn ensure_launch_dependencies(cfg: &InstanceConfig) {
+pub fn ensure_launch_dependencies(
+    cfg: &InstanceConfig,
+    progress: &crate::java::assets::ProgressHandle,
+) -> Option<String> {
     let version = cfg.game_version.trim();
     if version.is_empty() {
-        return;
+        return None;
     }
     if crate::downloads::cached_version_json(version).is_some() {
         // The metadata is cached — the library jars were (or are being)
@@ -1022,6 +1014,18 @@ pub fn ensure_launch_dependencies(cfg: &InstanceConfig) {
             tracing::warn!("Launch library check for {version} failed: {e}");
         }
     }
+    let problem = match crate::java::assets::ensure_assets_blocking(version, progress) {
+        Ok(0) => return None,
+        Ok(missing) => format!("{missing} game file(s) could not be downloaded"),
+        Err(e) => {
+            tracing::warn!("Launch asset check for {version} failed: {e:#}");
+            "The game files could not be checked".to_string()
+        }
+    };
+    tracing::warn!("{problem} for {version}");
+    Some(format!(
+        "{problem}. Sounds, languages or other files may be missing until you play with a working connection."
+    ))
 }
 
 /// The full command line a plan runs. Careful: this carries the whole
@@ -1240,7 +1244,8 @@ mod tests {
         assert!(profile.icon.starts_with("launcher:"));
         assert!(profile.name == "My Pack");
         assert!(profile.client_jar_file.contains("minecraft"));
-        assert!(profile.index.contains("1.21.4.json"));
+        let index = crate::java::assets::index_path("1.21.4").unwrap();
+        assert_eq!(profile.index, index.to_string_lossy());
         assert!(profile.lwjgl.ends_with("download"));
         assert!(profile.log.ends_with("my-pack/minecraft/logs"));
         std::fs::remove_dir_all(&dir).ok();

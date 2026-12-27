@@ -16,8 +16,8 @@
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::Value;
 use sha1_smol::Sha1;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::config;
@@ -155,9 +155,28 @@ impl ProgressHandle {
 // Needs checks
 // ---------------------------------------------------------------------------
 
-/// `launcher/assets/indexes/<version>.json` — the file the index step writes.
+/// The asset index id of `version` (`36` for 26.4.1) — what `--assetIndex`
+/// passes and the game looks up as `indexes/<id>.json`. The version id
+/// stands in until the version JSON is cached.
+pub fn index_id(version: &str) -> String {
+    crate::downloads::cached_version_json(version)
+        .and_then(|json| {
+            json.pointer("/assetIndex/id")
+                .and_then(|i| i.as_str())
+                .map(str::to_string)
+        })
+        .filter(|id| is_file_name(id))
+        .unwrap_or_else(|| version.to_string())
+}
+
+/// Can `id` be used as a file name without leaving its folder?
+fn is_file_name(id: &str) -> bool {
+    !id.is_empty() && !id.contains(['/', '\\', ':']) && !id.contains("..")
+}
+
+/// `launcher/assets/indexes/<id>.json` — the file the index step writes.
 pub fn index_path(version: &str) -> Result<PathBuf> {
-    config::asset_index_path(version)
+    config::asset_index_path(&index_id(version))
 }
 
 /// True when the client jar for `version` is missing (or empty).
@@ -171,9 +190,7 @@ pub fn needs_client_jar(version: &str) -> bool {
     }
 }
 
-/// True when `indexes/<version>.json` is missing (the manifest's asset id
-/// is normally the version id; the version JSON may name a different id —
-/// resolved at download time).
+/// True when the version's `indexes/<id>.json` is missing.
 pub fn needs_index(version: &str) -> bool {
     match index_path(version) {
         Ok(p) => !p.is_file(),
@@ -228,17 +245,7 @@ pub fn sync_legacy_resources_blocking(game_dir: &std::path::Path, version: &str)
     // Any object the store is missing (a pre-1.6 version prepared before
     // the objects step existed) downloads first — same worker pool the
     // vanilla prep uses.
-    let missing = objects
-        .iter()
-        .filter(|(_, obj)| {
-            obj.get("hash")
-                .and_then(|h| h.as_str())
-                .and_then(|hash| config::asset_object_path(hash).ok())
-                .map(|path| !path.is_file())
-                .unwrap_or(false)
-        })
-        .count();
-    if missing > 0 {
+    if !missing_objects(&index)?.is_empty() {
         let progress = ProgressHandle::new();
         progress.set_objects_total(objects.len() as u64);
         download_objects_blocking(&index, &progress)?;
@@ -286,6 +293,63 @@ pub fn sync_legacy_resources_blocking(game_dir: &std::path::Path, version: &str)
     Ok(copied)
 }
 
+/// The `(hash, size)` of every object of `index` the shared store does not
+/// hold at its full size.
+fn missing_objects(index: &Value) -> Result<Vec<(String, u64)>> {
+    let objects = index
+        .get("objects")
+        .and_then(|o| o.as_object())
+        .ok_or_else(|| anyhow!("the asset index has no objects map"))?;
+    let mut missing = Vec::new();
+    for (name, obj) in objects {
+        let hash = obj
+            .get("hash")
+            .and_then(|h| h.as_str())
+            .ok_or_else(|| anyhow!("object {name} has no hash"))?;
+        let size = obj.get("size").and_then(|s| s.as_u64()).unwrap_or(0);
+        let complete = std::fs::metadata(config::asset_object_path(hash)?)
+            .is_ok_and(|m| m.is_file() && (size == 0 || m.len() == size));
+        if !complete {
+            missing.push((hash.to_string(), size));
+        }
+    }
+    Ok(missing)
+}
+
+/// Write `dest` through a temp file of its own, so nobody ever sees a
+/// half-written file and parallel downloads cannot mix.
+fn write_file(dest: &Path, bytes: &[u8]) -> Result<()> {
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = dest.with_extension(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
+    std::fs::write(&tmp, bytes)
+        .and_then(|_| std::fs::rename(&tmp, dest))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            anyhow!("writing {}: {e}", dest.display())
+        })
+}
+
+/// Launch-time check: the version's index sits where the game reads it and
+/// every object is in the store (the modded prepare leaves the objects to
+/// the first launch). Without a connection missing objects stay missing.
+/// Returns how many objects are still missing afterwards. Blocking.
+pub fn ensure_assets_blocking(version: &str, progress: &ProgressHandle) -> Result<usize> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("building the assets runtime")?;
+    let (_, index) = rt.block_on(download_index(version))?;
+    let missing = missing_objects(&index)?.len();
+    if missing == 0 || !crate::java::launch::internet_online() {
+        return Ok(missing);
+    }
+    tracing::info!("Fetching {missing} missing asset object(s) for {version}");
+    download_objects_blocking(&index, progress)?;
+    Ok(missing_objects(&index)?.len())
+}
+
 // ---------------------------------------------------------------------------
 // Version / index fetching (async — driven by a caller's runtime)
 // ---------------------------------------------------------------------------
@@ -300,7 +364,9 @@ pub async fn version_json(version: &str) -> Result<Value> {
 
 /// Fetch the `assetIndex` of `version`, verify sha1 + size, write
 /// `indexes/<id>.json` (skipped when already present and matching), and
-/// return `(id, parsed index)` for the objects step.
+/// return `(id, parsed index)` for the objects step. Launchers up to 0.1.1
+/// saved it as `indexes/<version>.json`, where the game never looked: a
+/// matching copy there is reused.
 pub async fn download_index(version: &str) -> Result<(String, Value)> {
     let detail = version_json(version).await?;
     let asset_index = detail
@@ -312,6 +378,9 @@ pub async fn download_index(version: &str) -> Result<(String, Value)> {
         .and_then(|i| i.as_str())
         .ok_or_else(|| anyhow!("the assetIndex has no id"))?
         .to_string();
+    if !is_file_name(&id) {
+        bail!("the assetIndex id {id:?} is not a file name");
+    }
     let url = asset_index
         .get("url")
         .and_then(|u| u.as_str())
@@ -327,7 +396,7 @@ pub async fn download_index(version: &str) -> Result<(String, Value)> {
         .and_then(|s| s.as_u64())
         .unwrap_or(0);
 
-    let dest = index_path(version)?;
+    let dest = config::asset_index_path(&id)?;
     // Already present and matching? Keep it.
     if dest.is_file() {
         if let Ok(raw) = std::fs::read(&dest) {
@@ -335,6 +404,15 @@ pub async fn download_index(version: &str) -> Result<(String, Value)> {
                 let parsed: Value = serde_json::from_slice(&raw)
                     .with_context(|| format!("parsing {}", dest.display()))?;
                 return Ok((id, parsed));
+            }
+        }
+    }
+    let version_named = config::asset_index_path(version)?;
+    if version_named != dest && !expected_sha1.is_empty() {
+        if let Ok(raw) = std::fs::read(&version_named) {
+            if sha1_hex(&raw) == expected_sha1 {
+                write_file(&dest, &raw)?;
+                return Ok((id, serde_json::from_slice(&raw)?));
             }
         }
     }
@@ -364,10 +442,7 @@ pub async fn download_index(version: &str) -> Result<(String, Value)> {
         bail!("the asset index failed its sha1 check");
     }
 
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(&dest, &bytes)?;
+    write_file(&dest, &bytes)?;
 
     let parsed: Value = serde_json::from_slice(&bytes)
         .with_context(|| format!("parsing the asset index for {id}"))?;
@@ -379,6 +454,9 @@ pub async fn download_index(version: &str) -> Result<(String, Value)> {
 // ---------------------------------------------------------------------------
 
 const OBJECT_WORKERS: usize = 8;
+/// This many failures in a row mean the host is unreachable: give up
+/// instead of waiting out a timeout for every object.
+const MAX_FAILURES_IN_A_ROW: usize = 8;
 const OBJECT_BASE: &str = "https://resources.download.minecraft.net";
 
 async fn fetch_object(client: &reqwest::Client, url: &str, size: u64) -> Result<Vec<u8>> {
@@ -400,7 +478,17 @@ async fn fetch_object(client: &reqwest::Client, url: &str, size: u64) -> Result<
     Ok(bytes)
 }
 
+/// Fetch one object into the shared store; returns its size.
+async fn store_object(client: &reqwest::Client, base: &str, hash: &str, size: u64) -> Result<u64> {
+    let dest = config::asset_object_path(hash)?;
+    let prefix = &hash[..2.min(hash.len())];
+    let bytes = fetch_object(client, &format!("{base}/{prefix}/{hash}"), size).await?;
+    write_file(&dest, &bytes)?;
+    Ok(bytes.len() as u64)
+}
+
 /// Download every object of `index` into `objects/<2-char>/<hash>`.
+/// Stops early when the host is unreachable ([`MAX_FAILURES_IN_A_ROW`]).
 /// Present-and-right-sized objects are skipped (pre-counted as done in
 /// `progress`); the rest download through [`OBJECT_WORKERS`] scoped
 /// threads, each with its own current-thread tokio runtime (the crate's
@@ -408,50 +496,31 @@ async fn fetch_object(client: &reqwest::Client, url: &str, size: u64) -> Result<
 /// Blocking — call from a background executor. Returns the number of
 /// objects downloaded this run.
 pub fn download_objects_blocking(index: &Value, progress: &ProgressHandle) -> Result<usize> {
-    let objects = index
-        .get("objects")
-        .and_then(|o| o.as_object())
-        .ok_or_else(|| anyhow!("the asset index has no objects map"))?;
+    download_objects_from(OBJECT_BASE, index, progress)
+}
 
-    // (hash, url, size) of every object that is actually missing.
-    let total = objects.len() as u64;
+/// [`download_objects_blocking`] from the asset host at `base`.
+pub fn download_objects_from(
+    base: &str,
+    index: &Value,
+    progress: &ProgressHandle,
+) -> Result<usize> {
+    let pending = missing_objects(index)?;
+    let total = index["objects"].as_object().map_or(0, |o| o.len()) as u64;
     progress.set_objects_total(total);
-    let mut pending: Vec<(String, String, u64)> = Vec::new();
-    for (name, obj) in objects {
-        let hash = obj
-            .get("hash")
-            .and_then(|h| h.as_str())
-            .ok_or_else(|| anyhow!("object {name} has no hash"))?;
-        let size = obj.get("size").and_then(|s| s.as_u64()).unwrap_or(0);
-        let dest = config::asset_object_path(hash)?;
-        if dest.is_file() {
-            let ok = std::fs::metadata(&dest)
-                .map(|m| size == 0 || m.len() == size)
-                .unwrap_or(false);
-            if ok {
-                continue;
-            }
-        }
-        let prefix = &hash[..2.min(hash.len())];
-        pending.push((
-            hash.to_string(),
-            format!("{OBJECT_BASE}/{prefix}/{hash}"),
-            size,
-        ));
-    }
     progress.note_objects_done(total - pending.len() as u64);
 
-    let queue = Arc::new(Mutex::new(std::collections::VecDeque::from(
-        std::mem::take(&mut pending),
-    )));
+    let queue = Arc::new(Mutex::new(std::collections::VecDeque::from(pending)));
     let workers = OBJECT_WORKERS.min(queue.lock().map(|q| q.len().max(1)).unwrap_or(1));
     let downloaded = Arc::new(AtomicU64::new(0));
+    let failures_in_a_row = Arc::new(AtomicUsize::new(0));
 
     std::thread::scope(|scope| {
         for _ in 0..workers {
             let queue = Arc::clone(&queue);
             let progress = Arc::clone(&progress.inner);
             let downloaded = Arc::clone(&downloaded);
+            let failures_in_a_row = Arc::clone(&failures_in_a_row);
             scope.spawn(move || {
                 let Ok(rt) = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
@@ -464,28 +533,24 @@ pub fn download_objects_blocking(index: &Value, progress: &ProgressHandle) -> Re
                     return;
                 };
                 rt.block_on(async {
-                    loop {
+                    while failures_in_a_row.load(Ordering::Relaxed) < MAX_FAILURES_IN_A_ROW {
                         let item = {
                             let Ok(mut q) = queue.lock() else { break };
                             q.pop_front()
                         };
-                        let Some((hash, url, size)) = item else {
+                        let Some((hash, size)) = item else {
                             break;
                         };
-                        match fetch_object(&client, &url, size).await {
+                        match store_object(&client, base, &hash, size).await {
                             Ok(bytes) => {
-                                if let Ok(dest) = config::asset_object_path(&hash) {
-                                    if let Some(parent) = dest.parent() {
-                                        let _ = std::fs::create_dir_all(parent);
-                                    }
-                                    if std::fs::write(&dest, &bytes).is_ok() {
-                                        downloaded.fetch_add(1, Ordering::Relaxed);
-                                        ProgressHandle::from_inner(&progress)
-                                            .note_object(bytes.len() as u64);
-                                    }
-                                }
+                                failures_in_a_row.store(0, Ordering::Relaxed);
+                                downloaded.fetch_add(1, Ordering::Relaxed);
+                                ProgressHandle::from_inner(&progress).note_object(bytes);
                             }
-                            Err(e) => tracing::warn!("asset object {hash}: {e}"),
+                            Err(e) => {
+                                failures_in_a_row.fetch_add(1, Ordering::Relaxed);
+                                tracing::warn!("asset object {hash}: {e}");
+                            }
                         }
                     }
                 });

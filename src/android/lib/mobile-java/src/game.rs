@@ -301,7 +301,6 @@ pub fn build_game_plan(
     // (pre-1.6 indexes are named "legacy"/"pre-1.6", not the version);
     // pre-1.6 versions boot through launchwrapper, whose jopt-simple
     // parser rejects unknown options — positional args only.
-    let version_json = launcher_core::downloads::cached_version_json(&cfg.game_version);
     let mut game_args = if launch::version_is_pre_1_6(&cfg.game_version) {
         let session = if account.offline {
             "token:0".to_string()
@@ -317,16 +316,7 @@ pub fn build_game_plan(
             assets_dir.to_string_lossy().to_string(),
         ]
     } else {
-        let index_id = version_json
-            .as_ref()
-            .and_then(|json_val| {
-                json_val
-                    .pointer("/assetIndex/id")
-                    .and_then(|i| i.as_str())
-                    .map(str::to_string)
-            })
-            .filter(|id| !id.is_empty())
-            .unwrap_or_else(|| cfg.game_version.clone());
+        let index_id = launcher_core::java::assets::index_id(&cfg.game_version);
         vec![
             "--username".to_string(),
             account.username.clone(),
@@ -489,6 +479,8 @@ pub struct GameSession {
     pub log_path: PathBuf,
     /// Whether the renderer pick fell back to gl4es.
     pub renderer_fallback: bool,
+    /// What the game runs without; the status line shows it while it runs.
+    pub warning: String,
     pub spec: Option<JvmSpec>,
 }
 
@@ -505,7 +497,7 @@ pub fn game_status() -> String {
             let (phase, message) = match &session.phase {
                 GamePhase::Idle => ("idle", String::new()),
                 GamePhase::Launching(note) => ("launching", note.clone()),
-                GamePhase::Running => ("running", String::new()),
+                GamePhase::Running => ("running", session.warning.clone()),
                 GamePhase::Exited(note) => ("exited", note.clone()),
                 GamePhase::Failed(note) => ("failed", note.clone()),
             };
@@ -618,6 +610,7 @@ fn game_launch_inner(rel: &str, abi: AndroidAbi, surface: usize) -> Result<()> {
             jre_id: String::new(),
             log_path: logs_dir.join("engine.log"),
             renderer_fallback: false,
+            warning: String::new(),
             spec: None,
         });
     }
@@ -661,6 +654,12 @@ fn game_launch_thread(rel: &str, abi: AndroidAbi, surface: usize) -> Result<()> 
     let content: LaunchContent =
         engine::ensure_launch_content_blocking(&cfg.game_version, abi, None)?;
 
+    // The desktop's launch self-heal: libraries, asset index, objects.
+    set_phase(|s| {
+        s.phase = GamePhase::Launching("Checking the game files…".into())
+    });
+    let warning = launch::ensure_launch_dependencies(&cfg, &Default::default());
+
     // The plan.
     let plan = build_game_plan(
         rel,
@@ -676,6 +675,7 @@ fn game_launch_thread(rel: &str, abi: AndroidAbi, surface: usize) -> Result<()> 
         s.jre_id = content.jre_id.to_string();
         s.renderer_fallback = plan.renderer_fallback;
         s.log_path = plan.logs_dir.join("engine.log");
+        s.warning = warning.unwrap_or_default();
         s.spec = Some(plan.spec.clone());
         s.phase = GamePhase::Launching("Starting the JVM…".into());
     });

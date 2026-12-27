@@ -49,7 +49,7 @@ mod skin3d;
 mod skin_create;
 mod skins;
 use dialogs::{AddAccountMethod, JavaDialogs};
-use launch::{LaunchUi, LiveGame, ProfileEditor};
+use launch::{Launches, LiveGame, ProfileEditor};
 use modpack::{ExportDialog, ModpackJob};
 use modpage::{ModPage, UpdateCheck};
 use settings::SettingsState;
@@ -556,7 +556,7 @@ pub struct JavaClientView {
     // The launch pipeline's UI state: the "Launching Minecraft" popup,
     // the running games (keyed by rel, each with its live console) and
     // the visual <instancename>.json editor.
-    launch: LaunchUi,
+    launches: Launches,
     live_games: HashMap<String, LiveGame>,
     profile_editor: ProfileEditor,
     // The Discover mod page (a mod's project content + install flow).
@@ -1028,7 +1028,7 @@ impl JavaClientView {
             focus_handle: cx.focus_handle(),
             content_anim_start_ms: now,
             dialogs,
-            launch: LaunchUi::new(),
+            launches: Launches::default(),
             live_games: HashMap::new(),
             profile_editor: ProfileEditor::new(),
             mod_page: ModPage::new(),
@@ -3377,7 +3377,7 @@ impl Render for JavaClientView {
         let job_live = self.tick_modpack_job(now_ms);
         // The launching popup's indicators (the spinning circular ring +
         // the travelling linear bar) animate while it is open.
-        let launch_live = self.launch.open;
+        let launch_live = self.launches.is_open();
         // Video 7 ("loading circle doesn't load"): the mod page's loading
         // circle is the real animated M3E indicator — it only spins while
         // frames keep coming, so a loading mod page (or its update check)
@@ -3663,7 +3663,7 @@ impl Render for JavaClientView {
         };
         // The "Launching Minecraft" popup and the visual profile editor
         // (both sit above the client page).
-        let launching_dialog = if shows_java_jobs && self.launch.open {
+        let launching_dialog = if shows_java_jobs && self.launches.is_open() {
             self.render_launching_dialog(window, cx).into_any_element()
         } else {
             div().into_any_element()

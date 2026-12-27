@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex};
 
 use super::details::{detail_tabs, DetailTab};
 use super::*;
+use crate::launcher::java::assets::ProgressHandle;
 use crate::launcher::java::launch::{self, LaunchProfile, LAUNCHER_ICON_PRESETS};
 
 /// The console keeps at most this many lines per running game.
@@ -106,6 +107,8 @@ pub(super) enum LaunchStep {
     Connection,
     /// Refreshing the Microsoft token / resolving the offline profile.
     Account,
+    /// Fetching the libraries and assets that are missing.
+    Files,
     /// Spawning the game process.
     Starting,
 }
@@ -116,6 +119,7 @@ impl LaunchStep {
             LaunchStep::Profile => "Read the launch profile",
             LaunchStep::Connection => "Check the connection",
             LaunchStep::Account => "Prepare the account",
+            LaunchStep::Files => "Check the game files",
             LaunchStep::Starting => "Start the game",
         }
     }
@@ -125,6 +129,7 @@ impl LaunchStep {
             LaunchStep::Profile => "Reading the instance's own launch profile file",
             LaunchStep::Connection => "Deciding online / offline mode",
             LaunchStep::Account => "Refreshing the Microsoft token or switching offline",
+            LaunchStep::Files => "Downloading the game files that are missing",
             LaunchStep::Starting => "Launching the client jar with this instance as its home",
         }
     }
@@ -134,20 +139,20 @@ impl LaunchStep {
             LaunchStep::Profile => 0,
             LaunchStep::Connection => 1,
             LaunchStep::Account => 2,
-            LaunchStep::Starting => 3,
+            LaunchStep::Files => 3,
+            LaunchStep::Starting => 4,
         }
     }
 }
 
-/// The "Launching Minecraft" popup.
+/// One launch as the "Launching Minecraft" popup shows it.
 pub(super) struct LaunchUi {
-    pub open: bool,
-    /// The instance folder the launch started for — the offline prompt's
-    /// continue re-reads it after the profile step, so it only exists on
-    /// the offline-login feature (the online path carries its own copy).
-    #[cfg(feature = "offline-login")]
-    pub rel: String,
+    /// The launch still works towards a game (false once it failed or
+    /// waits for the offline prompt).
+    pub running: bool,
     pub step: LaunchStep,
+    /// The downloads of the [`LaunchStep::Files`] step.
+    pub files: ProgressHandle,
     /// The profile step 1 loaded (kept for the offline prompt's continue).
     pub profile: Option<LaunchProfile>,
     pub error: Option<String>,
@@ -159,18 +164,121 @@ pub(super) struct LaunchUi {
 }
 
 impl LaunchUi {
-    pub(super) fn new() -> Self {
+    fn new() -> Self {
         Self {
-            open: false,
-            #[cfg(feature = "offline-login")]
-            rel: String::new(),
+            running: true,
             step: LaunchStep::Profile,
+            files: ProgressHandle::new(),
             profile: None,
             error: None,
             #[cfg(feature = "offline-login")]
             offline_prompt: false,
             #[cfg(feature = "offline-login")]
             offline_input: None,
+        }
+    }
+}
+
+/// How a launch ended when nothing went wrong.
+enum LaunchEnd {
+    /// The game runs.
+    Started,
+    /// Offline with a Microsoft account: the popup asks for a player name.
+    #[cfg(feature = "offline-login")]
+    OfflinePrompt,
+}
+
+/// The launches by instance `rel`. Closing the popup only hides it: the
+/// launch goes on, and Play brings the popup back instead of starting a
+/// second one.
+#[derive(Default)]
+pub(super) struct Launches {
+    by_rel: HashMap<String, LaunchUi>,
+    shown: Option<String>,
+}
+
+impl Launches {
+    /// Show the popup of `rel`; true when a new launch has to run for it.
+    fn begin(&mut self, rel: &str) -> bool {
+        self.close();
+        self.shown = Some(rel.to_string());
+        if self.by_rel.get(rel).is_some_and(|ui| ui.running) {
+            return false;
+        }
+        self.by_rel.insert(rel.to_string(), LaunchUi::new());
+        true
+    }
+
+    /// Continue the launch of `rel` that stopped at the offline prompt;
+    /// false when it already continues.
+    #[cfg(feature = "offline-login")]
+    fn resume(&mut self, rel: &str) -> bool {
+        match self.by_rel.get_mut(rel) {
+            Some(ui) if !ui.running => {
+                ui.running = true;
+                ui.error = None;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The launch of `rel` is over. Returns the error when no popup shows it.
+    fn end(&mut self, rel: &str, outcome: Result<LaunchEnd, String>) -> Option<String> {
+        let shown = self.shown.as_deref() == Some(rel);
+        match outcome {
+            Ok(LaunchEnd::Started) => {
+                self.by_rel.remove(rel);
+                if shown {
+                    self.shown = None;
+                }
+                None
+            }
+            #[cfg(feature = "offline-login")]
+            Ok(LaunchEnd::OfflinePrompt) if !shown => {
+                self.by_rel.remove(rel);
+                Some("You are offline — press Play again to pick a player name.".into())
+            }
+            #[cfg(feature = "offline-login")]
+            Ok(LaunchEnd::OfflinePrompt) => {
+                if let Some(ui) = self.by_rel.get_mut(rel) {
+                    ui.running = false;
+                    ui.offline_prompt = true;
+                }
+                None
+            }
+            Err(error) if shown => {
+                if let Some(ui) = self.by_rel.get_mut(rel) {
+                    ui.running = false;
+                    ui.error = Some(error);
+                }
+                None
+            }
+            Err(error) => {
+                self.by_rel.remove(rel);
+                Some(error)
+            }
+        }
+    }
+
+    pub(super) fn is_open(&self) -> bool {
+        self.shown.is_some()
+    }
+
+    fn shown(&self) -> Option<&LaunchUi> {
+        self.by_rel.get(self.shown.as_ref()?)
+    }
+
+    fn get_mut(&mut self, rel: &str) -> Option<&mut LaunchUi> {
+        self.by_rel.get_mut(rel)
+    }
+
+    /// Hide the popup; only a launch that still runs is kept.
+    fn close(&mut self) {
+        if let Some(rel) = self.shown.take() {
+            if self.by_rel.get(&rel).is_some_and(|ui| !ui.running) {
+                self.by_rel.remove(&rel);
+            }
         }
     }
 }
@@ -251,215 +359,173 @@ impl JavaClientView {
             }
         }
         let cfg = det.cfg.clone();
-        self.launch = LaunchUi {
-            open: true,
-            #[cfg(feature = "offline-login")]
-            rel: rel.to_string(),
-            step: LaunchStep::Profile,
-            profile: None,
-            error: None,
-            #[cfg(feature = "offline-login")]
-            offline_prompt: false,
-            #[cfg(feature = "offline-login")]
-            offline_input: None,
-        };
         cx.notify();
+        if !self.launches.begin(rel) {
+            return;
+        }
 
-        let rel_owned = rel.to_string();
-        let cfg_for_profile = cfg.clone();
+        let rel = rel.to_string();
         cx.spawn(async move |this, cx| {
-            // ── Step 1: read (or initialise) the launch profile.
-            let rel_for_profile = rel_owned.clone();
-            let profile_result = cx
-                .background_executor()
-                .spawn(async move {
-                    let dir = crate::launcher::config::java_instances_dir()?
-                        .join(&rel_for_profile);
-                    launch::load_or_init_profile(&dir, &cfg_for_profile)
-                })
-                .await;
-            let profile = match profile_result {
-                Ok(profile) => profile,
-                Err(e) => {
-                    let _ = this.update(cx, |this, cx| {
-                        this.launch.error =
-                            Some(format!("Could not read the launch profile: {e:#}"));
-                        cx.notify();
-                    });
-                    return;
-                }
-            };
-            let _ = this.update(cx, |this, cx| {
-                this.launch.step = LaunchStep::Connection;
-                this.launch.profile = Some(profile.clone());
-                cx.notify();
-            });
-
-            // ── Step 2: connectivity.
-            let online = cx
-                .background_executor()
-                .spawn(async move { launch::internet_online() })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.launch.step = LaunchStep::Account;
-                cx.notify();
-            });
-
-            if online {
-                // ── Online: refresh the account (Microsoft tokens expire
-                //    hourly — a refresh before launch keeps the session
-                //    valid), then start.
-                let account_result = cx
-                    .background_executor()
-                    .spawn(async move { launch::refresh_active_account_blocking() })
-                    .await;
-                match account_result {
-                    Ok(account) => {
-                        Self::finish_launch(
-                            this.clone(),
-                            rel_owned,
-                            cfg,
-                            profile,
-                            account,
-                            cx,
-                        )
-                        .await;
-                    }
-                    Err(e) => {
-                        let _ = this.update(cx, |this, cx| {
-                            this.launch.error = Some(e.to_string());
-                            cx.notify();
-                        });
-                    }
-                }
-            } else {
-                // ── Offline: the offline flow. No signed-in account →
-                //    cancel. A Microsoft account → offer creating an
-                //    offline profile for this session. An existing
-                //    offline / Ely.By account plays as-is.
-                match crate::launcher::data::active_account_kind() {
-                    // A Microsoft account with no connection offers the
-                    // offline-profile prompt (opt-in `offline-login` only).
-                    #[cfg(feature = "offline-login")]
-                    Some("microsoft") => {
-                        let _ = this.update(cx, |this, cx| {
-                            this.launch.offline_prompt = true;
-                            this.launch.offline_input = None;
-                            cx.notify();
-                        });
-                    }
-                    // Existing accounts play as-is. Without `offline-login`,
-                    // a Microsoft account has no offline flow — reject it
-                    // instead of silently launching it as a legacy session.
-                    Some(_) => {
-                        #[cfg(not(feature = "offline-login"))]
-                        let microsoft_offline =
-                            crate::launcher::data::active_account_kind() == Some("microsoft");
-                        #[cfg(feature = "offline-login")]
-                        let microsoft_offline = false;
-                        if microsoft_offline {
-                            let _ = this.update(cx, |this, cx| {
-                                this.launch.error = Some(
-                                    "You are offline and offline profiles are not enabled in this build — the launch was cancelled."
-                                        .into(),
-                                );
-                                cx.notify();
-                            });
-                        } else {
-                            match launch::active_launch_account(true) {
-                                Some(account) => {
-                                    Self::finish_launch(
-                                        this.clone(),
-                                        rel_owned,
-                                        cfg,
-                                        profile,
-                                        account,
-                                        cx,
-                                    )
-                                    .await;
-                                }
-                                None => {
-                                    let _ = this.update(cx, |this, cx| {
-                                        this.launch.error = Some(
-                                            "You are offline and no account is signed in — the launch was cancelled."
-                                                .into(),
-                                        );
-                                        cx.notify();
-                                    });
-                                }
-                            }
-                        }
-                    }
-                    None => {
-                        let _ = this.update(cx, |this, cx| {
-                            this.launch.error = Some(
-                                "You are offline and not logged in with a Microsoft account — the launch was cancelled."
-                                    .into(),
-                            );
-                            cx.notify();
-                        });
-                    }
-                }
-            }
+            let outcome = Self::run_launch(&this, &rel, cfg, cx).await;
+            let _ = this.update(cx, |this, cx| this.end_launch(&rel, outcome, cx));
         })
         .detach();
+    }
+
+    /// Every launch ends here, whatever came of it.
+    fn end_launch(
+        &mut self,
+        rel: &str,
+        outcome: Result<LaunchEnd, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(error) = self.launches.end(rel, outcome) {
+            self.set_notice(format!("{rel} could not start: {error}"), true, cx);
+        }
+        cx.notify();
+    }
+
+    fn set_launch_step(this: &WeakEntity<Self>, rel: &str, step: LaunchStep, cx: &mut AsyncApp) {
+        let _ = this.update(cx, |this, cx| {
+            if let Some(ui) = this.launches.get_mut(rel) {
+                ui.step = step;
+            }
+            cx.notify();
+        });
+    }
+
+    /// The launch itself, up to the running game.
+    async fn run_launch(
+        this: &WeakEntity<Self>,
+        rel: &str,
+        cfg: InstanceConfig,
+        cx: &mut AsyncApp,
+    ) -> Result<LaunchEnd, String> {
+        // ── Step 1: read (or initialise) the launch profile.
+        let rel_for_profile = rel.to_string();
+        let cfg_for_profile = cfg.clone();
+        let profile = cx
+            .background_executor()
+            .spawn(async move {
+                let dir = crate::launcher::config::java_instances_dir()?.join(&rel_for_profile);
+                launch::load_or_init_profile(&dir, &cfg_for_profile)
+            })
+            .await
+            .map_err(|e| format!("Could not read the launch profile: {e:#}"))?;
+        let _ = this.update(cx, |this, _| {
+            if let Some(ui) = this.launches.get_mut(rel) {
+                ui.profile = Some(profile.clone());
+            }
+        });
+
+        // ── Step 2: connectivity.
+        Self::set_launch_step(this, rel, LaunchStep::Connection, cx);
+        let online = cx
+            .background_executor()
+            .spawn(async move { launch::internet_online() })
+            .await;
+
+        // ── Step 3: the account.
+        Self::set_launch_step(this, rel, LaunchStep::Account, cx);
+        let account = if online {
+            // Microsoft tokens expire hourly — a refresh before launch
+            // keeps the session valid.
+            cx.background_executor()
+                .spawn(async move { launch::refresh_active_account_blocking() })
+                .await
+                .map_err(|e| e.to_string())?
+        } else {
+            // No signed-in account → cancel. A Microsoft account → offer
+            // creating an offline profile for this session (opt-in
+            // `offline-login` only; without it, reject it instead of
+            // silently launching it as a legacy session). An existing
+            // offline / Ely.By account plays as-is.
+            match crate::launcher::data::active_account_kind() {
+                #[cfg(feature = "offline-login")]
+                Some("microsoft") => return Ok(LaunchEnd::OfflinePrompt),
+                #[cfg(not(feature = "offline-login"))]
+                Some("microsoft") => {
+                    return Err("You are offline and offline profiles are not enabled in this build — the launch was cancelled.".into());
+                }
+                Some(_) => launch::active_launch_account(true).ok_or(
+                    "You are offline and no account is signed in — the launch was cancelled.",
+                )?,
+                None => {
+                    return Err("You are offline and not logged in with a Microsoft account — the launch was cancelled.".into());
+                }
+            }
+        };
+        Self::finish_launch(this, rel, cfg, profile, account, cx).await
     }
 
     /// The offline prompt's "Play offline" — create the offline profile
     /// and continue the flow with it.
     #[cfg(feature = "offline-login")]
     pub(super) fn confirm_offline_launch(&mut self, cx: &mut Context<Self>) {
-        let name = self
-            .launch
+        let Some(rel) = self.launches.shown.clone() else {
+            return;
+        };
+        let Some(ui) = self.launches.shown() else {
+            return;
+        };
+        let name = ui
             .offline_input
             .as_ref()
             .map(|i| i.read(cx).value().trim().to_string())
             .unwrap_or_default();
-        let Some(profile) = self.launch.profile.clone() else {
+        let Some(profile) = ui.profile.clone() else {
             return;
         };
-        let rel = self.launch.rel.clone();
         let Some(det) = self.open_instance.clone() else {
             return;
         };
+        if !self.launches.resume(&rel) {
+            return;
+        }
         let cfg = det.cfg.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move { launch::offline_account_named(&name) })
                 .await;
-            match result {
-                Ok(account) => {
-                    Self::finish_launch(this, rel, cfg, profile, account, cx).await;
-                }
-                Err(e) => {
-                    let _ = this.update(cx, |this, cx| {
-                        this.launch.error = Some(e.to_string());
-                        cx.notify();
-                    });
-                }
-            }
+            let outcome = match result {
+                Ok(account) => Self::finish_launch(&this, &rel, cfg, profile, account, cx).await,
+                Err(e) => Err(e.to_string()),
+            };
+            let _ = this.update(cx, |this, cx| this.end_launch(&rel, outcome, cx));
         })
         .detach();
     }
 
-    /// Steps 3–4 shared by the online and offline branches: build the
-    /// plan, spawn the game with the instance folder as its home, and
+    /// The steps shared by the online and offline branches: fetch missing
+    /// game files, build the plan, spawn the game with the instance folder as its home, and
     /// hand the process to the live console.
     async fn finish_launch(
-        this: WeakEntity<Self>,
-        rel: String,
+        this: &WeakEntity<Self>,
+        rel: &str,
         cfg: InstanceConfig,
         profile: LaunchProfile,
         account: launch::LaunchAccount,
         cx: &mut AsyncApp,
-    ) {
-        let _ = this.update(cx, |this, cx| {
-            this.launch.step = LaunchStep::Starting;
-            cx.notify();
-        });
+    ) -> Result<LaunchEnd, String> {
+        // Launch-time self-heal: a quick check when everything is already
+        // on disk; missing libraries and assets download here.
+        Self::set_launch_step(this, rel, LaunchStep::Files, cx);
+        let files = this
+            .update(cx, |this, _| {
+                this.launches.get_mut(rel).map(|ui| ui.files.clone())
+            })
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let cfg_for_files = cfg.clone();
+        let files_warning = cx
+            .background_executor()
+            .spawn(async move { launch::ensure_launch_dependencies(&cfg_for_files, &files) })
+            .await;
 
-        let rel_for_spawn = rel.clone();
+        Self::set_launch_step(this, rel, LaunchStep::Starting, cx);
+        let rel_for_spawn = rel.to_string();
         let cfg_for_spawn = cfg.clone();
         let profile_for_spawn = profile.clone();
         let spawn_result = cx
@@ -467,12 +533,6 @@ impl JavaClientView {
             .spawn(async move {
                 let dir = crate::launcher::config::java_instances_dir()?.join(&rel_for_spawn);
                 let settings = crate::launcher::data::load_settings().unwrap_or_default();
-                // Launch-time self-heal: instances prepared before the
-                // library pipeline existed launch with a bare client jar
-                // (and the wrong main class era). This fetches the version
-                // package JSON + libraries when they're missing — a
-                // no-op, quick check when everything is already on disk.
-                launch::ensure_launch_dependencies(&cfg_for_spawn);
                 let plan = launch::build_launch_plan(
                     &dir,
                     &cfg_for_spawn,
@@ -489,16 +549,7 @@ impl JavaClientView {
             })
             .await;
 
-        let (plan, child, pid, stdout, stderr) = match spawn_result {
-            Ok(parts) => parts,
-            Err(e) => {
-                let _ = this.update(cx, |this, cx| {
-                    this.launch.error = Some(format!("{e:#}"));
-                    cx.notify();
-                });
-                return;
-            }
-        };
+        let (plan, child, pid, stdout, stderr) = spawn_result.map_err(|e| format!("{e:#}"))?;
 
         // The console's shared line buffer + the reader threads that fill
         // it (the game's stdout and stderr, merged, capped, noise-filtered).
@@ -517,6 +568,9 @@ impl JavaClientView {
         // The compact launch summary — the old full command line was a
         // classpath wall that also printed the session token.
         push_capped(&lines, format!("[FolaMC] {}", launch::plan_summary(&plan)));
+        if let Some(warning) = &files_warning {
+            push_capped(&lines, format!("[FolaMC] {warning}"));
+        }
         if let Some(stdout) = stdout {
             let sink = Arc::clone(&lines);
             std::thread::spawn(move || {
@@ -542,9 +596,9 @@ impl JavaClientView {
         let live_gateway = plan.legacy_gateway.clone();
         let _ = this.update(cx, |this, cx| {
             this.live_games.insert(
-                rel.clone(),
+                rel.to_string(),
                 LiveGame {
-                    rel: rel.clone(),
+                    rel: rel.to_string(),
                     name: live_name.clone(),
                     pid,
                     child: Arc::new(Mutex::new(Some(child))),
@@ -552,14 +606,9 @@ impl JavaClientView {
                     gateway: live_gateway,
                 },
             );
-            this.launch.open = false;
-            #[cfg(feature = "offline-login")]
-            {
-                this.launch.offline_prompt = false;
-            }
             // The spec: switch to the Console tab — the game's output
             // shows there, live.
-            if let Some(det) = this.open_instance.clone() {
+            if let Some(det) = this.open_instance.clone().filter(|det| det.rel == rel) {
                 if let Some(console_tab) = detail_tabs(&det.cfg)
                     .iter()
                     .position(|t| *t == DetailTab::Console)
@@ -575,8 +624,12 @@ impl JavaClientView {
                 false,
                 cx,
             );
+            if let Some(warning) = files_warning {
+                this.set_notice(format!("{live_name}: {warning}"), true, cx);
+            }
             cx.notify();
         });
+        Ok(LaunchEnd::Started)
     }
 
     /// Kill a running game (the console's Stop button).
@@ -647,11 +700,15 @@ impl JavaClientView {
     ) -> AnyElement {
         let view = cx.entity().downgrade();
         let now_ms = self.now_ms();
-        let step = self.launch.step;
-        let error = self.launch.error.clone();
+        let Some(ui) = self.launches.shown() else {
+            return div().into_any_element();
+        };
+        let step = ui.step;
+        let files = ui.files.snapshot();
+        let error = ui.error.clone();
         #[cfg(feature = "offline-login")]
-        let offline_prompt = self.launch.offline_prompt;
-        let profile = self.launch.profile.clone().unwrap_or_else(empty_profile);
+        let offline_prompt = ui.offline_prompt && !ui.running;
+        let profile = ui.profile.clone().unwrap_or_else(empty_profile);
         let name = profile.name.clone();
         let jar_name = profile
             .client_jar_file
@@ -670,6 +727,7 @@ impl JavaClientView {
             LaunchStep::Profile,
             LaunchStep::Connection,
             LaunchStep::Account,
+            LaunchStep::Files,
             LaunchStep::Starting,
         ];
         let bouncy_token = folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL;
@@ -720,6 +778,15 @@ impl JavaClientView {
                     ),
             );
             if active {
+                // The files step counts its downloads; the others have
+                // nothing to count.
+                let (fraction, detail) = match current {
+                    LaunchStep::Files if files.objects_total > 0 => (
+                        files.objects_done as f32 / files.objects_total as f32,
+                        super::preparing::files_caption(files.objects_done, files.objects_total),
+                    ),
+                    _ => (0.0, current.detail().to_string()),
+                };
                 // The M3E wavy linear indicator under the active row —
                 // indeterminate travelling wave (video 4: "it doesn't
                 // have bars").
@@ -729,14 +796,14 @@ impl JavaClientView {
                             .pl(rem(32.0))
                             .pr(rem(4.0))
                             .child(super::preparing::m3_linear_indicator(
-                                0.0, now_ms,
+                                fraction, now_ms,
                             )),
                     )
                     .child(
                         div().pl(rem(30.0)).child(
                             m3_type(div(), TypeRole::BodySmall)
                                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                                .child(current.detail()),
+                                .child(detail),
                         ),
                     );
             }
@@ -839,7 +906,7 @@ impl JavaClientView {
                                 material_button("java-launch-offline-cancel", ButtonVariant::Text)
                                     .child("Cancel")
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.launch.open = false;
+                                        this.launches.close();
                                         cx.notify();
                                     })),
                             )
@@ -895,7 +962,7 @@ impl JavaClientView {
             ))
             .on_dismiss(move |_window, cx| {
                 let _ = view.update(cx, |this, cx| {
-                    this.launch.open = false;
+                    this.launches.close();
                     cx.notify();
                 });
             });
@@ -903,7 +970,7 @@ impl JavaClientView {
             "java-launching-dialog",
             dialog,
             |this, cx| {
-                this.launch.open = false;
+                this.launches.close();
                 cx.notify();
             },
             cx,
@@ -916,15 +983,21 @@ impl JavaClientView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
-        if self.launch.offline_input.is_none() {
-            let suggested = crate::launcher::data::active_username().unwrap_or_default();
-            let input = cx.new(|cx| InputState::new(window, cx));
-            input.update(cx, |state, cx| {
-                state.set_value(suggested, window, cx);
-            });
-            self.launch.offline_input = Some(input);
+        let shown = self.launches.shown();
+        if let Some(input) = shown.and_then(|ui| ui.offline_input.clone()) {
+            return input;
         }
-        self.launch.offline_input.clone().unwrap()
+        let suggested = crate::launcher::data::active_username().unwrap_or_default();
+        let input = cx.new(|cx| InputState::new(window, cx));
+        input.update(cx, |state, cx| {
+            state.set_value(suggested, window, cx);
+        });
+        if let Some(rel) = self.launches.shown.clone() {
+            if let Some(ui) = self.launches.get_mut(&rel) {
+                ui.offline_input = Some(input.clone());
+            }
+        }
+        input
     }
 
     // ─── The visual profile editor ───────────────────────────────────────
@@ -1681,8 +1754,61 @@ impl JavaClientView {
 #[cfg(test)]
 mod tests {
     // See skin3d.rs: importing the kit's test macro wholesale would shadow
-    // the built-in #[test], so the helper under test is imported directly.
-    use super::console_noise;
+    // the built-in #[test], so the helpers under test are imported directly.
+    use super::{console_noise, LaunchEnd, Launches};
+
+    #[test]
+    fn a_running_launch_is_never_started_twice() {
+        let mut launches = Launches::default();
+        assert!(launches.begin("pack"));
+        launches.close();
+
+        assert!(!launches.begin("pack"), "closing the popup keeps the launch");
+        assert!(launches.is_open(), "Play shows the running launch again");
+        assert!(launches.begin("other"), "another instance may start");
+        assert!(!launches.begin("pack"));
+    }
+
+    #[test]
+    fn every_end_allows_a_new_launch() {
+        let mut launches = Launches::default();
+        launches.begin("pack");
+        assert_eq!(launches.end("pack", Ok(LaunchEnd::Started)), None);
+        assert!(!launches.is_open());
+
+        assert!(launches.begin("pack"));
+        assert_eq!(launches.end("pack", Err("broken".into())), None);
+        assert_eq!(launches.shown().unwrap().error.as_deref(), Some("broken"));
+        assert!(launches.begin("pack"));
+        assert!(launches.shown().unwrap().error.is_none());
+    }
+
+    #[cfg(feature = "offline-login")]
+    #[test]
+    fn the_offline_prompt_continues_the_launch_once() {
+        let mut launches = Launches::default();
+        launches.begin("pack");
+        assert!(!launches.resume("pack"), "the launch still runs");
+        assert_eq!(launches.end("pack", Ok(LaunchEnd::OfflinePrompt)), None);
+
+        assert!(launches.resume("pack"));
+        assert!(!launches.resume("pack"));
+
+        launches.close();
+        assert!(launches.end("pack", Ok(LaunchEnd::OfflinePrompt)).is_some());
+    }
+
+    #[test]
+    fn a_hidden_launch_reports_its_error() {
+        let mut launches = Launches::default();
+        launches.begin("pack");
+        launches.close();
+
+        let error = launches.end("pack", Err("broken".into()));
+
+        assert_eq!(error.as_deref(), Some("broken"));
+        assert!(launches.begin("pack"));
+    }
 
     #[test]
     fn jinput_device_spam_is_noise() {
