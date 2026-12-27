@@ -97,6 +97,9 @@ pub(crate) fn slugify(name: &str) -> String {
     let trimmed = out.trim_matches('-').to_string();
     if trimmed.is_empty() {
         "instance".to_string()
+    } else if crate::rust::index::names::is_device_name(&trimmed) {
+        // Windows can't use a folder called "con" or "aux".
+        format!("{trimmed}-instance")
     } else {
         trimmed
     }

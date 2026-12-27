@@ -1,5 +1,5 @@
 //! The owner's Minecraft files and Java for `horizon-prepare`, from the Java
-//! side's folders. What is missing is downloaded to where Java keeps it.
+//! side's folders. Jars it lacks are kept beside Horizon's own files.
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{Map, Value};
@@ -73,7 +73,7 @@ pub(super) fn gather(
     let server_jar = server_jar(&detail, &game_dir, &files.part(0.1, 0.25), cancel)?;
     let work = TempFolder::new(&root)?;
     let libraries_dir = work.path().join("libraries");
-    libraries(&detail, &libraries_dir, &files.part(0.25, 0.4), cancel)?;
+    libraries(&detail, &game_dir, &libraries_dir, &files.part(0.25, 0.4), cancel)?;
     asset_store(hosts, &detail, &files.part(0.4, 1.0), cancel)?;
     let java_home = java_home(
         api.java_major,
@@ -164,8 +164,7 @@ impl<'a> Download<'a> {
     }
 }
 
-/// The client jar the Java side keeps. A jar there with other contents is
-/// left alone, and the pinned one goes beside Horizon's own files.
+/// The client jar the Java side keeps, else one beside Horizon's own files.
 fn client_jar(
     detail: &Value,
     minecraft: &str,
@@ -181,9 +180,8 @@ fn client_jar(
             return Ok(path.clone());
         }
     }
-    let dest = if shared.exists() { own } else { shared };
-    download.fetch(&dest, "Minecraft", report, cancel)?;
-    Ok(dest)
+    download.fetch(&own, "Minecraft", report, cancel)?;
+    Ok(own)
 }
 
 fn server_jar(
@@ -200,11 +198,12 @@ fn server_jar(
     Ok(dest)
 }
 
-/// Give `view` the version's libraries at their Maven paths. The Java side
-/// keeps LWJGL elsewhere, so each file is a hard link to its copy: no second
-/// copy on disk, and only a real copy where links do not work.
+/// Give `view` the version's libraries at their Maven paths. Each file is a
+/// hard link to the Java side's copy or Horizon's own, and only a real copy
+/// where links do not work.
 fn libraries(
     detail: &Value,
+    game_dir: &Path,
     view: &Path,
     report: &Reporter<'_>,
     cancel: &AtomicBool,
@@ -216,7 +215,8 @@ fn libraries(
         .filter(|library| downloads::library_allowed(library))
         .filter_map(downloads::artifact_file)
         .collect();
-    let store = config::assets_download_dir()?;
+    let shared = config::assets_download_dir()?;
+    let own = game_dir.join("libraries");
     let client = catalog::http_download_client()?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -227,10 +227,15 @@ fn libraries(
         check_cancelled(cancel)?;
         report.count(done, files.len(), "Checking Minecraft's libraries");
         let link = javamanager::safe_join(view, &file.rel_path)?;
+        let checksum = Checksum::Sha1(&file.sha1);
+        let store = match fetch::file_matches(&file.dest(&shared), file.size, checksum)? {
+            true => &shared,
+            false => &own,
+        };
         runtime
-            .block_on(downloads::fetch_library_file(&client, file, &store))
+            .block_on(downloads::fetch_library_file(&client, file, store))
             .map_err(|e| anyhow!("Could not download a Minecraft library: {e}"))?;
-        link_or_copy(&file.dest(&store), &link)?;
+        link_or_copy(&file.dest(store), &link)?;
     }
     Ok(())
 }

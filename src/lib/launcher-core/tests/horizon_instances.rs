@@ -116,3 +116,13 @@ fn an_installed_build_knows_its_minecraft_version() {
         assert!(engine.minecraft_version().is_err(), "{bad}");
     }
 }
+
+#[test]
+fn a_name_windows_reserves_still_gives_a_usable_folder() {
+    pin_home();
+
+    let rel = instances::create_in_group(&config_of("Con"), None).unwrap();
+
+    assert_eq!(rel, "con-instance");
+    instances::update(&rel, |cfg| cfg.name = "Still works".into()).unwrap();
+}

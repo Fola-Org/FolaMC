@@ -20,6 +20,8 @@ use crate::rust::content::installed::{self, Entry, Record};
 use crate::rust::content::package::{Archive, ModInfo, MOD_MANIFEST};
 use crate::rust::content::{instance_config, instance_dir, switches, Checked, Progress, NEVER};
 use crate::rust::instances;
+use crate::rust::release::fetch::check_cancelled;
+use crate::rust::release::TempFolder;
 use crate::rust::index::{names, ContentKind, Index, Version, SUNRISE_NOT_YET};
 
 mod files;
@@ -309,6 +311,7 @@ fn install_hpack(
     let native_left_off = switch_mods(&staging.0, &on, options.allow_native)?;
     let name = options.name.unwrap_or(&manifest.name);
     let config = new_config(name, &manifest.game, options.engine_version, &hfmc::Icon::default());
+    check_cancelled(options.cancel.unwrap_or(&NEVER))?;
     let rel = staging.publish(&config, options.group)?;
     Ok(PackReport { rel, name: config.name, native_left_off, missing: Vec::new() })
 }
@@ -349,6 +352,7 @@ fn install_hfmc(
     };
     let name = options.name.unwrap_or(&manifest.name);
     let config = new_config(name, &manifest.game_version, engine, &manifest.icon);
+    check_cancelled(options.cancel.unwrap_or(&NEVER))?;
     let rel = staging.publish(&config, options.group)?;
     Ok(PackReport { rel, name: config.name, native_left_off, missing })
 }
@@ -435,8 +439,9 @@ struct Staging(PathBuf);
 
 impl Staging {
     fn new() -> Result<Self> {
-        let name = uuid::Uuid::new_v4().to_string();
-        let staging = Self(config::horizon_dir()?.join("staging").join(name));
+        let root = config::horizon_dir()?.join("staging");
+        TempFolder::sweep(&root);
+        let staging = Self(root.join(format!("{}{}", TempFolder::PREFIX, uuid::Uuid::new_v4())));
         std::fs::create_dir_all(staging.game()).context("creating the instance")?;
         Ok(staging)
     }
@@ -491,8 +496,7 @@ impl Drop for Staging {
 }
 
 fn folder_name(name: &str) -> String {
-    let slug: String = slugify(name).chars().take(60).collect();
-    if names::is_device_name(&slug) { format!("{slug}-pack") } else { slug }
+    slugify(name).chars().take(60).collect()
 }
 
 /// Exports an instance as `.hfmc`. Content of the index is only referenced;

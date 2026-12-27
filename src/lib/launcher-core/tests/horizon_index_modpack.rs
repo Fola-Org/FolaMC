@@ -334,7 +334,7 @@ fn a_native_mod_in_the_file_waits_for_permission() {
     let index = Shop::new().index();
     assert_eq!(preview_pack_blocking(&index, &path).unwrap().native_mods.len(), 2);
     let report = import(&index, &path, &OPTIONS).unwrap();
-    assert_eq!(report.rel, "con-pack");
+    assert_eq!(report.rel, "con-instance");
     assert_eq!(report.native_left_off.len(), 2);
     assert!(switches(&report.rel).iter().all(|(_, on)| *on == Some(false)));
     assert!(!read(&report.rel, "horizon-mods.txt").contains("true"));
@@ -427,4 +427,15 @@ fn sunrise_modpacks_wait_for_0_1_3() {
     let rel = instance("sunset");
     let error = export_pack_blocking(&rel, &path, &ExportOptions::default()).unwrap_err();
     assert_eq!(error.to_string(), SUNRISE_NOT_YET);
+}
+
+#[test]
+fn a_cancelled_import_creates_no_instance() {
+    let _alone = alone();
+    let path = saved("cancelled.hfmc", &hfmc(json!({}), &[]));
+    let index = Shop::new().index();
+    let cancel = std::sync::atomic::AtomicBool::new(true);
+    let options = PackOptions { cancel: Some(&cancel), ..OPTIONS };
+
+    refused(|| import(&index, &path, &options));
 }

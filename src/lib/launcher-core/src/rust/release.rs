@@ -352,7 +352,8 @@ impl ReleaseSource {
             (&release.version_signature, release.version.as_str()),
         ];
         let sums = release.sums.as_ref().ok_or_else(unsigned)?;
-        if signatures.iter().all(|(asset, _)| asset.is_none()) {
+        // The channel's signature alone would let an old build pass as a new one.
+        if release.version_signature.is_none() {
             return Err(unsigned());
         }
         let sums = download(sums)?;
@@ -453,7 +454,7 @@ pub(crate) fn rename(from: &Path, to: &Path) -> Result<()> {
 pub(crate) struct TempFolder(PathBuf);
 
 impl TempFolder {
-    const PREFIX: &'static str = ".tmp-";
+    pub(crate) const PREFIX: &'static str = ".tmp-";
     /// A leftover this old belongs to a launcher that was closed.
     const STALE: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -470,7 +471,7 @@ impl TempFolder {
         &self.0
     }
 
-    fn sweep(root: &Path) {
+    pub(crate) fn sweep(root: &Path) {
         let Ok(entries) = std::fs::read_dir(root) else {
             return;
         };

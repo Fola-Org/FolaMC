@@ -170,14 +170,11 @@ fn the_java_sides_files_are_prepared_into_the_shared_folder() {
         prepared_resources(&game.engine, &RUNNING).unwrap(),
         Some(ready)
     );
-    // Java's files are where Java keeps them, and Horizon got a Maven layout.
+    // Java launches put every jar of their folder on the classpath.
     let store = config::assets_download_dir().unwrap();
-    assert!(store.join("LWJGL/3.4.3/lwjgl-3.4.3.jar").is_file());
-    assert!(!store.join(LWJGL).exists());
-    assert_eq!(
-        std::fs::read(downloads::client_jar_dest("1.1").unwrap()).unwrap(),
-        CLIENT
-    );
+    assert!(!store.join("LWJGL/3.4.3/lwjgl-3.4.3.jar").exists());
+    assert!(!store.join(GSON).exists());
+    assert!(!downloads::client_jar_dest("1.1").unwrap().exists());
     assert_eq!(
         game.recorded("libraries"),
         format!("{GSON}={GSON}\n{LWJGL}={LWJGL}")

@@ -242,6 +242,22 @@ fn files_put_there_by_hand_are_left_alone() {
 }
 
 #[test]
+fn an_installed_mod_changed_by_hand_is_not_replaced() {
+    let rel = instance("changed-by-hand");
+    let (server, hud) = single("hud", "mod", &content_mod("hud", "1.0.0"));
+    let index = server.load(&index(vec![hud]));
+    let file = install(&index, &rel, &ask("hud")).unwrap()[0].file.clone();
+    write(&rel, &file, b"mine");
+
+    let error = install(&index, &rel, &ask("hud")).unwrap_err().to_string();
+
+    assert!(error.contains("changed by hand"), "{error}");
+    assert_eq!(read(&rel, &file), "mine");
+    std::fs::remove_file(game_dir(&rel).unwrap().join(&file)).unwrap();
+    install(&index, &rel, &ask("hud")).unwrap();
+}
+
+#[test]
 fn needed_mods_come_along() {
     let rel = instance("dependencies");
     let server = FakeServer::start();

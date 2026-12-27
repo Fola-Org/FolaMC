@@ -334,10 +334,15 @@ fn destination(
 /// Never writes over a file someone else put there, and never adds a mod
 /// the player already has by hand.
 fn ensure_free(project: &Project, game: &Path, record: &Record, file: &str) -> Result<()> {
-    let ours = record.at(file).is_some_and(|entry| entry.id == project.id);
+    let ours = record.at(file).filter(|entry| entry.id == project.id);
+    let is_there = std::fs::symlink_metadata(game.join(file)).is_ok();
     ensure!(
-        ours || std::fs::symlink_metadata(game.join(file)).is_err(),
+        ours.is_some() || !is_there,
         "{file} already exists and was not installed from Horizon. Remove or rename it first."
+    );
+    ensure!(
+        !is_there || ours.is_some_and(|entry| entry.is_unchanged(game)),
+        "{file} was changed by hand. Delete it first to install it again."
     );
     if !project.kind.is_mod() {
         return Ok(());

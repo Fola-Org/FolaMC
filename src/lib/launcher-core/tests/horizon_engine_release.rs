@@ -257,7 +257,7 @@ fn a_build_without_its_signature_files_is_refused() {
     published.list(&[
         only_archive,
         ("SHA256SUMS", "/sums", 100),
-        ("SHA256SUMS.sig", "/gone", 89),
+        ("SHA256SUMS.v2.sig", "/gone", 89),
     ]);
     let gone = published.install().unwrap_err();
 
@@ -268,22 +268,21 @@ fn a_build_without_its_signature_files_is_refused() {
 }
 
 #[test]
-fn either_signature_alone_is_enough() {
+fn only_the_versions_own_signature_is_enough() {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let archive = whole_archive();
-    for (date, signature) in [
-        ("2026-12-10", ("SHA256SUMS.sig", "/sig", 89)),
-        ("2026-12-11", ("SHA256SUMS.v2.sig", "/v2.sig", 89)),
-    ] {
-        let published = publish(date, &archive);
-        published.list(&[
-            (archive_name(), "/archive", archive.len()),
-            ("SHA256SUMS", "/sums", 100),
-            signature,
-        ]);
+    let published = publish("2026-12-10", &archive);
+    let files = |signature| {
+        [(archive_name(), "/archive", archive.len()), ("SHA256SUMS", "/sums", 100), signature]
+    };
 
-        published.install().unwrap();
-    }
+    published.list(&files(("SHA256SUMS.sig", "/sig", 89)));
+    let channel_only = published.install().unwrap_err().to_string();
+    assert!(channel_only.contains("not signed"), "{channel_only}");
+    published.assert_nothing_installed();
+
+    published.list(&files(("SHA256SUMS.v2.sig", "/v2.sig", 89)));
+    published.install().unwrap();
 }
 
 #[test]
