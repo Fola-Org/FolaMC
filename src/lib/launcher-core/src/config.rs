@@ -8,7 +8,12 @@
 //!     ├── java/
 //!     │   └── instances/          Java instances (one folder per instance)
 //!     ├── rust/
-//!     │   └── instances/          Rust instances
+//!     │   ├── instances/          Rust instances
+//!     │   ├── html/horizon/       Horizon's mod index
+//!     │   │   └── download/<engine version>/
+//!     │   └── prepared/
+//!     │       ├── engine/<version>/   Game files prepared for the engine
+//!     │       └── native/<version name>/  Built native mods
 //!     └── assets/
 //!         ├── indexes/            Shared Minecraft asset indexes (reused)
 //!         ├── objects/            Shared Minecraft asset objects (reused)
@@ -38,6 +43,29 @@ pub fn java_instances_dir() -> Result<PathBuf> {
 /// `.../folamc/launcher/rust/instances`
 pub fn rust_instances_dir() -> Result<PathBuf> {
     Ok(launcher_root()?.join("rust").join("instances"))
+}
+
+/// `.../folamc/launcher/rust/html/horizon` — Horizon's mod index.
+pub fn horizon_dir() -> Result<PathBuf> {
+    Ok(launcher_root()?.join("rust").join("html").join("horizon"))
+}
+
+/// `.../folamc/launcher/rust/html/horizon/download` — one folder per
+/// downloaded engine version.
+pub fn horizon_download_dir() -> Result<PathBuf> {
+    Ok(horizon_dir()?.join("download"))
+}
+
+/// `.../folamc/launcher/rust/prepared/engine` — one folder per version,
+/// shared by every instance that plays it.
+pub fn rust_prepared_engine_dir() -> Result<PathBuf> {
+    Ok(launcher_root()?.join("rust").join("prepared").join("engine"))
+}
+
+/// `.../folamc/launcher/rust/prepared/native` — one folder per native mod
+/// build.
+pub fn rust_prepared_native_dir() -> Result<PathBuf> {
+    Ok(launcher_root()?.join("rust").join("prepared").join("native"))
 }
 
 /// `.../folamc/launcher/assets`
@@ -125,6 +153,9 @@ pub fn ensure_layout() -> Result<()> {
     for dir in [
         java_instances_dir()?,
         rust_instances_dir()?,
+        horizon_download_dir()?,
+        rust_prepared_engine_dir()?,
+        rust_prepared_native_dir()?,
         assets_indexes_dir()?,
         assets_objects_dir()?,
         assets_download_dir()?,
