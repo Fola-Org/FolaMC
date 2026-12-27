@@ -435,6 +435,128 @@ pub fn upload_skin_blocking(png: &[u8], slim: bool) -> Result<()> {
     })
 }
 
+/// A cape on the account's Mojang profile.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProfileCape {
+    pub id: String,
+    pub alias: Option<String>,
+    pub active: bool,
+}
+
+/// The active account's Microsoft bearer token, refreshed on demand.
+fn active_microsoft_token_blocking() -> Result<String> {
+    let session = crate::auth::load_session().context("loading the active session")?;
+    if session.mc_access_token.is_empty() {
+        bail!("no signed-in Microsoft account - sign in first");
+    }
+    if session.expires_at > chrono::Utc::now().timestamp() + 120 {
+        return Ok(session.mc_access_token);
+    }
+    if session.ms_refresh_token.is_empty() {
+        bail!("the Microsoft token is expired and cannot be refreshed - sign in again");
+    }
+    let fresh = crate::auth::refresh_session_blocking(&session.ms_refresh_token)?;
+    let _ = crate::auth::save_session(&fresh);
+    let _ = crate::data::save_microsoft_session(
+        &fresh.username,
+        &fresh.mc_access_token,
+        &fresh.ms_refresh_token,
+        &fresh.uuid,
+    );
+    Ok(fresh.mc_access_token)
+}
+
+fn block_on_skins<F, T>(future: F) -> Result<T>
+where
+    F: std::future::Future<Output = Result<T>>,
+{
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("building the skin request runtime")?;
+    rt.block_on(future)
+}
+
+/// Every cape on the signed-in Microsoft account's profile.
+pub fn fetch_profile_capes_blocking() -> Result<Vec<ProfileCape>> {
+    let token = active_microsoft_token_blocking()?;
+    block_on_skins(async move {
+        let client = http_client()?;
+        let res = client
+            .get(PROFILE_API)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .context("requesting the Minecraft profile")?;
+        if !res.status().is_success() {
+            bail!("Mojang rejected the profile request (HTTP {})", res.status());
+        }
+        let profile: serde_json::Value =
+            res.json().await.context("reading the Minecraft profile")?;
+        let capes = profile
+            .get("capes")
+            .and_then(|c| c.as_array())
+            .map(|capes| {
+                capes
+                    .iter()
+                    .filter_map(|cape| {
+                        let id = cape.get("id")?.as_str()?.to_string();
+                        Some(ProfileCape {
+                            id,
+                            alias: cape
+                                .get("alias")
+                                .and_then(|a| a.as_str())
+                                .filter(|a| !a.is_empty())
+                                .map(str::to_string),
+                            active: cape.get("state").and_then(|s| s.as_bool()).unwrap_or(false),
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        Ok(capes)
+    })
+}
+
+/// Set the account's active cape to `cape_id`, or clear it when `None`
+/// (Mojang's `DELETE /minecraft/profile/capes/active`).
+pub fn set_active_cape_blocking(cape_id: Option<&str>) -> Result<()> {
+    let token = active_microsoft_token_blocking()?;
+    let cape_id = cape_id
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string);
+    block_on_skins(async move {
+        let client = http_client()?;
+        let url = format!("{PROFILE_API}/capes/active");
+        let res = match &cape_id {
+            Some(id) => client
+                .put(&url)
+                .bearer_auth(&token)
+                .json(&serde_json::json!({ "capeId": id }))
+                .send()
+                .await
+                .context("setting the active cape")?,
+            None => client
+                .delete(&url)
+                .bearer_auth(&token)
+                .send()
+                .await
+                .context("clearing the active cape")?,
+        };
+        if !res.status().is_success() {
+            let status = res.status();
+            let detail = res.text().await.unwrap_or_default();
+            let detail = detail.trim();
+            if detail.is_empty() {
+                bail!("Mojang rejected the cape change (HTTP {status})");
+            }
+            bail!("Mojang rejected the cape change (HTTP {status}): {detail}");
+        }
+        Ok(())
+    })
+}
+
 // ─── The 2D head avatar (account chip / switcher) ──────────────────────────
 
 /// Composite the sharp 2D head avatar from a skin PNG: the 8x8 base face

@@ -24,6 +24,7 @@ use anyhow::Result;
 use tracing_subscriber::prelude::*;
 
 mod app;
+mod cli;
 mod launcher;
 mod lib;
 mod ui;
@@ -109,6 +110,13 @@ fn resolve_filter() -> String {
 }
 
 fn main() -> Result<()> {
+    // CLI first: with arguments, run the command and exit before tracing
+    // or the GUI starts so terminal output stays clean. No arguments keeps
+    // the normal graphical launcher.
+    if let Some(code) = cli::run_from_env() {
+        std::process::exit(code);
+    }
+
     let filter = resolve_filter();
 
     tracing_subscriber::registry()
