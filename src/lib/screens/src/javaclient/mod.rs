@@ -1171,14 +1171,7 @@ impl JavaClientView {
     fn presence_activity(&self) -> crate::launcher::discord::Activity {
         use crate::launcher::discord::Activity;
         if self.settings.open {
-            let section = self.settings.section.min(settings::SECTION_MAX);
-            let label = settings::SETTINGS_NAV_GROUPS
-                .iter()
-                .flat_map(|(_, items)| items.iter())
-                .find(|item| item.0 == section)
-                .map(|item| item.1)
-                .unwrap_or("Settings");
-            return Activity::settings(label);
+            return Activity::settings(settings::nav::title(self.engine, self.settings.section));
         }
         match self.selected_nav {
             0 => Activity::home(),
@@ -3708,6 +3701,8 @@ impl Render for JavaClientView {
         let java_remove_dialog = if self.settings.java_remove_confirm.is_some() {
             self.render_java_remove_dialog(window, cx)
                 .into_any_element()
+        } else if self.settings.rust.asks_to_remove() {
+            self.render_rust_remove_dialog(cx)
         } else {
             div().into_any_element()
         };

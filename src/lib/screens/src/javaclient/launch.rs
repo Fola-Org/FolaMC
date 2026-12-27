@@ -261,6 +261,12 @@ impl Launches {
         }
     }
 
+    /// The instances (`rel`) whose launch is on its way.
+    pub(super) fn running(&self) -> impl Iterator<Item = &String> {
+        let launches = self.by_rel.iter().filter(|(_, ui)| ui.running);
+        launches.map(|(rel, _)| rel)
+    }
+
     pub(super) fn is_open(&self) -> bool {
         self.shown.is_some()
     }
