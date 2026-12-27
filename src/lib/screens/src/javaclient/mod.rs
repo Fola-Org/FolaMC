@@ -61,6 +61,7 @@ mod rust_view_tests;
 pub(crate) mod settings;
 mod skin3d;
 mod skin_create;
+pub(crate) mod servers;
 mod skins;
 use dialogs::{AddAccountMethod, JavaDialogs};
 use launch::{Launches, LiveGame, ProfileEditor};
@@ -525,6 +526,22 @@ pub struct JavaClientView {
     /// The open instance details view (a plain tile/Home-card click opens
     /// it; plan §6–§8). `None` = the plain Instances tab.
     open_instance: Option<details::OpenInstance>,
+    /// The Server tab's hosted servers (launcher-core `server::host`).
+    server_hosts: Vec<launcher_core::server::ServerHost>,
+    /// The create-server wizard (`None` = closed).
+    server_wizard: Option<servers::ServerWizard>,
+    /// A host creation in flight — the progress sheet's state.
+    server_creating: Option<servers::Creating>,
+    /// The open server's hosting menu (`None` = the server list).
+    open_server: Option<String>,
+    /// The create-server wizard's text inputs (cleared when it closes).
+    server_inputs: servers::ServerInputs,
+    /// The hosting menu's active tab (0 Overview · 1 Console · 2 Files · 3 Settings).
+    server_host_tab: u8,
+    /// The running server process + its tailed output.
+    server_proc: Option<servers::ServerProc>,
+    /// The Files tab's snapshot of the open host's folder.
+    server_files: Vec<servers::HostFile>,
     instance_entries: Vec<instances::InstanceEntry>,
     /// The Instances tab's persisted layout (group order + collapse).
     instances_layout: crate::launcher::java::layout::InstanceLayout,
@@ -1032,6 +1049,14 @@ impl JavaClientView {
             instances: Vec::new(),
             instance_tiles: Vec::new(),
             open_instance: None,
+            server_hosts: Vec::new(),
+            server_wizard: None,
+            server_creating: None,
+            open_server: None,
+            server_inputs: Default::default(),
+            server_host_tab: 0,
+            server_proc: None,
+            server_files: Vec::new(),
             instance_entries: Vec::new(),
             instances_layout: Default::default(),
             open_tile_menu_slug: None,
@@ -1283,6 +1308,10 @@ impl JavaClientView {
         }
         if nav == gallery::GALLERY_NAV {
             self.gallery.update(cx, |gallery, cx| gallery.tab_opened(cx));
+        }
+        // The Server tab reads its host list on entry — never per frame.
+        if nav == 5 {
+            self.reload_server_hosts(cx);
         }
         self.sync_discord_presence();
         cx.notify();
@@ -1785,6 +1814,11 @@ impl JavaClientView {
             animating = true;
         }
         if self.tick_tile_drag(now_ms) {
+            animating = true;
+        }
+        // A host creation in flight keeps the frame loop alive so the
+        // wavy progress indicator travels while the engine downloads.
+        if self.server_creating.is_some() {
             animating = true;
         }
         // The banner hold (Edit Group List): keep the frame loop alive
@@ -3612,6 +3646,13 @@ impl Render for JavaClientView {
                     2 => self.render_discover(now_ms, window, cx),
                     3 => self.render_skins_tab(now_ms, window, cx),
                     gallery::GALLERY_NAV => self.render_gallery_tab(),
+                    5 => {
+                        if self.open_server.is_some() {
+                            self.render_server_host_view(now_ms, window, cx)
+                        } else {
+                            self.render_servers_tab(now_ms, window, cx)
+                        }
+                    }
                     _ => self.render_placeholder_tab(
                         now_ms,
                         "Servers",

@@ -5816,7 +5816,7 @@ impl JavaClientView {
     /// Release" switch opts a RELEASE build into Beta; the reverse —
     /// a Beta build going back to Release — is the switch's own
     /// leave-Beta flow (a confirm dialog, then the Release install).
-    fn update_channel(&self) -> crate::launcher::update::UpdateChannel {
+    pub(super) fn update_channel(&self) -> crate::launcher::update::UpdateChannel {
         if crate::version::is_beta() || self.settings.data.updater.beta_channel {
             crate::launcher::update::UpdateChannel::Beta
         } else {

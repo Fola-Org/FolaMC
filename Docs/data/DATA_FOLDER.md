@@ -43,9 +43,13 @@ folamc/
 ├── skins/
 │   ├── index.json
 │   └── <id>.png
-└── Users/
-    ├── login_session.json
-    └── stored_session.json
+├── Users/
+│   ├── login_session.json
+│   └── stored_session.json
+└── launcher/
+    └── server/                      — the hosting panel (see below)
+        ├── hosts/<server-name>/     — one folder per hosted server
+        └── html/                    — version indexes + the SHARED engine store
 ```
 
 The whole tree is created automatically at startup by `data::ensure_initialized()`.
@@ -183,3 +187,39 @@ The skins created in the Skins tab. Each PNG is a copy of the picked file; `inde
 ## `settings.json`
 
 Non-routing user settings (engine choice, version, game args, auto-update). `horizon` holds how Horizon games start: `custom_window_size`, `window_width`, `window_height` and `fullscreen`. Loaded/saved via `data::load_settings()` / `data::save_settings()`.
+
+## `launcher/server/`
+
+The Server tab's hosting panel. A hosted server owns ONE folder under
+`hosts/`; the server ENGINE is never copied into it — every host
+launches the shared engine by relative path, the same disk economy the
+Java manager plays with runtimes.
+
+```
+launcher/server/
+├── hosts/<server-name>/
+│   ├── folamc-server.json           — the host manifest (software, versions, the wizard's answers)
+│   ├── server.properties            — generated: motd, level-seed, gamemode, difficulty,
+│   │                                  hardcore, white-list (join policy), online-mode (offline accounts)
+│   ├── eula.txt                     — eula=true (written only after the EULA checkbox)
+│   ├── world/                       — New World: empty · Existing World: the picked folder copied in
+│   ├── logs/                        — created on first run
+│   ├── start.sh                     — launches the SHARED engine (java -jar for Java engines)
+│   └── start.bat                    — the Windows twin
+├── html/<software>/index.json       — the per-software version index, cached 24 h
+└── html/download/<software>/<version>/   — the SHARED engine store: downloaded ONCE
+    ├── <the engine jar or binary>
+    └── folamc-software.json         — sha256 + size + source url + fetched-at
+```
+
+- The index source order: the software's own live API where one is
+  verified (Vanilla → piston-meta, PaperMC → fill v3, Purpur → the
+  Purpur API, Fabric → fabric meta), then the channel's asset repo
+  (`Fola-Org/FolaAssets` on Release, `Fola-Org/FolaAssets-BETA` on Beta)
+  at `server/<software>/index.json`, then the stale cache. A live answer
+  is cached here too, so an offline launcher still lists versions.
+- Deleting a host removes only its `hosts/<name>/` folder — other hosts
+  may share the same engine build in `html/download/`.
+- Rust-based engines (Pumpkin, Steel, Horizon, Sunrise) use the exact
+  same host layout and menus; `start.sh` execs the binary instead of
+  `java -jar`.
