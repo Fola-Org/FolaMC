@@ -233,7 +233,7 @@ impl JavaClientView {
                             .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
                             .p(rem(12.0))
                             .overflow_y_scrollbar()
-                            .track_scroll(&self.rust_build_scroll)
+                            .on_scroll(&self.rust_build_scroll)
                             .child(log),
                     ),
             )
