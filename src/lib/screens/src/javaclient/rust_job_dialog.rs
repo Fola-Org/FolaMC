@@ -4,7 +4,8 @@
 
 use super::rust_job::{step_rows, JobKind, JobProgress, JobStep, Question, RustJob};
 use super::*;
-use gpui_kit::gpui_component::scroll::ScrollableElement;
+use gpui_kit::component::scroll::ScrollableElement;
+
 
 /// How close the log's scroll position must be to the bottom to keep
 /// following new lines (GPUI's scroll offset is negative going down).
