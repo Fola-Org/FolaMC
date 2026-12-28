@@ -11,7 +11,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use super::output::Printer;
 use super::EngineMode;
 use crate::launcher::data;
-use crate::launcher::server::{self, Difficulty, GameMode, JoinPolicy, ServerHost, ServerSoftware, SoftwareCategory, WorldChoice};
+use crate::launcher::server::{
+    self, Difficulty, GameMode, JoinPolicy, ServerHost, ServerSoftware, SoftwareCategory,
+    WorldChoice,
+};
 use crate::launcher::update::UpdateChannel;
 
 // ---------------------------------------------------------------------------
@@ -30,7 +33,11 @@ pub struct Args {
 }
 
 impl Args {
-    pub fn parse(args: &[String], value_flags: &[&str], bool_flags: &[&str]) -> Result<Self, String> {
+    pub fn parse(
+        args: &[String],
+        value_flags: &[&str],
+        bool_flags: &[&str],
+    ) -> Result<Self, String> {
         let mut out = Args::default();
         let mut i = 0usize;
         let mut literal = false;
@@ -95,7 +102,9 @@ impl Args {
     }
 
     pub fn has(&self, names: &[&str]) -> bool {
-        self.flags.iter().any(|flag| names.iter().any(|n| flag == n))
+        self.flags
+            .iter()
+            .any(|flag| names.iter().any(|n| flag == n))
     }
 }
 
@@ -105,12 +114,20 @@ pub fn parse_args(args: &[String], value_flags: &[&str], bool_flags: &[&str]) ->
 
 /// Positional arguments with value/bool option parsing (used by the parser
 /// to validate `install` arguments).
-pub fn positionals(args: &[String], value_flags: &[&str], bool_flags: &[&str]) -> Result<Vec<String>, String> {
+pub fn positionals(
+    args: &[String],
+    value_flags: &[&str],
+    bool_flags: &[&str],
+) -> Result<Vec<String>, String> {
     Args::parse(args, value_flags, bool_flags).map(|parsed| parsed.positionals)
 }
 
 fn normalize_token(token: &str) -> String {
-    token.trim().trim_start_matches('-').to_ascii_lowercase().replace('_', "-")
+    token
+        .trim()
+        .trim_start_matches('-')
+        .to_ascii_lowercase()
+        .replace('_', "-")
 }
 
 // ---------------------------------------------------------------------------
@@ -123,7 +140,8 @@ pub fn read_raw_settings() -> Result<Option<Value>> {
     if !path.is_file() {
         return Ok(None);
     }
-    let raw = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+    let raw =
+        std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
     Ok(serde_json::from_str::<Value>(&raw).ok())
 }
 
@@ -147,7 +165,10 @@ pub fn merge_missing(target: &mut Value, source: &Value) {
 }
 
 /// Serialize typed settings and re-attach unknown keys from the raw file.
-pub fn settings_with_unknowns(settings: &data::LauncherSettings, raw: Option<&Value>) -> Result<Value> {
+pub fn settings_with_unknowns(
+    settings: &data::LauncherSettings,
+    raw: Option<&Value>,
+) -> Result<Value> {
     let mut merged = serde_json::to_value(settings)?;
     if let Some(raw) = raw {
         merge_missing(&mut merged, raw);
@@ -181,7 +202,10 @@ fn child_key<'a>(object: &'a Map<String, Value>, segment: &str) -> Option<&'a St
         return Some(key);
     }
     let lower = segment.to_ascii_lowercase();
-    if let Some((key, _)) = object.iter().find(|(key, _)| key.eq_ignore_ascii_case(&lower)) {
+    if let Some((key, _)) = object
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case(&lower))
+    {
         return Some(key);
     }
     let snake = lower.replace('-', "_");
@@ -189,7 +213,10 @@ fn child_key<'a>(object: &'a Map<String, Value>, segment: &str) -> Option<&'a St
         return Some(key);
     }
     let kebab = lower.replace('_', "-");
-    object.iter().find(|(key, _)| *key == &kebab).map(|(key, _)| key)
+    object
+        .iter()
+        .find(|(key, _)| *key == &kebab)
+        .map(|(key, _)| key)
 }
 
 fn resolve_setting_path(root: &Value, key: &str) -> Option<Vec<String>> {
@@ -300,10 +327,12 @@ fn coerce_value(existing: Option<&Value>, raw: &str) -> Result<Value> {
         }
         Some(Value::String(_)) => Ok(Value::String(raw.to_string())),
         Some(Value::Array(_)) | Some(Value::Object(_)) => {
-            Ok(serde_json::from_str::<Value>(raw).unwrap_or_else(|_| Value::String(raw.to_string())))
+            Ok(serde_json::from_str::<Value>(raw)
+                .unwrap_or_else(|_| Value::String(raw.to_string())))
         }
         Some(Value::Null) => {
-            Ok(serde_json::from_str::<Value>(raw).unwrap_or_else(|_| Value::String(raw.to_string())))
+            Ok(serde_json::from_str::<Value>(raw)
+                .unwrap_or_else(|_| Value::String(raw.to_string())))
         }
         None => Ok(Value::String(raw.to_string())),
     }
@@ -403,7 +432,10 @@ pub fn handle_settings(args: &[String], json_output: bool) -> Result<()> {
         for (key, value) in applied {
             printer.line(format!("{key}={value}"));
         }
-        printer.status(format!("Settings saved to {}", data::settings_path()?.display()));
+        printer.status(format!(
+            "Settings saved to {}",
+            data::settings_path()?.display()
+        ));
     }
     Ok(())
 }
@@ -549,7 +581,10 @@ pub fn handle_account(args: &[String], json_output: bool) -> Result<()> {
             };
             printer.status(format!("To sign in, open: {}", device.verification_uri));
             printer.status(format!("Enter code: {}", device.user_code));
-            printer.status(format!("Waiting for Microsoft authorization (expires in {}s)...", device.expires_in));
+            printer.status(format!(
+                "Waiting for Microsoft authorization (expires in {}s)...",
+                device.expires_in
+            ));
             let deadline = Instant::now() + Duration::from_secs(device.expires_in.max(1));
             let (username, uuid) = loop {
                 if Instant::now() >= deadline {
@@ -642,14 +677,21 @@ fn offline_profile(name: &str) -> Result<()> {
 
 pub fn handle_skin(args: &[String], json_output: bool) -> Result<()> {
     let printer = Printer::new(json_output);
-    let parsed = parse_args(args, &["--upload", "--cape", "--name"], &["--slim", "--save"])?;
+    let parsed = parse_args(
+        args,
+        &["--upload", "--cape", "--name"],
+        &["--slim", "--save"],
+    )?;
     let upload_flag = parsed.value(&["--upload"]);
     let cape_flag = parsed.value(&["--cape"]);
     if upload_flag.is_some() && cape_flag.is_some() {
         bail!("choose either --upload or --cape, not both");
     }
 
-    let positional_action = parsed.positionals.first().map(|token| normalize_token(token));
+    let positional_action = parsed
+        .positionals
+        .first()
+        .map(|token| normalize_token(token));
     let action = if upload_flag.is_some() {
         if !parsed.positionals.is_empty() {
             bail!("unexpected argument '{}'", parsed.positionals[0]);
@@ -723,7 +765,9 @@ pub fn handle_skin(args: &[String], json_output: bool) -> Result<()> {
                     })
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| "Uploaded skin".to_string());
-                Some(crate::launcher::saved_skins::add(&dir, &name, &bytes, slim)?)
+                Some(crate::launcher::saved_skins::add(
+                    &dir, &name, &bytes, slim,
+                )?)
             } else {
                 None
             };
@@ -741,9 +785,16 @@ pub fn handle_skin(args: &[String], json_output: bool) -> Result<()> {
             if json_output {
                 printer.json_value(&value)?;
             } else {
-                printer.line(format!("Uploaded skin '{}' ({})", path.display(), if slim { "slim" } else { "classic" }));
+                printer.line(format!(
+                    "Uploaded skin '{}' ({})",
+                    path.display(),
+                    if slim { "slim" } else { "classic" }
+                ));
                 if let Some(saved) = saved {
-                    printer.line(format!("Saved to the skin library as {} ({}).", saved.name, saved.id));
+                    printer.line(format!(
+                        "Saved to the skin library as {} ({}).",
+                        saved.name, saved.id
+                    ));
                 }
             }
         }
@@ -820,8 +871,15 @@ fn newest_file_in(dir: &Path) -> Option<PathBuf> {
         if !path.is_file() {
             continue;
         }
-        let modified = entry.metadata().and_then(|meta| meta.modified()).unwrap_or(UNIX_EPOCH);
-        if best.as_ref().map(|(time, _)| modified > *time).unwrap_or(true) {
+        let modified = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .unwrap_or(UNIX_EPOCH);
+        if best
+            .as_ref()
+            .map(|(time, _)| modified > *time)
+            .unwrap_or(true)
+        {
             best = Some((modified, path));
         }
     }
@@ -837,14 +895,20 @@ fn server_log_path(name: &str, crash: bool) -> Result<PathBuf> {
     let dir = server::host_dir(&name)?;
     if crash {
         newest_crash_report(&dir.join("crash-reports")).ok_or_else(|| {
-            anyhow!("no crash reports found for server '{name}' ({})", dir.join("crash-reports").display())
+            anyhow!(
+                "no crash reports found for server '{name}' ({})",
+                dir.join("crash-reports").display()
+            )
         })
     } else {
         let path = dir.join("logs").join("latest.log");
         if path.is_file() {
             Ok(path)
         } else {
-            bail!("no log found for server '{name}' (expected {})", path.display())
+            bail!(
+                "no log found for server '{name}' (expected {})",
+                path.display()
+            )
         }
     }
 }
@@ -917,7 +981,12 @@ fn tail_lines(text: &str, max: usize) -> Vec<&str> {
     }
 }
 
-pub fn handle_logs(mode: EngineMode, args: &[String], json_output: bool, share: bool) -> Result<()> {
+pub fn handle_logs(
+    mode: EngineMode,
+    args: &[String],
+    json_output: bool,
+    share: bool,
+) -> Result<()> {
     let printer = Printer::new(json_output);
     let parsed = parse_args(args, &["--instance", "--server", "--lines"], &["--crash"])?;
     if !parsed.positionals.is_empty() {
@@ -930,11 +999,9 @@ pub fn handle_logs(mode: EngineMode, args: &[String], json_output: bool, share: 
     }
     let lines_value = parsed.value(&["--lines"]);
     let line_limit: Option<usize> = match lines_value {
-        Some(raw) => Some(
-            raw.trim()
-                .parse::<usize>()
-                .map_err(|_| anyhow!("invalid --lines value '{raw}': expected a non-negative number"))?,
-        ),
+        Some(raw) => Some(raw.trim().parse::<usize>().map_err(|_| {
+            anyhow!("invalid --lines value '{raw}': expected a non-negative number")
+        })?),
         None => None,
     };
     let crash = parsed.has(&["--crash"]);
@@ -1015,7 +1082,10 @@ fn parse_software(input: &str) -> Option<ServerSoftware> {
     if let Some(software) = ServerSoftware::ALL.iter().copied().find(|software| {
         software.slug().eq_ignore_ascii_case(&needle)
             || software.label().eq_ignore_ascii_case(raw)
-            || software.label().replace(' ', "-").eq_ignore_ascii_case(&needle)
+            || software
+                .label()
+                .replace(' ', "-")
+                .eq_ignore_ascii_case(&needle)
     }) {
         return Some(software);
     }
@@ -1139,7 +1209,10 @@ pub fn handle_server(mode: EngineMode, args: &[String], json_output: bool) -> Re
             if json_output {
                 printer.json_value(&value)?;
             } else if hosts.is_empty() {
-                printer.line("No server hosts. Create one with 'folamc --server create <name> --accept-eula'.");
+                printer.line(format!(
+                    "No server hosts. Create one with 'folamc --{} --server create <name> --accept-eula'.",
+                    mode.as_str()
+                ));
             } else {
                 printer.line("NAME\tSOFTWARE\tMINECRAFT\tLOADER\tENGINE");
                 for host in &hosts {
@@ -1215,7 +1288,10 @@ pub fn handle_server(mode: EngineMode, args: &[String], json_output: bool) -> Re
             let loader_version = if software.takes_loader() {
                 match provided_loader {
                     Some(version) => Some(version),
-                    None => index.loader_versions_for_picker(&mc_version).into_iter().next(),
+                    None => index
+                        .loader_versions_for_picker(&mc_version)
+                        .into_iter()
+                        .next(),
                 }
             } else {
                 None
@@ -1232,21 +1308,62 @@ pub fn handle_server(mode: EngineMode, args: &[String], json_output: bool) -> Re
                     if !mc_versions.is_empty() {
                         detail.push_str(&format!(
                             " (available Minecraft versions: {})",
-                            mc_versions.iter().take(12).cloned().collect::<Vec<_>>().join(", ")
+                            mc_versions
+                                .iter()
+                                .take(12)
+                                .cloned()
+                                .collect::<Vec<_>>()
+                                .join(", ")
                         ));
                     }
                     if !loaders.is_empty() {
                         detail.push_str(&format!(
                             " (loader versions: {})",
-                            loaders.iter().take(12).cloned().collect::<Vec<_>>().join(", ")
+                            loaders
+                                .iter()
+                                .take(12)
+                                .cloned()
+                                .collect::<Vec<_>>()
+                                .join(", ")
                         ));
                     }
                     anyhow!(detail)
                 })?;
             let build = build.clone();
             if build.version.trim().is_empty() {
-                bail!("the {} index returned a build without a version", software.label());
+                bail!(
+                    "the {} index returned a build without a version",
+                    software.label()
+                );
             }
+            printer.status(format!(
+                "Ensuring the shared {} {} engine is in the store...",
+                software.label(),
+                build.version
+            ));
+            let mut last_percent = 0u64;
+            let mut progress = |done: u64, total: u64| {
+                if total > 0 {
+                    let percent = done.saturating_mul(100) / total;
+                    if percent >= last_percent + 20 || (done >= total && last_percent < 100) {
+                        last_percent = percent;
+                        if !json_output {
+                            eprintln!("  downloading... {percent}%");
+                        }
+                    }
+                }
+            };
+            let stored =
+                server::store::ensure(software, &build, &mut progress).with_context(|| {
+                    format!("ensuring the {} {} engine", software.label(), build.version)
+                })?;
+            let engine_file = stored
+                .path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(str::to_string)
+                .or_else(|| (!build.filename.trim().is_empty()).then(|| build.filename.clone()))
+                .unwrap_or_else(|| "server.jar".to_string());
             let game_mode = match parsed.value(&["--gamemode"]) {
                 Some(value) => parse_game_mode(value)?,
                 None => GameMode::default(),
@@ -1273,7 +1390,9 @@ pub fn handle_server(mode: EngineMode, args: &[String], json_output: bool) -> Re
                     if !Path::new(source).is_dir() {
                         bail!("the world folder '{}' does not exist", source);
                     }
-                    WorldChoice::Existing { source: source.to_string() }
+                    WorldChoice::Existing {
+                        source: source.to_string(),
+                    }
                 }
                 None => WorldChoice::New,
             };
@@ -1333,7 +1452,8 @@ pub fn handle_server(mode: EngineMode, args: &[String], json_output: bool) -> Re
                 engine_file: engine_file.clone(),
                 ..draft
             };
-            let dir = server::host::create(&host).with_context(|| format!("creating server '{name}'"))?;
+            let dir =
+                server::host::create(&host).with_context(|| format!("creating server '{name}'"))?;
             let value = json!({
                 "engine": mode.as_str(),
                 "host": host_json(&host),
@@ -1343,7 +1463,11 @@ pub fn handle_server(mode: EngineMode, args: &[String], json_output: bool) -> Re
                 printer.json_value(&value)?;
             } else {
                 printer.line(format!("Created server '{name}'"));
-                printer.line(format!("  Software: {} ({})", software.label(), software.slug()));
+                printer.line(format!(
+                    "  Software: {} ({})",
+                    software.label(),
+                    software.slug()
+                ));
                 let loader_suffix = loader_version
                     .as_deref()
                     .map(|version| format!(", loader {version}"))
@@ -1351,7 +1475,10 @@ pub fn handle_server(mode: EngineMode, args: &[String], json_output: bool) -> Re
                 printer.line(format!("  Minecraft: {mc_version}{loader_suffix}"));
                 printer.line(format!("  Engine: {} ({engine_file})", stored.version));
                 printer.line(format!("  Path: {}", dir.display()));
-                printer.line(format!("  Start with: folamc --{} --server start {name}", mode.as_str()));
+                printer.line(format!(
+                    "  Start with: folamc --{} --server start {name}",
+                    mode.as_str()
+                ));
             }
         }
         "start" => {
@@ -1362,15 +1489,41 @@ pub fn handle_server(mode: EngineMode, args: &[String], json_output: bool) -> Re
                 bail!("unexpected argument '{}'", parsed.positionals[2]);
             }
             let name = server::validate_host_name(&parsed.positionals[1])?;
-            let host = server::host::load(&name).with_context(|| format!("loading server '{name}'"))?;
+            let host =
+                server::host::load(&name).with_context(|| format!("loading server '{name}'"))?;
             let dir = server::host_dir(&name)?;
-            let mut command = server::launch::command(&host)?;
+            let engine =
+                server::store::engine_path(host.software, &host.engine_version, &host.engine_file)?;
+            if !engine.is_file() {
+                bail!(
+                    "the {} {} engine is missing from the shared store ({}); recreate a server to download it",
+                    host.software.label(),
+                    host.engine_version,
+                    engine.display()
+                );
+            }
             printer.status(format!(
                 "Starting server '{}' ({} {}) - press Ctrl+C to stop...",
                 host.name,
                 host.software.label(),
                 host.engine_version
             ));
+            let mut command = if host.software.java_based() {
+                let Some((java, _, _)) = crate::launcher::java::javamanager::detect_any_java()
+                else {
+                    bail!("no Java runtime was found; install Java or set JAVA_HOME before starting '{}'", host.name);
+                };
+                let mut command = Command::new(java);
+                command
+                    .arg("-Xms1G")
+                    .arg("-Xmx2G")
+                    .arg("-jar")
+                    .arg(&engine)
+                    .arg("nogui");
+                command
+            } else {
+                Command::new(&engine)
+            };
             if json_output {
                 // Keep stdout as the single JSON document: the server's
                 // console goes to stderr in JSON mode.
@@ -1380,8 +1533,14 @@ pub fn handle_server(mode: EngineMode, args: &[String], json_output: bool) -> Re
                 .spawn()
                 .with_context(|| format!("starting {name}"))?;
             let stream_threads: Vec<std::thread::JoinHandle<()>> = [
-                child.stdout.take().map(|out| Box::new(out) as Box<dyn std::io::Read + Send>),
-                child.stderr.take().map(|err| Box::new(err) as Box<dyn std::io::Read + Send>),
+                child
+                    .stdout
+                    .take()
+                    .map(|out| Box::new(out) as Box<dyn std::io::Read + Send>),
+                child
+                    .stderr
+                    .take()
+                    .map(|err| Box::new(err) as Box<dyn std::io::Read + Send>),
             ]
             .into_iter()
             .flatten()
@@ -1426,7 +1585,8 @@ pub fn handle_server(mode: EngineMode, args: &[String], json_output: bool) -> Re
                 bail!("unexpected argument '{}'", parsed.positionals[2]);
             }
             let name = server::validate_host_name(&parsed.positionals[1])?;
-            let removed = server::host::delete(&name).with_context(|| format!("deleting server '{name}'"))?;
+            let removed =
+                server::host::delete(&name).with_context(|| format!("deleting server '{name}'"))?;
             if !removed {
                 bail!("no server named '{name}'");
             }
@@ -1434,7 +1594,9 @@ pub fn handle_server(mode: EngineMode, args: &[String], json_output: bool) -> Re
             if json_output {
                 printer.json_value(&value)?;
             } else {
-                printer.line(format!("Deleted server '{name}'. The shared engine store was kept."));
+                printer.line(format!(
+                    "Deleted server '{name}'. The shared engine store was kept."
+                ));
             }
         }
         other => bail!(

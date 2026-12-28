@@ -11,10 +11,10 @@
 //! runs before tracing or GPUI start, so terminal output stays clean.
 
 mod help;
-mod output;
-mod shared;
 mod java_engine;
+mod output;
 mod rust_engine;
+mod shared;
 
 use std::fmt;
 
@@ -173,12 +173,26 @@ pub fn parse_args(raw: &[String]) -> Result<Parsed, CliError> {
         }
     }
 
+    if args.is_empty() {
+        // Only `--json` was given; there is no mode/command to route.
+        return Err(CliError::new(
+            "missing mode: expected 'java' or 'rust'",
+            SYNTAX_USAGE,
+            None,
+        ));
+    }
+
     // Help can appear anywhere: `--help`, `-h`, or a leading `help`.
-    if args.iter().any(|a| a == "--help" || a == "-h") || args.first().map(String::as_str) == Some("help") {
+    if args.iter().any(|a| a == "--help" || a == "-h")
+        || args.first().map(String::as_str) == Some("help")
+    {
         return Ok(Parsed::Help(help_mode_from_tokens(&args)));
     }
 
-    if matches!(args.first().map(String::as_str), Some("--version" | "-V" | "version")) {
+    if matches!(
+        args.first().map(String::as_str),
+        Some("--version" | "-V" | "version")
+    ) {
         return Ok(Parsed::Version);
     }
 
@@ -194,7 +208,10 @@ pub fn parse_args(raw: &[String]) -> Result<Parsed, CliError> {
         };
         let Some(mode) = EngineMode::from_token(mode_token) else {
             return Err(CliError::new(
-                format!("invalid mode '{}' (expected 'java' or 'rust')", mode_token.trim_start_matches('-')),
+                format!(
+                    "invalid mode '{}' (expected 'java' or 'rust')",
+                    mode_token.trim_start_matches('-')
+                ),
                 SYNTAX_USAGE,
                 None,
             ));
@@ -208,7 +225,11 @@ pub fn parse_args(raw: &[String]) -> Result<Parsed, CliError> {
         };
         let Some(action) = Action::from_token(command_token) else {
             return Err(CliError::new(
-                format!("unknown command '{}' for {} mode", command_token.trim_start_matches('-'), mode.as_str()),
+                format!(
+                    "unknown command '{}' for {} mode",
+                    command_token.trim_start_matches('-'),
+                    mode.as_str()
+                ),
                 SYNTAX_USAGE,
                 Some(mode),
             ));
@@ -220,7 +241,10 @@ pub fn parse_args(raw: &[String]) -> Result<Parsed, CliError> {
     if first.starts_with('-') {
         let Some(mode) = EngineMode::from_token(first) else {
             return Err(CliError::new(
-                format!("invalid mode '{}' (expected 'java' or 'rust')", first.trim_start_matches('-')),
+                format!(
+                    "invalid mode '{}' (expected 'java' or 'rust')",
+                    first.trim_start_matches('-')
+                ),
                 SYNTAX_USAGE,
                 None,
             ));
@@ -234,7 +258,11 @@ pub fn parse_args(raw: &[String]) -> Result<Parsed, CliError> {
         };
         let Some(action) = Action::from_token(command_token) else {
             return Err(CliError::new(
-                format!("unknown command '{}' for {} mode", command_token.trim_start_matches('-'), mode.as_str()),
+                format!(
+                    "unknown command '{}' for {} mode",
+                    command_token.trim_start_matches('-'),
+                    mode.as_str()
+                ),
                 SYNTAX_USAGE,
                 Some(mode),
             ));
@@ -290,9 +318,10 @@ fn command(
             EngineMode::Java => &["--no-prepare"],
             EngineMode::Rust => &["--no-instance"],
         };
-        let positionals = shared::positionals(&args, value_flags, bool_flags).map_err(|message| {
-            CliError::new(message, help::usage_line(mode, action), Some(mode))
-        })?;
+        let positionals =
+            shared::positionals(&args, value_flags, bool_flags).map_err(|message| {
+                CliError::new(message, help::usage_line(mode, action), Some(mode))
+            })?;
         if positionals.is_empty() {
             let expected = match mode {
                 EngineMode::Java => {
@@ -302,11 +331,18 @@ fn command(
                     "missing required value for 'install' (expected 'latest' or a Horizon tag such as 'nightly')"
                 }
             };
-            return Err(CliError::new(expected, help::usage_line(mode, action), Some(mode)));
+            return Err(CliError::new(
+                expected,
+                help::usage_line(mode, action),
+                Some(mode),
+            ));
         }
         if positionals.len() > 1 {
             return Err(CliError::new(
-                format!("unexpected extra argument '{}' for 'install'", positionals[1]),
+                format!(
+                    "unexpected extra argument '{}' for 'install'",
+                    positionals[1]
+                ),
                 help::usage_line(mode, action),
                 Some(mode),
             ));
@@ -398,38 +434,91 @@ mod tests {
 
     #[test]
     fn both_syntax_styles_normalize_to_the_same_command() {
-        assert_eq!(parse(&["executables", "java", "show-instances"]), cmd(EngineMode::Java, Action::ShowInstances, &[]));
-        assert_eq!(parse(&["--java", "--show-instances"]), cmd(EngineMode::Java, Action::ShowInstances, &[]));
-        assert_eq!(parse(&["executables", "rust", "show-instances"]), cmd(EngineMode::Rust, Action::ShowInstances, &[]));
-        assert_eq!(parse(&["--rust", "--show-instances"]), cmd(EngineMode::Rust, Action::ShowInstances, &[]));
-        assert_eq!(parse(&["executables", "rust", "update"]), cmd(EngineMode::Rust, Action::Update, &[]));
-        assert_eq!(parse(&["--rust", "--update"]), cmd(EngineMode::Rust, Action::Update, &[]));
-        assert_eq!(parse(&["executables", "java", "prepare"]), cmd(EngineMode::Java, Action::Prepare, &[]));
-        assert_eq!(parse(&["--java", "--prepare"]), cmd(EngineMode::Java, Action::Prepare, &[]));
-        assert_eq!(parse(&["--java", "--play"]), cmd(EngineMode::Java, Action::Play, &[]));
+        assert_eq!(
+            parse(&["executables", "java", "show-instances"]),
+            cmd(EngineMode::Java, Action::ShowInstances, &[])
+        );
+        assert_eq!(
+            parse(&["--java", "--show-instances"]),
+            cmd(EngineMode::Java, Action::ShowInstances, &[])
+        );
+        assert_eq!(
+            parse(&["executables", "rust", "show-instances"]),
+            cmd(EngineMode::Rust, Action::ShowInstances, &[])
+        );
+        assert_eq!(
+            parse(&["--rust", "--show-instances"]),
+            cmd(EngineMode::Rust, Action::ShowInstances, &[])
+        );
+        assert_eq!(
+            parse(&["executables", "rust", "update"]),
+            cmd(EngineMode::Rust, Action::Update, &[])
+        );
+        assert_eq!(
+            parse(&["--rust", "--update"]),
+            cmd(EngineMode::Rust, Action::Update, &[])
+        );
+        assert_eq!(
+            parse(&["executables", "java", "prepare"]),
+            cmd(EngineMode::Java, Action::Prepare, &[])
+        );
+        assert_eq!(
+            parse(&["--java", "--prepare"]),
+            cmd(EngineMode::Java, Action::Prepare, &[])
+        );
+        assert_eq!(
+            parse(&["--java", "--play"]),
+            cmd(EngineMode::Java, Action::Play, &[])
+        );
     }
 
     #[test]
     fn command_arguments_and_subactions_are_preserved() {
         assert_eq!(
             parse(&["--java", "--skin", "--upload", "path/to/skin.png"]),
-            cmd(EngineMode::Java, Action::Skin, &["--upload", "path/to/skin.png"])
+            cmd(
+                EngineMode::Java,
+                Action::Skin,
+                &["--upload", "path/to/skin.png"]
+            )
         );
         assert_eq!(
             parse(&["executables", "java", "skin", "upload", "path/to/skin.png"]),
-            cmd(EngineMode::Java, Action::Skin, &["upload", "path/to/skin.png"])
+            cmd(
+                EngineMode::Java,
+                Action::Skin,
+                &["upload", "path/to/skin.png"]
+            )
         );
         assert_eq!(
             parse(&["--java", "--settings", "language=en", "accent-color=blue"]),
-            cmd(EngineMode::Java, Action::Settings, &["language=en", "accent-color=blue"])
+            cmd(
+                EngineMode::Java,
+                Action::Settings,
+                &["language=en", "accent-color=blue"]
+            )
         );
         assert_eq!(
-            parse(&["executables", "java", "settings", "language=en", "accent-color=blue"]),
-            cmd(EngineMode::Java, Action::Settings, &["language=en", "accent-color=blue"])
+            parse(&[
+                "executables",
+                "java",
+                "settings",
+                "language=en",
+                "accent-color=blue"
+            ]),
+            cmd(
+                EngineMode::Java,
+                Action::Settings,
+                &["language=en", "accent-color=blue"]
+            )
         );
         assert_eq!(
             parse(&["--java", "--install", "latest", "--loader", "fabric"]),
-            cmd(EngineMode::Java, Action::Install, &["latest", "--loader", "fabric"])
+            cmd(
+                EngineMode::Java,
+                Action::Install,
+                &["latest", "--loader", "fabric"]
+            )
         );
         assert_eq!(
             parse(&["executables", "rust", "install", "nightly"]),
@@ -454,10 +543,22 @@ mod tests {
         assert_eq!(parse(&["--help"]), Parsed::Help(None));
         assert_eq!(parse(&["-h"]), Parsed::Help(None));
         assert_eq!(parse(&["help"]), Parsed::Help(None));
-        assert_eq!(parse(&["help", "java"]), Parsed::Help(Some(EngineMode::Java)));
-        assert_eq!(parse(&["help", "rust"]), Parsed::Help(Some(EngineMode::Rust)));
-        assert_eq!(parse(&["--java", "--help"]), Parsed::Help(Some(EngineMode::Java)));
-        assert_eq!(parse(&["executables", "rust", "--help"]), Parsed::Help(Some(EngineMode::Rust)));
+        assert_eq!(
+            parse(&["help", "java"]),
+            Parsed::Help(Some(EngineMode::Java))
+        );
+        assert_eq!(
+            parse(&["help", "rust"]),
+            Parsed::Help(Some(EngineMode::Rust))
+        );
+        assert_eq!(
+            parse(&["--java", "--help"]),
+            Parsed::Help(Some(EngineMode::Java))
+        );
+        assert_eq!(
+            parse(&["executables", "rust", "--help"]),
+            Parsed::Help(Some(EngineMode::Rust))
+        );
         assert_eq!(parse(&["executables", "--help"]), Parsed::Help(None));
         assert_eq!(parse(&["--version"]), Parsed::Version);
     }
@@ -472,7 +573,11 @@ mod tests {
         ] {
             let e = err(&args);
             assert!(e.message.contains("invalid mode"), "{}", e.message);
-            assert!(e.message.contains("java") && e.message.contains("rust"), "{}", e.message);
+            assert!(
+                e.message.contains("java") && e.message.contains("rust"),
+                "{}",
+                e.message
+            );
             assert!(e.usage.contains("executables <java|rust>"));
         }
     }
@@ -499,7 +604,11 @@ mod tests {
             vec!["executables", "rust", "install", "--name", "Test"],
         ] {
             let e = err(&args);
-            assert!(e.message.contains("missing required value for 'install'"), "{}", e.message);
+            assert!(
+                e.message.contains("missing required value for 'install'"),
+                "{}",
+                e.message
+            );
             assert!(e.usage.contains("install"), "{}", e.usage);
         }
     }

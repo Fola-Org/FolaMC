@@ -21,8 +21,8 @@ https://github.com/user-attachments/assets/1eb57a48-b731-4bc5-b113-a086f66bd7f4
 | Feature | Description |
 | :--- | :--- |
 | **Material UI 3 Design** | Clean, adaptive, and responsive interface following Material You guidelines. |
-| **Java Edition** | Instances, loaders, Modrinth + CurseForge discovery, skins and accounts for Minecraft: Java Edition. |
-| **Rust** | Switch the launcher between Java and Rust/Horizon. Rust mode uses Horizon's own release builds (`horizon-client` and `horizon-prepare`) and plays its mods, native mods, shaders and modpacks. Sunrise is coming later. |
+| **Java Edition First** | Instances, loaders, Modrinth + CurseForge discovery, skins and accounts for Minecraft: Java Edition. |
+| **Rust Mode** | Switch the launcher between Java and Rust/Horizon. Rust mode plays Horizon, with its mods, shaders and modpacks, using Horizon's own release builds (`horizon-client` and `horizon-prepare`). Native mods and Sunrise are coming later. |
 
 
 </div>

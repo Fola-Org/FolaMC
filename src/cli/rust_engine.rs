@@ -99,7 +99,10 @@ fn load_active_build() -> Option<ActiveBuild> {
 
 fn active_build_dir(active: &ActiveBuild) -> Result<PathBuf> {
     if !safe_component(&active.folder) {
-        bail!("the active Horizon build folder '{}' is invalid", active.folder);
+        bail!(
+            "the active Horizon build folder '{}' is invalid",
+            active.folder
+        );
     }
     Ok(builds_dir()?.join(&active.folder))
 }
@@ -172,7 +175,10 @@ fn scan_instances() -> Vec<RustInstance> {
         let Ok(cfg) = serde_json::from_str::<HorizonInstance>(&raw) else {
             continue;
         };
-        let Some(slug) = dir.file_name().and_then(|name| name.to_str()).map(str::to_string)
+        let Some(slug) = dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_string)
         else {
             continue;
         };
@@ -259,9 +265,9 @@ fn create_instance(
         .and_then(|value| value.to_str())
         .map(str::to_string)
         .ok_or_else(|| anyhow!("could not name the new Rust instance folder"))?;
-    let seed = name
-        .bytes()
-        .fold(17u32, |acc, byte| acc.wrapping_mul(31).wrapping_add(byte as u32));
+    let seed = name.bytes().fold(17u32, |acc, byte| {
+        acc.wrapping_mul(31).wrapping_add(byte as u32)
+    });
     let cfg = HorizonInstance {
         name: name.to_string(),
         engine: "rust".to_string(),
@@ -636,8 +642,7 @@ impl TempDownloadDir {
         let base = std::env::temp_dir();
         let path = base.join(format!("folamc-{prefix}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path)
-            .with_context(|| format!("creating {}", path.display()))?;
+        std::fs::create_dir_all(&path).with_context(|| format!("creating {}", path.display()))?;
         Ok(Self { path })
     }
 }
@@ -698,7 +703,10 @@ fn install_release(
     std::fs::create_dir_all(&builds)?;
     let folder = release.folder_name();
     if !safe_component(&folder) {
-        bail!("Horizon release tag '{}' does not form a safe folder name", release.tag);
+        bail!(
+            "Horizon release tag '{}' does not form a safe folder name",
+            release.tag
+        );
     }
     let build_dir = builds.join(&folder);
     let existing_active = load_active_build();
@@ -737,8 +745,12 @@ fn install_release(
             Some(checksums) => {
                 let sums_path = temp.path.join("SHA256SUMS");
                 let mut discard = |_: u64, _: u64| {};
-                horizon::download_file_blocking(&checksums.browser_download_url, &sums_path, &mut discard)
-                    .with_context(|| "downloading Horizon's SHA256SUMS")?;
+                horizon::download_file_blocking(
+                    &checksums.browser_download_url,
+                    &sums_path,
+                    &mut discard,
+                )
+                .with_context(|| "downloading Horizon's SHA256SUMS")?;
                 let list = std::fs::read_to_string(&sums_path)
                     .with_context(|| format!("reading {}", sums_path.display()))?;
                 let expected = horizon::parse_checksum_for(&list, &asset.name).ok_or_else(|| {
@@ -931,7 +943,11 @@ fn show_instances(json_output: bool) -> Result<()> {
         Some(active) => {
             printer.line(format!(
                 "Active Horizon build: {} ({})",
-                if active.tag.is_empty() { &active.folder } else { &active.tag },
+                if active.tag.is_empty() {
+                    &active.folder
+                } else {
+                    &active.tag
+                },
                 active.folder
             ));
         }
@@ -1023,7 +1039,12 @@ fn install(args: &[String], json_output: bool) -> Result<()> {
             .filter(|name| !name.is_empty())
             .map(str::to_string)
             .unwrap_or(default_name);
-        Some(create_instance(&name, &game_version, &installed.folder, false)?)
+        Some(create_instance(
+            &name,
+            &game_version,
+            &installed.folder,
+            false,
+        )?)
     };
 
     let value = json!({
@@ -1084,9 +1105,7 @@ fn install(args: &[String], json_output: bool) -> Result<()> {
 fn sync_prepared(version: &str, build: &str) {
     for instance in scan_instances() {
         let mut cfg = instance.cfg.clone();
-        let changed = !cfg.prepared
-            || cfg.game_version != version
-            || cfg.build != build;
+        let changed = !cfg.prepared || cfg.game_version != version || cfg.build != build;
         if changed {
             cfg.prepared = true;
             cfg.game_version = version.to_string();
@@ -1212,11 +1231,19 @@ fn prepare(args: &[String], json_output: bool) -> Result<()> {
     if let Some(dir) = minecraft_dir {
         let path = PathBuf::from(dir);
         if !path.is_dir() {
-            bail!("the --minecraft-dir folder '{}' does not exist", path.display());
+            bail!(
+                "the --minecraft-dir folder '{}' does not exist",
+                path.display()
+            );
         }
         layout_args.push("--minecraft-dir".to_string());
         layout_args.push(path.display().to_string());
-        for flag in ["--version-json", "--client-jar", "--libraries-dir", "--assets-dir"] {
+        for flag in [
+            "--version-json",
+            "--client-jar",
+            "--libraries-dir",
+            "--assets-dir",
+        ] {
             if let Some(value) = parsed.value(&[flag]) {
                 layout_args.push(flag.to_string());
                 layout_args.push(value.to_string());
@@ -1544,8 +1571,7 @@ fn play(args: &[String], json_output: bool) -> Result<()> {
         .or_else(|| parsed.positionals.first().cloned());
     let instance = find_instance(selector.as_deref())?;
     let binaries = locate_binaries()?;
-    let api = query_launch_api(&binaries.client)
-        .context("querying horizon-client --launch-api")?;
+    let api = query_launch_api(&binaries.client).context("querying horizon-client --launch-api")?;
 
     let resources = resources_dir()?;
     let check = check_resources(&binaries.prepare, &resources)?;
@@ -1598,7 +1624,12 @@ fn play(args: &[String], json_output: bool) -> Result<()> {
     }
 
     let mut launch_args: Vec<String> = Vec::new();
-    push_value_option(&api, &mut launch_args, "--resources", &resources.display().to_string())?;
+    push_value_option(
+        &api,
+        &mut launch_args,
+        "--resources",
+        &resources.display().to_string(),
+    )?;
     push_value_option(
         &api,
         &mut launch_args,
@@ -1784,7 +1815,11 @@ fn update_cmd(args: &[String], json_output: bool) -> Result<()> {
         } else {
             printer.line(format!(
                 "Horizon is up to date: {} ({})",
-                if active.tag.is_empty() { &active.folder } else { &active.tag },
+                if active.tag.is_empty() {
+                    &active.folder
+                } else {
+                    &active.tag
+                },
                 active.folder
             ));
         }
@@ -1898,7 +1933,10 @@ pub(crate) fn resolve_log(selector: Option<&str>, crash: bool) -> Result<PathBuf
         }
     }
     if crash {
-        bail!("no crash reports found for Rust instances under {}", base.display());
+        bail!(
+            "no crash reports found for Rust instances under {}",
+            base.display()
+        );
     }
     bail!(
         "no Horizon game logs found under {} (run a game first)",
