@@ -19,12 +19,22 @@ pub fn usage_line(mode: EngineMode, action: Action) -> String {
                 "folamc executables rust install <latest|nightly|nightly-YYYY-MM-DD> [--name <name>] [--no-instance]\n  folamc --rust --install <latest|nightly|nightly-YYYY-MM-DD> [--name <name>] [--no-instance]"
             ),
         },
-        Action::Update => format!(
-            "folamc executables {m} update [--download] [--install]\n  folamc --{m} --update [--download] [--install]"
-        ),
-        Action::Play => format!(
-            "folamc executables {m} play [--instance <slug|name>] [--fullscreen] [--width <n>] [--height <n>]\n  folamc --{m} --play [--instance <slug|name>] [--fullscreen]"
-        ),
+        Action::Update => match mode {
+            EngineMode::Java => format!(
+                "folamc executables java update [--beta] [--download] [--install]\n  folamc --java --update [--beta] [--download] [--install]"
+            ),
+            EngineMode::Rust => format!(
+                "folamc executables rust update\n  folamc --rust --update"
+            ),
+        },
+        Action::Play => match mode {
+            EngineMode::Java => format!(
+                "folamc executables java play [--instance <slug|name>] [--offline] [--offline-name <name>] [--width <n>] [--height <n>]\n  folamc --java --play [--instance <slug|name>] [--offline] [--offline-name <name>] [--width <n>] [--height <n>]"
+            ),
+            EngineMode::Rust => format!(
+                "folamc executables rust play [--instance <slug|name>] [--fullscreen] [--width <n>] [--height <n>] [--quick-play-singleplayer <world>] [--quick-play-multiplayer <host[:port]>] [--player-dir <dir>] [--developer-single-player]\n  folamc --rust --play [--instance <slug|name>] [--fullscreen] [--width <n>] [--height <n>] [--quick-play-singleplayer <world>] [--quick-play-multiplayer <host[:port]>] [--player-dir <dir>] [--developer-single-player]"
+            ),
+        },
         Action::Server => format!(
             "folamc executables {m} server [list|create <name>|start <name>|delete <name>]\n  folamc --{m} --server [list|create <name>|start <name>|delete <name>]"
         ),
@@ -37,6 +47,8 @@ pub fn usage_line(mode: EngineMode, action: Action) -> String {
     let json = if matches!(
         action,
         Action::ShowInstances
+            | Action::Prepare
+            | Action::Play
             | Action::Settings
             | Action::Account
             | Action::Skin
@@ -105,8 +117,10 @@ Rust engine commands (Horizon)
   rust prepare [--instance <name>] [--server-jar <path>] [--java-home <dir>]
                                    [--minecraft-dir <dir>] [--force]
                                    Prepare Horizon resources with horizon-prepare
-  rust play [--instance <name>] [--fullscreen] [--quick-play-singleplayer <world>]
-                                   [--quick-play-multiplayer <host[:port]>]
+  rust play [--instance <name>] [--fullscreen] [--width <n>] [--height <n>]
+            [--quick-play-singleplayer <world>]
+            [--quick-play-multiplayer <host[:port]>] [--player-dir <dir>]
+            [--developer-single-player]
                                    Launch Horizon with the active Microsoft session
   rust update                      Check horizon-rust/horizon's nightly release; install
                                    a new dated build folder and keep the old one
@@ -156,7 +170,8 @@ Run with no arguments to open the graphical launcher."#,
 pub fn mode(mode: EngineMode) -> String {
     let m = mode.as_str();
     let engine_section = match mode {
-        EngineMode::Java => r#"Java engine
+        EngineMode::Java => {
+            r#"Java engine
   show-instances     List instances under launcher/java/instances
   install <version|latest> [--loader <vanilla|fabric|forge|neoforge|quilt>]
                      [--loader-version <v>] [--name <name>] [--group <group>]
@@ -183,8 +198,10 @@ pub fn mode(mode: EngineMode) -> String {
                            [--accept-eula]
                      server start <name>
                      server delete <name>
-"#,
-        EngineMode::Rust => r#"Rust engine (Horizon)
+"#
+        }
+        EngineMode::Rust => {
+            r#"Rust engine (Horizon)
   show-instances     List instances under launcher/rust/instances, plus the
                      active Horizon build and whether resources are prepared.
   install <latest|nightly|nightly-YYYY-MM-DD> [--name <name>] [--no-instance]
@@ -217,7 +234,8 @@ pub fn mode(mode: EngineMode) -> String {
                            [--accept-eula]
                      server start <name>
                      server delete <name>
-"#,
+"#
+        }
     };
     format!(
         r#"FolaMC CLI - {mode} mode

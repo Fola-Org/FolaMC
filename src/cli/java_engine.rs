@@ -236,9 +236,10 @@ fn resolve_loader_version(loader: LoaderKind, game_version: &str) -> Result<Stri
     }
     let from_outcome = |outcome: FetchOutcome| -> Option<String> {
         match outcome {
-            FetchOutcome::LoaderVersions(versions) => {
-                versions.for_loader(loader.label(), game_version).into_iter().next()
-            }
+            FetchOutcome::LoaderVersions(versions) => versions
+                .for_loader(loader.label(), game_version)
+                .into_iter()
+                .next(),
             _ => None,
         }
     };
@@ -288,9 +289,7 @@ fn install(args: &[String], json_output: bool) -> Result<()> {
     }
     let loader = match parsed.value(&["--loader"]) {
         Some(raw) => parse_loader(raw).ok_or_else(|| {
-            anyhow!(
-                "unknown loader '{raw}' (expected vanilla, fabric, forge, neoforge or quilt)"
-            )
+            anyhow!("unknown loader '{raw}' (expected vanilla, fabric, forge, neoforge or quilt)")
         })?,
         None => LoaderKind::Vanilla,
     };
@@ -307,13 +306,15 @@ fn install(args: &[String], json_output: bool) -> Result<()> {
             LoaderKind::Vanilla => format!("Minecraft {version}"),
             other => format!("{} {version}", other.label()),
         });
-    let seed = name
-        .bytes()
-        .fold(17u32, |acc, byte| acc.wrapping_mul(31).wrapping_add(byte as u32));
+    let seed = name.bytes().fold(17u32, |acc, byte| {
+        acc.wrapping_mul(31).wrapping_add(byte as u32)
+    });
     let cfg = InstanceConfig::new_java(&name, loader.label(), &version, &loader_version, seed);
 
     if loader_version.is_empty() {
-        printer.status(format!("Creating Java instance '{name}' (Vanilla {version})..."));
+        printer.status(format!(
+            "Creating Java instance '{name}' (Vanilla {version})..."
+        ));
     } else {
         printer.status(format!(
             "Creating Java instance '{name}' ({} {loader_version} for Minecraft {version})...",
@@ -370,9 +371,14 @@ fn install(args: &[String], json_output: bool) -> Result<()> {
         printer.line(format!("  Minecraft: {version}"));
         match &summary {
             Some(summary) => {
-                printer.line(format!("  Status: prepared (jar: {})", summary.jar_path.display()));
+                printer.line(format!(
+                    "  Status: prepared (jar: {})",
+                    summary.jar_path.display()
+                ));
                 if summary.processors_pending {
-                    printer.line("  Note: Forge/NeoForge installer processors will run on first launch.");
+                    printer.line(
+                        "  Note: Forge/NeoForge installer processors will run on first launch.",
+                    );
                 }
             }
             None => {
@@ -479,7 +485,12 @@ fn prepare_instance(instance: &JavaInstance, printer: &Printer) -> Result<Prepar
     ));
     let vanilla_progress = ProgressHandle::new();
     let report = assets::prepare_vanilla_blocking(&version, false, &vanilla_progress)
-        .with_context(|| format!("preparing Vanilla {version} files for '{}'", instance.cfg.name))?;
+        .with_context(|| {
+            format!(
+                "preparing Vanilla {version} files for '{}'",
+                instance.cfg.name
+            )
+        })?;
     let loader_progress = LoaderProgress::new();
     loaders::install_loader_blocking(loader, &loader_version, &version, &loader_progress)
         .with_context(|| {
@@ -560,7 +571,8 @@ fn prepare(args: &[String], json_output: bool) -> Result<()> {
                 summary.libraries, summary.objects_downloaded
             ));
             if summary.processors_pending {
-                printer.line("  Note: Forge/NeoForge installer processors will run on first launch.");
+                printer
+                    .line("  Note: Forge/NeoForge installer processors will run on first launch.");
             }
         }
     }
@@ -681,7 +693,8 @@ fn play(args: &[String], json_output: bool) -> Result<()> {
             ),
         }
     } else {
-        launch::refresh_active_account_blocking().context("preparing the active account for launch")?
+        launch::refresh_active_account_blocking()
+            .context("preparing the active account for launch")?
     };
 
     let profile = launch::load_or_init_profile(&instance.dir, &instance.cfg)
@@ -764,7 +777,10 @@ fn update_cmd(args: &[String], json_output: bool) -> Result<()> {
     } else {
         UpdateChannel::Release
     };
-    printer.status(format!("Checking the FolaMC {} update channel...", channel.label()));
+    printer.status(format!(
+        "Checking the FolaMC {} update channel...",
+        channel.label()
+    ));
     let index = update::fetch_index_blocking(channel)
         .with_context(|| format!("checking the FolaMC {} update channel", channel.label()))?;
     let current_version = crate::version::version().to_string();
@@ -824,7 +840,8 @@ fn update_cmd(args: &[String], json_output: bool) -> Result<()> {
             let path = downloaded.as_ref().expect("downloaded path");
             printer.status("Running the update installer...");
             installed_message = Some(
-                update::run_update_installer(path).context("running the downloaded update installer")?,
+                update::run_update_installer(path)
+                    .context("running the downloaded update installer")?,
             );
         }
     }
@@ -845,7 +862,9 @@ fn update_cmd(args: &[String], json_output: bool) -> Result<()> {
     if json_output {
         printer.json_value(&value)?;
     } else {
-        printer.line(format!("Current version: {current_version} (verid {current_verid})"));
+        printer.line(format!(
+            "Current version: {current_version} (verid {current_verid})"
+        ));
         printer.line(format!(
             "Latest {} release: {} (verid {})",
             channel.label(),
@@ -867,9 +886,7 @@ fn update_cmd(args: &[String], json_output: bool) -> Result<()> {
                 printer.line(message);
             }
             if !parsed.has(&["--download"]) && !parsed.has(&["--install"]) {
-                printer.line(
-                    "Run with --download to save the installer or --install to run it.",
-                );
+                printer.line("Run with --download to save the installer or --install to run it.");
             }
         }
     }
@@ -882,11 +899,13 @@ fn update_cmd(args: &[String], json_output: bool) -> Result<()> {
 
 fn instance_log_candidate(instance: &JavaInstance, crash: bool) -> Option<PathBuf> {
     if crash {
-        shared::newest_crash_report(
-            &instance.dir.join("minecraft").join("crash-reports"),
-        )
+        shared::newest_crash_report(&instance.dir.join("minecraft").join("crash-reports"))
     } else {
-        let latest = instance.dir.join("minecraft").join("logs").join("latest.log");
+        let latest = instance
+            .dir
+            .join("minecraft")
+            .join("logs")
+            .join("latest.log");
         if latest.is_file() {
             Some(latest)
         } else {
@@ -931,7 +950,10 @@ pub(crate) fn resolve_log(selector: Option<&str>, crash: bool) -> Result<PathBuf
         }
     }
     if crash {
-        bail!("no crash reports found for Java instances under {}", base.display());
+        bail!(
+            "no crash reports found for Java instances under {}",
+            base.display()
+        );
     }
     bail!(
         "no Java game logs found under {} (run a game first)",
