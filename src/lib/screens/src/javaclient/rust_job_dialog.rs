@@ -233,16 +233,13 @@ impl JavaClientView {
                             .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
                             .p(rem(12.0))
                             .overflow_y_scrollbar()
-                            .p(rem(12.0))
-                            .overflow_y_scrollbar()
-                            .child(log),
-
                             .child(log),
                     ),
             )
             .into_any_element()
     }
 }
+
 
 fn build_status_line(job: &RustJob, progress: &JobProgress) -> String {
     if let Some(error) = &job.error {
