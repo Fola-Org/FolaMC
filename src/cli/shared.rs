@@ -1354,7 +1354,7 @@ pub fn handle_server(mode: EngineMode, args: &[String], json_output: bool) -> Re
                 }
             };
             let stored =
-                server::store::ensure(software, &build, &mut progress).with_context(|| {
+                server::store::ensure(software, &build, None, &mut progress).with_context(|| {
                     format!("ensuring the {} {} engine", software.label(), build.version)
                 })?;
             let engine_file = stored
