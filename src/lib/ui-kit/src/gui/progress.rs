@@ -48,8 +48,6 @@ const LINEAR_THICKNESS: f32 = 4.0;
 const WAVE_AMPLITUDE: f32 = 3.0;
 /// Linear: ActiveWaveWavelength = 40dp (the determinate wave).
 const WAVE_LENGTH: f32 = 40.0;
-/// Linear: IndeterminateActiveWaveWavelength = 20dp.
-const WAVE_LENGTH_INDETERMINATE: f32 = 20.0;
 /// Linear: Height = 4dp (the straight variant's container).
 const LINEAR_HEIGHT: f32 = 4.0;
 /// Linear: LargeHeight = 10dp (the wavy variant's container).
@@ -247,22 +245,21 @@ pub fn m3e_circular_indicator(
 
 // ─── Linear ─────────────────────────────────────────────────────────────────
 
-/// The M3E linear indicator (the launcher's Progressbar):
+/// The launcher's linear indicator (the Progressbar).
 ///
-/// - **determinate** paints the spec's composition: the ACTIVE
-///   indicator (straight below 10% progress, waving through the middle,
-///   straight again from 95% — the amplitude profile above), then the
+/// - **determinate** paints the M3 composition: the ACTIVE indicator (a
+///   straight line, or the spec's wave when `wavy` is set), then the
 ///   **4dp gap**, then the TRACK, then the **4dp stop-indicator dot** at
-///   the end. The track never runs under the active wave.
-/// - **indeterminate** (`fraction <= 0.02`) is a traveller on a
-///   full-width track: the wavy variant rides a wave segment
-///   (20dp wavelength, full amplitude) that sweeps across with the
-///   MUI pacing; the flat variant keeps MUI's two-keyframe Linear
-///   indeterminate. Both carry the stop-indicator dot.
+///   the end. The track never runs under the active indicator.
+/// - **indeterminate** (`fraction <= 0.02`) is the **Material 2 running
+///   line** — two straight segments easing along the full-width track in
+///   opposite directions on M2's 2.1 s / 1.15 s pacing — in M3 clothes
+///   (rounded 4dp line, M3 track, stop-indicator dot). See
+///   [`linear_indeterminate_flat`]. The `wavy` flag does not apply here:
+///   the waiting bar is always the running line.
 ///
-/// The container height is 10dp in wavy mode (LargeHeight) and 4dp flat
-/// — the flat fill inside a wavy-capable bar centres in the 10dp box so
-/// the layout does not jump when the wave eases in.
+/// The container height is 10dp when `wavy` is set (the determinate
+/// wave's LargeHeight) and 4dp flat.
 pub fn m3e_linear_indicator(now_ms: f64, fraction: f32, wavy: bool) -> AnyElement {
     let f = if fraction.is_finite() {
         fraction.clamp(0.0, 1.0)
@@ -270,11 +267,7 @@ pub fn m3e_linear_indicator(now_ms: f64, fraction: f32, wavy: bool) -> AnyElemen
         0.0
     };
     if f <= 0.02 {
-        if wavy {
-            linear_indeterminate_wavy(now_ms)
-        } else {
-            linear_indeterminate_flat(now_ms)
-        }
+        linear_indeterminate_flat(now_ms)
     } else {
         linear_determinate(now_ms, f, wavy)
     }
@@ -348,14 +341,22 @@ fn linear_determinate(now_ms: f64, f: f32, wavy: bool) -> AnyElement {
         .into_any_element()
 }
 
-/// The flat indeterminate paint: MUI's Linear indeterminate — two bars
-/// easing along a full-width track — plus the stop-indicator dot.
+/// The indeterminate paint: the Material 2 **running line** — the
+/// classic "waiting bar" — in Material 3 clothes.
 ///
-/// Each bar slides its edges from (left0, right0) to (left1, right1)
-/// during the first 60% of a 2.1s cycle and holds; the second bar is
-/// offset by 1150ms. Edges are percentages of the track, clipped to the
-/// canvas.
+/// Two straight segments ease along the full-width track in opposite
+/// directions (the primary left → right, the secondary right → left
+/// 1.15 s behind), each stretching as it travels and shrinking as it
+/// leaves: exactly MUI's Linear indeterminate keyframes, 2.1 s a cycle.
+/// The M2 motion and timing are kept verbatim because that is the
+/// pacing people read as "loading"; the surface is M3 — the 4dp rounded
+/// line, the M3 track and the stop-indicator dot. A segment never runs
+/// past the track's end, so the dot stays clean.
+///
+/// (`wavy` is accepted for API compatibility and ignored here: the
+/// indeterminate bar is the running line, never a wave.)
 fn linear_indeterminate_flat(now_ms: f64) -> AnyElement {
+    let running = running_line(now_ms);
     div()
         .relative()
         .w_full()
@@ -371,25 +372,23 @@ fn linear_indeterminate_flat(now_ms: f64) -> AnyElement {
                     let ox = f32::from(bounds.origin.x);
                     let oy = f32::from(bounds.origin.y);
                     let mid = LINEAR_HEIGHT / 2.0;
+                    let track_x1 = w - STOP_SIZE;
 
-                    // The full-width track.
+                    // The full-width track, ending where the stop dot
+                    // takes over.
                     let mut track = stroked(LINEAR_THICKNESS);
                     track.move_to(point(px(ox), px(oy + mid)));
-                    track.line_to(point(px(ox + w - STOP_SIZE), px(oy + mid)));
+                    track.line_to(point(px(ox + track_x1), px(oy + mid)));
                     if let Ok(path) = track.build() {
                         window.paint_path(path, color(ColorRole::SECONDARY_CONTAINER));
                     }
 
-                    // The two travelling bars (MUI's keyframes).
-                    let mut bar = |edges: (f32, f32, f32, f32), delay: f64| {
-                        let (l0, r0, l1, r1) = edges;
-                        let t = cycle_t(now_ms, delay);
-                        let left = mui_edge(t, l0, l1);
-                        let right = mui_edge(t, r0, r1);
-                        let x0 = (w * left / 100.0).clamp(0.0, w);
-                        let x1 = (w * right / 100.0).clamp(0.0, w);
+                    // The two travelling segments, kept inside the track.
+                    for (left_pct, right_pct) in running {
+                        let x0 = (track_x1 * left_pct / 100.0).clamp(0.0, track_x1);
+                        let x1 = (track_x1 * right_pct / 100.0).clamp(0.0, track_x1);
                         if x1 - x0 < 0.5 {
-                            return;
+                            continue;
                         }
                         let mut path = stroked(LINEAR_THICKNESS);
                         path.move_to(point(px(ox + x0), px(oy + mid)));
@@ -397,9 +396,7 @@ fn linear_indeterminate_flat(now_ms: f64) -> AnyElement {
                         if let Ok(path) = path.build() {
                             window.paint_path(path, color(ColorRole::PRIMARY));
                         }
-                    };
-                    bar((0.0, -35.0, 100.0, -90.0), 0.0);
-                    bar((-200.0, 100.0, 107.0, -8.0), 1150.0);
+                    }
 
                     paint_stop_dot(window, ox + w - STOP_SIZE / 2.0, oy + mid);
                 },
@@ -411,72 +408,79 @@ fn linear_indeterminate_flat(now_ms: f64) -> AnyElement {
         .into_any_element()
 }
 
-/// The wavy indeterminate paint: a wave segment (the spec's 20dp
-/// indeterminate wavelength, full 3dp amplitude) travelling across the
-/// full-width track with the MUI pacing — one wavelength per second of
-/// phase on top of the sweep, so the crest visibly rolls forward.
-fn linear_indeterminate_wavy(now_ms: f64) -> AnyElement {
-    div()
-        .relative()
-        .w_full()
-        .h(px(LINEAR_LARGE_HEIGHT))
-        .child(
-            canvas(
-                move |_, _, _| {},
-                move |bounds, _, window, _| {
-                    let w = f32::from(bounds.size.width);
-                    if w <= 2.0 {
-                        return;
-                    }
-                    let ox = f32::from(bounds.origin.x);
-                    let oy = f32::from(bounds.origin.y);
-                    let mid = LINEAR_LARGE_HEIGHT / 2.0;
-                    let phase = wave_phase(now_ms);
+/// The running line's two segments at `now_ms`: `[(left, right), (left,
+/// right)]` as percentages of the track (the primary bar first). Pure,
+/// so the M2 pacing is pinned by tests rather than by eye.
+///
+/// MUI's Linear indeterminate: a 2.1 s cycle in which each bar's edges
+/// travel from their start to their end keyframe over the first 60 % and
+/// hold for the rest, each bar under its own timing function, the
+/// secondary bar starting 1.15 s into the cycle.
+pub(crate) fn running_line(now_ms: f64) -> [(f32, f32); 2] {
+    [
+        running_bar(cycle_t(now_ms, 0.0), RunningBar::Primary),
+        running_bar(cycle_t(now_ms, RUNNING_LINE_OFFSET_MS), RunningBar::Secondary),
+    ]
+}
 
-                    // The full-width track under the traveller.
-                    let mut track = stroked(LINEAR_THICKNESS);
-                    track.move_to(point(px(ox), px(oy + mid)));
-                    track.line_to(point(px(ox + w - STOP_SIZE), px(oy + mid)));
-                    if let Ok(path) = track.build() {
-                        window.paint_path(path, color(ColorRole::SECONDARY_CONTAINER));
-                    }
+/// The secondary bar starts this far into the cycle (MUI's 1.15 s delay
+/// on the 2.1 s loop).
+pub(crate) const RUNNING_LINE_OFFSET_MS: f64 = 1150.0;
 
-                    // The travelling wave segment: edges per MUI's
-                    // primary keyframes (percent of width), sampled as a
-                    // sine anchored to the segment's own left edge.
-                    let t = cycle_t(now_ms, 0.0);
-                    let left = mui_edge(t, -35.0, 100.0);
-                    let right = mui_edge(t, 100.0, -90.0);
-                    let x0 = (w * left / 100.0).clamp(0.0, w);
-                    let x1 = (w * right / 100.0).clamp(0.0, w);
-                    let vis = x1 - x0;
-                    if vis > 1.0 {
-                        let mut wave = stroked(LINEAR_THICKNESS);
-                        let steps = ((vis / 2.0).ceil() as usize).max(8);
-                        for i in 0..=steps {
-                            let local_x = vis * i as f32 / steps as f32;
-                            let y = mid + WAVE_AMPLITUDE
-                                * wave_y(local_x, WAVE_LENGTH_INDETERMINATE, phase);
-                            let p = point(px(ox + x0 + local_x), px(oy + y));
-                            if i == 0 {
-                                wave.move_to(p);
-                            } else {
-                                wave.line_to(p);
-                            }
-                        }
-                        if let Ok(path) = wave.build() {
-                            window.paint_path(path, color(ColorRole::PRIMARY));
-                        }
-                    }
+/// One of the running line's two segments: MUI's keyframes — the left
+/// and right EDGES' start → end positions, in percent of the track —
+/// and the bar's own timing function.
+///
+/// MUI writes its keyframes with the CSS `left` / `right` properties,
+/// where `right` is the distance from the container's right edge; the
+/// tables here are already converted to edge coordinates
+/// (`right edge = 100 − right`), so a segment is always
+/// `left edge ≤ right edge` and never crosses over itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum RunningBar {
+    /// Enters from the left a third wide and grows to nine tenths as it
+    /// leaves: `left: −35% → 100%`, `right: 100% → −90%`, under
+    /// `cubic-bezier(0.65, 0.815, 0.735, 0.395)`.
+    Primary,
+    /// Follows as a bar twice the track's width that shrinks to a sliver
+    /// on its way out: `left: −200% → 107%`, `right: 100% → −8%`, under
+    /// `cubic-bezier(0.165, 0.84, 0.44, 1)`.
+    Secondary,
+}
 
-                    paint_stop_dot(window, ox + w - STOP_SIZE / 2.0, oy + mid);
-                },
-            )
-            .absolute()
-            .inset_0()
-            .size_full(),
-        )
-        .into_any_element()
+impl RunningBar {
+    /// MUI's `(left0, right0, left1, right1)` keyframes, as edge
+    /// positions in percent of the track.
+    fn keyframes(self) -> (f32, f32, f32, f32) {
+        match self {
+            Self::Primary => (-35.0, 0.0, 100.0, 190.0),
+            Self::Secondary => (-200.0, 0.0, 107.0, 108.0),
+        }
+    }
+
+    /// The bar's CSS timing function, as the bezier's control points.
+    fn bezier(self) -> [f32; 4] {
+        match self {
+            Self::Primary => [0.65, 0.815, 0.735, 0.395],
+            Self::Secondary => [0.165, 0.84, 0.44, 1.0],
+        }
+    }
+}
+
+/// The segment's eased `(left, right)` at `t` (0..1 through its cycle):
+/// both edges travel together under the bar's own timing function for
+/// the first 60 % of the cycle, then hold at the end keyframe.
+pub(crate) fn running_bar(t: f32, bar: RunningBar) -> (f32, f32) {
+    let (l0, r0, l1, r1) = bar.keyframes();
+    let [x1, y1, x2, y2] = bar.bezier();
+    // The CSS timing function governs the 0 % → 60 % stretch of the
+    // cycle; the end keyframe then holds until the loop restarts.
+    let p = if t >= 0.6 {
+        1.0
+    } else {
+        crate::xml::motion::cubic_bezier(x1, y1, x2, y2, t / 0.6)
+    };
+    (l0 + (l1 - l0) * p, r0 + (r1 - r0) * p)
 }
 
 // ─── Shared paint helpers ───────────────────────────────────────────────────
@@ -504,22 +508,6 @@ fn cycle_t(now_ms: f64, delay_ms: f64) -> f32 {
     (((now_ms + delay_ms) % CYCLE_MS) / CYCLE_MS) as f32
 }
 
-/// One MUI indeterminate edge: the keyframes run during the first 60%
-/// of the cycle (CSS ease-in-out) and hold the end state.
-fn mui_edge(t: f32, from: f32, to: f32) -> f32 {
-    let t = if t >= 0.6 { 1.0 } else { t / 0.6 };
-    from + (to - from) * ease_in_out(t)
-}
-
-/// CSS `ease-in-out`.
-fn ease_in_out(t: f32) -> f32 {
-    if t < 0.5 {
-        2.0 * t * t
-    } else {
-        1.0 - (-2.0 * t + 2.0).powi(2) / 2.0
-    }
-}
-
 #[cfg(test)]
 mod tests {
     // NOTE: no `use super::*` — this module's own `use gpui_kit::*` glob
@@ -527,7 +515,10 @@ mod tests {
     // GPUI's `test` macro, which shadows the built-in #[test] and
     // recurses the compiler into a SIGSEGV (the kit's lib.rs note and
     // version.rs document the same trap). Import explicitly.
-    use super::{cycle_t, mui_edge, wave_amplitude_fraction, wave_phase, wave_y};
+    use super::{
+        cycle_t, running_bar, running_line, wave_amplitude_fraction, wave_phase, wave_y,
+        RunningBar, RUNNING_LINE_OFFSET_MS,
+    };
 
     #[test]
     fn amplitude_follows_the_spec_profile() {
@@ -560,19 +551,6 @@ mod tests {
     }
 
     #[test]
-    fn mui_edges_ease_then_hold() {
-        // The keyframes run during the first 60% of the cycle and hold
-        // the end state — MUI's Linear indeterminate timing.
-        assert_eq!(mui_edge(0.0, -35.0, 100.0), -35.0);
-        assert_eq!(mui_edge(0.3, -35.0, 100.0), -35.0 + 135.0 * 0.5);
-        assert_eq!(mui_edge(0.6, -35.0, 100.0), 100.0);
-        assert_eq!(mui_edge(1.0, -35.0, 100.0), 100.0);
-        // The second bar's edges ride the same curve, delayed only.
-        assert_eq!(mui_edge(0.0, -200.0, 107.0), -200.0);
-        assert_eq!(mui_edge(0.6, -200.0, 107.0), 107.0);
-    }
-
-    #[test]
     fn the_cycle_clock_stays_inside_one_turn() {
         assert_eq!(cycle_t(0.0, 0.0), 0.0);
         assert_eq!(cycle_t(2100.0, 0.0), 0.0);
@@ -587,5 +565,114 @@ mod tests {
         assert!(wave_phase(250.0) - (std::f32::consts::FRAC_PI_2) < 1e-5);
         assert!(wave_phase(1000.0).abs() < 1e-5);
         assert!(wave_phase(124000.0).abs() < 1e-5); // long-running clocks hold precision
+    }
+
+    // ── The M2 running line (the indeterminate bar) ─────────────────────
+
+    /// A bar starts on its first keyframe, reaches its last one when
+    /// the 60 % mark of the cycle hits, and holds there until the loop.
+    #[test]
+    fn running_bar_reaches_its_end_keyframes_and_holds() {
+        for bar in [RunningBar::Primary, RunningBar::Secondary] {
+            let (l0, r0, l1, r1) = bar.keyframes();
+            let start = running_bar(0.0, bar);
+            assert!(
+                (start.0 - l0).abs() < 1e-3 && (start.1 - r0).abs() < 1e-3,
+                "{bar:?} at 0: {start:?}"
+            );
+            for t in [0.6, 0.75, 1.0] {
+                let end = running_bar(t, bar);
+                assert!(
+                    (end.0 - l1).abs() < 1e-3 && (end.1 - r1).abs() < 1e-3,
+                    "{bar:?} at {t}: {end:?}"
+                );
+            }
+        }
+    }
+
+    /// MUI's own numbers: the primary bar sweeps in from the left and
+    /// the secondary follows 1.15 s into the 2.1 s cycle.
+    #[test]
+    fn running_line_follows_mui_timing() {
+        // MUI's CSS keyframes converted to edge positions (right edge =
+        // 100 − the CSS `right`), so the primary enters a third wide and
+        // leaves nine tenths wide, and the secondary shrinks to a sliver.
+        assert_eq!(RunningBar::Primary.keyframes(), (-35.0, 0.0, 100.0, 190.0));
+        assert_eq!(
+            RunningBar::Secondary.keyframes(),
+            (-200.0, 0.0, 107.0, 108.0)
+        );
+        assert_eq!(RUNNING_LINE_OFFSET_MS, 1150.0);
+        // At the cycle's start the primary bar is on its first keyframe
+        // and the secondary is already 1.15 s into its own run.
+        let [primary, secondary] = running_line(0.0);
+        assert_eq!(primary, running_bar(0.0, RunningBar::Primary));
+        assert_eq!(
+            secondary,
+            running_bar(cycle_t(0.0, RUNNING_LINE_OFFSET_MS), RunningBar::Secondary)
+        );
+        assert!(
+            secondary.0 > -200.0,
+            "the secondary bar has left its start: {secondary:?}"
+        );
+    }
+
+    /// One loop is exactly 2.1 s: the same picture comes back.
+    #[test]
+    fn running_line_is_periodic() {
+        let [p0, s0] = running_line(0.0);
+        let [p1, s1] = running_line(2100.0);
+        let [p2, s2] = running_line(4200.0);
+        assert!((p0.0 - p1.0).abs() < 1e-3 && (p0.1 - p1.1).abs() < 1e-3);
+        assert!((s0.0 - s1.0).abs() < 1e-3 && (s0.1 - s1.1).abs() < 1e-3);
+        assert!((p0.0 - p2.0).abs() < 1e-3 && (s0.1 - s2.1).abs() < 1e-3);
+    }
+
+    /// What holds for MUI's pacing, sampled every frame (16 ms) across a
+    /// whole cycle: a segment never crosses over itself (the bug the old
+    /// bar had — it started inverted and invisible), the track carries a
+    /// segment for most of the cycle (MUI's loop ends with a short pause
+    /// before the primary bar re-enters — about a seventh of it), and
+    /// while a segment is on the track the picture never freezes between
+    /// two neighbouring frames.
+    #[test]
+    fn running_line_keeps_mui_pacing() {
+        let visible = |(left, right): (f32, f32)| (right.min(100.0) - left.max(0.0)).max(0.0);
+        let mut previous: Option<[(f32, f32); 2]> = None;
+        let (mut inverted, mut blank, mut frozen, mut samples) = (0, 0, 0, 0);
+        let mut ms = 0.0;
+        while ms < 2100.0 {
+            let bars = running_line(ms);
+            samples += 1;
+            if bars.iter().any(|(left, right)| right < left) {
+                inverted += 1;
+            }
+            let on_track = bars.iter().any(|b| visible(*b) >= 1.0);
+            if !on_track {
+                blank += 1;
+            }
+            if let Some(prev) = previous {
+                let same = bars
+                    .iter()
+                    .zip(prev.iter())
+                    .all(|(a, b)| (a.0 - b.0).abs() < 1e-4 && (a.1 - b.1).abs() < 1e-4);
+                if same && on_track {
+                    frozen += 1;
+                }
+            }
+            previous = Some(bars);
+            ms += 16.0;
+        }
+        assert!(samples > 120);
+        assert_eq!(inverted, 0, "a segment crossed over itself");
+        assert_eq!(
+            frozen, 0,
+            "the picture froze while a segment was on the track"
+        );
+        let blank_share = blank as f32 / samples as f32;
+        assert!(
+            (0.05..=0.25).contains(&blank_share),
+            "the pause before the loop restarts should be about a seventh of the cycle, got {blank_share:.2}"
+        );
     }
 }
