@@ -5,7 +5,7 @@
 
 **A modern, high-performance Rust and Java Minecraft Launcher crafted with Material You (Material UI 3) design.**
 
-[![License](https://img.shields.io/github/license/Fola-Org/FolaMC?style=for-the-badge&color=2196F3)](https://github.com/Fola-Org/FolaMC/blob/main/LICENSE) 
+[![License: All Rights Reserved](https://img.shields.io/badge/LICENSE-ALL%20RIGHTS%20RESERVED-2196F3?style=for-the-badge)](https://github.com/Fola-Org/FolaMC/blob/main/LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-Join%20Server-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/VKNT9GPxPr)
 [![GitHub Stars](https://img.shields.io/github/stars/Fola-Org/FolaMC?style=for-the-badge&color=0B4F8A)](https://github.com/Fola-Org/FolaMC/stargazers)
 
