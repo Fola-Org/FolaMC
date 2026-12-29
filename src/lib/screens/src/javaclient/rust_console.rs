@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::launch::push_capped;
+use super::launch::{push_capped, ConsoleLines};
 use crate::launcher::rust::launch::{sign_in_warning, HorizonExit};
 
 /// How long the end waits for the last lines the game wrote.
@@ -31,7 +31,7 @@ impl RustGame {
         out: Option<impl Read + Send + 'static>,
         err: Option<impl Read + Send + 'static>,
         token: &str,
-        lines: &Arc<Mutex<Vec<String>>>,
+        lines: &Arc<Mutex<ConsoleLines>>,
     ) {
         if let Some(out) = out {
             let (lines, token) = (lines.clone(), token.to_string());
@@ -50,7 +50,7 @@ impl RustGame {
         });
     }
 
-    fn error_line(&self, line: String, lines: &Arc<Mutex<Vec<String>>>) {
+    fn error_line(&self, line: String, lines: &Arc<Mutex<ConsoleLines>>) {
         if let Ok(mut errors) = self.errors.lock() {
             if errors.len() == KEPT_ERRORS {
                 errors.pop_front();
@@ -120,13 +120,13 @@ fn without_token(line: &str, token: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::RustGame;
+    use super::{ConsoleLines, RustGame};
     use std::io::Cursor;
     use std::sync::{Arc, Mutex};
 
     fn run(out: &[u8], err: &[u8]) -> (Arc<RustGame>, Vec<String>) {
         let game = Arc::new(RustGame::default());
-        let lines = Arc::new(Mutex::new(Vec::new()));
+        let lines = Arc::new(Mutex::new(ConsoleLines::default()));
         let streams = (Cursor::new(out.to_vec()), Cursor::new(err.to_vec()));
         game.follow(Some(streams.0), Some(streams.1), "secret-token", &lines);
         // Both readers drop their handle on the lines when they are through.
@@ -134,7 +134,7 @@ mod tests {
             std::thread::yield_now();
         }
         assert!(game.has_last_lines());
-        let lines = lines.lock().unwrap().clone();
+        let lines = lines.lock().unwrap().snapshot(usize::MAX);
         (game, lines)
     }
 

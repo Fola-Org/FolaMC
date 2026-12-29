@@ -7,7 +7,7 @@ use std::process::Child;
 use std::sync::{Arc, Mutex};
 
 use super::details::{detail_tabs, DetailTab};
-use super::launch::{push_capped, LiveGame};
+use super::launch::{push_capped, ConsoleLines, LiveGame};
 use super::rust_console::RustGame;
 use super::rust_job::{JobKind, JobLink, JobPhase, JobProgress, JobStep, Question, RustJob};
 use super::*;
@@ -322,7 +322,7 @@ impl JavaClientView {
         mut started: Started,
         cx: &mut Context<Self>,
     ) {
-        let lines = Arc::new(Mutex::new(Vec::new()));
+        let lines = Arc::new(Mutex::new(ConsoleLines::default()));
         for line in &started.intro {
             push_capped(&lines, format!("[FolaMC] {line}"));
         }
@@ -397,7 +397,7 @@ impl JavaClientView {
         };
         if job.link.question().is_none() {
             job.told = false;
-            return true;
+            return Self::job_needs_frames(job);
         }
         // A question waits: the popup comes back, rising from the pill.
         if job.phase != JobPhase::Open {
@@ -409,6 +409,21 @@ impl JavaClientView {
             self.set_notice(waits, true, cx);
         }
         true
+    }
+
+    /// Whether a running job is worth a frame now. The whole client
+    /// re-renders on every frame, so a job asks for one only while
+    /// something moves: its popup is up (the running step's indicator
+    /// turns), or the pill's bar still travels before the first byte. A
+    /// job in the pill with a steady progress asks for nothing: the slow
+    /// clock (`JavaClientView::slow_tick`) wakes the client when its
+    /// progress or its log changes, or when it asks a question.
+    fn job_needs_frames(job: &mut RustJob) -> bool {
+        // What this frame shows; the slow clock compares the next change
+        // against it.
+        job.seen_revision = job.link.revision();
+        job.dialog_shown()
+            || background_progress::rust_fraction(job.kind, &job.link.summary()) <= 0.005
     }
 
     /// The launcher quits: stop the job, and give it a moment to end the

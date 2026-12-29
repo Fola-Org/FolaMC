@@ -1226,7 +1226,7 @@ impl JavaClientView {
             let snapshot: Vec<String> = live
                 .lines
                 .lock()
-                .map(|buf| buf[buf.len().saturating_sub(CONSOLE_VISIBLE)..].to_vec())
+                .map(|buf| buf.snapshot(CONSOLE_VISIBLE))
                 .unwrap_or_default();
             (
                 format!(
@@ -1344,7 +1344,7 @@ impl JavaClientView {
             let snapshot: Vec<String> = live
                 .lines
                 .lock()
-                .map(|buf| buf[buf.len().saturating_sub(CONSOLE_VISIBLE)..].to_vec())
+                .map(|buf| buf.snapshot(CONSOLE_VISIBLE))
                 .unwrap_or_default();
             let total = snapshot.len();
 

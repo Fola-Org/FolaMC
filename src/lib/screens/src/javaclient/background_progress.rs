@@ -7,7 +7,7 @@
 
 use super::*;
 use super::preparing::{PreparingStep, StepStatus};
-use super::rust_job::{JobKind, JobProgress, step_rows};
+use super::rust_job::{JobKind, JobSummary, step_rows_at};
 
 /// Which flow the pill belongs to, so a click re-opens its dialog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,10 +27,13 @@ impl JavaClientView {
     /// The running background job to show in the top bar, if any.
     pub(super) fn background_status(&self) -> Option<BackgroundStatus> {
         if let Some(job) = self.rust_job.as_ref().filter(|job| job.running) {
-            let progress = job.link.progress();
+            // The pill needs the step and the fraction only: the summary
+            // copies three small values, where the full progress copied
+            // the whole build log on every frame.
+            let summary = job.link.summary();
             return Some(BackgroundStatus {
                 title: job.kind.title().to_string(),
-                fraction: rust_fraction(job.kind, &progress),
+                fraction: rust_fraction(job.kind, &summary),
                 kind: BackgroundKind::Rust,
             });
         }
@@ -185,14 +188,14 @@ pub(super) fn render_background_pill(
 }
 
 /// Overall progress across a Rust job's steps (done steps + active fraction).
-fn rust_fraction(kind: JobKind, progress: &JobProgress) -> f32 {
-    let rows = step_rows(kind, progress, None);
+pub(super) fn rust_fraction(kind: JobKind, summary: &JobSummary) -> f32 {
+    let rows = step_rows_at(kind, summary.step, summary.fraction, &summary.message, None);
     let total = rows.len().max(1) as f32;
     let current = rows
         .iter()
         .position(|row| matches!(&row.status, StepStatus::Running(_)))
         .unwrap_or(0) as f32;
-    ((current + progress.fraction.clamp(0.0, 1.0)) / total).clamp(0.0, 1.0)
+    ((current + summary.fraction.clamp(0.0, 1.0)) / total).clamp(0.0, 1.0)
 }
 
 /// Overall progress across a Java preparing flow's steps.

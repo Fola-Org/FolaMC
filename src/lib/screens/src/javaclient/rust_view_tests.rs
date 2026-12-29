@@ -8,7 +8,7 @@ use gpui_kit::{px, size, Entity, TestAppContext, VisualTestContext};
 
 use super::dialogs::CreatePage;
 use super::launch::LiveGame;
-use super::rust_job::{JobKind, JobPhase, JobStep, Question, RustJob};
+use super::rust_job::{JobKind, JobPhase, JobProgress, JobStep, Question, RustJob};
 use super::rust_play::Started;
 use super::{engine, JavaClientView};
 use crate::launcher::rust::instances;
@@ -119,6 +119,47 @@ fn a_hidden_job_comes_back_with_its_question(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_job_in_the_pill_wakes_the_client_only_when_it_moved(cx: &mut TestAppContext) {
+    let (view, cx) = open_rust(cx);
+    let job = RustJob::new(JobKind::Play, "pack", "Pack", 0.0);
+    let link = job.link.clone();
+    link.report(JobProgress {
+        step: JobStep::Native,
+        fraction: 0.4,
+        message: "Compiling".into(),
+        lines: Default::default(),
+        line_count: 0,
+    });
+    view.update(cx, |view, cx| {
+        view.rust_job = Some(job);
+        view.close_rust_job(cx);
+    });
+    draw(cx);
+    // Steady progress in the pill: the slow clock finds nothing to draw.
+    assert!(!view.update(cx, |view, cx| view.slow_tick(cx)));
+    // A new build line, then: one frame.
+    link.push_line("   Compiling horizon v1.0.0");
+    assert!(view.update(cx, |view, cx| view.slow_tick(cx)));
+    draw(cx);
+    assert!(!view.update(cx, |view, cx| view.slow_tick(cx)));
+    // A question of the job's wakes the client too, and raises the popup.
+    let worker = link.clone();
+    let asked = std::thread::spawn(move || {
+        worker.ask(Question { title: "Allow?", text: "They run code.".into(), items: vec![], confirm: "Allow" })
+    });
+    while link.question().is_none() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(view.update(cx, |view, cx| view.slow_tick(cx)));
+    draw(cx);
+    draw(cx);
+    let phase = view.read_with(cx, |view, _| view.rust_job.as_ref().unwrap().phase);
+    assert!(matches!(phase, JobPhase::Rising | JobPhase::Open), "{phase:?}");
+    view.update(cx, |view, cx| view.close_rust_job(cx));
+    assert!(!asked.join().unwrap());
+}
+
+#[gpui_kit::test]
 fn a_failed_job_shows_its_error_until_it_is_closed(cx: &mut TestAppContext) {
     let (view, cx) = open_rust(cx);
     let mut job = RustJob::new(JobKind::Prepare, "pack", "Pack", 0.0);
@@ -172,7 +213,7 @@ fn a_crash_is_told_and_other_games_are_watched_too(cx: &mut TestAppContext) {
     });
 
     let give_up = Instant::now() + Duration::from_secs(20);
-    while view.update(cx, |view, cx| view.tick_live_games(cx)) {
+    while view.update(cx, |view, cx| view.poll_live_games(cx)) {
         assert!(Instant::now() < give_up, "the games ended long ago");
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -183,7 +224,8 @@ fn a_crash_is_told_and_other_games_are_watched_too(cx: &mut TestAppContext) {
         assert!(!told.iter().any(|msg| msg.starts_with("quits: ")), "{told:?}");
         let games = view.live_games.of(Engine::Rust);
         let lines = Arc::clone(&games["quits"].lines);
-        assert!(lines.lock().unwrap().last().unwrap().contains("exited (code 0)"));
+        let last = lines.lock().unwrap().snapshot(1).pop().unwrap();
+        assert!(last.contains("exited (code 0)"), "{last}");
         assert!(view.live_games.of(engine::other(Engine::Rust)).is_empty());
     });
 }
@@ -224,7 +266,7 @@ fn a_java_game_of_the_same_name_is_left_alone(cx: &mut TestAppContext) {
     let give_up = Instant::now() + Duration::from_secs(20);
     let is_running = |view: &JavaClientView, engine| view.live_games.of(engine)["survival"].is_running();
     while view.update(cx, |view, cx| {
-        view.tick_live_games(cx);
+        view.poll_live_games(cx);
         is_running(view, Engine::Rust)
     }) {
         assert!(Instant::now() < give_up, "Stop ends the game");

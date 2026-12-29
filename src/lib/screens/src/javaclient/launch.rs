@@ -41,13 +41,37 @@ fn empty_profile() -> LaunchProfile {
     }
 }
 
-pub(super) fn push_capped(buf: &Arc<Mutex<Vec<String>>>, line: impl Into<String>) {
+/// A game's console: its last lines, and a count of every line ever
+/// added. The count is what tells the client that the console on screen
+/// has something new to show — the lines alone cannot: the ring drops its
+/// oldest line once it is full, so its length stops changing.
+#[derive(Default)]
+pub(super) struct ConsoleLines {
+    rows: Vec<String>,
+    revision: u64,
+}
+
+impl ConsoleLines {
+    /// The last `visible` lines, oldest first.
+    pub(super) fn snapshot(&self, visible: usize) -> Vec<String> {
+        self.rows[self.rows.len().saturating_sub(visible)..].to_vec()
+    }
+
+    /// How many lines were added so far.
+    pub(super) fn revision(&self) -> u64 {
+        self.revision
+    }
+}
+
+/// Add a line to a game's console, dropping the oldest past the cap.
+pub(super) fn push_capped(buf: &Arc<Mutex<ConsoleLines>>, line: impl Into<String>) {
     if let Ok(mut buf) = buf.lock() {
-        buf.push(line.into());
-        let overflow = buf.len().saturating_sub(CONSOLE_LINE_CAP);
+        buf.rows.push(line.into());
+        let overflow = buf.rows.len().saturating_sub(CONSOLE_LINE_CAP);
         if overflow > 0 {
-            buf.drain(0..overflow);
+            buf.rows.drain(0..overflow);
         }
+        buf.revision = buf.revision.wrapping_add(1);
     }
 }
 
@@ -78,8 +102,9 @@ pub(super) struct LiveGame {
     pub pid: u32,
     /// The child handle (`None` once it exited — the handle is dropped).
     pub child: Arc<Mutex<Option<std::process::Child>>>,
-    /// The game's merged stdout + stderr (capped ring).
-    pub lines: Arc<Mutex<Vec<String>>>,
+    /// The game's merged stdout + stderr (a capped ring that counts its
+    /// lines).
+    pub lines: Arc<Mutex<ConsoleLines>>,
     /// The pre-1.6 local MinecraftResources gateway this game runs with
     /// (`None` for every modern launch). Stopped when the game exits; the
     /// gateway's own idle timeout is the backstop if that is ever missed.
@@ -598,7 +623,7 @@ impl JavaClientView {
 
         // The console's shared line buffer + the reader threads that fill
         // it (the game's stdout and stderr, merged, capped, noise-filtered).
-        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+        let lines = Arc::new(Mutex::new(ConsoleLines::default()));
         push_capped(
             &lines,
             format!(
@@ -695,24 +720,46 @@ impl JavaClientView {
 
     /// Poll the running games each frame (try_wait is non-blocking):
     /// exited processes get their exit line + dropped handle. Returns
-    /// true while any game runs (the caller keeps requesting frames —
-    /// that is what makes the console stream).
-    pub(super) fn tick_live_games(&mut self, cx: &mut Context<Self>) -> bool {
-        let running: Vec<LiveGame> = [Engine::Java, Engine::Rust]
-            .into_iter()
-            .flat_map(|engine| self.live_games.of(engine).values())
-            .filter(|live| live.is_running())
-            .cloned()
-            .collect();
-        for live in &running {
-            if let Some(warning) = live.rust.as_ref().and_then(|game| game.take_warning()) {
-                self.set_notice(format!("{}: {warning}", live.name), true, cx);
-            }
-            if let Some(message) = live.poll_exit() {
-                self.set_notice(format!("{}: {message}", live.name), true, cx);
+    /// Look at the running games of both engines: a game that exited drops
+    /// its handle (its console says so, and the instance can play again),
+    /// and a Rust game's sign-in warning is passed on. Returns whether
+    /// anything changed — the caller draws a frame then. The slow clock
+    /// calls this between frames (see `JavaClientView::slow_tick`), so a
+    /// game running behind another tab costs no frames.
+    pub(super) fn poll_live_games(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut notices = Vec::new();
+        let mut changed = false;
+        for engine in [Engine::Java, Engine::Rust] {
+            for live in self.live_games.of(engine).values() {
+                if !live.is_running() {
+                    continue;
+                }
+                if let Some(warning) = live.rust.as_ref().and_then(|game| game.take_warning()) {
+                    notices.push(format!("{}: {warning}", live.name));
+                }
+                let message = live.poll_exit();
+                changed |= !live.is_running();
+                if let Some(message) = message {
+                    notices.push(format!("{}: {message}", live.name));
+                }
             }
         }
-        running.iter().any(LiveGame::is_running)
+        changed |= !notices.is_empty();
+        for notice in notices {
+            self.set_notice(notice, true, cx);
+        }
+        changed
+    }
+
+    /// The revision of the console on screen — the open instance's, while
+    /// its Console tab shows a game session. `None` when another tab is
+    /// open or no game ran there.
+    pub(super) fn console_revision(&self) -> Option<u64> {
+        let det = self.open_instance.as_ref()?;
+        det.console.as_ref()?;
+        let live = self.live_games.get(&det.rel)?;
+        let lines = live.lines.lock().ok()?;
+        Some(lines.revision())
     }
 
     /// The "Launching Minecraft" popup.
@@ -1795,9 +1842,26 @@ impl JavaClientView {
 
 #[cfg(test)]
 mod tests {
+
+    /// The console counts every line it ever had: once the ring is full its
+    /// length stays put, and the count is what tells the client that the
+    /// console on screen has something new to show.
+    #[test]
+    fn the_console_counts_its_lines_past_the_cap() {
+        let lines = std::sync::Arc::new(std::sync::Mutex::new(ConsoleLines::default()));
+        assert!(lines.lock().unwrap().snapshot(200).is_empty(), "a fresh console shows nothing");
+        for i in 0..(CONSOLE_LINE_CAP + 5) {
+            push_capped(&lines, format!("line {i}"));
+        }
+        let lines = lines.lock().unwrap();
+        assert_eq!(lines.revision(), (CONSOLE_LINE_CAP + 5) as u64);
+        let shown = lines.snapshot(3);
+        assert_eq!(shown.len(), 3);
+        assert!(shown[2].starts_with("line "), "{}", shown[2]);
+    }
     // See skin3d.rs: importing the kit's test macro wholesale would shadow
     // the built-in #[test], so the helpers under test are imported directly.
-    use super::{console_noise, LaunchEnd, Launches};
+    use super::{console_noise, push_capped, ConsoleLines, LaunchEnd, Launches, CONSOLE_LINE_CAP};
 
     #[test]
     fn a_running_launch_is_never_started_twice() {

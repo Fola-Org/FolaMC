@@ -3,7 +3,7 @@
 //! the cancel switch. The work itself is in `rust_play`.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -118,6 +118,25 @@ pub(super) fn step_rows(
     progress: &JobProgress,
     error: Option<&str>,
 ) -> Vec<PreparingStep> {
+    step_rows_at(kind, progress.step, progress.fraction, &progress.message, error)
+}
+
+/// [`step_rows`] for a step, its fraction and its message read directly
+/// (the top bar's pill reads them without the build log).
+pub(super) fn step_rows_at(
+    kind: JobKind,
+    step: JobStep,
+    fraction: f32,
+    message: &str,
+    error: Option<&str>,
+) -> Vec<PreparingStep> {
+    let progress = JobProgress {
+        step,
+        fraction,
+        message: message.to_owned(),
+        lines: VecDeque::new(),
+        line_count: 0,
+    };
     let rows = kind.rows();
     let current = rows
         .iter()
@@ -133,7 +152,7 @@ pub(super) fn step_rows(
                 (_, None) => StepStatus::Running(progress.fraction),
             };
             let detail = match status {
-                StepStatus::Running(_) => detail(progress),
+                StepStatus::Running(_) => detail(&progress),
                 _ => String::new(),
             };
             PreparingStep { label: label.to_string(), status, detail }
@@ -164,12 +183,24 @@ pub(super) struct Question {
     pub confirm: &'static str,
 }
 
+/// What the top bar's pill needs: the step and its fraction, without the
+/// build log (the pill would otherwise copy 300 lines every frame).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct JobSummary {
+    pub step: JobStep,
+    pub fraction: f32,
+    pub message: String,
+}
+
 /// The part of a job its worker and the popup share.
 pub(super) struct JobLink {
     progress: Mutex<JobProgress>,
     question: Mutex<Option<(Question, Sender<bool>)>>,
     pub cancel: AtomicBool,
     finished: AtomicBool,
+    /// Counts every change to the progress or the log, so the frame loop
+    /// can ask for a frame only when something really changed.
+    revision: AtomicU64,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -189,15 +220,28 @@ impl JobLink {
             question: Mutex::default(),
             cancel: AtomicBool::new(false),
             finished: AtomicBool::new(false),
+            revision: AtomicU64::new(0),
         }
+    }
+
+    fn touched(&self) {
+        self.revision.fetch_add(1, Ordering::Release);
+    }
+
+    /// How many changes the progress and the log have had.
+    pub(super) fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
     }
 
     /// Step status updates keep the build lines already collected.
     pub(super) fn report(&self, progress: JobProgress) {
-        let mut current = locked(&self.progress);
-        current.step = progress.step;
-        current.fraction = progress.fraction;
-        current.message = progress.message;
+        {
+            let mut current = locked(&self.progress);
+            current.step = progress.step;
+            current.fraction = progress.fraction;
+            current.message = progress.message;
+        }
+        self.touched();
     }
 
     pub(super) fn enter(&self, step: JobStep) {
@@ -213,10 +257,17 @@ impl JobLink {
     /// Keep one live build output line (from the builder's stdout or stderr).
     pub(super) fn push_line(&self, line: &str) {
         locked(&self.progress).push_line(line.trim().to_string());
+        self.touched();
     }
 
     pub(super) fn progress(&self) -> JobProgress {
         locked(&self.progress).clone()
+    }
+
+    /// The step and its fraction for the pill: no build log is copied.
+    pub(super) fn summary(&self) -> JobSummary {
+        let current = locked(&self.progress);
+        JobSummary { step: current.step, fraction: current.fraction, message: current.message.clone() }
     }
 
     /// Ask the player and wait. A cancelled job counts as "no".
@@ -308,6 +359,9 @@ pub(super) struct RustJob {
     /// The popup mounted out of a rising ghost and the ghost is still
     /// fading into it: the ghost stays until its spring settles.
     pub returning: bool,
+    /// The link's revision at the last frame: a new one means something
+    /// changed and a frame is worth asking for.
+    pub seen_revision: u64,
 }
 
 impl RustJob {
@@ -325,6 +379,7 @@ impl RustJob {
             show_build: false,
             build_panel: M3Motion::spatial(0.0, now_ms),
             returning: false,
+            seen_revision: 0,
         }
     }
 

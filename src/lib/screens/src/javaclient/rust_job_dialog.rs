@@ -14,6 +14,8 @@ const BUILD_LOG_FOLLOW_SLACK: Pixels = px(24.0);
 const SPLIT_PANEL_WIDTH: f32 = 440.0;
 /// How far the Build Status panel travels as it pushes in from the right.
 const BUILD_PANEL_TRAVEL: f32 = 48.0;
+/// How many build log lines the panel lays out; the newest ones.
+const BUILD_LOG_SHOWN: usize = 100;
 /// The Build Status panel is taller than the Status Menu beside it.
 const BUILD_PANEL_HEIGHT: f32 = 520.0;
 
@@ -248,7 +250,10 @@ impl JavaClientView {
                 return div().into_any_element();
             };
             let progress = job.link.progress();
-            let lines = progress.lines.iter().cloned().collect::<Vec<_>>();
+            // The panel shows the last hundred lines, not all three
+            // hundred it keeps: a frame lays out and paints every line it
+            // is given, and the lines above are scrolled out of view.
+            let lines = progress.lines.iter().rev().take(BUILD_LOG_SHOWN).rev().cloned().collect::<Vec<_>>();
             let count = progress.line_count;
             let status = build_status_line(job, &progress);
             (lines, count, status, status_ink(job, &progress))

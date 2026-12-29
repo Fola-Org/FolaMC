@@ -637,6 +637,10 @@ pub struct JavaClientView {
     job_pill_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
     /// When the popup last landed in the pill — its gulp counts from here.
     pill_gulp_ms: Option<f64>,
+    /// What the last frame showed of the console on screen: the line
+    /// count it drew. The slow clock compares the console's count against
+    /// it and wakes the client for a frame when a line arrived.
+    console_seen: Option<u64>,
     profile_editor: ProfileEditor,
     // The Discover mod page (a mod's project content + install flow).
     mod_page: ModPage,
@@ -939,6 +943,12 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
         .into_any_element()
 }
 
+/// How often the client looks at work that runs without frames: a job in
+/// the top bar's pill, a game running behind another tab, the console on
+/// screen. Fast enough for a console to stream and for a game's exit to
+/// be noticed at once; slow enough to cost nothing between changes.
+const SLOW_TICK: Duration = Duration::from_millis(120);
+
 impl JavaClientView {
     pub fn new(parent: RootNav, cx: &mut Context<Self>) -> Self {
         let now = 0.0;
@@ -994,6 +1004,18 @@ impl JavaClientView {
                 let _ = tx.send((url, res));
             });
         }
+
+        // The slow clock: work that runs without frames — a job in the top
+        // bar's pill, a game behind another tab — is looked at on it, and a
+        // change wakes the client for one frame (see `slow_tick`).
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(SLOW_TICK).await;
+            if this.upgrade().is_none() {
+                break;
+            }
+            let _ = this.update(cx, |this, cx| this.slow_tick(cx));
+        })
+        .detach();
 
         cx.spawn(async move |this, cx| loop {
             if this.upgrade().is_none() {
@@ -1155,6 +1177,7 @@ impl JavaClientView {
             job_dialog_bounds: Arc::default(),
             job_pill_bounds: Arc::default(),
             pill_gulp_ms: None,
+            console_seen: None,
             // The Home hero + footer land bouncy (M3E expressive damping
             // 0.65): a visible overshoot, not just a settle.
             entrance_hero: M3Motion::bouncy(0.0, now),
@@ -1831,6 +1854,22 @@ impl JavaClientView {
         }
         self.request_icon(url);
         None
+    }
+
+    /// Look at the work that runs without frames, and wake the client for
+    /// a frame when something changed: a job's progress, log or question
+    /// while it sits in the top bar's pill, a game that exited or warned,
+    /// or a new line for the console on screen. True when it did.
+    fn slow_tick(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut changed = self.poll_live_games(cx);
+        if let Some(job) = self.rust_job.as_ref().filter(|job| job.running && !job.dialog_shown()) {
+            changed |= job.link.revision() != job.seen_revision || job.link.question().is_some();
+        }
+        changed |= self.console_revision() != self.console_seen;
+        if changed {
+            cx.notify();
+        }
+        changed
     }
 
     fn tick_motions(&mut self, now_ms: f64) -> bool {
@@ -3582,10 +3621,10 @@ impl Render for JavaClientView {
         }
 
         let animating = self.tick_motions(now_ms);
-        // A running game keeps requesting frames — that is what makes the
-        // Console tab stream (tick_live_games polls the child + shows new
-        // lines each frame).
-        let games_live = self.tick_live_games(cx);
+        // What this frame shows of the console on screen; the slow clock
+        // compares the next line against it. A game running behind another
+        // tab, or with a quiet console, costs no frames at all.
+        self.console_seen = self.console_revision();
         let rust_job_live = self.tick_rust_job(cx);
         let job_live = self.tick_modpack_job(now_ms);
         // The launching popup's indicators (the spinning circular ring +
@@ -3668,7 +3707,6 @@ impl Render for JavaClientView {
             .values()
             .any(|reveal| !reveal.is_settled());
         if animating
-            || games_live
             || rust_job_live
             || job_live
             || launch_live
