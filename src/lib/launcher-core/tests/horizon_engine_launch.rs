@@ -114,17 +114,26 @@ fn the_player_is_counted_only_after_saying_yes() {
     }
 }
 
+/// Any signed-in account starts the game — Microsoft, Ely.By or offline;
+/// only nobody at all is refused, before anything is made.
 #[test]
-fn other_accounts_never_start_the_game() {
+fn every_signed_in_account_starts_the_game_and_nobody_never_does() {
     let engine = fake_engine("launch-owner");
     std::fs::write(engine.dir.join("horizon-client.api"), api_reply("26.4.1", 1, &OPTIONS)).unwrap();
     let options = HorizonOptions::default();
+
     let plan = plan_launch(&engine.client(), &engine.dir, "three", &options, &RUNNING).unwrap();
-
-    let error = spawn_horizon(&plan, &account("legacy")).unwrap_err().to_string();
-
-    assert!(error.contains("Microsoft account"), "{error}");
+    let nobody = launcher_core::java::launch::LaunchAccount {
+        username: String::new(),
+        ..account("msa")
+    };
+    let error = spawn_horizon(&plan, &nobody).unwrap_err().to_string();
+    assert!(error.contains("Sign in"), "{error}");
     assert!(!plan.game_dir.exists());
+
+    let plan = plan_launch(&engine.client(), &engine.dir, "four", &options, &RUNNING).unwrap();
+    spawn_horizon(&plan, &account("legacy")).unwrap().wait().unwrap();
+    assert!(plan.game_dir.exists(), "an Ely.By or offline account plays too");
 }
 
 #[test]
