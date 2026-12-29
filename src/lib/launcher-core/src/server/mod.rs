@@ -189,6 +189,16 @@ impl ServerSoftware {
         }
     }
 
+    /// What the wizard calls the version the server plays: the Minecraft
+    /// version for the Java software, the Bedrock version for Bedrock's
+    /// own numbering (`1.21.80`).
+    pub fn version_label(self) -> &'static str {
+        match self {
+            ServerSoftware::Bedrock => "Bedrock version",
+            _ => "Minecraft version",
+        }
+    }
+
     /// The software's name as the wizard's cards show it.
     pub fn label(self) -> &'static str {
         match self {
@@ -261,7 +271,7 @@ impl ServerSoftware {
     pub fn unavailable_reason(self) -> Option<&'static str> {
         match self {
             ServerSoftware::Bedrock => {
-                Some("Bedrock ships as an archive with its own settings format")
+                Some("Bedrock ships as an archive with its own settings format, and no version list is published for it yet")
             }
             ServerSoftware::Horizon | ServerSoftware::Sunrise => {
                 Some("this engine needs game files prepared before it can start")

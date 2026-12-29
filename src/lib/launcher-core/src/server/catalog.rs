@@ -316,6 +316,17 @@ mod tests {
         assert!(index.find("1.21.4", None).is_none());
     }
 
+    /// Bedrock numbers its versions like `1.21.80`: two digits after the
+    /// second dot, where Java has one. They sort by their numbers, so the
+    /// newer `1.21.80` comes after `1.21.7`, and a preview (its own
+    /// suffix) stays under the release with its numbers.
+    #[test]
+    fn bedrock_versions_sort_by_their_numbers() {
+        let mut versions = vec!["1.21.7", "1.21.80", "1.21.0", "1.21.80-preview", "1.22.0.2"];
+        versions.sort_by(|a, b| version_desc(a, b));
+        assert_eq!(versions, ["1.22.0.2", "1.21.80", "1.21.80-preview", "1.21.7", "1.21.0"]);
+    }
+
     #[test]
     fn versions_sort_by_number_and_put_releases_before_betas() {
         let mut versions = vec![

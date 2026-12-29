@@ -889,7 +889,7 @@ impl JavaClientView {
                             m3_type(div().flex_1(), TypeRole::BodyLarge)
                                 .text_color(color(ColorRole::ON_SURFACE))
                                 .child(if wizard.mc_version.is_empty() {
-                                    "Minecraft version".to_string()
+                                    wizard.software.version_label().to_string()
                                 } else {
                                     wizard.mc_version.clone()
                                 }),
@@ -1715,7 +1715,7 @@ impl JavaClientView {
         };
         let facts = [
             ("Software", host.software.label().to_string()),
-            ("Minecraft", host.mc_version.clone()),
+            (host.software.version_label(), host.mc_version.clone()),
             (
                 "Modloader",
                 host.loader_version.clone().unwrap_or_else(|| "—".to_string()),
