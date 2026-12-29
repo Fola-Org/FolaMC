@@ -45,4 +45,9 @@ If you enjoy using **FolaMC**, please consider giving the repository a star to s
 
 ## License
 
-Distributed under the **GNU General Public License v3.0**. See [`LICENSE`](https://github.com/Fola-Org/FolaMC/blob/main/LICENSE) information.
+FolaMC is **All Rights Reserved** — proprietary software of Fola-Org /
+FolaMC. You may not copy, redistribute, modify or create derivative works
+of the source code without prior written permission; a compiled build may
+be run for personal use only. See [`LICENSE`](https://github.com/Fola-Org/FolaMC/blob/main/LICENSE)
+for the full terms and [`NOTICE`](https://github.com/Fola-Org/FolaMC/blob/main/NOTICE)
+for the third-party components and their own licenses.

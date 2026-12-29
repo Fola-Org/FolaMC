@@ -7,5 +7,23 @@ decompilation, or from Mojang/Microsoft assets.
 "Minecraft", "Mojang", and "Microsoft" are trademarks of their respective
 owners. This project is not affiliated with or endorsed by any of them.
 
-This program is licensed under the GNU General Public License v3.0 or later
-(GPL-3.0-or-later). See the repository LICENSE file for the full text.
+FolaMC is proprietary software — All Rights Reserved. See the repository
+LICENSE file for the terms.
+
+── Third-party components ──────────────────────────────────────────────
+The project builds on crates published under their own permissive
+licenses; they are dependencies, not part of this repository, and their
+licenses are not changed by this project:
+
+  gpui-kit, gpui-pre ............. Apache-2.0
+  gpui-kit-material .............. MIT AND Apache-2.0
+  wgpu ........................... MIT OR Apache-2.0
+  image, serde, chrono, reqwest .. MIT OR Apache-2.0
+  tokio, anyhow, rust-embed ...... MIT
+  (the full list rides the build — Cargo.lock — and each crate carries
+   its own license metadata)
+
+Fonts:
+
+  Roboto (Installer/assets/fonts/) — Google. Apache License 2.0.
+  https://github.com/googlefonts/roboto
