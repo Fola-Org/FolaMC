@@ -3604,6 +3604,11 @@ impl Render for JavaClientView {
                     .notes
                     .as_ref()
                     .is_some_and(|notes| now_ms - notes.opened_ms < 900.0)
+                // The notes slide-over on its way out.
+                || self
+                    .update_popup
+                    .notes_closing_ms
+                    .is_some_and(|since| now_ms - since < update_popup::NOTES_EXIT_MS as f64)
                 // The download page's live byte counts.
                 || matches!(
                     self.update_popup.download,

@@ -74,6 +74,9 @@ pub(super) struct UpdatePopup {
     pub refresh_spin: RefreshSpin,
     /// The slide-over reading a release's notes, when open.
     pub notes: Option<NotesView>,
+    /// When the slide-over started closing — it slides out to the right
+    /// and fades for `NOTES_EXIT_MS` before it leaves the tree.
+    pub notes_closing_ms: Option<f64>,
     /// The running download's progress cell, read every frame.
     pub progress: Option<std::sync::Arc<std::sync::Mutex<(u64, u64)>>>,
 }
@@ -301,6 +304,7 @@ impl Default for UpdatePopup {
             menu_open: false,
             refresh_spin: RefreshSpin::IDLE,
             notes: None,
+            notes_closing_ms: None,
             progress: None,
         }
     }
@@ -407,6 +411,7 @@ impl JavaClientView {
         self.update_popup.open = false;
         self.update_popup.menu_open = false;
         self.update_popup.notes = None;
+        self.update_popup.notes_closing_ms = None;
         // A download still running is dropped when it lands (the guard
         // below); the page itself forgets it at once.
         self.update_popup.download = DownloadState::Idle;
@@ -423,6 +428,7 @@ impl JavaClientView {
             return;
         };
         self.update_popup.menu_open = false;
+        self.update_popup.notes_closing_ms = None;
         match kind {
             NoteKind::Notice => {
                 let mut notes = NotesView::notice(release);
@@ -476,7 +482,10 @@ impl JavaClientView {
 
     /// Close the slide-over — back to the list.
     pub(super) fn close_notes(&mut self, cx: &mut Context<Self>) {
-        self.update_popup.notes = None;
+        // The slide-over leaves on its own once its exit has played.
+        if self.update_popup.notes.is_some() {
+            self.update_popup.notes_closing_ms = Some(self.now_ms());
+        }
         cx.notify();
     }
 
@@ -799,6 +808,13 @@ impl JavaClientView {
         let now = self.now_ms();
         // The facts the navbar needs, copied out before the page renderers
         // take `&mut self`.
+        // The notes slide-over leaves once its exit has played.
+        if let Some(since) = self.update_popup.notes_closing_ms {
+            if now - since >= NOTES_EXIT_MS as f64 {
+                self.update_popup.notes = None;
+                self.update_popup.notes_closing_ms = None;
+            }
+        }
         let (page, generation, selected, menu_open, has_releases, notes_open) = {
             let popup = &self.update_popup;
             (
@@ -1049,46 +1065,52 @@ impl JavaClientView {
                             ))
                         }),
                 )
-                // The two readings of a release, side by side with a
-                // divider between them: Patch Notes (the release's
-                // patches.md, as Markdown) | Notice (its GitHub notes).
+                // The Notice — the release's own notes — reads on the
+                // card itself (three lines; a click opens all of it), the
+                // way the card showed it before the buttons came.
+                .when_some(release.notice(), |body, notice| {
+                    body.child(
+                        div()
+                            .id(("java-update-notice", verid))
+                            .cursor_pointer()
+                            .rounded(px(12.0))
+                            .p(px(12.0))
+                            .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
+                            .hover(|el| el.bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST).opacity(0.85)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_note(NoteKind::Notice, verid, cx);
+                            }))
+                            .child(
+                                m3_type(div().line_clamp(3), TypeRole::BodyMedium)
+                                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                    .child(notice_text(notice)),
+                            ),
+                    )
+                })
+                // One button, at the end: the release's Patch Notes
+                // (its patches.md). It is how older patch notes are read.
                 .child(
                     div()
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap(px(4.0))
+                        .justify_end()
                         .mt(px(2.0))
                         .child(
                             material_button(
-                                format!("java-update-notes-patches-{verid}"),
-                                ButtonVariant::Text,
+                                ("java-update-notes-patches", verid),
+                                ButtonVariant::Tonal,
                             )
                             .icon(button_icon("description"))
                             .child("Patch Notes")
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
-                                    this.open_note(NoteKind::PatchNotes, verid, cx)
+                                    this.open_note(NoteKind::PatchNotes, verid, cx);
                                 },
-                            )),
-                        )
-                        .child(div().w(px(1.0)).h(px(20.0)).bg(color(ColorRole::OUTLINE)))
-                        .child(
-                            material_button(
-                                format!("java-update-notes-notice-{verid}"),
-                                ButtonVariant::Text,
-                            )
-                            .icon(button_icon("campaign"))
-                            .child("Notice")
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| this.open_note(NoteKind::Notice, verid, cx),
                             )),
                         ),
                 );
-            let card = MaterialCard::new(
-                SharedString::from(format!("java-update-card-{verid}").leak()),
-                CardVariant::Filled,
-            )
+            let card = MaterialCard::new(("java-update-card", verid), CardVariant::Filled)
             .rounded(px(16.0))
             .selected(is_selected)
             .w_full()
@@ -1310,10 +1332,21 @@ impl JavaClientView {
             .child(dialog_content(reading));
         // The slide-over enters from the right on the fast spring; its
         // id carries the release and the page generation, so it replays
-        // for every release opened.
+        // for every release opened. On the way out it travels back the
+        // same way and fades, on the same curve, before it leaves.
         let token = folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_SPATIAL;
         let anim = gpui_kit::Animation::new(std::time::Duration::from_millis(token.duration_ms))
             .with_easing(folamc_ui_kit::xml::motion::easing(token));
+        if let Some(since) = self.update_popup.notes_closing_ms {
+            let t = ((now - since) / NOTES_EXIT_MS as f64).clamp(0.0, 1.0) as f32;
+            let eased = 1.0 - folamc_ui_kit::xml::motion::easing(token)(t);
+            return div()
+                .w_full()
+                .opacity(eased)
+                .ml(px(32.0 * (1.0 - eased)))
+                .child(scroll)
+                .into_any_element();
+        }
         div()
             .w_full()
             .id(SharedString::from(format!(
@@ -1326,6 +1359,16 @@ impl JavaClientView {
             .child(scroll)
             .into_any_element()
     }
+}
+
+/// How long the notes slide-over takes to leave: the fast spatial token.
+pub(super) const NOTES_EXIT_MS: u64 =
+    folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_SPATIAL.duration_ms;
+
+/// The Notice as the card previews it: Windows line endings read as
+/// Markdown, and a notice that is only blank lines is no notice.
+pub(super) fn notice_text(notice: &str) -> String {
+    notice.replace("\r\n", "\n")
 }
 
 /// What the update button knows about the newest release of the channel.
@@ -1589,6 +1632,15 @@ mod tests {
 
     /// A fresh popup carries no download and no progress cell; the
     /// states are plain values so Back can forget one without a thread.
+    /// The card previews the Notice with Windows line endings read as
+    /// Markdown, and the slide-over's exit lasts the fast spatial token.
+    #[test]
+    fn the_notice_preview_and_the_exit_duration() {
+        assert_eq!(super::notice_text("First.\r\n\r\nSecond."), "First.\n\nSecond.");
+        assert_eq!(super::notice_text("Plain"), "Plain");
+        assert!(super::NOTES_EXIT_MS >= 150, "{}", super::NOTES_EXIT_MS);
+    }
+
     /// The update button's chip follows the last check's verid against
     /// this build's: nothing checked, the same build, a newer release.
     #[test]
