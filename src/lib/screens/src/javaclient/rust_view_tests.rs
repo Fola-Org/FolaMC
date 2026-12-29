@@ -8,7 +8,7 @@ use gpui_kit::{px, size, Entity, TestAppContext, VisualTestContext};
 
 use super::dialogs::CreatePage;
 use super::launch::LiveGame;
-use super::rust_job::{JobKind, JobStep, Question, RustJob};
+use super::rust_job::{JobKind, JobPhase, JobStep, Question, RustJob};
 use super::rust_play::Started;
 use super::{engine, JavaClientView};
 use crate::launcher::rust::instances;
@@ -81,13 +81,18 @@ fn the_create_dialog_offers_both_providers_but_no_sunrise(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn a_hidden_job_comes_back_with_its_question(cx: &mut TestAppContext) {
     let (view, cx) = open_rust(cx);
-    let job = RustJob::new(JobKind::Play, "pack", "Pack");
+    let job = RustJob::new(JobKind::Play, "pack", "Pack", 0.0);
     let link = job.link.clone();
     link.enter(JobStep::Mods);
     view.update(cx, |view, cx| {
         view.rust_job = Some(job);
         view.close_rust_job(cx);
-        assert!(!view.rust_job.as_ref().unwrap().open, "it runs on, hidden");
+        // Closing a running job sinks its popup into the pill: it is on its
+        // way there, no longer mounted, and still running.
+        let job = view.rust_job.as_ref().unwrap();
+        assert_eq!(job.phase, JobPhase::Sinking, "it runs on, sinking into the pill");
+        assert!(!job.dialog_shown());
+        assert!(job.running);
     });
     let worker = link.clone();
     let asked = std::thread::spawn(move || {
@@ -104,7 +109,9 @@ fn a_hidden_job_comes_back_with_its_question(cx: &mut TestAppContext) {
 
     draw(cx);
     draw(cx);
-    assert!(view.read_with(cx, |view, _| view.rust_job.as_ref().unwrap().open));
+    // A waiting question raises the popup out of the pill.
+    let phase = view.read_with(cx, |view, _| view.rust_job.as_ref().unwrap().phase);
+    assert!(matches!(phase, JobPhase::Rising | JobPhase::Open), "{phase:?}");
     view.update(cx, |view, cx| view.close_rust_job(cx));
 
     assert!(!asked.join().unwrap(), "closing a question is a no");
@@ -114,7 +121,7 @@ fn a_hidden_job_comes_back_with_its_question(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_failed_job_shows_its_error_until_it_is_closed(cx: &mut TestAppContext) {
     let (view, cx) = open_rust(cx);
-    let mut job = RustJob::new(JobKind::Prepare, "pack", "Pack");
+    let mut job = RustJob::new(JobKind::Prepare, "pack", "Pack", 0.0);
     job.running = false;
     job.error = Some("no space left".into());
     view.update(cx, |view, _| view.rust_job = Some(job));
@@ -242,7 +249,7 @@ fn a_java_launch_of_the_same_name_does_not_block_play(cx: &mut TestAppContext) {
         assert!(view.launches.begin("twin"));
         assert!(view.busy_rust_instances().is_empty());
 
-        let mut other = RustJob::new(JobKind::Prepare, "twin", "Twin");
+        let mut other = RustJob::new(JobKind::Prepare, "twin", "Twin", 0.0);
         other.running = false;
         view.rust_job = Some(other);
         view.start_launch("twin", cx);
@@ -263,7 +270,7 @@ fn a_busy_instance_keeps_its_folder_and_version(cx: &mut TestAppContext) {
     let rel = instances::create_in_group(&cfg, Some("Busy group")).unwrap();
     view.update(cx, |view, cx| {
         view.refresh_instances();
-        view.rust_job = Some(RustJob::new(JobKind::Prepare, &rel, "Busy"));
+        view.rust_job = Some(RustJob::new(JobKind::Prepare, &rel, "Busy", 0.0));
 
         view.move_instance_to_group(&rel, None, cx);
         view.delete_instance_tile(&rel, cx);

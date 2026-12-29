@@ -2,7 +2,7 @@
 //! wrong with Retry. While a build-capable job is running, its Status Menu can
 //! sit beside a live Build Status panel with the builder's own output.
 
-use super::rust_job::{step_rows, JobKind, JobProgress, JobStep, Question, RustJob};
+use super::rust_job::{step_rows, JobKind, JobPhase, JobProgress, JobStep, Question, RustJob};
 use super::*;
 use gpui_kit::component::scroll::ScrollableElement;
 
@@ -12,6 +12,8 @@ use gpui_kit::component::scroll::ScrollableElement;
 const BUILD_LOG_FOLLOW_SLACK: Pixels = px(24.0);
 /// Width of each panel in the side-by-side build view.
 const SPLIT_PANEL_WIDTH: f32 = 440.0;
+/// How far the Build Status panel travels as it pushes in from the right.
+const BUILD_PANEL_TRAVEL: f32 = 48.0;
 /// The Build Status panel is taller than the Status Menu beside it.
 const BUILD_PANEL_HEIGHT: f32 = 520.0;
 
@@ -29,11 +31,19 @@ impl JavaClientView {
         let is_running = job.running;
         let is_cancelling = job.link.is_cancelled();
         let involves_build = job.involves_build();
+        // The panel is asked for (`show_build`) and reveals on its spring:
+        // while the spring is between its ends the panel is on its way in
+        // or out, so it stays mounted until it has fully left.
+        let build_t = job.build_panel.value.clamp(0.0, 1.0);
         let show_build = job.show_build && involves_build;
+        let panel_mounted = show_build || build_t > 0.01;
         let view = cx.entity().downgrade();
+        // Where the popup is: its ghost starts from these bounds when the
+        // popup sinks into the top bar's pill.
+        let dialog_bounds = Arc::clone(&self.job_dialog_bounds);
         let mut dialog = MaterialDialog::new("rust-job-dialog")
             .size(DialogSize::Medium)
-            .width(if show_build { SPLIT_PANEL_WIDTH } else { 480.0 })
+            .width(if panel_mounted { SPLIT_PANEL_WIDTH } else { 480.0 })
             .headline(headline)
             .close_button("Close")
             .content(dialog_content(body))
@@ -64,8 +74,8 @@ impl JavaClientView {
                     ));
                 }
                 dialog
-                    // Minimizes the dialog; the job itself keeps running and
-                    // shows a live pill in the top bar.
+                    // Sinks the popup into the top bar's pill; the job itself
+                    // keeps running there.
                     .action(text_action(
                         "rust-job-background",
                         if job.kind == JobKind::Prepare {
@@ -107,22 +117,51 @@ impl JavaClientView {
                     )
             }
         };
-        let surface = if show_build {
+        let surface = if panel_mounted {
+            // The Build Status panel pushes in from the right: its width
+            // grows on the spring (the Status Menu is pushed left by the
+            // same amount), its content slides the last stretch, and it
+            // fades up — never a one-frame appear.
+            let panel = div()
+                .w(px(SPLIT_PANEL_WIDTH * build_t))
+                .overflow_hidden()
+                .opacity(build_t)
+                .ml(px(18.0 * build_t))
+                .child(
+                    div()
+                        .w(px(SPLIT_PANEL_WIDTH))
+                        .ml(px(BUILD_PANEL_TRAVEL * (1.0 - build_t)))
+                        .child(self.build_status_panel()),
+                );
             div()
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(rem(18.0))
                 .child(dialog)
-                .child(self.build_status_panel())
+                .child(panel)
                 .into_any_element()
         } else {
             dialog.into_any_element()
         };
-        self.dialog_layer("rust-job-dialog", surface, Self::close_rust_job, cx)
+        // The wrapper is exactly the surface's size, so the canvas inside
+        // records the popup's bounds for the sinking ghost.
+        let tracked = div()
+            .relative()
+            .child(surface)
+            .child(canvas(
+                move |bounds, _, _| {
+                    *dialog_bounds.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        Some(bounds);
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0());
+        self.dialog_layer("rust-job-dialog", tracked, Self::close_rust_job, cx)
     }
 
-    /// Toggle the right-hand Build Status panel for the active job.
+    /// Toggle the right-hand Build Status panel for the active job. The
+    /// panel's spring (`build_panel`) follows this target in the tick.
     pub(super) fn toggle_rust_build(&mut self, cx: &mut Context<Self>) {
         let opened = self
             .rust_job
@@ -138,6 +177,67 @@ impl JavaClientView {
             self.rust_build_seen = 0;
         }
         cx.notify();
+    }
+
+    /// The popup's ghost while it travels between the dialog and the top
+    /// bar's pill: a surface that moves, shrinks and rounds from the
+    /// popup's bounds to the pill's on the spatial spring (or back). It
+    /// keeps the popup's colour until the last stretch, then fades into
+    /// the pill; rising, it fades out of the pill and, near the end, into
+    /// the popup that mounts to take over. The scrim fades with it.
+    pub(super) fn render_rust_job_ghost(&self) -> AnyElement {
+        let empty = || div().into_any_element();
+        let Some(job) = self.rust_job.as_ref().filter(|job| job.ghost_shown()) else {
+            return empty();
+        };
+        let (dialog, pill) = match (
+            self.job_dialog_bounds.lock().ok().and_then(|b| *b),
+            self.job_pill_bounds.lock().ok().and_then(|b| *b),
+        ) {
+            (Some(dialog), Some(pill)) => (dialog, pill),
+            _ => return empty(),
+        };
+        let u = job.phase_t.value.clamp(0.0, 1.0);
+        let between = |a: f32, b: f32| a + (b - a) * u;
+        let x = between(f32::from(dialog.origin.x), f32::from(pill.origin.x));
+        let y = between(f32::from(dialog.origin.y), f32::from(pill.origin.y));
+        let w = between(f32::from(dialog.size.width), f32::from(pill.size.width));
+        let h = between(f32::from(dialog.size.height), f32::from(pill.size.height));
+        // The popup's 28 px corners become the pill's 18 px.
+        let radius = between(28.0f32, 18.0f32);
+        let (opacity, scrim) = match job.phase {
+            // Sinking: solid until the last stretch, then into the pill.
+            JobPhase::Sinking => (1.0 - ((u - 0.65) / 0.35).clamp(0.0, 1.0), 1.0 - u),
+            // Rising: out of the pill, then into the mounting popup.
+            _ => {
+                let out_of_pill = ((1.0 - u) / 0.4).clamp(0.0, 1.0);
+                let into_popup = (u / 0.25).clamp(0.0, 1.0);
+                (out_of_pill * into_popup, out_of_pill)
+            }
+        };
+        div()
+            .absolute()
+            .inset_0()
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(color(ColorRole::SCRIM).opacity(0.32 * scrim)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .w(px(w))
+                    .h(px(h))
+                    .rounded(px(radius))
+                    .bg(color(ColorRole::SURFACE_CONTAINER_HIGH))
+                    .border_1()
+                    .border_color(color(ColorRole::OUTLINE_VARIANT))
+                    .opacity(opacity),
+            )
+            .into_any_element()
     }
 
     /// The Material 3 card beside the Status Menu: live status and the

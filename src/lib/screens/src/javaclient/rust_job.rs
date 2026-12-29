@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use super::preparing::{PreparingStep, StepStatus};
+use super::M3Motion;
 use crate::launcher::rust::play::{SetupProgress, SetupStep};
 
 const ANSWER_POLL: Duration = Duration::from_millis(100);
@@ -267,34 +268,110 @@ impl JobLink {
     }
 }
 
-/// The job as the popup shows it. Closing the popup hides a running job.
+/// Where the job's popup is.
+///
+/// "Continue in background" does not just hide the popup: it *sinks* into
+/// the top bar's pill (a ghost of the popup travels to the pill's bounds on
+/// the spatial spring), and a click on the pill *raises* it back the same
+/// way. The popup itself is mounted only while [`JobPhase::Open`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum JobPhase {
+    Open,
+    /// Leaving for the pill.
+    Sinking,
+    /// In the pill; the job keeps running.
+    Background,
+    /// Coming back from the pill.
+    Rising,
+}
+
+/// The job as the popup shows it. Closing the popup sinks a running job
+/// into the top bar's pill.
 pub(super) struct RustJob {
     pub kind: JobKind,
     pub rel: String,
     pub name: String,
     pub link: Arc<JobLink>,
-    pub open: bool,
+    pub phase: JobPhase,
+    /// How far the current phase's travel is: 0 at the dialog's bounds,
+    /// 1 at the pill's (for `Sinking`), and the other way for `Rising`.
+    pub phase_t: M3Motion,
     pub running: bool,
     pub error: Option<String>,
     /// The player was told, in Java mode, that a question waits.
     pub told: bool,
-    /// Whether the Build Status panel is open beside the Status Menu.
+    /// Whether the Build Status panel is asked for beside the Status Menu.
     pub show_build: bool,
+    /// The Build Status panel's reveal: 0 hidden, 1 shown, on the spring —
+    /// the panel pushes in and out instead of appearing.
+    pub build_panel: M3Motion,
+    /// The popup mounted out of a rising ghost and the ghost is still
+    /// fading into it: the ghost stays until its spring settles.
+    pub returning: bool,
 }
 
 impl RustJob {
-    pub(super) fn new(kind: JobKind, rel: &str, name: &str) -> Self {
+    pub(super) fn new(kind: JobKind, rel: &str, name: &str, now_ms: f64) -> Self {
         Self {
             kind,
             rel: rel.into(),
             name: name.into(),
             link: Arc::new(JobLink::new()),
-            open: true,
+            phase: JobPhase::Open,
+            phase_t: M3Motion::spatial(0.0, now_ms),
             running: true,
             error: None,
             told: false,
             show_build: false,
+            build_panel: M3Motion::spatial(0.0, now_ms),
+            returning: false,
         }
+    }
+
+    /// The popup is mounted.
+    pub(super) fn dialog_shown(&self) -> bool {
+        self.phase == JobPhase::Open
+    }
+
+    /// Start the travel to the pill (`to_pill`) or back (`to_dialog`).
+    pub(super) fn travel(&mut self, to_pill: bool, now_ms: f64) {
+        self.phase = if to_pill { JobPhase::Sinking } else { JobPhase::Rising };
+        // The spring starts where the popup is: at its own bounds when
+        // sinking, at the pill's when rising.
+        self.phase_t = M3Motion::spatial(if to_pill { 0.0 } else { 1.0 }, now_ms);
+        self.phase_t.set_target(if to_pill { 1.0 } else { 0.0 }, now_ms);
+    }
+
+    /// Advance the phase by its travel. `true` when the popup's mounting
+    /// changes with it (the caller re-renders).
+    pub(super) fn settle(&mut self, now_ms: f64) -> bool {
+        let t = self.phase_t.sample(now_ms);
+        match self.phase {
+            // Landed in the pill.
+            JobPhase::Sinking if self.phase_t.is_settled() => {
+                self.phase = JobPhase::Background;
+                true
+            }
+            // Nearly home: the popup mounts and takes over from the ghost,
+            // which keeps fading into it until its spring settles.
+            JobPhase::Rising if t <= 0.25 => {
+                self.phase = JobPhase::Open;
+                self.returning = true;
+                true
+            }
+            // The ghost has faded into the mounted popup.
+            JobPhase::Open if self.returning && self.phase_t.is_settled() => {
+                self.returning = false;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the popup's ghost is on screen.
+    pub(super) fn ghost_shown(&self) -> bool {
+        matches!(self.phase, JobPhase::Sinking | JobPhase::Rising)
+            || (self.phase == JobPhase::Open && self.returning)
     }
 
     /// This job has a native/Horizon build step whose output can be shown.
@@ -305,7 +382,10 @@ impl RustJob {
 
 #[cfg(test)]
 mod tests {
-    use super::{step_rows, JobKind, JobLink, JobProgress, JobStep, Question, BUILD_LOG_LINES};
+    use super::{
+        step_rows, JobKind, JobLink, JobPhase, JobProgress, JobStep, Question, RustJob,
+        BUILD_LOG_LINES,
+    };
     use crate::javaclient::preparing::StepStatus;
     use std::sync::Arc;
     use std::time::Duration;
@@ -318,6 +398,17 @@ mod tests {
             lines: Default::default(),
             line_count: 0,
         }
+    }
+
+    /// Step the clock 16 ms at a time until the job's travel settles.
+    fn land(job: &mut RustJob, now: &mut f64, never: &str) {
+        for _ in 0..2_000 {
+            *now += 16.0;
+            if job.settle(*now) {
+                return;
+            }
+        }
+        panic!("{never}");
     }
 
     fn question(title: &'static str) -> Question {
@@ -402,6 +493,35 @@ mod tests {
 
         assert!(!asked.join().unwrap());
         assert!(link.question().is_none());
+    }
+
+    /// The popup's travel: closing a running job sinks it into the top
+    /// bar's pill, a click on the pill raises it, and the popup mounts only
+    /// while it is open (the ghost fades into it on the way back).
+    #[test]
+    fn a_closed_popup_sinks_into_the_pill_and_a_click_raises_it() {
+        let mut job = RustJob::new(JobKind::Play, "pack", "Pack", 0.0);
+        assert!(job.dialog_shown() && !job.ghost_shown());
+
+        job.travel(true, 0.0);
+        assert_eq!(job.phase, JobPhase::Sinking);
+        assert!(!job.dialog_shown() && job.ghost_shown());
+        let mid = job.phase_t.sample(60.0);
+        assert!(mid > 0.0 && mid < 1.0, "mid-flight the ghost is between the two: {mid}");
+        let mut now = 0.0;
+        land(&mut job, &mut now, "the sink never landed");
+        assert_eq!(job.phase, JobPhase::Background);
+        assert!(!job.ghost_shown());
+        assert!(job.running, "the job itself runs on in the pill");
+
+        job.travel(false, now);
+        assert_eq!(job.phase, JobPhase::Rising);
+        assert!(!job.dialog_shown() && job.ghost_shown());
+        land(&mut job, &mut now, "the rise never came home");
+        assert_eq!(job.phase, JobPhase::Open);
+        assert!(job.dialog_shown() && job.ghost_shown(), "the ghost fades into the popup");
+        land(&mut job, &mut now, "the ghost never faded");
+        assert!(!job.ghost_shown() && job.dialog_shown());
     }
 
     #[test]

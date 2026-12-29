@@ -71,6 +71,7 @@ use launch::{Launches, LiveGame, ProfileEditor};
 use modpack::{ExportDialog, ModpackJob};
 use modpage::{ModPage, UpdateCheck};
 use rust_content::RustContent;
+use rust_job::{JobPhase, RustJob};
 use settings::SettingsState;
 use skin3d::SkinTexture;
 use skins::SkinState;
@@ -629,6 +630,13 @@ pub struct JavaClientView {
     /// Scroll position and last-seen line count of the Build Status log.
     rust_build_scroll: ScrollHandle,
     rust_build_seen: u64,
+    /// The job popup's bounds, recorded at paint: its ghost starts here
+    /// when "Continue in background" sinks it into the top bar's pill.
+    job_dialog_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
+    /// The top-bar pill's bounds, recorded at paint: the ghost lands here.
+    job_pill_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
+    /// When the popup last landed in the pill — its gulp counts from here.
+    pill_gulp_ms: Option<f64>,
     profile_editor: ProfileEditor,
     // The Discover mod page (a mod's project content + install flow).
     mod_page: ModPage,
@@ -1144,6 +1152,9 @@ impl JavaClientView {
             home_bg: home_bg::HomeBackground::new(0x2A10_F3C1 & 0xFFFF, now),
             instances_bg: home_bg::HomeBackground::new(0x5EED_BEEF & 0xFFFF, now),
             frost_bg: frosty::FrostBackground::new(),
+            job_dialog_bounds: Arc::default(),
+            job_pill_bounds: Arc::default(),
+            pill_gulp_ms: None,
             // The Home hero + footer land bouncy (M3E expressive damping
             // 0.65): a visible overshoot, not just a settle.
             entrance_hero: M3Motion::bouncy(0.0, now),
@@ -1839,6 +1850,34 @@ impl JavaClientView {
         if self.tick_dialogs(now_ms) {
             animating = true;
         }
+        // The Rust job's popup: its travel between the dialog and the top
+        // bar's pill (sinking, rising), and the Build Status panel's reveal.
+        if let Some(job) = self.rust_job.as_mut() {
+            let now = now_ms;
+            job.build_panel.set_target(if job.show_build { 1.0 } else { 0.0 }, now);
+            let _ = job.build_panel.sample(now);
+            if !job.build_panel.is_settled() {
+                animating = true;
+            }
+            if matches!(job.phase, JobPhase::Sinking | JobPhase::Rising)
+                || (job.phase == JobPhase::Open && job.returning)
+            {
+                if job.settle(now) {
+                    // Landed in the pill: it gulps once.
+                    if job.phase == JobPhase::Background {
+                        self.pill_gulp_ms = Some(now);
+                    }
+                }
+                animating = true;
+            }
+        }
+        if let Some(since) = self.pill_gulp_ms {
+            if now_ms - since > background_progress::PILL_GULP_MS {
+                self.pill_gulp_ms = None;
+            } else {
+                animating = true;
+            }
+        }
         // The preparing flow's progress + the Java picker's install bar
         // (both poll handles every frame while open).
         if self.tick_preparing() {
@@ -2068,9 +2107,11 @@ impl JavaClientView {
         // QoL 1: a running background download/prepare shows its live status
         // in the empty center of the top bar; a click re-opens its dialog.
         let now_ms = self.now_ms();
-        let pill = self.background_status().map(|status| {
-            background_progress::render_background_pill(&status, now_ms, cx)
-        });
+        let gulp_ms = self.pill_gulp_ms;
+        let gulp = gulp_ms.map_or(0.0, |since| background_progress::pill_gulp(now_ms - since));
+        let pill = self
+            .background_status()
+            .map(|status| background_progress::render_background_pill(&status, gulp, now_ms, &self.job_pill_bounds, cx));
         let title_content = div()
             .flex()
             .flex_row()
@@ -3890,7 +3931,7 @@ impl Render for JavaClientView {
             div().into_any_element()
         };
         let shows_rust_job =
-            !shows_java_jobs && self.rust_job.as_ref().is_some_and(|job| job.open);
+            !shows_java_jobs && self.rust_job.as_ref().is_some_and(RustJob::dialog_shown);
         let rust_job_dialog = if shows_rust_job {
             self.render_rust_job_dialog(cx)
         } else {
@@ -4098,6 +4139,9 @@ impl Render for JavaClientView {
             .child(java_picker_dialog)
             .child(launching_dialog)
             .child(rust_job_dialog)
+            // The popup's ghost while it travels between the dialog and
+            // the top bar's pill (above the page, under the notifications).
+            .child(self.render_rust_job_ghost())
             .child(profile_editor_dialog)
             .child(mod_page_dialog)
             .children(rust_dialogs)

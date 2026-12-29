@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use super::details::{detail_tabs, DetailTab};
 use super::launch::{push_capped, LiveGame};
 use super::rust_console::RustGame;
-use super::rust_job::{JobKind, JobLink, JobProgress, JobStep, Question, RustJob};
+use super::rust_job::{JobKind, JobLink, JobPhase, JobProgress, JobStep, Question, RustJob};
 use super::*;
 use crate::launcher::java::launch::{self, LaunchAccount};
 use crate::launcher::rust::launch::{plan_launch, require_account, spawn_horizon};
@@ -212,8 +212,12 @@ impl JavaClientView {
     /// Prepare or play the Rust instance at `rel`. One job runs at a time:
     /// another request brings the running one back.
     pub(super) fn start_rust_job(&mut self, kind: JobKind, rel: &str, cx: &mut Context<Self>) {
+        let now_ms = self.now_ms();
         if let Some(job) = self.rust_job.as_mut().filter(|job| job.running) {
-            job.open = true;
+            // Bring the popup back; from the pill it rises.
+            if job.phase != JobPhase::Open {
+                job.travel(false, now_ms);
+            }
             if job.rel != rel || job.kind != kind {
                 let busy = format!("{} has to finish or be cancelled first.", job.name);
                 self.set_notice(busy, true, cx);
@@ -240,7 +244,7 @@ impl JavaClientView {
             .iter()
             .find(|entry| entry.slug == rel)
             .map_or_else(|| rel.to_string(), |entry| entry.cfg.name.clone());
-        let job = RustJob::new(kind, rel, &name);
+        let job = RustJob::new(kind, rel, &name, now_ms);
         let link = job.link.clone();
         self.rust_job = Some(job);
         cx.notify();
@@ -276,17 +280,20 @@ impl JavaClientView {
             Err(error) => {
                 let error = format!("{error:#}");
                 tracing::error!("Rust instance {rel}: {error}");
-                if !job.open || self.engine != Engine::Rust {
+                // The popup shows the error when it is up or coming up.
+                let shown = matches!(job.phase, JobPhase::Open | JobPhase::Rising);
+                if !shown || self.engine != Engine::Rust {
                     let what = match job.kind {
                         JobKind::Prepare => "could not be prepared",
                         JobKind::Play => "could not start",
                     };
                     self.set_notice(format!("{} {what}: {error}", job.name), true, cx);
                 }
-                if job.open {
+                if shown {
                     job.link.push_line(&format!("[FolaMC] {error}"));
                     job.running = false;
                     job.error = Some(error);
+                    job.phase = JobPhase::Open;
                     self.rust_job = Some(job);
                 }
             }
@@ -373,6 +380,7 @@ impl JavaClientView {
 
     /// Bring the popup back for a question; true while the job works.
     pub(super) fn tick_rust_job(&mut self, cx: &mut Context<Self>) -> bool {
+        let now_ms = self.now_ms();
         let Some(job) = self.rust_job.as_mut().filter(|job| job.running) else {
             return false;
         };
@@ -380,7 +388,10 @@ impl JavaClientView {
             job.told = false;
             return true;
         }
-        job.open = true;
+        // A question waits: the popup comes back, rising from the pill.
+        if job.phase != JobPhase::Open {
+            job.travel(false, now_ms);
+        }
         if self.engine != Engine::Rust && !job.told {
             job.told = true;
             let waits = format!("{} needs an answer from you in Rust mode.", job.name);
@@ -410,6 +421,7 @@ impl JavaClientView {
 
     /// Close the popup. A running job goes on; an open question means no.
     pub(super) fn close_rust_job(&mut self, cx: &mut Context<Self>) {
+        let now_ms = self.now_ms();
         let Some(job) = self.rust_job.as_mut() else {
             return;
         };
@@ -418,7 +430,8 @@ impl JavaClientView {
         } else if let Some(question) = job.link.question() {
             job.link.answer(&question, false);
         } else {
-            job.open = false;
+            // Not just hidden: the popup sinks into the top bar's pill.
+            job.travel(true, now_ms);
         }
         cx.notify();
     }
