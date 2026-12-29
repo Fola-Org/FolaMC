@@ -23,6 +23,18 @@ licenses are not changed by this project:
   (the full list rides the build — Cargo.lock — and each crate carries
    its own license metadata)
 
+── The Horizon engine (a separate program) ─────────────────────────────
+FolaMC can download and run the Horizon engine — the Rust
+reimplementation of Minecraft: Java Edition (github.com/horizon-rust/
+horizon). Horizon is an INDEPENDENT program licensed LGPL-3.0 by its own
+authors; the launcher does not contain, link, or modify it. It downloads
+official builds, verifies their SHA-256 checksums and signatures, unpacks
+them into the FolaMC data folder, and executes them as a child process.
+Horizon keeps its own LGPL-3.0 license and its own source; the All
+Rights Reserved license above covers FolaMC alone. The two are separate
+works — the "mere aggregation" rule of GPL-3 section 5 — and neither
+license reaches across that boundary.
+
 Fonts:
 
   Roboto (Installer/assets/fonts/) — Google. Apache License 2.0.
