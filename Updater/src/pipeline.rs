@@ -66,52 +66,68 @@ pub type SharedProgress = Arc<Mutex<UpdateProgress>>;
 /// background thread.
 pub fn run(install_dir: &Path, info: &UpdateInfo, progress: SharedProgress) -> Result<()> {
     let result = (|| -> Result<()> {
-        // ── Resolve: the release page's asset for the target verid ─────
-        {
-            progress.lock().unwrap().phase = Phase::Resolving;
-        }
-        // The target's channel comes from the hand-off file (Release for
-        // older files), and the channel IS the repo it reads: FolaAssets
-        // on Release, FolaAssets-BETA on Beta, full releases only (a
-        // pre-release or a draft is never an update). The tag's number
-        // finds the target, and the artifact is one of that release's own
-        // assets.
-        let index = update::fetch_index_blocking(info.channel)
-            .with_context(|| format!("fetching the {} releases", info.channel.repo()))?;
-        let release = index
-            .find(info.update_version_id)
-            .with_context(|| {
-                format!(
-                    "the {} channel publishes no release id {} (FolaMC {}) — check {}",
-                    info.channel.label(),
-                    info.update_version_id,
-                    info.update_version,
-                    info.channel.releases_page_url()
-                )
-            })?;
-        let artifact = update::artifact_for(release).with_context(|| {
-            format!(
-                "the FolaMC {} release ships no asset for this platform",
-                info.update_version
-            )
-        })?;
-
-        // ── Download ─────────────────────────────────────────────────────
-        {
-            let mut state = progress.lock().unwrap();
-            state.phase = Phase::Downloading;
-            state.done = 0;
-            state.total = 0;
-        }
-        let downloaded = update::download_update_blocking(
-            &artifact,
-            &|done: u64, total: u64| {
+        // ── The payload: staged by the launcher, or fetched here ─────────
+        //
+        // The update popup downloads the artifact itself and hands the
+        // file over in update.info (PAYLOAD_PATH). When that file is
+        // really there, there is nothing to resolve or fetch — the swap
+        // starts at once. When it is not (the file was cleaned up between
+        // the hand-off and the updater starting, or the launcher wrote an
+        // older hand-off), the updater resolves and downloads the artifact
+        // exactly as it always did, so the update still lands.
+        let downloaded = match ready_payload(info) {
+            Some(path) => {
+                let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
                 let mut state = progress.lock().unwrap();
-                state.done = done;
-                state.total = total;
-            },
-        )
-        .context("downloading the update")?;
+                state.done = size;
+                state.total = size;
+                state.phase = Phase::Replacing;
+                path
+            }
+            None => {
+                // ── Resolve: the release page's asset for the target verid ─
+                {
+                    progress.lock().unwrap().phase = Phase::Resolving;
+                }
+                // The target's channel comes from the hand-off file (Release
+                // for older files), and the channel IS the repo it reads:
+                // FolaAssets on Release, FolaAssets-BETA on Beta, full
+                // releases only (a pre-release or a draft is never an
+                // update). The tag's number finds the target, and the
+                // artifact is one of that release's own assets.
+                let index = update::fetch_index_blocking(info.channel)
+                    .with_context(|| format!("fetching the {} releases", info.channel.repo()))?;
+                let release = index.find(info.update_version_id).with_context(|| {
+                    format!(
+                        "the {} channel publishes no release id {} (FolaMC {}) — check {}",
+                        info.channel.label(),
+                        info.update_version_id,
+                        info.update_version,
+                        info.channel.releases_page_url()
+                    )
+                })?;
+                let artifact = update::artifact_for(release).with_context(|| {
+                    format!(
+                        "the FolaMC {} release ships no asset for this platform",
+                        info.update_version
+                    )
+                })?;
+
+                // ── Download ─────────────────────────────────────────────
+                {
+                    let mut state = progress.lock().unwrap();
+                    state.phase = Phase::Downloading;
+                    state.done = 0;
+                    state.total = 0;
+                }
+                update::download_update_blocking(&artifact, &|done: u64, total: u64| {
+                    let mut state = progress.lock().unwrap();
+                    state.done = done;
+                    state.total = total;
+                })
+                .context("downloading the update")?
+            }
+        };
 
         // ── Replace ──────────────────────────────────────────────────────
         {
@@ -139,6 +155,18 @@ pub fn run(install_dir: &Path, info: &UpdateInfo, progress: SharedProgress) -> R
     result
 }
 
+/// The payload the launcher staged for this update, when it is really
+/// there: `info.payload_path` pointing at a non-empty regular file.
+/// Anything else — no path, a missing file, an empty one (a download
+/// that never finished) — is `None`, and the pipeline fetches instead.
+pub(crate) fn ready_payload(info: &UpdateInfo) -> Option<PathBuf> {
+    let path = info.payload_path.as_ref()?;
+    let metadata = std::fs::metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() == 0 {
+        return None;
+    }
+    Some(path.clone())
+}
 /// Restart FolaMC from `install_dir` after a successful swap.
 pub fn relaunch_launcher(install_dir: &Path) -> Result<String> {
     let launcher = find_launcher(install_dir);
@@ -468,5 +496,78 @@ fn make_executable(path: &Path) {
     #[cfg(not(unix))]
     {
         let _ = path;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ready_payload;
+    use launcher_core::update::{UpdateChannel, UpdateInfo};
+    use std::path::PathBuf;
+
+    fn info(payload: Option<PathBuf>) -> UpdateInfo {
+        UpdateInfo {
+            payload_path: payload,
+            curr_version_id: 1,
+            curr_version: "0.1.0".into(),
+            installed_date: String::new(),
+            update_version_id: 2,
+            update_version: "0.1.1".into(),
+            channel: UpdateChannel::Release,
+        }
+    }
+
+    fn temp_file(name: &str, bytes: &[u8]) -> PathBuf {
+        let path =
+            std::env::temp_dir().join(format!("folamc-updater-test-{name}-{}", std::process::id()));
+        std::fs::write(&path, bytes).expect("write the temp file");
+        path
+    }
+
+    /// The launcher's staged payload — a real, non-empty file — is used
+    /// as it is.
+    #[test]
+    fn a_staged_non_empty_file_is_the_ready_payload() {
+        let path = temp_file("ready", b"PK\x05\x06 payload");
+        assert_eq!(ready_payload(&info(Some(path.clone()))), Some(path.clone()));
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A hand-off without a payload path (every file written before the
+    /// popup) means the updater fetches.
+    #[test]
+    fn no_payload_path_is_not_ready() {
+        assert_eq!(ready_payload(&info(None)), None);
+    }
+
+    /// A path that points at nothing — the file was cleaned up between
+    /// the hand-off and the updater starting — is not ready, so the
+    /// updater fetches instead of failing.
+    #[test]
+    fn a_missing_file_is_not_ready() {
+        let path = std::env::temp_dir().join(format!(
+            "folamc-updater-test-missing-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(ready_payload(&info(Some(path))), None);
+    }
+
+    /// An empty file is a download that never finished: not ready.
+    #[test]
+    fn an_empty_file_is_not_ready() {
+        let path = temp_file("empty", b"");
+        assert_eq!(ready_payload(&info(Some(path.clone()))), None);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A directory is not a payload.
+    #[test]
+    fn a_directory_is_not_ready() {
+        let path =
+            std::env::temp_dir().join(format!("folamc-updater-test-dir-{}", std::process::id()));
+        std::fs::create_dir_all(&path).expect("mkdir");
+        assert_eq!(ready_payload(&info(Some(path.clone()))), None);
+        let _ = std::fs::remove_dir(path);
     }
 }
