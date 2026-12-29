@@ -8,6 +8,7 @@
 //! - [`icon_badge`]     — rounded leading badge with a Material Symbol
 //! - [`avatar_initial`] — colored circle carrying the account's initial
 //! - [`status_chip`]    — status dot + label pill
+//! - [`version_chip`]   — the running build's version line + animated track pill
 //! - [`section_header`] — pane heading + supporting line
 //! - [`info_row`]       — label-left / value-right fact row
 //! - [`block_card`]     — the standard settings block card
@@ -109,6 +110,158 @@ pub fn status_chip(dot_hex: u32, label: &str) -> Div {
                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                 .child(label.to_string()),
         )
+}
+
+/// How far behind the version line the track pill starts, in milliseconds.
+const VERSION_TRACK_DELAY_MS: u64 = 90;
+
+/// The track pill's growth at `delta` — the animation's raw progress
+/// through its stretched run (delay + the bouncy spring's duration).
+///
+/// Held at rest (≤ 0) until the delay gate opens, then the spring's own
+/// progress, UNCLAMPED: the bouncy curve travels past 1.0 and that
+/// overshoot is the pop. Callers clamp what must settle (opacity) and
+/// keep the overshoot on what should jelly (the padding).
+fn version_track_growth(delta: f32) -> f32 {
+    let bouncy = crate::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL.duration_ms;
+    let gate = (VERSION_TRACK_DELAY_MS as f32 / (VERSION_TRACK_DELAY_MS + bouncy) as f32)
+        .clamp(0.0, 0.9);
+    if gate > 0.0 {
+        (delta - gate) / (1.0 - gate)
+    } else {
+        delta
+    }
+}
+
+/// The running build's identity as ONE animated chip — the top bar and
+/// Settings ▸ Update both build from it, so the two never drift:
+///
+/// - the version line ("v0.1.2 Beta 3") slides in from the left and
+///   fades up on the fast expressive spring;
+/// - a beat later, the track pill ("(6)") pops in behind it on the
+///   bouncy spring: its padding grows from nothing, so the pill reads
+///   as scaling up, and the token's overshoot past 1.0 is the jelly.
+///
+/// `track` arrives already in its display form — "(6)", never "track 6".
+/// `id_prefix` keys the one-shot animations; GPUI drops an element's
+/// animation state once it leaves the tree, so a chip that is rebuilt
+/// (Settings re-opened on its section) plays its entrance again.
+pub fn version_chip(id_prefix: &str, version: &str, track: &str) -> Stateful<Div> {
+    let version_token = crate::xml::motion::EXPRESSIVE_FAST_SPATIAL;
+    let version_anim =
+        gpui_kit::Animation::new(std::time::Duration::from_millis(version_token.duration_ms))
+            .with_easing(crate::xml::motion::easing(version_token));
+
+    // The pill follows the version line by a fixed beat: the animation's
+    // total run is stretched by the delay and the gate (inside
+    // `version_track_growth`) holds the pill at rest until its share
+    // starts, so it really waits instead of just running slower.
+    let track_token = crate::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL;
+    let track_anim = gpui_kit::Animation::new(std::time::Duration::from_millis(
+        VERSION_TRACK_DELAY_MS + track_token.duration_ms,
+    ))
+    .with_easing(crate::xml::motion::easing(track_token));
+
+    div()
+        .id(SharedString::from(format!("{id_prefix}-version-chip")))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .child(
+            div()
+                .id(SharedString::from(format!("{id_prefix}-version-line")))
+                .with_animation("folamc-version-line", version_anim, |el, delta| {
+                    // Opacity settles at 1; the slide keeps the token's
+                    // overshoot, so the line lands with a tiny recoil.
+                    let settled = delta.clamp(0.0, 1.0);
+                    el.opacity(settled).ml(px(-14.0 * (1.0 - delta)))
+                })
+                .child(
+                    m3_type(div(), TypeRole::LabelMedium)
+                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                        .child(version.to_string()),
+                ),
+        )
+        .child(
+            div()
+                .id(SharedString::from(format!("{id_prefix}-version-track")))
+                .rounded_full()
+                .bg(color(ColorRole::SECONDARY_CONTAINER))
+                .with_animation("folamc-version-track", track_anim, |el, delta| {
+                    let grown = version_track_growth(delta);
+                    // No clamp on the padding: the bouncy spring travels
+                    // past 1.0 and that overshoot is the pop.
+                    let size = grown.max(0.0);
+                    el.opacity(grown.clamp(0.0, 1.0))
+                        .px(px(8.0 * size))
+                        .py(px(2.0 * size))
+                })
+                .child(
+                    m3_type(div(), TypeRole::LabelMedium)
+                        .text_color(color(ColorRole::ON_SECONDARY_CONTAINER))
+                        .child(track.to_string()),
+                ),
+        )
+}
+
+#[cfg(test)]
+mod version_chip_tests {
+    // No `use super::*` — the kit's test macro would shadow the built-in
+    // #[test] when imported wholesale (see xml/render.rs).
+    use super::{version_track_growth, VERSION_TRACK_DELAY_MS};
+    use crate::xml::motion::{easing, EXPRESSIVE_BOUNCY_SPATIAL};
+
+    #[test]
+    fn track_pill_waits_for_its_beat_then_grows() {
+        // The stretched run is delay + spring; the gate is the delay's
+        // share of it.
+        let bouncy = EXPRESSIVE_BOUNCY_SPATIAL.duration_ms as f32;
+        let gate = VERSION_TRACK_DELAY_MS as f32 / (VERSION_TRACK_DELAY_MS as f32 + bouncy);
+        assert!(gate > 0.0 && gate < 0.5, "the beat is a short share of the run: {gate}");
+
+        // Before the gate opens the pill is held at rest (≤ 0, so the
+        // caller's `.max(0.0)` keeps its padding at nothing).
+        assert!(version_track_growth(0.0) <= 0.0);
+        assert!(version_track_growth(gate * 0.5) < 0.0);
+        assert!(version_track_growth(gate - 0.001) < 0.0);
+        // The gate opens exactly at zero growth, and the run ends settled
+        // at exactly 1.0.
+        assert!((version_track_growth(gate) - 0.0).abs() < 1e-5);
+        assert!((version_track_growth(1.0) - 1.0).abs() < 1e-5);
+        // Monotonic growth once it starts.
+        let mut last = f32::MIN;
+        let mut steps = 0;
+        let mut d = gate;
+        while d <= 1.0 {
+            let g = version_track_growth(d);
+            assert!(g >= last, "growth went backwards at {d}: {g} < {last}");
+            last = g;
+            d += 0.01;
+            steps += 1;
+        }
+        assert!(steps > 50);
+    }
+
+    #[test]
+    fn track_pill_overshoots_then_settles() {
+        // The pop: through the bouncy easing the pill's growth travels
+        // PAST 1.0 mid-run (the padding overshoots — the jelly), and
+        // lands exactly on 1.0 at the end.
+        let bouncy = easing(EXPRESSIVE_BOUNCY_SPATIAL);
+        let mut peak = f32::MIN;
+        let mut steps = 0;
+        let mut d = 0.0f32;
+        while d <= 1.0 {
+            peak = peak.max(version_track_growth(bouncy(d)));
+            d += 0.005;
+            steps += 1;
+        }
+        assert!(peak > 1.05, "the pill must visibly overshoot: peak {peak}");
+        assert!(peak < 1.5, "…but not absurdly: peak {peak}");
+        assert!((version_track_growth(bouncy(1.0)) - 1.0).abs() < 1e-4);
+        assert!(steps > 100);
+    }
 }
 
 /// Section heading inside a content pane.

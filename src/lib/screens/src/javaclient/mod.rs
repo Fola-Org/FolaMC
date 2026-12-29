@@ -2014,9 +2014,11 @@ impl JavaClientView {
     }
 
     fn render_topbar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        // Brand: icon + name + mode chip + the running version (ENV
-        // override FOLAMC_VERSION, default from src/version.rs).
-        let version = crate::version::version();
+        // Brand: icon + name + mode chip + the running build's identity as
+        // the animated version chip (the version line slides in, the
+        // track pill "(6)" pops in a beat later — see the kit's
+        // version_chip). The identity is the baked one (ENV override
+        // FOLAMC_VERSION, default from src/version.rs).
         let brand = div()
             .flex()
             .flex_row()
@@ -2040,11 +2042,11 @@ impl JavaClientView {
                             .child(engine::label(self.engine)),
                     ),
             )
-            .child(
-                m3_type(div(), TypeRole::LabelMedium)
-                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                    .child(format!("v{version}")),
-            );
+            .child(folamc_ui_kit::gui::widgets::version_chip(
+                "java-topbar",
+                &crate::version::display_version(),
+                &crate::version::track_label(),
+            ));
         // QoL 1: a running background download/prepare shows its live status
         // in the empty center of the top bar; a click re-opens its dialog.
         let now_ms = self.now_ms();

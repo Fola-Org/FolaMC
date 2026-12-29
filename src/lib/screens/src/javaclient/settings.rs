@@ -6211,12 +6211,13 @@ impl JavaClientView {
         }));
 
         let current = crate::version::version();
-        let current_verid = crate::version::verid();
+        // The track reads "(6)" — never "track 6" / "Beta track 6".
+        let current_track = crate::version::track_label();
         let (target_line, note_line) = match (&beta, beta_verid) {
             (Some(b), Some(id)) => (
-                format!("Install the latest Beta — {b} (Beta track {id})?"),
+                format!("Install the latest Beta — {b} ({id})?"),
                 format!(
-                    "FolaMC {current} (track {current_verid}) is replaced by the newest Beta \
+                    "FolaMC {current} {current_track} is replaced by the newest Beta \
                      build: the launcher restarts as FolaMC (Beta) and checks the Beta channel \
                      from then on."
                 ),
@@ -6277,7 +6278,8 @@ impl JavaClientView {
     ) -> impl IntoElement {
         let view = cx.entity().downgrade();
         let current = crate::version::version();
-        let current_verid = crate::version::verid();
+        // The track reads "(6)" — never "track 6" / "Beta track 6".
+        let current_track = crate::version::track_label();
 
         let mut no_btn =
             material_button("java-set-leave-beta-no", ButtonVariant::Text).child("No");
@@ -6295,7 +6297,7 @@ impl JavaClientView {
         let target_line =
             "Leave the Beta channel — install the latest Release build?".to_string();
         let note_line = format!(
-            "FolaMC {current} (Beta track {current_verid}) is replaced by the newest \
+            "FolaMC {current} {current_track} is replaced by the newest \
              Release build: the launcher restarts on the stable line and checks the \
              Release channel from then on."
         );
@@ -6338,7 +6340,6 @@ impl JavaClientView {
     }
 
     fn render_settings_update(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let current = crate::version::version();
         let channel = self.update_channel();
         let last_check = self
             .settings
@@ -6373,9 +6374,29 @@ impl JavaClientView {
         let newer = latest_verid.is_some_and(|verid| verid > crate::version::verid())
             && crate::version::is_beta() == channel.is_beta();
 
-        // The facts block: version / release date / last check.
+        // The facts block: version / channel / source / latest / dates.
+        // The Version row is the running build's animated chip — the
+        // version line slides in and the track pill "(6)" pops in a beat
+        // later (the kit's version_chip). Its id carries the section, so
+        // the entrance replays every time this section is opened.
         let mut facts = div().flex().flex_col().gap(rem(10.0)).child(
-            info_row("Version", format!("FolaMC {current}")),
+            div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(sp(SP_3))
+                .child(
+                    m3_type(div(), TypeRole::BodyMedium)
+                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                        .child("Version"),
+                )
+                .child(folamc_ui_kit::gui::widgets::version_chip(
+                    &format!("java-set-update-{SECTION_UPDATE}"),
+                    &crate::version::display_version(),
+                    &crate::version::track_label(),
+                )),
         );
         facts = facts.child(info_row(
             "Target channel",
