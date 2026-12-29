@@ -1102,6 +1102,16 @@ jobs:
       # Beta 3"), so the draft is named the way the binaries report it.
       DRAFT_NAME: "FolaMC ${{ inputs.channel }} draft — v${{ needs.version_identity.outputs.folamc_version }} id ${{ inputs.version_id }} (run #${{ github.run_number }})"
     steps:
+      - name: Check out the patch notes file (patches.md only)
+        # The release's Patch Notes live in the FolaMC repo as a plain
+        # Markdown file at its root; this run ships that file as it stands
+        # at the dispatched commit. A sparse checkout of the one file
+        # keeps the job at a few kilobytes.
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: patches.md
+          sparse-checkout-cone-mode: false
+
       - name: Download the built payloads
         uses: actions/download-artifact@v4
         with:
@@ -1156,6 +1166,27 @@ jobs:
           fi
           echo "payloads staged: $count"
 
+      - name: Stage the patch notes (patches.md) when the repo carries them
+        # The launcher's update popup has a "Patch Notes" button on every
+        # version card; it downloads the release's `patches.md` asset and
+        # shows it as Markdown. The file is written in the FolaMC repo
+        # (root, `patches.md`) and shipped exactly as it stands at the
+        # dispatched commit — so the notes are edited BEFORE dispatching,
+        # never on the release page afterwards. A missing or empty file
+        # is not an error: the release then simply carries no Patch Notes
+        # (the button says so), and the step says it loudly for the log.
+        id: patch_notes
+        run: |
+          set -euo pipefail
+          if [ -f patches.md ] && [ "$(tr -d '[:space:]' < patches.md | wc -c)" -gt 0 ]; then
+            cp patches.md release/patches.md
+            echo "patch notes staged: patches.md ($(du -h patches.md | cut -f1), $(grep -c '^## ' patches.md || true) sections)"
+            echo "staged=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::patches.md is missing or empty in FolaMC at this commit — the release will carry no Patch Notes (the popup's Patch Notes button will say 'not published'). Edit patches.md in FolaMC and dispatch again to ship them."
+            echo "staged=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Create the untagged draft release and upload the payloads
         # REST only: POST a draft with an EMPTY tag_name (accepted for
         # drafts — omitted tag_name is rejected, an empty one is not), then
@@ -1196,9 +1227,17 @@ jobs:
           3. **Leave it a full release — do not tick "Set as a pre-release".**
              The launcher only serves full releases from this repo; a
              pre-release is never offered as an update.
-          4. **Write the release notes**, then click **Publish release** —
-             GitHub creates the Git tag and makes the release and its files
-             public in that one click.
+          4. **Write the release notes** (the release body — the launcher's
+             "Notice" button shows this text on the version's card), then
+             click **Publish release** — GitHub creates the Git tag and
+             makes the release and its files public in that one click.
+
+          The \`patches.md\` asset is the version's **Patch Notes**: the
+          launcher's "Patch Notes" button downloads it from the published
+          release and shows it as Markdown. It was uploaded as it stood in
+          the FolaMC repo at the dispatched commit; to change it, edit
+          \`patches.md\` there and re-upload the file on this draft before
+          publishing.
 
           The launcher's updater only reads *published* releases, so this
           draft is invisible to every install until a human publishes it.
@@ -1241,13 +1280,21 @@ jobs:
           fi
           echo "draft created on $TARGET_REPO: id=$RELEASE_ID url=$DRAFT_URL"
 
+          asset_type() {
+            # `patches.md` is text the launcher reads as UTF-8 Markdown;
+            # every payload is an opaque binary.
+            case "$1" in
+              *.md) echo 'text/markdown; charset=utf-8' ;;
+              *)    echo 'application/octet-stream' ;;
+            esac
+          }
           shopt -s nullglob
           for f in release/*; do
             name=$(basename "$f")
-            echo "uploading asset: $name ($(du -h "$f" | cut -f1))"
+            echo "uploading asset: $name ($(du -h "$f" | cut -f1), $(asset_type "$name"))"
             curl -sS --fail-with-body -X POST \
               -H "Authorization: Bearer $RELEASE_TOKEN" \
-              -H "Content-Type: application/octet-stream" \
+              -H "Content-Type: $(asset_type "$name")" \
               --data-binary "@$f" \
               "https://uploads.github.com/repos/$TARGET_REPO/releases/$RELEASE_ID/assets?name=$name" > /dev/null
           done
@@ -1269,6 +1316,11 @@ jobs:
           fi
           echo "Leave it a full release — the launcher never serves pre-releases, on either repo."
           echo "The Git tag is only created by that publish click — the workflow never tags."
+          if [ '${{ steps.patch_notes.outputs.staged }}' = 'true' ]; then
+            echo "patches.md is on the draft: the launcher's Patch Notes button will show it."
+          else
+            echo "WARNING: no patches.md on this draft — the Patch Notes button will say 'not published' until the file is added."
+          fi
 
 
   # ── Draft the installers on FolaMC ──────────────────────────────────────
