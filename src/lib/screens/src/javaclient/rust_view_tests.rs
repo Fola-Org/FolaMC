@@ -141,7 +141,9 @@ fn preparing_without_an_account_says_so(cx: &mut TestAppContext) {
     view.read_with(cx, |view, _| {
         let job = view.rust_job.as_ref().expect("the popup stays");
         assert_eq!(job.name, "No account");
-        assert!(job.error.as_ref().unwrap().contains("Microsoft account"));
+        // Any account may prepare Horizon (Microsoft, Ely.By or offline);
+        // only nobody at all is refused.
+        assert!(job.error.as_ref().unwrap().contains("Sign in"), "{:?}", job.error);
     });
 }
 
