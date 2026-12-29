@@ -106,7 +106,7 @@ pub(super) use folamc_ui_kit::gui::tokens::{
 };
 pub(super) use folamc_ui_kit::gui::widgets::{
     action_button, avatar_initial, block_card, empty_state, info_row, m3_list,
-    menu_item, menu_select, menu_trigger, section_header, status_chip,
+    menu_item, menu_select, menu_trigger, section_header, status_chip, tab_card,
 };
 pub(super) use folamc_ui_kit::gui::{button_icon, hex_rgba, role_icon, symbol};
 pub(super) use folamc_ui_kit::gui::scroll::{

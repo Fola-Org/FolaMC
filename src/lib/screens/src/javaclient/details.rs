@@ -1102,11 +1102,17 @@ impl JavaClientView {
                                 .child(content),
                         )
                     } else {
+                        // Every tab's content sits in the same card (the
+                        // kit's `tab_card`): full width, one padding, one
+                        // corner radius, and a least height — so the card
+                        // is the same size on Mods, Screenshots,
+                        // Resourcepacks, Shaderpacks and World, with one
+                        // row or twenty.
                         pane.child(
                             smooth_scroll_list("java-details-scroll")
                                 .w_full()
                                 .h_full()
-                                .child(content),
+                                .child(tab_card(content)),
                         )
                     }
                 },

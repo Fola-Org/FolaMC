@@ -342,6 +342,32 @@ pub fn m3_list() -> Div {
     div().flex().flex_col().gap(px(LIST_ROW_GAP))
 }
 
+/// The inner padding of a tab's content card.
+pub const TAB_CARD_PADDING: f32 = 16.0;
+/// The least height of a tab's content card: a tab with one row shows a
+/// card of about this size, not a sliver under the shelf.
+pub const TAB_CARD_MIN_HEIGHT: f32 = 220.0;
+
+/// The content card of an instance details tab: every tab's content sits
+/// in the same card — as wide as its pane (full width), the same padding,
+/// the same 20 px corners, and never shorter than
+/// [`TAB_CARD_MIN_HEIGHT`] — so Mods, Screenshots, Resourcepacks,
+/// Shaderpacks and World all show a card of one size whether they hold
+/// one row or twenty. Rows inside take the card's width.
+pub fn tab_card(child: impl IntoElement) -> Div {
+    div()
+        .w_full()
+        .min_h(px(TAB_CARD_MIN_HEIGHT))
+        .flex_shrink_0()
+        .rounded(px(20.0))
+        .bg(color(ColorRole::SURFACE_CONTAINER_LOW))
+        .p(px(TAB_CARD_PADDING))
+        .flex()
+        .flex_col()
+        .gap(px(LIST_ROW_GAP))
+        .child(child)
+}
+
 /// The standard settings block card: icon badge + title heading one line,
 /// with the supporting line under the title — the one block every settings
 /// section is built from.
