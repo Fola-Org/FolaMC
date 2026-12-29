@@ -196,6 +196,17 @@ fn native_progress(update: NativeProgress) -> JobProgress {
             "Downloading the builder".to_string(),
         ),
         NativeProgress::Line(line) => (0.0, line.trim().to_string()),
+        // A download the builder makes, by its own numbers: the bar moves
+        // with them, and the row says them as the builder does.
+        NativeProgress::Bytes { label, done, total } => {
+            let fraction = (done as f32 / total.max(1) as f32).clamp(0.0, 1.0);
+            let message = if total == 100 {
+                format!("{label}: {done}%")
+            } else {
+                format!("{label}: {done} of {total} MB")
+            };
+            (fraction, message)
+        }
     };
     JobProgress {
         step: JobStep::Native,
@@ -446,6 +457,7 @@ impl JavaClientView {
 #[cfg(test)]
 mod tests {
     use super::{consent_question, native_progress, worlds_question, NativeMod, NativeProgress};
+    use crate::javaclient::rust_job::JobStep;
 
     fn native_mod(id: &str) -> NativeMod {
         NativeMod {
@@ -454,6 +466,27 @@ mod tests {
             path: Default::default(),
             sha256: String::new(),
         }
+    }
+
+    /// The builder's own download numbers drive the row: a fraction and
+    /// the line as the builder says it.
+    #[test]
+    fn the_builders_download_numbers_move_the_row() {
+        let progress = native_progress(NativeProgress::Bytes {
+            label: "Getting the mod tools for the Dec 28 update".into(),
+            done: 99,
+            total: 198,
+        });
+        assert_eq!(progress.step, JobStep::Native);
+        assert!((progress.fraction - 0.5).abs() < 1e-6);
+        assert_eq!(progress.message, "Getting the mod tools for the Dec 28 update: 99 of 198 MB");
+        let percent = native_progress(NativeProgress::Bytes {
+            label: "Downloading Rust 1.90.0 (once)".into(),
+            done: 37,
+            total: 100,
+        });
+        assert_eq!(percent.message, "Downloading Rust 1.90.0 (once): 37%");
+        assert!((percent.fraction - 0.37).abs() < 1e-6);
     }
 
     #[test]

@@ -7,9 +7,12 @@
 //! `prepared/native/<name>/`. A game built this way starts with
 //! `--resources` pointing at the engine's prepared files.
 
+mod ansi;
 mod helper;
 mod mods;
 mod process;
+mod progress;
+mod pty;
 mod publish;
 mod workspace;
 mod worlds;
@@ -138,6 +141,10 @@ pub enum NativeProgress {
     Download { done: u64, total: u64 },
     /// What the build is doing now.
     Line(String),
+    /// How far a download the builder makes is: its name, and the numbers
+    /// the builder itself prints (megabytes or percent), read from its
+    /// output on the terminal.
+    Bytes { label: String, done: u64, total: u64 },
 }
 
 /// A mod that is not in the build, and why.
@@ -210,11 +217,36 @@ fn build_new(
     publish::require_free(dirs, &name)?;
     let workspace = workspace::Workspace::prepare(request, dirs)?;
     let mut log = workspace::BuildLog::create(&dirs.build_log())?;
-    let mut line = |text: &str| {
+    // Every line goes to the build log. The lines that say how far a
+    // download is move the bar; of those, only the first line of each
+    // download and its last one also go to the Status Menu's log, so the
+    // log does not fill with "12 of 198 MB", "13 of 198 MB", …
+    let mut downloading: Option<String> = None;
+    let mut line = |text: &str, replaces_last: bool| {
         log.line(text);
-        progress(NativeProgress::Line(text.to_owned()));
+        match progress::parse(text) {
+            Some(download) => {
+                let first = downloading.as_deref() != Some(download.label.as_str());
+                let last = download.done >= download.total;
+                downloading = Some(download.label.clone());
+                if first || last || replaces_last {
+                    progress(NativeProgress::Line(text.to_owned()));
+                }
+                progress(NativeProgress::Bytes {
+                    label: download.label,
+                    done: download.done,
+                    total: download.total,
+                });
+            }
+            None => {
+                downloading = None;
+                progress(NativeProgress::Line(text.to_owned()));
+            }
+        }
     };
-    let ran = process::run(command(helper, request, &workspace), cancel, &mut line);
+    let ran = process::run(command(helper, request, &workspace), cancel, &mut |output| {
+        line(&output.text, output.replaces_last)
+    });
     log.append(&workspace.helper_log());
     ran?;
     if cancel.load(Ordering::Relaxed) {

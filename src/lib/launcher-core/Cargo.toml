@@ -15,6 +15,20 @@ default = ["offline-login"]
 # `launch::offline_account_named`.
 offline-login = []
 
+# The native mod builder runs on a pseudo-console so it shows live progress:
+# ConPTY through windows-sys on Windows, a pty through libc on Unix.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dependencies]
 anyhow.workspace = true
 serde.workspace = true
