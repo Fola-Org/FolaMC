@@ -67,6 +67,99 @@ pub(super) struct UpdatePopup {
     pub generation: u64,
     /// The Update ▾ dropdown, open.
     pub menu_open: bool,
+    /// The slide-over reading a release's notes, when open.
+    pub notes: Option<NotesView>,
+}
+
+/// Which of a release's two texts the slide-over shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoteKind {
+    /// The release's `patches.md` asset, fetched and shown as Markdown.
+    PatchNotes,
+    /// The release's own notes (its GitHub body), shown as Markdown.
+    Notice,
+}
+
+impl NoteKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::PatchNotes => "Patch Notes",
+            Self::Notice => "Notice",
+        }
+    }
+}
+
+/// The notes slide-over for one release.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NotesView {
+    pub kind: NoteKind,
+    /// The release being read.
+    pub verid: u64,
+    /// The release's version string, for the title.
+    pub version: String,
+    /// The Markdown once it is in hand. `None` while loading, and for a
+    /// Notice the release never wrote.
+    pub markdown: Option<String>,
+    /// The patch notes are being downloaded.
+    pub loading: bool,
+    /// Why the patch notes could not be read.
+    pub error: Option<String>,
+    /// When the slide-over opened — its entrance counts from here.
+    pub opened_ms: f64,
+}
+
+impl NotesView {
+    /// The Notice of a release: its GitHub notes, in hand at once.
+    pub fn notice(release: &crate::launcher::update::UpdateRelease) -> Self {
+        Self {
+            kind: NoteKind::Notice,
+            verid: release.verid,
+            version: release.version.clone(),
+            markdown: release.notice().map(str::to_string),
+            loading: false,
+            error: None,
+            opened_ms: 0.0,
+        }
+    }
+
+    /// The Patch Notes of a release: nothing in hand yet, a download in
+    /// flight.
+    pub fn patch_notes(release: &crate::launcher::update::UpdateRelease) -> Self {
+        Self {
+            kind: NoteKind::PatchNotes,
+            verid: release.verid,
+            version: release.version.clone(),
+            markdown: None,
+            loading: true,
+            error: None,
+            opened_ms: 0.0,
+        }
+    }
+
+    /// The slide-over's title: "Patch Notes — 0.1.2 Beta 3 (6)".
+    pub fn title(&self) -> String {
+        format!("{} — {} ({})", self.kind.label(), self.version, self.verid)
+    }
+
+    /// What to say when there is nothing to show: a Notice the release
+    /// never wrote, or patch notes it never published.
+    pub fn empty_message(&self) -> String {
+        match self.kind {
+            NoteKind::PatchNotes => "This release published no patch notes.".to_string(),
+            NoteKind::Notice => "This release published no notice.".to_string(),
+        }
+    }
+
+    /// The download failed: a 404 is "not published", anything else is
+    /// the network's own message.
+    pub fn failed(&mut self, error: String) {
+        self.loading = false;
+        self.error = Some(if error.contains("404") {
+            self.empty_message()
+        } else {
+            error
+        });
+    }
 }
 
 impl Default for UpdatePopup {
@@ -82,6 +175,7 @@ impl Default for UpdatePopup {
             entered_ms: 0.0,
             generation: 0,
             menu_open: false,
+            notes: None,
         }
     }
 }
@@ -174,6 +268,7 @@ impl JavaClientView {
         self.update_popup.selected = None;
         self.update_popup.error = None;
         self.update_popup.target = None;
+        self.update_popup.notes = None;
         self.update_popup.open = true;
         self.update_popup.enter(Page::Checking, now);
         self.update_popup_check(cx);
@@ -182,13 +277,97 @@ impl JavaClientView {
     pub(super) fn close_update_popup(&mut self, cx: &mut Context<Self>) {
         self.update_popup.open = false;
         self.update_popup.menu_open = false;
+        self.update_popup.notes = None;
         cx.notify();
+    }
+
+    /// Open a release's notes in the slide-over. The Notice is already in
+    /// the release; the Patch Notes are downloaded from the release's
+    /// `patches.md`.
+    pub(super) fn open_note(&mut self, kind: NoteKind, verid: u64, cx: &mut Context<Self>) {
+        let Some(release) = self.update_popup.releases.iter().find(|r| r.verid == verid) else {
+            return;
+        };
+        self.update_popup.menu_open = false;
+        match kind {
+            NoteKind::Notice => {
+                let mut notes = NotesView::notice(release);
+                notes.opened_ms = self.now_ms();
+                self.update_popup.notes = Some(notes);
+                cx.notify();
+            }
+            NoteKind::PatchNotes => {
+                let mut notes = NotesView::patch_notes(release);
+                notes.opened_ms = self.now_ms();
+                self.update_popup.notes = Some(notes);
+                self.fetch_patch_notes(release.clone(), cx);
+            }
+        }
+    }
+
+    /// Download a release's patch notes into the open slide-over.
+    fn fetch_patch_notes(
+        &mut self,
+        release: crate::launcher::update::UpdateRelease,
+        cx: &mut Context<Self>,
+    ) {
+        let url = release.patches_notes_url(self.update_popup.channel);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let text = cx
+                .background_executor()
+                .spawn(async move { crate::launcher::update::fetch_text_blocking(&url) })
+                .await;
+            this.update(cx, |this, cx| {
+                if let Some(notes) = this
+                    .update_popup
+                    .notes
+                    .as_mut()
+                    .filter(|n| n.verid == release.verid)
+                {
+                    match text {
+                        Ok(markdown) => {
+                            notes.loading = false;
+                            notes.markdown = Some(markdown);
+                            notes.error = None;
+                        }
+                        Err(error) => notes.failed(format!("{error:#}")),
+                    }
+                }
+                cx.notify();
+            })
+        })
+        .detach();
+    }
+
+    /// Close the slide-over — back to the list.
+    pub(super) fn close_notes(&mut self, cx: &mut Context<Self>) {
+        self.update_popup.notes = None;
+        cx.notify();
+    }
+
+    /// Try the patch notes download again.
+    pub(super) fn retry_notes(&mut self, cx: &mut Context<Self>) {
+        if let Some(notes) = self.update_popup.notes.clone() {
+            if let Some(release) = self
+                .update_popup
+                .releases
+                .iter()
+                .find(|r| r.verid == notes.verid)
+            {
+                let mut notes = NotesView::patch_notes(release);
+                notes.opened_ms = self.now_ms();
+                self.update_popup.notes = Some(notes);
+                self.fetch_patch_notes(release.clone(), cx);
+            }
+        }
     }
 
     /// Read the channel's release page; the list follows when it lands.
     pub(super) fn update_popup_check(&mut self, cx: &mut Context<Self>) {
         self.update_popup.enter(Page::Checking, self.now_ms());
         self.update_popup.error = None;
+        self.update_popup.notes = None;
         cx.notify();
         let channel = self.update_popup.channel;
         cx.spawn(async move |this, cx| {
@@ -401,7 +580,7 @@ impl JavaClientView {
         let now = self.now_ms();
         // The facts the navbar needs, copied out before the page renderers
         // take `&mut self`.
-        let (page, generation, selected, menu_open, has_releases) = {
+        let (page, generation, selected, menu_open, has_releases, notes_open) = {
             let popup = &self.update_popup;
             (
                 popup.page,
@@ -409,26 +588,41 @@ impl JavaClientView {
                 popup.selected,
                 popup.menu_open,
                 !popup.releases.is_empty(),
+                popup.notes.is_some(),
             )
         };
-        let headline: SharedString = match page {
-            Page::Checking => self.update_popup.checking_headline().into(),
-            Page::List => format!("Updates — {}", self.update_popup.channel.label()).into(),
-            Page::Downloading => "Installing the update".into(),
+        let headline: SharedString = match &self.update_popup.notes {
+            Some(notes) => notes.title().into(),
+            None => match page {
+                Page::Checking => self.update_popup.checking_headline().into(),
+                Page::List => format!("Updates — {}", self.update_popup.channel.label()).into(),
+                Page::Downloading => "Installing the update".into(),
+            },
         };
 
-        // The page body.
-        let body: AnyElement = match page {
-            Page::Checking => self.render_update_popup_checking(now, cx),
-            Page::List => self.render_update_popup_list(window, generation, now, cx),
-            Page::Downloading => self.render_update_popup_downloading(generation, cx),
+        // The body: the notes slide-over when it is open, else the page.
+        let body: AnyElement = if notes_open {
+            self.render_update_popup_notes(window, generation, now, cx)
+        } else {
+            match page {
+                Page::Checking => self.render_update_popup_checking(now, cx),
+                Page::List => self.render_update_popup_list(window, generation, now, cx),
+                Page::Downloading => self.render_update_popup_downloading(generation, cx),
+            }
         };
 
         // The navbar: Back · Refresh · … · Update ▾.
         let mut back = material_button("java-update-back", ButtonVariant::Text)
             .icon(button_icon("arrow_back"))
             .child("Back");
-        back = back.on_click(cx.listener(|this, _, _, cx| this.close_update_popup(cx)));
+        // Back leaves the notes slide-over first, then the popup.
+        back = back.on_click(cx.listener(|this, _, _, cx| {
+            if this.update_popup.notes.is_some() {
+                this.close_notes(cx);
+            } else {
+                this.close_update_popup(cx);
+            }
+        }));
         let mut refresh = material_button("java-update-refresh", ButtonVariant::Text)
             .icon(button_icon("refresh"))
             .child("Refresh");
@@ -622,6 +816,42 @@ impl JavaClientView {
                                 ColorRole::OUTLINE,
                             ))
                         }),
+                )
+                // The two readings of a release, side by side with a
+                // divider between them: Patch Notes (the release's
+                // patches.md, as Markdown) | Notice (its GitHub notes).
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(4.0))
+                        .mt(px(2.0))
+                        .child(
+                            material_button(
+                                format!("java-update-notes-patches-{verid}"),
+                                ButtonVariant::Text,
+                            )
+                            .icon(button_icon("description"))
+                            .child("Patch Notes")
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.open_note(NoteKind::PatchNotes, verid, cx)
+                                },
+                            )),
+                        )
+                        .child(div().w(px(1.0)).h(px(20.0)).bg(color(ColorRole::OUTLINE)))
+                        .child(
+                            material_button(
+                                format!("java-update-notes-notice-{verid}"),
+                                ButtonVariant::Text,
+                            )
+                            .icon(button_icon("campaign"))
+                            .child("Notice")
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| this.open_note(NoteKind::Notice, verid, cx),
+                            )),
+                        ),
                 );
             list = list.child(card_enter(verid, generation, step, card));
         }
@@ -685,6 +915,105 @@ impl JavaClientView {
     }
 }
 
+impl JavaClientView {
+    /// The notes slide-over: the release's Patch Notes or Notice as
+    /// Markdown, entering from the right over the list.
+    fn render_update_popup_notes(
+        &mut self,
+        window: &mut Window,
+        generation: u64,
+        now: f64,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(notes) = self.update_popup.notes.clone() else {
+            return div().into_any_element();
+        };
+        let room = (f32::from(window.viewport_size().height) - 300.0).max(240.0);
+        let verid = notes.verid;
+        let reading: AnyElement = if notes.loading {
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(12.0))
+                .py(px(36.0))
+                .child(role_icon("description", 32.0, ColorRole::PRIMARY))
+                .child(
+                    m3_type(div(), TypeRole::BodyMedium)
+                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                        .child("Downloading patches.md…"),
+                )
+                .child(div().w(px(280.0)).child(m3_linear_indicator(0.0, now)))
+                .into_any_element()
+        } else if let Some(error) = notes.error.clone() {
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(12.0))
+                .py(px(36.0))
+                .child(role_icon("error", 32.0, ColorRole::ERROR))
+                .child(
+                    m3_type(div(), TypeRole::BodyMedium)
+                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                        .child(error),
+                )
+                .child(
+                    material_button("java-update-notes-retry", ButtonVariant::Tonal)
+                        .icon(button_icon("refresh"))
+                        .child("Retry")
+                        .on_click(cx.listener(|this, _, _, cx| this.retry_notes(cx))),
+                )
+                .into_any_element()
+        } else if let Some(markdown) = notes.markdown.clone() {
+            folamc_ui_kit::gui::markdown::render_markdown(&markdown)
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(12.0))
+                .py(px(36.0))
+                .child(role_icon(
+                    "description",
+                    32.0,
+                    ColorRole::ON_SURFACE_VARIANT,
+                ))
+                .child(
+                    m3_type(div(), TypeRole::BodyMedium)
+                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                        .child(notes.empty_message()),
+                )
+                .into_any_element()
+        };
+        let scroll = div()
+            .id(SharedString::from(format!(
+                "java-update-notes-scroll-{verid}"
+            )))
+            .w_full()
+            .max_h(px(room))
+            .overflow_y_scroll()
+            .child(dialog_content(reading));
+        // The slide-over enters from the right on the fast spring; its
+        // id carries the release and the page generation, so it replays
+        // for every release opened.
+        let token = folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_SPATIAL;
+        let anim = gpui_kit::Animation::new(std::time::Duration::from_millis(token.duration_ms))
+            .with_easing(folamc_ui_kit::xml::motion::easing(token));
+        div()
+            .w_full()
+            .id(SharedString::from(format!(
+                "java-update-notes-{verid}-{generation}"
+            )))
+            .with_animation("java-update-notes-enter", anim, |el, delta| {
+                el.opacity(delta.clamp(0.0, 1.0))
+                    .ml(px(32.0 * (1.0 - delta)))
+            })
+            .child(scroll)
+            .into_any_element()
+    }
+}
+
 /// A small status chip for a card.
 fn status_chip_text(label: &str, tone: ColorRole) -> Div {
     div()
@@ -702,7 +1031,7 @@ fn status_chip_text(label: &str, tone: ColorRole) -> Div {
 #[cfg(test)]
 mod tests {
     // No `use super::*` — see xml/render.rs for why.
-    use super::{CardStatus, Page, UpdatePopup};
+    use super::{CardStatus, NoteKind, NotesView, Page, UpdatePopup};
     use crate::launcher::update::{UpdateChannel, UpdateRelease};
 
     fn release(verid: u64) -> UpdateRelease {
@@ -714,6 +1043,56 @@ mod tests {
             body: String::new(),
             artifacts: Vec::new(),
         }
+    }
+
+    fn noted(verid: u64, body: &str) -> UpdateRelease {
+        let mut r = release(verid);
+        r.body = body.to_string();
+        r
+    }
+
+    #[test]
+    fn the_notice_is_the_release_s_own_notes() {
+        let view = NotesView::notice(&noted(6, "## What changed\n\n- the running line"));
+        assert_eq!(view.kind, NoteKind::Notice);
+        assert!(!view.loading);
+        assert_eq!(view.title(), "Notice — 0.1.6 (6)");
+        assert_eq!(
+            view.markdown.as_deref(),
+            Some("## What changed\n\n- the running line")
+        );
+        // A release that wrote nothing has no notice — and says so.
+        let blank = NotesView::notice(&noted(6, "  \n"));
+        assert_eq!(blank.markdown, None);
+        assert_eq!(blank.empty_message(), "This release published no notice.");
+    }
+
+    #[test]
+    fn the_patch_notes_start_as_a_download_in_flight() {
+        let view = NotesView::patch_notes(&noted(7, "ignored for patch notes"));
+        assert_eq!(view.kind, NoteKind::PatchNotes);
+        assert!(view.loading);
+        assert_eq!(view.markdown, None);
+        assert_eq!(view.title(), "Patch Notes — 0.1.7 (7)");
+        assert_eq!(
+            view.empty_message(),
+            "This release published no patch notes."
+        );
+    }
+
+    #[test]
+    fn a_missing_patches_md_reads_as_not_published_and_other_errors_as_themselves() {
+        let mut view = NotesView::patch_notes(&release(7));
+        view.failed("the document at https://x/patches.md answered HTTP 404".to_string());
+        assert!(!view.loading);
+        assert_eq!(
+            view.error.as_deref(),
+            Some("This release published no patch notes.")
+        );
+
+        let mut view = NotesView::patch_notes(&release(7));
+        view.failed("connection reset by peer".to_string());
+        assert_eq!(view.error.as_deref(), Some("connection reset by peer"));
     }
 
     #[test]

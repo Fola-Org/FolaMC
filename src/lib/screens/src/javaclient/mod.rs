@@ -3564,7 +3564,15 @@ impl Render for JavaClientView {
         // for a moment after each page change.
         let update_popup_live = self.update_popup.open
             && (self.update_popup.page == update_popup::Page::Checking
-                || now_ms - self.update_popup.entered_ms < 900.0);
+                || now_ms - self.update_popup.entered_ms < 900.0
+                // The notes slide-over's running line while patches.md
+                // downloads, and its own entrance.
+                || self.update_popup.notes.as_ref().is_some_and(|notes| notes.loading)
+                || self
+                    .update_popup
+                    .notes
+                    .as_ref()
+                    .is_some_and(|notes| now_ms - notes.opened_ms < 900.0));
         if animating
             || games_live
             || rust_job_live
