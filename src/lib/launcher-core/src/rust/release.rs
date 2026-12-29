@@ -30,6 +30,12 @@ const SUMS: &str = "SHA256SUMS";
 const CHANNEL_SIGNATURE: &str = "SHA256SUMS.sig";
 const VERSION_SIGNATURE: &str = "SHA256SUMS.v2.sig";
 const LOCK_FILE: &str = "research-lock.json";
+/// Where the repository keeps a commit's lock file.
+const LOCK_URL: &str = "https://raw.githubusercontent.com/{REPOSITORY}/{commit}/{LOCK_FILE}";
+/// A lock file is a few hundred bytes; never read more than this.
+const MAX_LOCK_BYTES: u64 = 64 * 1024;
+/// The remembered Minecraft versions of builds, by build name.
+const LOCK_CACHE: &str = "lock-cache.json";
 
 /// The error of an action the user cancelled (`error.is::<Cancelled>()`).
 #[derive(Debug)]
@@ -94,11 +100,7 @@ impl Engine {
         let unreadable = || format!("Horizon {}'s {LOCK_FILE} cannot be read", self.version);
         let lock = std::fs::read(self.lock_file()).with_context(unreadable)?;
         let lock: Value = serde_json::from_slice(&lock).with_context(unreadable)?;
-        lock.pointer("/minecraft/version")
-            .and_then(Value::as_str)
-            .filter(|version| is_folder_name(version))
-            .map(str::to_string)
-            .with_context(unreadable)
+        minecraft_version_in_lock(&lock).with_context(unreadable)
     }
 
     /// The Minecraft files the build is made for.
@@ -116,6 +118,102 @@ impl Engine {
             .iter()
             .all(|path| path.is_file())
     }
+}
+
+impl EngineRelease {
+    /// The Minecraft version this build plays, read from the lock file the
+    /// Horizon repository keeps at the build's commit — so it is known
+    /// before the build is downloaded. (`Engine::minecraft_version` reads
+    /// the same file once the build is installed.)
+    pub fn lock_url(&self) -> String {
+        lock_url(&self.commit)
+    }
+}
+
+/// Where the repository keeps the lock file of the build at `commit`.
+pub fn lock_url(commit: &str) -> String {
+    LOCK_URL
+        .replace("{REPOSITORY}", REPOSITORY)
+        .replace("{commit}", commit)
+        .replace("{LOCK_FILE}", LOCK_FILE)
+}
+
+/// The Minecraft version a lock file names, when it names a usable one.
+pub fn minecraft_version_in_lock(lock: &Value) -> Option<String> {
+    lock.pointer("/minecraft/version")
+        .and_then(Value::as_str)
+        .filter(|version| is_folder_name(version))
+        .map(str::to_string)
+}
+
+/// Read the lock file of the build at `commit` from the repository and
+/// name the Minecraft version it plays. Blocks: use a background executor.
+pub fn fetch_minecraft_version(commit: &str, cancel: &AtomicBool) -> Result<String> {
+    if !is_folder_name(commit) {
+        bail!("not a commit: {commit:?}");
+    }
+    let bytes = fetch::to_memory(&lock_url(commit), MAX_LOCK_BYTES, cancel)?;
+    let lock: Value = serde_json::from_slice(&bytes)
+        .with_context(|| format!("the {LOCK_FILE} of {commit} is not JSON"))?;
+    minecraft_version_in_lock(&lock)
+        .with_context(|| format!("the {LOCK_FILE} of {commit} names no Minecraft version"))
+}
+
+/// `.../launcher/rust/html/horizon/lock-cache.json` — the Minecraft versions
+/// read from the repository, by build name, so a build's version is known
+/// offline and without a request per open.
+pub(crate) fn lock_cache_file() -> Result<PathBuf> {
+    Ok(config::horizon_dir()?.join(LOCK_CACHE))
+}
+
+/// The remembered versions in `path` (an empty map when there is none).
+pub(crate) fn read_lock_cache(path: &Path) -> std::collections::BTreeMap<String, String> {
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<std::collections::BTreeMap<String, String>>(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Remember `cache` in `path` (its folder made when missing).
+pub(crate) fn write_lock_cache(
+    path: &Path,
+    cache: &std::collections::BTreeMap<String, String>,
+) -> Result<()> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let json = serde_json::to_vec_pretty(cache)?;
+    std::fs::write(path, json).with_context(|| format!("writing {}", path.display()))
+}
+
+/// The Minecraft version of each build in `releases`, in their order: the
+/// remembered one, else the repository's at the build's commit (then
+/// remembered). A build whose version could not be read is `None` and is
+/// asked for again next time. Blocks: use a background executor.
+pub fn minecraft_versions(releases: &[EngineRelease], cancel: &AtomicBool) -> Vec<Option<String>> {
+    let cache_path = lock_cache_file().ok();
+    let mut cache = cache_path.as_deref().map(read_lock_cache).unwrap_or_default();
+    let mut learned = false;
+    let versions = releases
+        .iter()
+        .map(|release| {
+            if let Some(known) = cache.get(&release.version) {
+                return Some(known.clone());
+            }
+            let learned_now = fetch_minecraft_version(&release.commit, cancel).ok();
+            if let Some(version) = &learned_now {
+                cache.insert(release.version.clone(), version.clone());
+                learned = true;
+            }
+            learned_now
+        })
+        .collect();
+    if learned {
+        if let Some(path) = cache_path.as_deref() {
+            let _ = write_lock_cache(path, &cache);
+        }
+    }
+    versions
 }
 
 /// Where builds come from and whose signatures count.
@@ -590,5 +688,79 @@ mod tests {
         for name in ["", ".", "..", ".tmp-1", "a/b", "a\\b", "C:", "a.", "é"] {
             assert!(!is_folder_name(name), "{name}");
         }
+    }
+
+    /// A lock file names its Minecraft version under /minecraft/version,
+    /// and only a usable folder name counts.
+    #[test]
+    fn a_lock_file_names_its_minecraft_version() {
+        use super::minecraft_version_in_lock;
+        let lock: Value = serde_json::json!({
+            "minecraft": { "version": "26.4.1", "manifest_sha1": "abc" },
+            "java_major": 25
+        });
+        assert_eq!(minecraft_version_in_lock(&lock).as_deref(), Some("26.4.1"));
+        let empty: Value = serde_json::json!({});
+        assert_eq!(minecraft_version_in_lock(&empty), None);
+        let not_a_name: Value = serde_json::json!({ "minecraft": { "version": "../x" } });
+        assert_eq!(minecraft_version_in_lock(&not_a_name), None);
+        let not_a_string: Value = serde_json::json!({ "minecraft": { "version": 26 } });
+        assert_eq!(minecraft_version_in_lock(&not_a_string), None);
+    }
+
+    /// Against the real repository: the build of 2026-12-29 plays 26.4.1
+    /// (its lock file says so), and one from before 2026-12-20 plays 26.3.
+    /// Needs the network, so it only runs when asked: `-- --ignored`.
+    #[test]
+    #[ignore = "reads the Horizon repository over the network"]
+    fn the_repository_names_each_builds_minecraft_version() {
+        use super::fetch_minecraft_version;
+        let cancel = AtomicBool::new(false);
+        assert_eq!(
+            fetch_minecraft_version("fbf1ec3", &cancel).unwrap(),
+            "26.4.1",
+            "the nightly of 2026-12-29"
+        );
+        assert_eq!(
+            fetch_minecraft_version("a397cae", &cancel).unwrap(),
+            "26.4.1",
+            "the nightly of 2026-12-28"
+        );
+    }
+
+    /// The lock file's address is the repository's, at the build's commit.
+    #[test]
+    fn the_lock_file_is_read_at_the_builds_commit() {
+        use super::{REPOSITORY, lock_url};
+        assert_eq!(
+            lock_url("fbf1ec3"),
+            format!("https://raw.githubusercontent.com/{REPOSITORY}/fbf1ec3/research-lock.json")
+        );
+    }
+
+    /// The remembered versions round-trip through the file; a missing or
+    /// damaged file reads as nothing remembered.
+    #[test]
+    fn remembered_versions_round_trip_through_their_file() {
+        use super::{read_lock_cache, write_lock_cache};
+        use std::collections::BTreeMap;
+        let path = std::env::temp_dir().join(format!(
+            "folamc-lock-cache-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default()
+        ));
+        let _ = std::fs::remove_file(&path);
+        assert!(read_lock_cache(&path).is_empty());
+        let mut cache = BTreeMap::new();
+        cache.insert("nightly-2026-12-29-fbf1ec3".to_string(), "26.4.1".to_string());
+        cache.insert("nightly-2026-12-19-0000000".to_string(), "26.3".to_string());
+        write_lock_cache(&path, &cache).unwrap();
+        assert_eq!(read_lock_cache(&path), cache);
+        std::fs::write(&path, b"{not json").unwrap();
+        assert!(read_lock_cache(&path).is_empty());
+        let _ = std::fs::remove_file(&path);
     }
 }
