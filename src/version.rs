@@ -69,25 +69,57 @@ pub fn verid() -> u64 {
     VERID
 }
 
-/// Whether this build was compiled as a Beta (the Build workflow's
-/// Release/Beta choice).
+/// Whether a version string is a Beta's: it carries a standalone `beta`
+/// word ("0.1.2 Beta 3", "0.1.2 beta", "beta", "0.1.2-beta" all count);
+/// a version merely *containing* the letters (e.g. a codename) does not.
 ///
-/// The flag rides the version string itself: a Beta build's Version
-/// String carries a `beta`/`Beta` word (the workflow passes "0.1.1
-/// beta" — matching the app's `FolaMC (Beta)` window title), while a
-/// Release build passes the plain "0.1.1". So the whole channel identity
-/// of a build — Beta title, Beta comparisons, Beta badge — follows the
-/// ONE variable, baked or overridden, and a locally-built untagged
-/// binary is a Release like before.
-///
-/// The word must stand alone ("0.1.1 beta", "beta", "0.1.1-beta" all
-/// count); a version merely *containing* the letters (e.g. a codename)
-/// does not.
-pub fn is_beta() -> bool {
-    effective_version()
+/// Pure on purpose — the identity chain ([`is_beta`]) and the tests
+/// both run on the same rule, so a new release shape (the Build
+/// workflow's channel + label form) is pinned by a test, not by eye.
+pub fn has_beta_word(version: &str) -> bool {
+    version
         .to_ascii_lowercase()
         .split(|c: char| !c.is_ascii_alphanumeric())
         .any(|word| word == "beta")
+}
+
+/// Whether this build was compiled as a Beta (the Build workflow's
+/// Release/Beta channel choice).
+///
+/// The flag rides the version string itself: a Beta build's Version
+/// String carries a `beta`/`Beta` word (the workflow composes
+/// "0.1.2 Beta 3" — the channel word followed by the dispatcher's
+/// label — matching the app's `FolaMC (Beta)` window title), while a
+/// Release build passes "0.1.2", "0.1.2 Release 1" or "0.1.2 Release
+/// Preview" (no beta word). So the whole channel identity of a build —
+/// Beta title, Beta comparisons, Beta badge — follows the ONE variable,
+/// baked or overridden, and a locally-built untagged binary is a
+/// Release like before.
+///
+/// The workflow refuses a label that would blur this rule (a Release
+/// label containing the word "beta" would read as a Beta build here),
+/// so the word always means what it says.
+pub fn is_beta() -> bool {
+    has_beta_word(&effective_version())
+}
+
+/// The build's release-track number the way the launcher shows it
+/// beside the version: `(6)` — never "track 6" or "version track 6".
+///
+/// This is the display form only; the updater keeps comparing the bare
+/// [`verid`] number. Every screen that names the running build's track
+/// (the top bar's version chip, Settings ▸ Update, the Beta
+/// confirmations, the CLI) reads this one helper, so the shape cannot
+/// drift between them.
+pub fn track_label() -> String {
+    format!("({})", verid())
+}
+
+/// The launcher's user-facing version line: the version with its `v`
+/// prefix — `v0.1.2 Beta 3`. The track label is separate
+/// ([`track_label`]) so a screen can place it as its own chip.
+pub fn display_version() -> String {
+    format!("v{}", version())
 }
 
 #[cfg(test)]
@@ -158,15 +190,78 @@ mod tests {
         let baked_beta = super::BAKED_VERSION_RAW
             .map(str::trim)
             .filter(|v| !v.is_empty())
-            .map(|v| {
-                v.to_ascii_lowercase()
-                    .split(|c: char| !c.is_ascii_alphanumeric())
-                    .any(|word| word == "beta")
-            })
+            .map(super::has_beta_word)
             .unwrap_or(false);
         let runtime_set = std::env::var("FOLAMC_VERSION").ok().is_some();
         if !baked_beta && !runtime_set {
             assert!(!is_beta());
         }
+    }
+
+    /// The Build workflow's identity form — `<base> <Channel> <label>`
+    /// — read back exactly as the binary bakes it. Every row of the
+    /// dispatch form's table: a Beta always carries the word (with or
+    /// without a label), a Release never does, whatever its label says.
+    #[test]
+    fn has_beta_word_reads_the_channel_label_form() {
+        // Beta — the channel word, with and without a label.
+        assert!(super::has_beta_word("0.1.2 Beta 3"));
+        assert!(super::has_beta_word("0.1.2 Beta"));
+        assert!(super::has_beta_word("0.1.2 Beta Preview"));
+        assert!(
+            super::has_beta_word("0.1.2 beta 3"),
+            "the lowercase spelling still counts"
+        );
+        // Release — the channel word never makes a Beta, with or
+        // without a label.
+        assert!(!super::has_beta_word("0.1.2 Release 1"));
+        assert!(!super::has_beta_word("0.1.2 Release Preview"));
+        assert!(!super::has_beta_word("0.1.2 Release"));
+        assert!(!super::has_beta_word("0.1.2"));
+        // The word must stand alone: a codename merely containing the
+        // letters is not a Beta marker.
+        assert!(!super::has_beta_word("0.1.2 Betamax"));
+        assert!(!super::has_beta_word("0.1.2 Alphabet"));
+        assert!(!super::has_beta_word("0.1.2 Rebate"));
+        // …and the older spellings keep working (a local --version).
+        assert!(super::has_beta_word("0.1.1 beta"));
+        assert!(super::has_beta_word("0.1.1-beta"));
+        assert!(super::has_beta_word("beta"));
+    }
+
+    /// The track is shown as a parenthesised number — `(6)` — with no
+    /// "track" / "version track" wording left anywhere the helper feeds.
+    #[test]
+    fn track_label_is_a_parenthesised_number() {
+        let label = super::track_label();
+        assert_eq!(label, format!("({})", verid()));
+        assert!(
+            label.starts_with('(') && label.ends_with(')'),
+            "got {label}"
+        );
+        assert!(
+            label[1..label.len() - 1]
+                .chars()
+                .all(|c| c.is_ascii_digit()),
+            "the track label carries only the number: {label}"
+        );
+        assert!(!label.to_ascii_lowercase().contains("track"), "got {label}");
+    }
+
+    /// The display line is the version behind a `v` — nothing else is
+    /// added to it (the track label is a separate chip).
+    #[test]
+    fn display_version_is_the_version_behind_a_v() {
+        let shown = super::display_version();
+        assert_eq!(shown, format!("v{}", version()));
+        assert!(!shown.contains(&super::track_label()), "got {shown}");
+    }
+
+    /// The Beta flag and the display line agree with the identity chain
+    /// they were built from (the bake, else the runtime override, else
+    /// the in-source default).
+    #[test]
+    fn is_beta_follows_the_effective_version() {
+        assert_eq!(is_beta(), super::has_beta_word(&version()));
     }
 }
