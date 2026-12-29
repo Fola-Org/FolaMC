@@ -61,7 +61,8 @@ impl UpdateCheck {
 
 /// The mod page's state.
 pub(super) struct ModPage {
-    pub open: bool,
+    /// The page's way in and out (see `page`): mounted while `open`.
+    pub motion: PageMotion,
     pub item: Rc<CatalogItem>,
     /// The provider's file list (None while loading).
     pub files: Option<ModFiles>,
@@ -82,8 +83,8 @@ pub(super) struct ModPage {
 
 /// An empty placeholder item (the page is only rendered while open,
 /// where a real item always replaced it).
-fn empty_item() -> Rc<CatalogItem> {
-    Rc::new(CatalogItem {
+pub(super) fn empty_item() -> CatalogItem {
+    CatalogItem {
         id: String::new(),
         source: crate::launcher::java::catalog::CatalogSource::Modrinth,
         kind: crate::launcher::java::catalog::CatalogKind::Mod,
@@ -99,14 +100,14 @@ fn empty_item() -> Rc<CatalogItem> {
         created_at: String::new(),
         updated_at: String::new(),
         accent: None,
-    })
+    }
 }
 
 impl ModPage {
     pub(super) fn new() -> Self {
         Self {
-            open: false,
-            item: empty_item(),
+            motion: PageMotion::default(),
+            item: Rc::new(empty_item()),
             files: None,
             error: None,
             game_version: 0,
@@ -167,8 +168,9 @@ impl JavaClientView {
         if let Some(url) = item.icon_url.clone() {
             self.icon_path_for(&url);
         }
+        let now = self.now_ms();
         self.mod_page = ModPage {
-            open: true,
+            motion: PageMotion::default(),
             item,
             files: None,
             error: None,
@@ -181,6 +183,9 @@ impl JavaClientView {
             picking: false,
             busy: None,
         };
+        // Discover unmounts while the project's page is up; it slides in
+        // from the right.
+        self.mod_page.motion.show(now);
         cx.notify();
 
         let source = self.mod_page.item.source;
@@ -192,7 +197,7 @@ impl JavaClientView {
                 .spawn(async move { modinstall::fetch_mod_files_blocking(source, &id) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if !this.mod_page.open || this.mod_page.item.id != id_for_guard {
+                if !this.mod_page.motion.open || this.mod_page.item.id != id_for_guard {
                     // Closed, or another project's page opened meanwhile.
                     return;
                 }
@@ -327,7 +332,7 @@ impl JavaClientView {
                                 cfg,
                                 modpack: Some(dest),
                             });
-                        this.mod_page.open = false;
+                        this.close_mod_page(cx);
                         this.open_destination_dialog(cx);
                         cx.notify();
                     }
@@ -387,7 +392,7 @@ impl JavaClientView {
                 this.mod_page.busy = None;
                 match result {
                     Ok(dest) => {
-                        this.mod_page.open = false;
+                        this.close_mod_page(cx);
                         this.refresh_instances();
                         this.rescan_open_details();
                         this.set_notice(
@@ -510,15 +515,10 @@ impl JavaClientView {
                     .flex()
                     .flex_col()
                     .gap(rem(6.0))
+                    .items_start()
+                    // The top row names the project; here is who made it.
                     .child(
-                        div().overflow_hidden().child(
-                            m3_type(div(), TypeRole::TitleLarge)
-                                .text_color(color(ColorRole::ON_SURFACE))
-                                .child(item.title.clone()),
-                        ),
-                    )
-                    .child(
-                        m3_type(div(), TypeRole::BodyMedium)
+                        m3_type(div(), TypeRole::TitleMedium)
                             .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                             .child(item.author.clone()),
                     )
@@ -891,21 +891,10 @@ impl JavaClientView {
             (None, false) => "Install into instance".to_string(),
         };
 
-        let dialog = MaterialDialog::new("java-mod-page")
-            .size(DialogSize::Large)
-            .width(720.0)
-            .headline(item.title.clone())
-            .close_button("Close")
-            .content(dialog_content(content))
-            .action(
-                material_button("java-mod-page-close", ButtonVariant::Text)
-                    .child("Close")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.mod_page.open = false;
-                        cx.notify();
-                    })),
-            )
-            .action(if picking_now {
+        // The page's top row names the project beside its back arrow; the
+        // one action of the step that shows sits at the right.
+        let primary: Option<AnyElement> = if picking_now {
+            Some(
                 material_button("java-mod-page-back", ButtonVariant::Tonal)
                     .icon(button_icon("arrow_back"))
                     .child("Versions")
@@ -913,11 +902,13 @@ impl JavaClientView {
                         this.mod_page.picking = false;
                         cx.notify();
                     }))
-            } else if item.kind == crate::launcher::java::catalog::CatalogKind::Modpack {
-                // Modpacks do not install into an existing instance: the
-                // button downloads the picked pack and opens the
-                // destination (group) dialog — the create flow handles
-                // the rest.
+                    .into_any_element(),
+            )
+        } else if item.kind == crate::launcher::java::catalog::CatalogKind::Modpack {
+            // Modpacks do not install into an existing instance: the
+            // button downloads the picked pack and opens the destination
+            // (group) dialog — the create flow handles the rest.
+            Some(
                 material_button("java-mod-page-install-pack", ButtonVariant::Filled)
                     .icon(button_icon(if can_install { "download" } else { "block" }))
                     .child(match self.mod_page.busy.as_deref() {
@@ -928,7 +919,10 @@ impl JavaClientView {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.install_modpack_from_page(cx);
                     }))
-            } else {
+                    .into_any_element(),
+            )
+        } else {
+            Some(
                 material_button("java-mod-page-install", ButtonVariant::Filled)
                     .icon(button_icon(if can_install { "download" } else { "block" }))
                     .child(install_label)
@@ -937,26 +931,82 @@ impl JavaClientView {
                         this.mod_page.picking = true;
                         cx.notify();
                     }))
-            })
-            .on_dismiss({
-                let view = view.clone();
-                move |_window, cx| {
-                    let _ = view.update(cx, |this, cx| {
-                        this.mod_page.open = false;
-                        cx.notify();
-                    });
-                }
-            });
+                    .into_any_element(),
+            )
+        };
+
+        let now = self.now_ms();
+        let at = self.mod_page.motion.at(now);
+        let top = div()
+            .w_full()
+            .h(px(72.0))
+            .flex_shrink_0()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(rem(12.0))
+            .px(rem(24.0))
+            .child(super::page::back_arrow(
+                "java-mod-page-close",
+                "Back to Discover",
+                self.mod_page.motion.back_pressed,
+                |this| &mut this.mod_page.motion,
+                |this, cx| this.close_mod_page(cx),
+                cx,
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(
+                        m3_type(div(), TypeRole::TitleLarge)
+                            .text_color(color(ColorRole::ON_SURFACE))
+                            .truncate()
+                            .child(item.title.clone()),
+                    ),
+            )
+            .children(primary);
+
+        // The body scrolls as one; the column stays as wide as the dialog
+        // was, so the pickers and the file list keep their measure.
+        let body = smooth_scroll_list("java-mod-page-body")
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .px(rem(28.0))
+            .py(rem(20.0))
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(720.0))
+                    .mx_auto()
+                    .flex()
+                    .flex_col()
+                    .gap(rem(14.0))
+                    .child(content),
+            );
+        // Frosty Glass ▸ "frost the top bar and rail": the project's page
+        // stands where the Discover tab does, on the same glass.
+        let frost_on = self.settings.data.appearance.frosty_glass
+            && self.settings.data.appearance.frosty.blur_chrome;
+        let frost = frost_on.then(|| {
+            div()
+                .child(self.frost_bg.render_page(
+                    &self.settings.data.appearance.frosty,
+                    frosty::light_theme(),
+                ))
+                .into_any_element()
+        });
         let _ = window;
-        self.dialog_layer(
-            "java-mod-page",
-            dialog,
-            |this, cx| {
-                this.mod_page.open = false;
-                cx.notify();
-            },
-            cx,
-        )
+        super::page::frame(at, frost, top, body)
+    }
+
+    /// Close a project's page: it slides out, and Discover is back.
+    pub(super) fn close_mod_page(&mut self, cx: &mut Context<Self>) {
+        let now = self.now_ms();
+        self.mod_page.motion.hide(now);
+        cx.notify();
     }
 }
 

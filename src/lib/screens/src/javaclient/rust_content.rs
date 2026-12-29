@@ -239,7 +239,8 @@ impl JavaClientView {
     /// Close what belongs to the engine that was on screen: both engines can
     /// have an instance with the same folder name.
     pub(super) fn close_content_dialogs(&mut self) {
-        self.mod_page.open = false;
+        // At once: the tab beneath changes with the engine.
+        self.mod_page.motion = PageMotion::default();
         self.update_check.open = false;
         self.export_dialog.open = false;
         let state = &mut self.rust_content;

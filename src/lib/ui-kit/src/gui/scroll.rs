@@ -50,6 +50,17 @@ struct SmoothScrollOwner(Option<HitboxId>);
 
 impl Global for SmoothScrollOwner {}
 
+/// Where every smooth-scroll list was last left, by its id. A list that
+/// unmounts — a page that takes the whole window over unmounts the
+/// launcher, and mounts it again on the way back — comes back where it was
+/// left instead of at its top: GPUI drops a list's scroll state with the
+/// list, so its place is kept here.
+#[derive(Default)]
+struct ScrollMemory(std::collections::HashMap<ElementId, Point<Pixels>>);
+
+impl Global for ScrollMemory {}
+
+
 // ─── The glide animation ───────────────────────────────────────────────────
 
 /// One pane's glide state, kept in element state keyed by the pane id.
@@ -407,10 +418,26 @@ impl ParentElement for SmoothScrollList {
 
 impl RenderOnce for SmoothScrollList {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // The state is made once per mount: a list that comes back after it
+        // was unmounted starts where it was left (see `ScrollMemory`).
+        let key = self.id.clone();
         let handle = window
-            .use_keyed_state(self.id.clone(), cx, |_, _| ScrollHandle::default())
+            .use_keyed_state(self.id.clone(), cx, move |_, cx| {
+                let handle = ScrollHandle::default();
+                if let Some(left) = cx
+                    .try_global::<ScrollMemory>()
+                    .and_then(|memory| memory.0.get(&key).copied())
+                {
+                    handle.set_offset(left);
+                }
+                handle
+            })
             .read(cx)
             .clone();
+        // Where the list is at this frame is where it will be put back.
+        cx.default_global::<ScrollMemory>()
+            .0
+            .insert(self.id.clone(), handle.offset());
 
         // The caller's outer layout styles move onto the pane wrapper
         // (computed BEFORE the content overrides below are applied).
@@ -567,7 +594,7 @@ mod tests {
     use gpui_kit::test::{TestEventExt, TestWindowExt};
     use gpui_kit::InputEvent as _;
     use gpui_kit::{
-        AnyWindowHandle, App, AppContext, Bounds, Context, InteractiveElement, IntoElement,
+        AnyWindowHandle, App, AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement,
         ParentElement, Pixels, Point, Render, ScrollDelta, SharedString,
         Styled, TestAppContext, Window, WindowBounds, WindowOptions,
         div, point, px, size,
@@ -577,10 +604,15 @@ mod tests {
     /// A view whose whole body is one smooth-scroll list of tall rows.
     struct TallList {
         rows: usize,
+        /// False: the list is not in the tree this frame.
+        shown: bool,
     }
 
     impl Render for TallList {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            if !self.shown {
+                return div().into_any_element();
+            }
             smooth_scroll_list("test-scroll")
                 .size_full()
                 .flex()
@@ -594,26 +626,28 @@ mod tests {
                         // Register the row for the harness's queries.
                         .test_support()
                 }))
+                .into_any_element()
         }
     }
 
-    fn open_tall_list(cx: &mut TestAppContext, rows: usize) -> AnyWindowHandle {
+    fn open_tall_list(cx: &mut TestAppContext, rows: usize) -> (AnyWindowHandle, Entity<TallList>) {
         let bounds = Bounds {
             origin: Point::default(),
             size: size(px(400.0), px(300.0)),
         };
         cx.update(|cx| {
             gpui_kit::init(cx);
+            let list = cx.new(|_| TallList { rows, shown: true });
             let (window, _) = gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     ..Default::default()
                 },
                 cx,
-                |_, cx| cx.new(|_| TallList { rows }),
+                |_, _| list.clone(),
             )
             .expect("open test window");
-            window
+            (window, list)
         })
     }
 
@@ -623,9 +657,62 @@ mod tests {
         window.find("row-0").bounds().origin.y
     }
 
+    /// A list that unmounts and comes back — a page that takes the window
+    /// over unmounts the launcher, and mounts it again on the way back —
+    /// continues where it was left instead of jumping to its top.
+    #[gpui_kit::test]
+    fn a_list_that_comes_back_continues_where_it_was_left(cx: &mut TestAppContext) {
+        let (window, list) = open_tall_list(cx, 60);
+        let _ = cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let position = window.find("row-2").bounds().center();
+            let wheel = |window: &mut Window, cx: &mut App| {
+                window.pointer_move(position, None, cx);
+                window.dispatch_event(
+                    gpui_kit::ScrollEvent {
+                        position,
+                        delta: ScrollDelta::Lines(point(0.0, -3.0)),
+                        ..Default::default()
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.render_frame(cx);
+            };
+            for _ in 0..3 {
+                wheel(window, cx);
+            }
+            // Let the glide settle.
+            let mut top = window.find("row-0").bounds().origin.y;
+            for _ in 0..400 {
+                window.render_frame(cx);
+                let next = window.find("row-0").bounds().origin.y;
+                if next == top {
+                    break;
+                }
+                top = next;
+            }
+            assert!(top < px(-60.0), "the list scrolled down (top={top:?})");
+
+            // Away for a few frames — its scroll state goes with it — and
+            // back.
+            list.update(cx, |list, _| list.shown = false);
+            for _ in 0..3 {
+                window.render_frame(cx);
+            }
+            list.update(cx, |list, cx| {
+                list.shown = true;
+                cx.notify();
+            });
+            window.render_frame(cx);
+            let back = window.find("row-0").bounds().origin.y;
+            assert_eq!(back, top, "the list is where it was left");
+        });
+    }
+
     #[gpui_kit::test]
     fn wheel_notch_glides_instead_of_jumping(cx: &mut TestAppContext) {
-        let window = open_tall_list(cx, 60);
+        let (window, _) = open_tall_list(cx, 60);
         // 60 rows × 40px = 2400px of content in a 300px viewport.
         let _ = cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
@@ -669,7 +756,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn notches_accumulate_and_clamp_at_the_end(cx: &mut TestAppContext) {
-        let window = open_tall_list(cx, 60);
+        let (window, _) = open_tall_list(cx, 60);
         let _ = cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
 
@@ -742,7 +829,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn scrollbar_thumb_drag_moves_the_list(cx: &mut TestAppContext) {
-        let window = open_tall_list(cx, 60);
+        let (window, _) = open_tall_list(cx, 60);
         let _ = cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
 

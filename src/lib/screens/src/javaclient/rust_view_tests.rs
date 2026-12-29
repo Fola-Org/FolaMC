@@ -1,16 +1,20 @@
 //! The Rust screens drawn without a window: no account, no connection.
 
 use std::process::{Command, Stdio};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{px, size, Entity, TestAppContext, VisualTestContext};
 
 use super::dialogs::CreatePage;
+use super::modpage::empty_item;
 use super::launch::LiveGame;
 use super::rust_job::{JobKind, JobPhase, JobProgress, JobStep, Question, RustJob};
 use super::rust_play::Started;
+use super::update_popup::DownloadState;
 use super::{engine, JavaClientView};
+use crate::launcher::java::catalog::CatalogItem;
 use crate::launcher::rust::instances;
 use crate::nav::RootNav;
 use folamc_ui_kit::assets::Engine;
@@ -160,6 +164,52 @@ fn a_job_in_the_pill_wakes_the_client_only_when_it_moved(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+fn a_project_page_takes_the_window_over_and_gives_it_back(cx: &mut TestAppContext) {
+    let (view, cx) = open_rust(cx);
+    let item = Rc::new(CatalogItem { id: "zoom".into(), title: "Zoom".into(), ..empty_item() });
+    view.update(cx, |view, cx| view.open_mod_page(item, cx));
+    draw(cx);
+    view.read_with(cx, |view, _| {
+        let page = &view.mod_page.motion;
+        assert!(page.open && !page.closing, "the page is up, in its own right");
+    });
+    // Back: on its way out it is still mounted (Discover is not yet), and
+    // it leaves once its exit has played.
+    view.update(cx, |view, cx| {
+        view.close_mod_page(cx);
+        assert!(view.mod_page.motion.open && view.mod_page.motion.closing);
+    });
+    let give_up = Instant::now() + Duration::from_secs(5);
+    while view.read_with(cx, |view, _| view.mod_page.motion.open) {
+        assert!(Instant::now() < give_up, "the page leaves once its exit has played");
+        draw(cx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[gpui_kit::test]
+fn the_update_page_takes_the_window_over_and_forgets_what_it_held(cx: &mut TestAppContext) {
+    let (view, cx) = open_rust(cx);
+    view.update(cx, |view, cx| view.open_update_popup(cx));
+    draw(cx);
+    view.read_with(cx, |view, _| {
+        assert!(view.update_popup.motion.open && !view.update_popup.motion.closing);
+    });
+    view.update(cx, |view, cx| view.close_update_popup(cx));
+    let give_up = Instant::now() + Duration::from_secs(5);
+    while view.read_with(cx, |view, _| view.update_popup.motion.open) {
+        assert!(Instant::now() < give_up, "the page leaves once its exit has played");
+        draw(cx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    view.read_with(cx, |view, _| {
+        assert!(view.update_popup.notes.is_none());
+        assert!(matches!(view.update_popup.download, DownloadState::Idle));
+        assert!(!view.update_popup.menu_open);
+    });
+}
+
+#[gpui_kit::test]
 fn a_failed_job_shows_its_error_until_it_is_closed(cx: &mut TestAppContext) {
     let (view, cx) = open_rust(cx);
     let mut job = RustJob::new(JobKind::Prepare, "pack", "Pack", 0.0);
@@ -212,8 +262,13 @@ fn a_crash_is_told_and_other_games_are_watched_too(cx: &mut TestAppContext) {
         }
     });
 
+    // The poll says whether something changed, not whether a game still
+    // runs: wait for both games to be gone.
     let give_up = Instant::now() + Duration::from_secs(20);
-    while view.update(cx, |view, cx| view.poll_live_games(cx)) {
+    while view.update(cx, |view, cx| {
+        view.poll_live_games(cx);
+        view.live_games.of(Engine::Rust).values().any(LiveGame::is_running)
+    }) {
         assert!(Instant::now() < give_up, "the games ended long ago");
         std::thread::sleep(Duration::from_millis(20));
     }

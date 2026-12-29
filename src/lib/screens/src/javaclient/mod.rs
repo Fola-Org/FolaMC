@@ -44,6 +44,7 @@ pub(super) mod launch;
 mod modpack;
 mod modpack_groupselect;
 mod modpage;
+mod page;
 mod preparing;
 mod rust_console;
 mod rust_content;
@@ -71,6 +72,7 @@ use launch::{Launches, LiveGame, ProfileEditor};
 use modpack::{ExportDialog, ModpackJob};
 use modpage::{ModPage, UpdateCheck};
 use rust_content::RustContent;
+use page::PageMotion;
 use rust_job::{JobPhase, RustJob};
 use settings::SettingsState;
 use skin3d::SkinTexture;
@@ -666,9 +668,6 @@ pub struct JavaClientView {
     // The update popup — the whole update menu (see `update_popup`).
     update_popup: update_popup::UpdatePopup,
     engine: Engine,
-    settings_panel_t: M3Motion,
-    /// The Settings back arrow is held down (press feedback).
-    settings_back_pressed: bool,
     /// Expressive slide/fade for switching sections from the Settings menu.
     /// Sampled only while the page is open and the spring is unsettled.
     settings_section_t: M3Motion,
@@ -1167,8 +1166,6 @@ impl JavaClientView {
             engine: engine::from_settings(stored.engine.as_deref()),
             settings: SettingsState::new(stored),
             update_popup: update_popup::UpdatePopup::default(),
-            settings_panel_t: M3Motion::spatial(0.0, now),
-            settings_back_pressed: false,
             settings_section_t: M3Motion::spatial(1.0, now),
             settings_section_dir: 1.0,
             home_bg: home_bg::HomeBackground::new(0x2A10_F3C1 & 0xFFFF, now),
@@ -1301,7 +1298,7 @@ impl JavaClientView {
     /// The Settings page wins over the tab underneath it while it is open.
     fn presence_activity(&self) -> crate::launcher::discord::Activity {
         use crate::launcher::discord::Activity;
-        if self.settings.open {
+        if self.settings.motion.open {
             return Activity::settings(settings::nav::title(self.engine, self.settings.section));
         }
         match self.selected_nav {
@@ -1996,20 +1993,30 @@ impl JavaClientView {
                 animating = true;
             }
         }
-        // The Settings page entrance spring and the section-switch slide
-        // (sampled only while the page is open and a spring is unsettled —
-        // settled frames request nothing).
-        if self.settings.open {
-            for m in [&mut self.settings_panel_t, &mut self.settings_section_t] {
-                let _ = m.sample(now_ms);
-                if m.unsettled {
-                    animating = true;
-                }
+        // The pages that take the window over (Settings, Update, a
+        // Discover project's page) slide on their own springs; a page whose
+        // exit has played unmounts here, and the launcher mounts again.
+        let update_was_open = self.update_popup.motion.open;
+        for page in [
+            &mut self.settings.motion,
+            &mut self.update_popup.motion,
+            &mut self.mod_page.motion,
+        ] {
+            if page.tick(now_ms) {
+                animating = true;
             }
-            // Back was pressed and the exit spring has settled: unmount.
-            if self.settings.closing && !self.settings_panel_t.unsettled {
-                self.settings.open = false;
-                self.settings.closing = false;
+        }
+        // The Update page out of the tree drops what it held: the
+        // releases, the notes, a download.
+        if update_was_open && !self.update_popup.motion.open {
+            self.forget_update_popup();
+        }
+        // The Settings page's section-switch slide (sampled only while the
+        // page is open and the spring is unsettled — settled frames request
+        // nothing).
+        if self.settings.motion.open {
+            let _ = self.settings_section_t.sample(now_ms);
+            if self.settings_section_t.unsettled {
                 animating = true;
             }
         }
@@ -3634,7 +3641,7 @@ impl Render for JavaClientView {
         // circle is the real animated M3E indicator — it only spins while
         // frames keep coming, so a loading mod page (or its update check)
         // keeps the loop alive too.
-        let mod_page_live = (self.mod_page.open && self.mod_page.files.is_none()
+        let mod_page_live = (self.mod_page.motion.open && self.mod_page.files.is_none()
             && self.mod_page.error.is_none())
             || self.mod_page.busy.is_some()
             || self.update_check.checking
@@ -3668,14 +3675,14 @@ impl Render for JavaClientView {
         // runs while a check is in flight, and the "Update source" line
         // slides in for a moment after the channel switched — both are
         // time-driven, so they need frames for exactly those windows.
-        let update_live = self.settings.open
+        let update_live = self.settings.motion.open
             && (self.settings.update.checking
                 || (self.settings.update.source_switched_ms > 0.0
                     && now_ms - self.settings.update.source_switched_ms < 600.0));
         // The update popup animates on its own clock: the running line
         // runs while a check is in flight and the pages' entrances play
         // for a moment after each page change.
-        let update_popup_live = self.update_popup.open
+        let update_popup_live = self.update_popup.motion.open
             && (self.update_popup.page == update_popup::Page::Checking
                 || now_ms - self.update_popup.entered_ms < 900.0
                 // The notes slide-over's running line while patches.md
@@ -3739,7 +3746,11 @@ impl Render for JavaClientView {
         // button and every dropdown menu used to stay mounted under the
         // page, and pointer events fell through to them. When they close,
         // the launcher UI mounts right back.
-        let chrome_destroyed = self.settings.open
+        let chrome_destroyed = self.settings.motion.open
+            // The Update page and a Discover project's page are pages of
+            // their own too (`page`): the launcher beneath them unmounts.
+            || self.update_popup.motion.open
+            || self.mod_page.motion.open
             || self.dialogs.version_picker_open
             || (self.console_fullscreen && self.open_instance.is_some());
         let (topbar, rail, center): (AnyElement, AnyElement, AnyElement) = if chrome_destroyed {
@@ -3886,8 +3897,21 @@ impl Render for JavaClientView {
         // Fullscreen Settings page: mounts between the client content and
         // the dialogs, so the account manager (opened from Settings ▸ Account)
         // still paints above it.
-        let settings_page = if self.settings.open {
+        let settings_page = if self.settings.motion.open {
             self.render_settings(window, cx).into_any_element()
+        } else {
+            div().into_any_element()
+        };
+        // The Update page (Settings ▸ Update — "Check for updates") and a
+        // Discover project's page: pages in their own right, mounted like
+        // the Settings page — in flow, under the dialogs they open.
+        let update_page = if self.update_popup.motion.open {
+            self.render_update_popup(window, cx)
+        } else {
+            div().into_any_element()
+        };
+        let mod_page = if self.mod_page.motion.open {
+            self.render_mod_page(window, cx)
         } else {
             div().into_any_element()
         };
@@ -3971,11 +3995,6 @@ impl Render for JavaClientView {
         };
         let rust_dialogs = self.render_rust_dialogs(window, cx);
         // The Discover mod page (opened by a mod's Install button).
-        let mod_page_dialog = if self.mod_page.open {
-            self.render_mod_page(window, cx).into_any_element()
-        } else {
-            div().into_any_element()
-        };
         // The "Mod updates" dialog (the details Mods tab's check).
         let update_check_dialog = if self.update_check.open {
             self.render_update_check_dialog(window, cx)
@@ -4025,14 +4044,6 @@ impl Render for JavaClientView {
         // rule as the join dialog above.
         let leave_beta_confirm_dialog = if self.settings.leave_beta_confirm_open {
             self.render_leave_beta_confirm_dialog(window, cx)
-                .into_any_element()
-        } else {
-            div().into_any_element()
-        };
-        // The update popup (Settings ▸ Update — "Check for updates").
-        // Paints above the Settings page, like the confirms above.
-        let update_popup = if self.update_popup.open {
-            self.render_update_popup(window, cx)
                 .into_any_element()
         } else {
             div().into_any_element()
@@ -4095,7 +4106,9 @@ impl Render for JavaClientView {
                     && !this.dialogs.icon_editor_open
                     && !this.dialogs.add_account_open
                     && this.skin_state.draft.is_none()
-                    && !this.settings.open
+                    && !this.settings.motion.open
+                    && !this.update_popup.motion.open
+                    && !this.mod_page.motion.open
                 {
                     this.open_create_dialog(cx);
                 }
@@ -4174,12 +4187,13 @@ impl Render for JavaClientView {
                 ),
             )
             .child(settings_page)
+            .child(update_page)
+            .child(mod_page)
             .child(console_fullscreen)
             .children(gallery_viewer)
             .child(java_remove_dialog)
             .child(beta_confirm_dialog)
             .child(leave_beta_confirm_dialog)
-            .child(update_popup)
             .child(add_account_dialog)
             .child(destination_dialog)
             .child(create_dialog)
@@ -4193,7 +4207,6 @@ impl Render for JavaClientView {
             // the top bar's pill (above the page, under the notifications).
             .child(self.render_rust_job_ghost())
             .child(profile_editor_dialog)
-            .child(mod_page_dialog)
             .children(rust_dialogs)
             .child(update_check_dialog)
             .child(modpack_job_dialog)

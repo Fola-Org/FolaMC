@@ -270,10 +270,8 @@ fn clear_dir_contents(dir: &Path) -> anyhow::Result<u64> {
 // ─── View state ────────────────────────────────────────────────────────────
 
 pub(super) struct SettingsState {
-    pub open: bool,
-    /// Back was pressed: the panel spring is on its way out and the page
-    /// unmounts once it settles (see the motion tick).
-    pub closing: bool,
+    /// The page's way in and out (see `page`): mounted while `open`.
+    pub motion: PageMotion,
     pub section: usize,
     /// Live copy of `settings.json`; every control edits + persists this.
     pub data: LauncherSettings,
@@ -433,8 +431,7 @@ pub(super) struct UpdateUi {
 impl SettingsState {
     pub(super) fn new(data: LauncherSettings) -> Self {
         Self {
-            open: false,
-            closing: false,
+            motion: PageMotion::default(),
             section: SECTION_ACCOUNT,
             data,
             storage: None,
@@ -630,16 +627,13 @@ impl JavaClientView {
         self.tile_drop_anim = None;
         self.banner_hold = None;
         self.banner_drag = None;
-        self.settings.open = true;
-        self.settings.closing = false;
+        self.settings.motion.show(now);
         self.settings.section = nav::available(self.engine, section);
         // Reload from disk so the page always edits the persisted truth.
         self.settings.data = crate::launcher::data::load_settings().unwrap_or_default();
         self.settings.reset_live_controls();
         self.settings.storage = None;
         self.settings.status = None;
-        self.settings_panel_t = M3Motion::spatial(0.0, now);
-        self.settings_panel_t.set_target(1.0, now);
         // The first section is already on screen; don't slide it again.
         self.settings_section_t = M3Motion::spatial(1.0, now);
         self.settings_section_dir = 1.0;
@@ -673,8 +667,7 @@ impl JavaClientView {
         // unmounts it once the spring settles. Before this the page was
         // dropped on the same frame, so Back never animated.
         let now = self.now_ms();
-        self.settings.closing = true;
-        self.settings_panel_t.set_target(0.0, now);
+        self.settings.motion.hide(now);
         self.sync_discord_presence();
         cx.notify();
     }
@@ -2041,7 +2034,7 @@ impl JavaClientView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let now = self.now_ms();
-        let panel_p = self.settings_panel_t.sample(now).clamp(0.0, 1.0);
+        let panel_p = self.settings.motion.at(now);
 
         let top = div()
             .w_full()
@@ -2052,40 +2045,14 @@ impl JavaClientView {
             .items_center()
             .gap(rem(12.0))
             .px(rem(24.0))
-            .child(
-                // Press feedback for the back arrow: a round state layer
-                // lights up and the icon dips while the button is held,
-                // then the page slides out on release.
-                div()
-                    .id("java-settings-back-press")
-                    .rounded_full()
-                    .when(self.settings_back_pressed, |el| {
-                        el.bg(color(ColorRole::ON_SURFACE).opacity(0.10))
-                    })
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.settings_back_pressed = true;
-                            cx.notify();
-                        }),
-                    )
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.settings_back_pressed = false;
-                            cx.notify();
-                        }),
-                    )
-                    .child(
-                        IconButton::new(
-                            "java-settings-back",
-                            button_icon("arrow_back"),
-                            "Back to the launcher",
-                        )
-                        .button_size(ButtonSize::Small)
-                        .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
-                    ),
-            )
+            .child(super::page::back_arrow(
+                "java-settings-back",
+                "Back to the launcher",
+                self.settings.motion.back_pressed,
+                |this| &mut this.settings.motion,
+                |this, cx| this.close_settings(cx),
+                cx,
+            ))
             .child(
                 m3_type(div(), TypeRole::TitleLarge)
                     .text_color(color(ColorRole::ON_SURFACE))
@@ -2123,72 +2090,24 @@ impl JavaClientView {
         // whole launcher).
         let frosty_page = self.settings.data.appearance.frosty_glass
             && self.settings.data.appearance.frosty.blur_settings_page;
-        let page_bg = if frosty_page {
-            color(ColorRole::SURFACE).opacity(0.42)
-        } else {
-            color(ColorRole::SURFACE)
-        };
-
-        let page_body = if frosty_page {
-            // The frosted pane is the page's background layer (absolute,
-            // first child = painted under): the whole page as one glass
-            // following the window's shape, tinted for the theme; the
-            // translucent surface rides over it.
+        let frost = frosty_page.then(|| {
             div()
-                .size_full()
-                .relative()
-                .child(div().absolute().inset_0().child(
-                    self.frost_bg.render_page(
-                        &self.settings.data.appearance.frosty,
-                        frosty::light_theme(),
-                    ),
+                .child(self.frost_bg.render_page(
+                    &self.settings.data.appearance.frosty,
+                    frosty::light_theme(),
                 ))
-                .child(
-                    div()
-                        .size_full()
-                        .bg(page_bg)
-                        .flex()
-                        .flex_col()
-                        .child(top)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_h_0()
-                                .w_full()
-                                .flex()
-                                .flex_row()
-                                .child(nav)
-                                .child(content),
-                        ),
-                )
-        } else {
-            div()
-                .size_full()
-                .bg(page_bg)
-                .flex()
-                .flex_col()
-                .child(top)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .flex()
-                        .flex_row()
-                        .child(nav)
-                        .child(content),
-                )
-        };
+                .into_any_element()
+        });
+        let body = div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_row()
+            .child(nav)
+            .child(content);
 
-        page_body
-            .absolute()
-            .inset_0()
-            // Shared axis: the page slides in from the right and fades up
-            // as it opens, and slides back out to the right as it closes
-            // (the same spring drives panel_p both ways).
-            .opacity(panel_p.clamp(0.0, 1.0))
-            .ml(px(40.0 * (1.0 - panel_p)))
-            .into_any_element()
+        super::page::frame(panel_p, frost, top, body)
     }
 
     /// The left navigation column: one subheader + item list per group.

@@ -46,7 +46,8 @@ impl Page {
 /// The popup's state.
 #[derive(Debug)]
 pub(super) struct UpdatePopup {
-    pub open: bool,
+    /// The page's way in and out (see `page`): mounted while `open`.
+    pub motion: PageMotion,
     pub page: Page,
     /// The channel being read — the launcher's effective channel when
     /// the popup opened.
@@ -291,7 +292,7 @@ impl RefreshSpin {
 impl Default for UpdatePopup {
     fn default() -> Self {
         Self {
-            open: false,
+            motion: PageMotion::default(),
             page: Page::Checking,
             channel: crate::launcher::update::UpdateChannel::Release,
             releases: Vec::new(),
@@ -402,22 +403,30 @@ impl JavaClientView {
         self.update_popup.download = DownloadState::Idle;
         self.update_popup.progress = None;
         self.update_popup.refresh_spin = RefreshSpin::IDLE;
-        self.update_popup.open = true;
+        self.update_popup.motion.show(now);
         self.update_popup.enter(Page::Checking, now);
         self.update_popup_check(cx);
     }
 
     pub(super) fn close_update_popup(&mut self, cx: &mut Context<Self>) {
-        self.update_popup.open = false;
+        // The page slides out with what it shows; what it holds (the
+        // releases, the notes, a download) is dropped when it has left, and
+        // the next opening starts clean.
+        let now = self.now_ms();
+        self.update_popup.motion.hide(now);
         self.update_popup.menu_open = false;
+        cx.notify();
+    }
+
+    /// What the page leaves behind once it is out of the tree.
+    pub(super) fn forget_update_popup(&mut self) {
         self.update_popup.notes = None;
         self.update_popup.notes_closing_ms = None;
-        // A download still running is dropped when it lands (the guard
-        // below); the page itself forgets it at once.
+        // A download still running is dropped when it lands (the guard in
+        // the download task).
         self.update_popup.download = DownloadState::Idle;
         self.update_popup.progress = None;
         self.update_popup.refresh_spin = RefreshSpin::IDLE;
-        cx.notify();
     }
 
     /// Open a release's notes in the slide-over. The Notice is already in
@@ -637,7 +646,8 @@ impl JavaClientView {
             this.update(cx, |this, cx| {
                 // The popup may have moved on (Back) while the download
                 // ran; a finished download for another target is dropped.
-                if !this.update_popup.open
+                if !this.update_popup.motion.open
+                    || this.update_popup.motion.closing
                     || this.update_popup.target.as_ref().map(|t| t.verid) != Some(verid)
                     || this.update_popup.page != Page::Downloading
                 {
@@ -755,6 +765,12 @@ pub const UPDATE_MENU_WIDTH: f32 = 320.0;
 
 /// The page entrance: slides in from the right and fades up on the fast
 /// expressive spring, the overshoot giving it a small recoil.
+/// How tall the page's scroll areas (the list, the notes) may be: the
+/// window under the top row, the body's padding and the headline.
+fn page_room(window: &Window) -> f32 {
+    (f32::from(window.viewport_size().height) - 170.0).max(240.0)
+}
+
 fn page_enter(page: Page, generation: u64, el: Div) -> AnyElement {
     let token = folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_SPATIAL;
     let anim = gpui_kit::Animation::new(std::time::Duration::from_millis(token.duration_ms))
@@ -803,7 +819,7 @@ impl JavaClientView {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> AnyElement {
         let view = cx.entity().downgrade();
         let now = self.now_ms();
         // The facts the navbar needs, copied out before the page renderers
@@ -846,20 +862,10 @@ impl JavaClientView {
             }
         };
 
-        // The navbar: Back · Refresh · … · Update ▾.
-        let mut back = material_button("java-update-back", ButtonVariant::Text)
-            .icon(button_icon("arrow_back"))
-            .child("Back");
-        // Back leaves the notes slide-over first, then the popup.
-        back = back.on_click(cx.listener(|this, _, _, cx| {
-            if this.update_popup.notes.is_some() {
-                this.close_notes(cx);
-            } else {
-                this.close_update_popup(cx);
-            }
-        }));
+        // The top row: the back arrow, the page's name, then Refresh and
+        // the Update split button at the right.
         // Refresh: the arrow turns while the check runs (the spin's clock
-        // is the popup's own), so the click has a visible consequence.
+        // is the page's own), so the click has a visible consequence.
         let spin_angle = self.update_popup.refresh_spin.angle(now) % 360.0;
         let mut refresh = material_button("java-update-refresh", ButtonVariant::Text)
             .icon(button_icon("refresh").rotate(spin_angle.to_radians()))
@@ -919,32 +925,82 @@ impl JavaClientView {
             this.update_popup_toggle_menu(*open, cx);
         }));
 
-        let navbar = div()
+        let top = div()
+            .w_full()
+            .h(px(72.0))
+            .flex_shrink_0()
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(6.0))
-            .child(back)
-            .child(refresh)
+            .gap(rem(12.0))
+            .px(rem(24.0))
+            .child(super::page::back_arrow(
+                "java-update-back",
+                // Back leaves the notes slide-over first, then the page;
+                // the arrow says where the page leads.
+                if notes_open { "Back to the releases" } else { "Back to settings" },
+                self.update_popup.motion.back_pressed,
+                |this| &mut this.update_popup.motion,
+                |this, cx| {
+                    if this.update_popup.notes.is_some() {
+                        this.close_notes(cx);
+                    } else {
+                        this.close_update_popup(cx);
+                    }
+                },
+                cx,
+            ))
+            .child(
+                m3_type(div(), TypeRole::TitleLarge)
+                    .text_color(color(ColorRole::ON_SURFACE))
+                    .child("Update"),
+            )
             .child(div().flex_1())
+            .child(refresh)
             .child(update)
             .child(dropdown);
 
-        MaterialDialog::new("java-update-popup")
-            .size(DialogSize::Large)
-            .width(POPUP_WIDTH)
-            .headline(headline)
-            .close_button("Close")
-            .animation(DialogAnimation::SlideUp)
-            .modal(self.update_popup.open)
-            .content(dialog_content(body))
-            .action(navbar)
-            .on_dismiss({
-                let view = view.clone();
-                move |_window, cx| {
-                    let _ = view.update(cx, |this, cx| this.close_update_popup(cx));
-                }
-            })
+        // The body: the page's headline over its content, as wide as the
+        // popup was. The list and the notes scroll in their own area (its
+        // room is the page's), so the page itself does not scroll.
+        let body = div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .px(rem(28.0))
+            .py(rem(20.0))
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(POPUP_WIDTH))
+                    .mx_auto()
+                    .flex()
+                    .flex_col()
+                    .gap(rem(14.0))
+                    .child(
+                        m3_type(div(), TypeRole::HeadlineSmall)
+                            .text_color(color(ColorRole::ON_SURFACE))
+                            .child(headline),
+                    )
+                    .child(body),
+            );
+
+        // Frosty Glass ▸ "frost the Settings page": the Update page is of
+        // the Settings pages, and takes the same glass.
+        let frost_on = self.settings.data.appearance.frosty_glass
+            && self.settings.data.appearance.frosty.blur_settings_page;
+        let frost = frost_on.then(|| {
+            div()
+                .child(self.frost_bg.render_page(
+                    &self.settings.data.appearance.frosty,
+                    frosty::light_theme(),
+                ))
+                .into_any_element()
+        });
+        let at = self.update_popup.motion.at(now);
+        super::page::frame(at, frost, top, body)
     }
 
     /// Page 1: the running line under "Checking Releases of …".
@@ -997,7 +1053,7 @@ impl JavaClientView {
         // intro until the new list lands; a failed one says so in place.
         let refreshing = self.update_popup.refresh_spin.running();
         let refresh_error = self.update_popup.error.clone();
-        let room = (f32::from(window.viewport_size().height) - 300.0).max(240.0);
+        let room = page_room(window);
         let mut list = div().flex().flex_col().gap(px(10.0)).w_full().pb(px(4.0));
         for (step, release) in releases.into_iter().enumerate() {
             let verid = release.verid;
@@ -1264,7 +1320,7 @@ impl JavaClientView {
         let Some(notes) = self.update_popup.notes.clone() else {
             return div().into_any_element();
         };
-        let room = (f32::from(window.viewport_size().height) - 300.0).max(240.0);
+        let room = page_room(window);
         let verid = notes.verid;
         let reading: AnyElement = if notes.loading {
             div()

@@ -512,7 +512,7 @@ impl JavaClientView {
             },
             move |this, result, cx| match result {
                 Ok(pack) => {
-                    this.mod_page.open = false;
+                    this.close_mod_page(cx);
                     let hint = match pack.enabled {
                         Some(false) => " Turn it on in the instance's page.",
                         _ => "",
