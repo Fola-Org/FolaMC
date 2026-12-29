@@ -3577,7 +3577,9 @@ impl Render for JavaClientView {
                 || matches!(
                     self.update_popup.download,
                     update_popup::DownloadState::Running { .. }
-                ));
+                )
+                // The Refresh arrow's spin and its ease to a stop.
+                || self.update_popup.refresh_spin.moving(now_ms));
         if animating
             || games_live
             || rust_job_live

@@ -69,6 +69,9 @@ pub(super) struct UpdatePopup {
     pub generation: u64,
     /// The Update ▾ dropdown, open.
     pub menu_open: bool,
+    /// The Refresh icon's spin: running while a check is in flight, then
+    /// easing to a stop.
+    pub refresh_spin: RefreshSpin,
     /// The slide-over reading a release's notes, when open.
     pub notes: Option<NotesView>,
     /// The running download's progress cell, read every frame.
@@ -212,6 +215,76 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
+/// The Refresh icon's spin. While a check runs the icon turns at a steady
+/// rate; when the check lands it eases on to the next whole turn and stops,
+/// so the arrow never freezes mid-way round.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RefreshSpin {
+    /// When the running (or last) check started.
+    pub started_ms: f64,
+    /// When it landed — the spin settles from here.
+    pub finished_ms: Option<f64>,
+}
+
+/// One turn of the Refresh icon while a check runs.
+pub const SPIN_TURN_MS: f64 = 720.0;
+/// How long the spin takes to ease to a stop after the check lands.
+pub const SPIN_SETTLE_MS: f64 = 360.0;
+
+impl RefreshSpin {
+    /// No check has run: the arrow rests.
+    pub const IDLE: Self = Self {
+        started_ms: 0.0,
+        finished_ms: None,
+    };
+
+    pub fn start(now_ms: f64) -> Self {
+        Self {
+            started_ms: now_ms,
+            finished_ms: None,
+        }
+    }
+
+    /// The check landed (or failed): settle from wherever the arrow is.
+    pub fn finish(&mut self, now_ms: f64) {
+        if self.finished_ms.is_none() && self.started_ms > 0.0 {
+            self.finished_ms = Some(now_ms);
+        }
+    }
+
+    /// A check is in flight.
+    pub fn running(&self) -> bool {
+        self.started_ms > 0.0 && self.finished_ms.is_none()
+    }
+
+    /// The angle the arrow is drawn at, in degrees (any size; a whole
+    /// number of turns is the resting look).
+    pub fn angle(&self, now_ms: f64) -> f32 {
+        let travelled = |t: f64| 360.0 * ((t - self.started_ms) / SPIN_TURN_MS).max(0.0);
+        match (self.started_ms, self.finished_ms) {
+            (0.0, _) => 0.0,
+            (_, None) => travelled(now_ms) as f32,
+            (_, Some(fin)) => {
+                let from = travelled(fin);
+                let to = (from / 360.0).ceil() * 360.0;
+                let t = ((now_ms - fin) / SPIN_SETTLE_MS).clamp(0.0, 1.0);
+                // Standard decelerate: fast at first, slowing into rest.
+                let eased = 1.0 - (1.0 - t).powi(3);
+                (from + (to - from) * eased) as f32
+            }
+        }
+    }
+
+    /// Whether the arrow still moves at `now_ms` (frames must keep coming).
+    pub fn moving(&self, now_ms: f64) -> bool {
+        match (self.started_ms, self.finished_ms) {
+            (0.0, _) => false,
+            (_, None) => true,
+            (_, Some(fin)) => now_ms - fin < SPIN_SETTLE_MS,
+        }
+    }
+}
+
 impl Default for UpdatePopup {
     fn default() -> Self {
         Self {
@@ -226,6 +299,7 @@ impl Default for UpdatePopup {
             entered_ms: 0.0,
             generation: 0,
             menu_open: false,
+            refresh_spin: RefreshSpin::IDLE,
             notes: None,
             progress: None,
         }
@@ -323,6 +397,7 @@ impl JavaClientView {
         self.update_popup.notes = None;
         self.update_popup.download = DownloadState::Idle;
         self.update_popup.progress = None;
+        self.update_popup.refresh_spin = RefreshSpin::IDLE;
         self.update_popup.open = true;
         self.update_popup.enter(Page::Checking, now);
         self.update_popup_check(cx);
@@ -336,6 +411,7 @@ impl JavaClientView {
         // below); the page itself forgets it at once.
         self.update_popup.download = DownloadState::Idle;
         self.update_popup.progress = None;
+        self.update_popup.refresh_spin = RefreshSpin::IDLE;
         cx.notify();
     }
 
@@ -423,9 +499,21 @@ impl JavaClientView {
 
     /// Read the channel's release page; the list follows when it lands.
     pub(super) fn update_popup_check(&mut self, cx: &mut Context<Self>) {
-        self.update_popup.enter(Page::Checking, self.now_ms());
+        let now = self.now_ms();
+        // Refreshing with the list already on screen keeps it there: the
+        // arrow spins and a running line slides under the list, instead of
+        // the page flicking back to "Checking" and forth again. The first
+        // open (no releases yet) shows the Checking page as before.
+        let keeps_list =
+            self.update_popup.page == Page::List && !self.update_popup.releases.is_empty();
+        if !keeps_list {
+            self.update_popup.enter(Page::Checking, now);
+        } else {
+            self.update_popup.menu_open = false;
+        }
         self.update_popup.error = None;
         self.update_popup.notes = None;
+        self.update_popup.refresh_spin = RefreshSpin::start(now);
         cx.notify();
         let channel = self.update_popup.channel;
         cx.spawn(async move |this, cx| {
@@ -438,6 +526,7 @@ impl JavaClientView {
                 .await;
             this.update(cx, |this, cx| {
                 let now = this.now_ms();
+                this.update_popup.refresh_spin.finish(now);
                 match index {
                     Ok(index) => {
                         this.update_popup.releases = index.releases;
@@ -651,6 +740,10 @@ impl JavaClientView {
 
 // ─── Rendering ─────────────────────────────────────────────────────────────
 
+/// The Update menu's width: its longest label ("Update to selected version")
+/// with room for the leading icon and the trailing check.
+pub const UPDATE_MENU_WIDTH: f32 = 320.0;
+
 /// The page entrance: slides in from the right and fades up on the fast
 /// expressive spring, the overshoot giving it a small recoil.
 fn page_enter(page: Page, generation: u64, el: Div) -> AnyElement {
@@ -670,7 +763,7 @@ fn page_enter(page: Page, generation: u64, el: Div) -> AnyElement {
 
 /// A card's entrance: a beat behind the page, then it rises in on the
 /// bouncy spring. `step` staggers the cards (40 ms each, capped).
-fn card_enter(verid: u64, generation: u64, step: usize, el: Stateful<Div>) -> AnyElement {
+fn card_enter(verid: u64, generation: u64, step: usize, el: impl IntoElement) -> AnyElement {
     const STEP_MS: u64 = 40;
     const MAX_STEPS: u64 = 6;
     let delay = (step as u64).min(MAX_STEPS) * STEP_MS;
@@ -679,19 +772,21 @@ fn card_enter(verid: u64, generation: u64, step: usize, el: Stateful<Div>) -> An
         gpui_kit::Animation::new(std::time::Duration::from_millis(delay + token.duration_ms))
             .with_easing(folamc_ui_kit::xml::motion::easing(token));
     let gate = (delay as f32 / (delay + token.duration_ms) as f32).clamp(0.0, 0.9);
-    el.id(SharedString::from(format!(
-        "java-update-card-{verid}-{generation}"
-    )))
-    .with_animation("java-update-card-enter", anim, move |el, delta| {
-        let grown = if gate > 0.0 {
-            (delta - gate) / (1.0 - gate)
-        } else {
-            delta
-        };
-        el.opacity(grown.clamp(0.0, 1.0))
-            .mt(px(16.0 * (1.0 - grown.max(0.0))))
-    })
-    .into_any_element()
+    div()
+        .id(SharedString::from(format!(
+            "java-update-card-{verid}-{generation}"
+        )))
+        .with_animation("java-update-card-enter", anim, move |el, delta| {
+            let grown = if gate > 0.0 {
+                (delta - gate) / (1.0 - gate)
+            } else {
+                delta
+            };
+            el.opacity(grown.clamp(0.0, 1.0))
+                .mt(px(16.0 * (1.0 - grown.max(0.0))))
+        })
+        .child(el)
+        .into_any_element()
 }
 
 impl JavaClientView {
@@ -747,8 +842,11 @@ impl JavaClientView {
                 this.close_update_popup(cx);
             }
         }));
+        // Refresh: the arrow turns while the check runs (the spin's clock
+        // is the popup's own), so the click has a visible consequence.
+        let spin_angle = self.update_popup.refresh_spin.angle(now) % 360.0;
         let mut refresh = material_button("java-update-refresh", ButtonVariant::Text)
-            .icon(button_icon("refresh"))
+            .icon(button_icon("refresh").rotate(spin_angle.to_radians()))
             .child("Refresh");
         refresh = refresh.on_click(cx.listener(|this, _, _, cx| this.update_popup_check(cx)));
 
@@ -777,13 +875,28 @@ impl JavaClientView {
                 |this, _, cx| this.update_popup_install(this.update_popup.selected, cx),
             ),
         ];
+        // The caret turns half a round while the menu is open (the split
+        // button's motion), on the kit's fast spatial spring.
+        let caret_id: ElementId = "java-update-popup-caret".into();
+        let caret_turns = gpui_kit_material::motion::token_value(
+            (caret_id, "caret-turns"),
+            if menu_open { 0.5 } else { 0.0 },
+            gpui_kit_material::motion::MotionToken::FastSpatial,
+            window,
+            cx,
+        );
         let caret = material_button("java-update-menu-caret", ButtonVariant::Tonal)
-            .icon(button_icon("expand_more"))
+            .icon(button_icon("expand_more").rotate(caret_turns * std::f32::consts::TAU))
             .disabled(!has_releases);
+        // Wide enough for "Update to selected version" beside its icon and
+        // check: the kit's 200 px default cut the label to "Update to Selected
+        // Ve..".
         let dropdown = MenuPopup::new(
             "java-update-popup-menu",
             caret,
-            MaterialMenu::new("java-update-popup-menu-items").items(items),
+            MaterialMenu::new("java-update-popup-menu-items")
+                .width(UPDATE_MENU_WIDTH)
+                .items(items),
         )
         .open(menu_open)
         .on_open_change(cx.listener(|this, open: &bool, _, cx| {
@@ -858,12 +971,16 @@ impl JavaClientView {
         &mut self,
         window: &mut Window,
         generation: u64,
-        _now: f64,
+        now: f64,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let releases = self.update_popup.releases_newest_first();
         let latest_verid = self.update_popup.latest().map(|r| r.verid);
         let selected = self.update_popup.selected;
+        // A refresh that kept the list on screen: the line runs under the
+        // intro until the new list lands; a failed one says so in place.
+        let refreshing = self.update_popup.refresh_spin.running();
+        let refresh_error = self.update_popup.error.clone();
         let room = (f32::from(window.viewport_size().height) - 300.0).max(240.0);
         let mut list = div().flex().flex_col().gap(px(10.0)).w_full().pb(px(4.0));
         for (step, release) in releases.into_iter().enumerate() {
@@ -873,33 +990,25 @@ impl JavaClientView {
             let is_selected = selected == Some(verid);
             let view = cx.entity().downgrade();
             let date = release.date_added.clone().unwrap_or_else(|| "—".into());
-            let card = div()
-                .id(SharedString::from(format!("java-update-card-body-{verid}")))
-                .cursor_pointer()
-                .on_click(move |_, _, cx| {
-                    let _ = view.update(cx, |this, cx| this.update_popup_pick(verid, cx));
-                })
-                .w_full()
-                .rounded(px(16.0))
+            // The card is the kit's M3 checked card: a 16% secondary layer
+            // over the filled container and a secondary check-circle at the
+            // top-end corner (MDC Android's checked card) — no hand-drawn
+            // fill or border.
+            let body = div()
                 .px(px(16.0))
                 .py(px(12.0))
-                .bg(color(if is_selected {
-                    ColorRole::SECONDARY_CONTAINER
-                } else {
-                    ColorRole::SURFACE_CONTAINER_HIGHEST
-                }))
-                .when(is_selected, |el| {
-                    el.border_1().border_color(color(ColorRole::PRIMARY))
-                })
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
                 .child(
+                    // The row keeps the top-end corner clear for the
+                    // check-circle (24 px at 8 px from the edge).
                     div()
                         .flex()
                         .flex_row()
                         .items_center()
                         .gap(px(10.0))
+                        .pr(px(20.0))
                         .child(
                             m3_type(div(), TypeRole::TitleMedium)
                                 .text_color(color(ColorRole::ON_SURFACE))
@@ -976,6 +1085,18 @@ impl JavaClientView {
                             )),
                         ),
                 );
+            let card = MaterialCard::new(
+                SharedString::from(format!("java-update-card-{verid}").leak()),
+                CardVariant::Filled,
+            )
+            .rounded(px(16.0))
+            .selected(is_selected)
+            .w_full()
+            .accessibility_label(format!("FolaMC {} ({verid})", release.version))
+            .on_click(move |_, _, cx| {
+                let _ = view.update(cx, |this, cx| this.update_popup_pick(verid, cx));
+            })
+            .child(body);
             list = list.child(card_enter(verid, generation, step, card));
         }
         let content = div().flex().flex_col().gap(px(10.0)).w_full()
@@ -983,6 +1104,16 @@ impl JavaClientView {
                 "Every release on the {} channel. Click a card to select it; Update always installs the latest.",
                 self.update_popup.channel.label()
             )))
+            .when(refreshing, |el| {
+                el.child(div().w(px(320.0)).child(m3_linear_indicator(0.0, now)))
+            })
+            .when_some(refresh_error, |el, error| {
+                el.child(
+                    m3_type(div(), TypeRole::BodySmall)
+                        .text_color(color(ColorRole::ERROR))
+                        .child(format!("Refresh failed: {error} — the list below is the last good one.")),
+                )
+            })
             .child(list);
         let scroll = div()
             .id("java-update-popup-scroll")
@@ -1349,6 +1480,66 @@ mod tests {
         assert_eq!(popup.download, super::DownloadState::Idle);
         assert!(popup.progress.is_none());
         assert_eq!(popup.target, None);
+    }
+
+    /// While a check runs the Refresh arrow turns at a steady rate: a
+    /// whole turn per SPIN_TURN_MS, from rest at the start.
+    #[test]
+    fn the_refresh_arrow_spins_while_a_check_runs() {
+        let spin = super::RefreshSpin::start(1_000.0);
+        assert!(spin.running());
+        assert!(spin.moving(1_000.0));
+        assert_eq!(spin.angle(1_000.0), 0.0);
+        assert_eq!(spin.angle(1_000.0 + 360.0), 180.0);
+        assert_eq!(spin.angle(1_000.0 + super::SPIN_TURN_MS), 360.0);
+        assert_eq!(spin.angle(1_000.0 + 2.0 * super::SPIN_TURN_MS), 720.0);
+        // Never before the start: a negative clock reads as rest.
+        assert_eq!(spin.angle(500.0), 0.0);
+    }
+
+    /// When the check lands the arrow eases on to the next whole turn and
+    /// stops there — it never freezes between turns, and it only moves
+    /// for the settle window.
+    #[test]
+    fn the_refresh_arrow_eases_to_a_whole_turn_when_the_check_lands() {
+        let mut spin = super::RefreshSpin::start(1_000.0);
+        spin.finish(1_600.0);
+        assert!(!spin.running());
+        let landed = spin.angle(1_600.0);
+        assert_eq!(landed, 300.0, "600 ms into a 720 ms turn");
+        // Monotonic from where it was to the next whole turn…
+        let mut last = landed;
+        for step in 1..=8 {
+            let at = 1_600.0 + step as f64 * (super::SPIN_SETTLE_MS / 8.0);
+            let angle = spin.angle(at);
+            assert!(angle >= last, "went backwards at {angle} after {last}");
+            last = angle;
+        }
+        assert_eq!(last, 360.0, "settles on the next whole turn");
+        // …and looks at rest once it has.
+        assert_eq!(spin.angle(1_600.0 + super::SPIN_SETTLE_MS) % 360.0, 0.0);
+        assert!(!spin.moving(1_600.0 + super::SPIN_SETTLE_MS));
+        assert!(spin.moving(1_600.0 + super::SPIN_SETTLE_MS / 2.0));
+        // Finishing again does not restart the settle.
+        spin.finish(2_000.0);
+        assert_eq!(spin.angle(2_000.0), 360.0);
+        // A new check spins again from rest.
+        let again = super::RefreshSpin::start(3_000.0);
+        assert!(again.running());
+        assert_eq!(again.angle(3_000.0), 0.0);
+    }
+
+    /// A popup that never checked has a still arrow, however late the clock.
+    #[test]
+    fn an_idle_spin_never_moves() {
+        let spin = super::RefreshSpin::IDLE;
+        assert!(!spin.running());
+        assert!(!spin.moving(1.0e9));
+        assert_eq!(spin.angle(1.0e9), 0.0);
+        let mut finished_early = super::RefreshSpin::IDLE;
+        finished_early.finish(50.0);
+        assert!(!finished_early.moving(60.0));
+        assert_eq!(finished_early.angle(60.0), 0.0);
     }
 
     #[test]
