@@ -10,6 +10,7 @@
 pub mod tokens;
 pub mod widgets;
 
+pub mod markdown;
 pub mod progress;
 pub mod scroll;
 pub mod symbols;
