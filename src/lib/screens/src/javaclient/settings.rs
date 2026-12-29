@@ -6437,16 +6437,25 @@ impl JavaClientView {
         // The action row: one button — the update menu is a popup
         // (update_popup.rs): it reads the channel's releases, lists every
         // version with its notes, and hands the chosen one to the updater.
-        // The channel switches below keep their own flows.
+        // The channel switches below keep their own flows. The button wears
+        // what the newest release means for this build (Check / Up to date /
+        // Update available) from the last check's verid, if there was one.
+        let known_verid = self
+            .settings
+            .update
+            .latest_verid
+            .or(self.settings.data.updater.known_latest_verid);
         let actions = div().flex().flex_row().flex_wrap().gap(rem(8.0)).child(
-            material_button("java-set-update-open", ButtonVariant::Filled)
-                .icon(button_icon("system_update_alt"))
-                .child(if channel.is_beta() {
-                    "Check for updates (Beta)"
+            update_popup::render_update_button(
+                "java-set-update-open",
+                if channel.is_beta() {
+                    "Check for updates (Beta)".into()
                 } else {
-                    "Check for updates"
-                })
-                .on_click(cx.listener(|this, _, _, cx| this.open_update_popup(cx))),
+                    "Check for updates".into()
+                },
+                update_popup::UpdateReady::of(known_verid),
+                cx.listener(|this, _, _, cx| this.open_update_popup(cx)),
+            ),
         );
 
         let mut body = div().flex().flex_col().gap(rem(12.0))

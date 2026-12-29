@@ -1328,6 +1328,121 @@ impl JavaClientView {
     }
 }
 
+/// What the update button knows about the newest release of the channel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum UpdateReady {
+    /// No check has run yet (or it failed): the button says "Check".
+    Unknown,
+    /// The newest release is this build.
+    UpToDate,
+    /// A release newer than this build exists.
+    Available,
+}
+
+impl UpdateReady {
+    /// The state for the verid the last check saw, against this build's.
+    pub(super) fn of(known_verid: Option<u64>) -> Self {
+        match known_verid {
+            Some(latest) if latest > crate::version::verid() => Self::Available,
+            Some(_) => Self::UpToDate,
+            None => Self::Unknown,
+        }
+    }
+
+    /// The chip at the end of the button: its text and its tone.
+    fn chip(self) -> (&'static str, ColorRole) {
+        match self {
+            Self::Unknown => ("Check", ColorRole::ON_SECONDARY_CONTAINER),
+            Self::UpToDate => ("Up to date", ColorRole::ON_SECONDARY_CONTAINER),
+            Self::Available => ("Update available", ColorRole::ON_TERTIARY_CONTAINER),
+        }
+    }
+
+    /// The glyph in the leading badge.
+    fn glyph(self) -> &'static str {
+        match self {
+            Self::Unknown | Self::UpToDate => "system_update_alt",
+            Self::Available => "cloud_download",
+        }
+    }
+}
+
+/// The update button of Settings ▸ Update: one filled, pill-shaped Material
+/// 3 Expressive button — a tonal badge with the update glyph, the label in
+/// the title type, and a status chip at the end that says what the newest
+/// release means for this build (`UpdateReady`).
+///
+/// Motion: the chip and the glyph enter on the fast spatial spring each
+/// time the state changes (the ids carry the state, so a new state replays
+/// the entrance), and when an update is available the glyph turns a whole
+/// round as it lands. The press itself is the kit's: ripple, state layer.
+pub(super) fn render_update_button(
+    id: &'static str,
+    label: SharedString,
+    ready: UpdateReady,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let (chip_text, chip_ink) = ready.chip();
+    let chip_bg = if ready == UpdateReady::Available {
+        ColorRole::TERTIARY_CONTAINER
+    } else {
+        ColorRole::SECONDARY_CONTAINER
+    };
+    let token = folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_SPATIAL;
+    let enter = || {
+        gpui_kit::Animation::new(std::time::Duration::from_millis(token.duration_ms))
+            .with_easing(folamc_ui_kit::xml::motion::easing(token))
+    };
+    let glyph_turns = if ready == UpdateReady::Available { 1.0 } else { 0.0 };
+    let badge = div()
+        .id(SharedString::from(format!("{id}-glyph-{ready:?}")))
+        .size(px(40.0))
+        .rounded_full()
+        .bg(color(ColorRole::PRIMARY).opacity(0.14))
+        .flex()
+        .items_center()
+        .justify_center()
+        // The glyph is built inside the animation (an icon is the one
+        // element that turns), so each frame carries the turned glyph.
+        .with_animation("java-update-button-glyph", enter(), move |el, delta| {
+            let d = delta.clamp(0.0, 1.0);
+            el.opacity(d).child(
+                role_icon(ready.glyph(), 22.0, ColorRole::PRIMARY)
+                    .rotate(glyph_turns * (1.0 - d) * std::f32::consts::TAU),
+            )
+        });
+    let chip = div()
+        .id(SharedString::from(format!("{id}-chip-{ready:?}")))
+        .px(px(10.0))
+        .py(px(4.0))
+        .rounded_full()
+        .bg(color(chip_bg))
+        .with_animation("java-update-button-chip", enter(), |el, delta| {
+            let d = delta.clamp(0.0, 1.0);
+            el.opacity(d).ml(px(12.0 * (1.0 - d)))
+        })
+        .child(
+            m3_type(div(), TypeRole::LabelMedium)
+                .text_color(color(chip_ink))
+                .child(chip_text),
+        );
+    material_button(id, ButtonVariant::Filled)
+        .rounded(px(28.0))
+        .h(px(56.0))
+        .pl(px(8.0))
+        .pr(px(10.0))
+        .gap(px(12.0))
+        .child(badge)
+        .child(
+            m3_type(div(), TypeRole::TitleMedium)
+                .text_color(color(ColorRole::ON_PRIMARY))
+                .child(label),
+        )
+        .child(chip)
+        .on_click(on_click)
+        .into_any_element()
+}
+
 /// A small status chip for a card.
 fn status_chip_text(label: &str, tone: ColorRole) -> Div {
     div()
@@ -1474,6 +1589,21 @@ mod tests {
 
     /// A fresh popup carries no download and no progress cell; the
     /// states are plain values so Back can forget one without a thread.
+    /// The update button's chip follows the last check's verid against
+    /// this build's: nothing checked, the same build, a newer release.
+    #[test]
+    fn the_update_button_state_follows_the_last_check() {
+        use super::UpdateReady;
+        assert_eq!(UpdateReady::of(None), UpdateReady::Unknown);
+        let here = crate::version::verid();
+        assert_eq!(UpdateReady::of(Some(here)), UpdateReady::UpToDate);
+        assert_eq!(UpdateReady::of(Some(here + 1)), UpdateReady::Available);
+        assert_eq!(UpdateReady::of(Some(here.saturating_sub(1))), UpdateReady::UpToDate);
+        assert_eq!(UpdateReady::Available.chip().0, "Update available");
+        assert_eq!(UpdateReady::UpToDate.chip().0, "Up to date");
+        assert_eq!(UpdateReady::Unknown.chip().0, "Check");
+    }
+
     #[test]
     fn a_fresh_popup_has_no_download_in_flight() {
         let popup = UpdatePopup::default();
