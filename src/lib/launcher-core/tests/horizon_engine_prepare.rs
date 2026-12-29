@@ -362,21 +362,27 @@ fn a_finished_preparation_the_launcher_did_not_name_yet_is_kept() {
     assert!(!partial.exists());
 }
 
+/// Any signed-in account may prepare an engine — Microsoft, Ely.By or
+/// offline; nobody at all is refused before anything is asked of the game.
 #[test]
-fn only_a_microsoft_account_prepares() {
+fn only_nobody_is_refused_a_preparation() {
     let game = game("1.11", "prepare-owner");
+    let nobody = launcher_core::java::launch::LaunchAccount {
+        username: String::new(),
+        ..account("msa")
+    };
 
     let error = prepare_engine_from(
         &GameHosts::default(),
         &game.engine,
-        &account("legacy"),
+        &nobody,
         &|_| {},
         &RUNNING,
     )
     .unwrap_err()
     .to_string();
 
-    assert!(error.contains("Microsoft account"), "{error}");
+    assert!(error.contains("Sign in"), "{error}");
     assert!(game.server.requests().is_empty());
     assert!(game.calls("--").is_empty());
 }

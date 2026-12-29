@@ -63,14 +63,24 @@ fn what_is_there_already_is_used_and_noted() {
 }
 
 #[test]
-fn an_account_without_the_game_stops_before_anything_else() {
+fn nobody_stops_before_anything_else_and_any_account_plays() {
     let (rel, engine) = ready_instance("26.4.2", "play-legacy");
+    let nobody = launcher_core::java::launch::LaunchAccount {
+        username: String::new(),
+        ..account("msa")
+    };
 
-    let error = set_up(&rel, &account("legacy"), &|_| (), &RUNNING).unwrap_err();
+    let error = set_up(&rel, &nobody, &|_| (), &RUNNING).unwrap_err();
 
-    assert!(error.to_string().contains("Microsoft account"), "{error}");
+    assert!(error.to_string().contains("Sign in"), "{error}");
     assert!(!config_of(&rel).prepared);
     assert!(!engine.dir.join("horizon-prepare.calls").exists());
+
+    // An Ely.By or offline account is an account: it prepares the instance.
+    let (rel, engine) = ready_instance("26.4.2", "play-elyby");
+    set_up(&rel, &account("legacy"), &|_| (), &RUNNING).unwrap();
+    assert!(config_of(&rel).prepared);
+    assert!(engine.dir.join("horizon-prepare.calls").exists());
 }
 
 #[test]
