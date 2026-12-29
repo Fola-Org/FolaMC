@@ -8,6 +8,9 @@
 *.py
 # …except the UI harness's R generator, which render.sh runs.
 !scripts/uitest/gen_r.py
+# …and the Build workflow's identity check (scripts/ci), which runs the
+# version_identity step against the dispatch form's input matrix.
+!scripts/ci/test_version_identity.py
 
 # OS clutter
 .DS_Store

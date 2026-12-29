@@ -8,22 +8,30 @@ name: Build
 #
 # ── The version identity (the form's top fields) ─────────────────────
 #
-# Version String + VersionID + the Release/Beta channel radio ARE the
-# identity of the build:
-#   Version String — the user-facing version ("0.1.1"); the channel
-#                   radio appends the "beta" word when Beta is picked,
-#                   which is what makes the binary a Beta (window title
-#                   "FolaMC (Beta)", beta channel identity).
+# Version String + VersionID + the Channel dropdown + the Channel label
+# box UNDER it ARE the identity of the build:
+#   Version String — the bare dotted version ("0.1.2"). Nothing else
+#                   goes here: the channel word and the label have their
+#                   own fields.
 #   VersionID     — the r<N>/b<N> track number the launcher's updater
 #                   compares. Release and Beta numbers come from the
 #                   same field; each channel counts its own track on its
 #                   own repo.
-#   Channel radio — Release (the stable line) or Beta (preview builds).
+#   Channel       — Release (the stable line) or Beta (preview builds).
 #                   The channel IS the repo: a Release dispatch reads
 #                   and drafts on Fola-Org/FolaAssets, a Beta dispatch
 #                   on Fola-Org/FolaAssets-BETA. Both repos serve FULL
 #                   releases only — a Beta is an ordinary release on
 #                   FolaAssets-BETA, never a pre-release.
+#   Channel label — a number or a word that follows the channel, the
+#                   way the release page names its builds. Empty is fine.
+#                     Beta    + "3"       → "0.1.2 Beta 3"
+#                     Beta    + ""        → "0.1.2 Beta"
+#                     Release + "1"       → "0.1.2 Release 1"
+#                     Release + "Preview" → "0.1.2 Release Preview"
+#                     Release + ""        → "0.1.2"   (the plain stable form)
+#                   The launcher shows the result as "v0.1.2 Beta 3 (6)"
+#                   — the version, then the track in parentheses.
 #
 # The version_identity job runs FIRST on every dispatch, unconditionally:
 #   - it prints each channel's latest published pair (Version String +
@@ -34,10 +42,13 @@ name: Build
 #     0.1.0 id 8" regressions (the ids must only ever move forward; a
 #     repeat or lower id means an update the launcher never sees) — and
 #     it FAILS the run when the entered id is not newer than that bar;
-#   - it validates the entered pair (semver-ish string, positive number)
-#     and fails the run before ANY build minute is spent on a typo;
-#   - it exports the exact FOLAMC_VERSION / FOLAMC_VERID pair every leg
-#     builds with, the BETA flag that names the installers, and the
+#   - it validates the entered fields (semver-ish string, positive
+#     number, a label made of letters/digits/spaces that never repeats
+#     a channel word) and fails the run before ANY build minute is
+#     spent on a typo;
+#   - it composes the exact FOLAMC_VERSION the binaries bake (the one
+#     string is_beta() reads the channel back from), with the
+#     FOLAMC_VERID, the BETA flag that names the installers, and the
 #     target_repo the payload draft goes to.
 #
 # The desktop family builds the UNIVERSAL x86-64 baseline — one
@@ -85,25 +96,26 @@ on:
     inputs:
       # ── The version identity of THIS build ─────────────────────────────
       #
-      # Version String + VersionID: the pair the binaries bake in. The
-      # run log prints the channel's latest published pair (the
-      # "last version" step) so the dispatcher can read what was last
-      # used BEFORE typing these — never re-enter an older pair (the ids
-      # must only ever move forward: a repeat pair means a Release the
-      # updater never sees as new).
+      # Version String + VersionID + Channel + Channel label: the fields
+      # the binaries bake in. The run log prints the channel's latest
+      # published pair (the "last version" step) so the dispatcher can
+      # read what was last used BEFORE typing these — never re-enter an
+      # older pair (the ids must only ever move forward: a repeat pair
+      # means a Release the updater never sees as new).
       version_string:
-        description: 'Version String — e.g. 0.1.1 (a "beta" word makes this a Beta build; see the channel radio below)'
+        description: 'Version String — just the dotted version, e.g. 0.1.2 (the channel word and its label go in their own fields below)'
         type: string
         default: ''
       version_id:
-        description: 'VersionID — e.g. 231 (the r<N>/b<N> track number; MUST be newer than the last one printed in the "last version" step)'
+        description: 'VersionID — e.g. 6 (the r<N>/b<N> track number; MUST be newer than the last one printed in the "last version" step)'
         type: string
         default: ''
-      # The channel radio: Release or Beta. The channel IS the repo this
+      # The Channel dropdown: Release or Beta. The channel IS the repo this
       # run reads and drafts on (FolaAssets on Release, FolaAssets-BETA
-      # on Beta). Picking Beta appends the beta word to the version
-      # string the binaries bake (title "FolaMC (Beta)", beta channel
-      # identity) and names the installers FolaMC-Beta-Installer-*.
+      # on Beta). The channel word also joins the version string the
+      # binaries bake — "0.1.2 Beta 3" — which is what makes the binary a
+      # Beta (title "FolaMC (Beta)", beta channel identity) and names the
+      # installers FolaMC-Beta-Installer-*.
       channel:
         description: 'Channel — Release (the stable line, drafted to FolaAssets) or Beta (preview builds, drafted to FolaAssets-BETA)'
         type: choice
@@ -111,6 +123,19 @@ on:
           - Release
           - Beta
         default: Release
+      # The Channel label sits RIGHT UNDER the dropdown (the form renders
+      # the inputs in this order) and completes the channel word:
+      #   Channel Beta    + label 3        → "0.1.2 Beta 3"
+      #   Channel Release + label 1        → "0.1.2 Release 1"
+      #   Channel Release + label Preview  → "0.1.2 Release Preview"
+      #   Channel Beta    + label (empty)  → "0.1.2 Beta"
+      #   Channel Release + label (empty)  → "0.1.2"
+      # The version_identity job validates it (letters, digits, spaces,
+      # . _ + -; never a channel word) before any build minute is spent.
+      channel_label:
+        description: 'Channel label — a number or word after the channel: 3 → "0.1.2 Beta 3", Preview → "0.1.2 Release Preview"; leave empty for "0.1.2 Beta" / "0.1.2"'
+        type: string
+        default: ''
       windows_universal:
         description: 'Windows universal — the x86-64 baseline: every 64-bit AMD/Intel PC (x64, MSVC)'
         type: boolean
@@ -145,7 +170,7 @@ on:
         default: false
 
 run-name: >-
-  build ${{ inputs.version_string }} #${{ inputs.version_id }} ${{ inputs.channel }} — win-universal:${{ inputs.windows_universal }} win-arm:${{ inputs.windows_arm }}
+  build ${{ inputs.version_string }} ${{ inputs.channel }}${{ inputs.channel_label != '' && format(' {0}', inputs.channel_label) || '' }} #${{ inputs.version_id }} — win-universal:${{ inputs.windows_universal }} win-arm:${{ inputs.windows_arm }}
   linux-universal:${{ inputs.linux_universal }} linux-arm:${{ inputs.linux_arm }}
   mac-arm64:${{ inputs.macos_arm64 }} android:${{ inputs.android }}
   draft-release:${{ inputs.release_draft }}
@@ -171,20 +196,28 @@ jobs:
   # channel IS the repo: Release reads Fola-Org/FolaAssets, Beta reads
   # Fola-Org/FolaAssets-BETA, and only FULL releases count (drafts and
   # pre-releases are invisible to the launcher, so they never set the
-  # bar). Validates the entered pair — including "newer than the
-  # channel's last id" — then exports the exact identity every leg
-  # builds with:
-  #   folamc_version  — the version string the binaries bake (Beta adds
-  #                     the "beta" word → title "FolaMC (Beta)"),
+  # bar). Validates the entered fields — including "newer than the
+  # channel's last id" — then composes and exports the exact identity
+  # every leg builds with:
+  #   folamc_version  — the version string the binaries bake, composed
+  #                     as <Version String> <Channel> [<Channel label>]:
+  #                     "0.1.2 Beta 3", "0.1.2 Release Preview",
+  #                     "0.1.2 Beta", or the plain "0.1.2" for a Release
+  #                     with no label (the beta word is what makes the
+  #                     binary a Beta → title "FolaMC (Beta)"),
   #   folamc_verid    — the VersionID as a positive integer,
-  #   is_beta         — 'true' when the channel radio picked Beta (names
+  #   is_beta         — 'true' when the channel dropdown picked Beta (names
   #                     the installers FolaMC-Beta-Installer-*),
   #   target_repo     — the repo the payload draft is created on
   #                     (Fola-Org/FolaAssets or Fola-Org/FolaAssets-BETA).
   # Every build leg `needs` this job, so a bad pair fails the whole run
   # in ~15 s instead of after 25 minutes of compiling.
+  #
+  # The form's inputs reach the script through `env:` (never spliced into
+  # the shell text), so a quote or a `$` typed into the label cannot
+  # break — or inject into — the step.
   version_identity:
-    name: Version identity (string, id, channel — the build's own pair)
+    name: Version identity (string, id, channel + label — the build's own pair)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -193,12 +226,20 @@ jobs:
       is_beta: ${{ steps.identity.outputs.is_beta }}
       target_repo: ${{ steps.identity.outputs.target_repo }}
     steps:
-      - name: Print each channel's last published pair + validate this run's
+      - name: Print each channel's last published pair + compose and validate this run's identity
         id: identity
+        env:
+          # The dispatch form, as environment variables (see the note above).
+          INPUT_VERSION_STRING: ${{ inputs.version_string }}
+          INPUT_VERSION_ID: ${{ inputs.version_id }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_CHANNEL_LABEL: ${{ inputs.channel_label }}
+          # The read of the release pages rides the job's own token.
+          API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
 
-          channel='${{ inputs.channel }}'
+          channel="$INPUT_CHANNEL"
           is_beta='false'
           target_repo='Fola-Org/FolaAssets'
           if [ "$channel" = 'Beta' ]; then
@@ -214,7 +255,7 @@ jobs:
           #    bucket — the job runs on every dispatch.
           last_pair() {
             curl -sS --fail-with-body \
-              -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+              -H "Authorization: Bearer $API_TOKEN" \
               -H 'Accept: application/vnd.github+json' \
               "https://api.github.com/repos/$1/releases?per_page=100" \
             | jq -r '
@@ -234,7 +275,7 @@ jobs:
           # continues after the newest of them.
           legacy_beta_max() {
             curl -sS --fail-with-body \
-              -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+              -H "Authorization: Bearer $API_TOKEN" \
               -H 'Accept: application/vnd.github+json' \
               'https://api.github.com/repos/Fola-Org/FolaAssets/releases?per_page=100' \
             | jq -r '
@@ -278,24 +319,52 @@ jobs:
             fi
           fi
 
-          # ── Validate this run's pair ────────────────────────────────
-          version_string='${{ inputs.version_string }}'
-          version_id='${{ inputs.version_id }}'
+          # ── Validate this run's fields ──────────────────────────────
+          version_string="$INPUT_VERSION_STRING"
+          version_id="$INPUT_VERSION_ID"
+          channel_label="$INPUT_CHANNEL_LABEL"
 
-          if [ "$is_beta" = 'true' ] && ! printf '%s' "$version_string" | grep -Eqi '(^|[[:space:]-])beta($|[[:space:]-])'; then
-            # The Beta word rides the version string — it is what makes
-            # the binary a Beta (is_beta() reads it back at runtime).
-            version_string="$version_string beta"
+          # The label is trimmed and its inner runs of spaces folded, so
+          # "  Preview   1  " reads as the "Preview 1" the binaries bake.
+          channel_label="$(printf '%s' "$channel_label" \
+            | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/[[:space:]]\{2,\}/ /g')"
+          if [ -n "$channel_label" ]; then
+            if [ "${#channel_label}" -gt 32 ]; then
+              echo "::error::Channel label is too long (${#channel_label} characters, 32 at most — got '$channel_label')"
+              exit 1
+            fi
+            # Letters, digits, spaces and . _ + - : the label reaches the
+            # version string, the .apk filename and the draft name, so
+            # nothing else (no slashes, quotes or shell characters) is
+            # let in.
+            if ! printf '%s' "$channel_label" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9 ._+-]*$'; then
+              echo "::error::Channel label may only use letters, digits, spaces and . _ + - (got '$channel_label')"
+              exit 1
+            fi
+            # A channel word inside the label would undo the dropdown: a
+            # "beta" word makes is_beta() read a Release build as a Beta,
+            # and "Beta Beta" / "Release Release" is not a name. The
+            # dropdown already says the channel — the label adds to it.
+            if printf '%s' "$channel_label" \
+              | tr '[:upper:]' '[:lower:]' \
+              | grep -Eq '(^|[[:space:]])(beta|release)($|[[:space:]])'; then
+              echo "::error::Channel label must not repeat a channel word ('beta' or 'release') — the Channel dropdown already sets it (got '$channel_label')"
+              exit 1
+            fi
           fi
 
-          # Semver-ish: one to three dot-separated numbers, an optional
-          # trailing word pair (the Beta marker). Anything else is a typo
-          # that would ship inside every binary — fail now, not after the
-          # build.
+          # The Version String is the bare dotted version. A dispatcher
+          # still typing the old "0.1.1 beta" (the channel word used to
+          # ride this field) gets it peeled off; the channel dropdown
+          # adds the word back in its composed place.
           base="${version_string% beta}"
           base="${base% Beta}"
+          base="$(printf '%s' "$base" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          # Semver-ish: one to three dot-separated numbers. Anything
+          # else is a typo that would ship inside every binary — fail
+          # now, not after the build.
           if ! printf '%s' "$base" | grep -Eq '^[0-9]+(\.[0-9]+){0,2}$'; then
-            echo "::error::Version String must look like 0.1.1 (got '$base')"
+            echo "::error::Version String must look like 0.1.2 — just the dotted version (got '$base'). The channel word and its label belong in the Channel dropdown and the Channel label box."
             exit 1
           fi
           if ! printf '%s' "$version_id" | grep -Eq '^[0-9]+$' || [ "$version_id" -le 0 ]; then
@@ -307,11 +376,26 @@ jobs:
             exit 1
           fi
 
+          # ── Compose the version string every leg bakes ───────────────
+          # <base> <Channel> [<label>] on Beta (the beta word is what
+          # makes the binary a Beta), <base> Release [<label>] on a
+          # labelled Release, and the plain <base> on an unlabelled one —
+          # the stable line's releases stay "0.1.2", as before.
+          if [ "$is_beta" = 'true' ]; then
+            version_string="$base Beta"
+            [ -n "$channel_label" ] && version_string="$version_string $channel_label"
+          elif [ -n "$channel_label" ]; then
+            version_string="$base Release $channel_label"
+          else
+            version_string="$base"
+          fi
+
           echo "═══ THIS build's identity ═══"
-          echo "channel      : $channel"
+          echo "channel      : $channel${channel_label:+ — label '$channel_label'}"
           echo "drafts on    : $target_repo (as a full release — never a pre-release)"
           echo "Version String: $version_string"
           echo "VersionID    : $version_id"
+          echo "The launcher shows: v$version_string ($version_id)"
           echo "FOLAMC_VERSION='$version_string' FOLAMC_VERID='$version_id'"
 
           {
@@ -1014,7 +1098,9 @@ jobs:
       # The channel's own repo (version_identity): Fola-Org/FolaAssets on
       # Release, Fola-Org/FolaAssets-BETA on Beta.
       TARGET_REPO: ${{ needs.version_identity.outputs.target_repo }}
-      DRAFT_NAME: "FolaMC ${{ inputs.channel }} draft — v${{ inputs.version_string }} id ${{ inputs.version_id }} (run #${{ github.run_number }})" 
+      # The composed version (channel word + label included — "v0.1.2
+      # Beta 3"), so the draft is named the way the binaries report it.
+      DRAFT_NAME: "FolaMC ${{ inputs.channel }} draft — v${{ needs.version_identity.outputs.folamc_version }} id ${{ inputs.version_id }} (run #${{ github.run_number }})"
     steps:
       - name: Download the built payloads
         uses: actions/download-artifact@v4
@@ -1080,6 +1166,9 @@ jobs:
         # only serves full releases, so the channel is the repo, not a flag.
         env:
           RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          # The composed version — the name the human gives the release,
+          # because the launcher shows a release's NAME as its version.
+          FOLAMC_VERSION: ${{ needs.version_identity.outputs.folamc_version }}
         run: |
           set -euo pipefail
           : "${TARGET_REPO:?no target repo — version_identity did not export one}"
@@ -1100,10 +1189,14 @@ jobs:
              VersionID this run printed — the tag's NUMBER is the id the
              launcher updater compares (the same VersionID the binaries
              baked in); the letter only names the channel.
-          2. **Leave it a full release — do not tick "Set as a pre-release".**
+          2. **Name the release \`${FOLAMC_VERSION}\`** — exactly the Version
+             String this run composed. The launcher shows a release's name
+             as its version ("Latest version: FolaMC ${FOLAMC_VERSION}"), so
+             the name is what the dispatcher typed into the form.
+          3. **Leave it a full release — do not tick "Set as a pre-release".**
              The launcher only serves full releases from this repo; a
              pre-release is never offered as an update.
-          3. **Write the release notes**, then click **Publish release** —
+          4. **Write the release notes**, then click **Publish release** —
              GitHub creates the Git tag and makes the release and its files
              public in that one click.
 
@@ -1213,7 +1306,9 @@ jobs:
       contents: write
       actions: read
     env:
-      DRAFT_NAME: "FolaMC ${{ inputs.channel }} installer draft — v${{ inputs.version_string }} id ${{ inputs.version_id }} (run #${{ github.run_number }})"
+      # The composed version (channel word + label included — "v0.1.2
+      # Beta 3"), matching the payload draft's name.
+      DRAFT_NAME: "FolaMC ${{ inputs.channel }} installer draft — v${{ needs.version_identity.outputs.folamc_version }} id ${{ inputs.version_id }} (run #${{ github.run_number }})"
     steps:
       - name: Download the installer programs
         uses: actions/download-artifact@v4

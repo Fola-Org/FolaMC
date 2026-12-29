@@ -117,10 +117,14 @@ Options:
                           every 64-bit ARM machine
                           (default on macOS hosts; CI also uses it for
                           the Windows-on-ARM and Linux aarch64 legs)
-  -Version "0.1.1 beta"   The version string the binaries carry (the
+  -Version "0.1.2 Beta 3"  The version string the binaries carry (the
                           launcher's window, launcher.info, the updater
-                          hand-off). A "beta"/"Beta" word in it makes the
-                          build a BETA: title "FolaMC (Beta)", beta
+                          hand-off) — the same shape the Build workflow
+                          composes from its form: <version> <Channel>
+                          [label], e.g. "0.1.2 Beta 3", "0.1.2 Release
+                          1", "0.1.2 Release Preview", or the plain
+                          "0.1.2". A standalone "beta" word in it makes
+                          the build a BETA: title "FolaMC (Beta)", beta
                           channel identity.
   -Verid 4                 The release-track number the updater compares
                           (r<N>/b<N> tags). Release and Beta numbers come
