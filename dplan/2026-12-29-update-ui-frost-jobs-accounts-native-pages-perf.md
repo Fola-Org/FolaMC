@@ -2,10 +2,11 @@
 
 Date: 2026-12-29 · Branch: `main` · Author of every commit: `xREJENx`
 
-Thirteen parts, one commit each, every commit compilable on its own
-(`cargo check --workspace --all-targets` + the `launcher-core` and
-`folamc-screens` unit suites). Each part states what changes, where the
-motion comes from and how it is checked.
+Fourteen parts — thirteen of code, one of verification — one commit each,
+every commit compilable on its own (`cargo check --workspace --all-targets`
++ the `launcher-core` and `folamc-screens` unit suites). Each part states
+what changes, where the motion comes from and how it is checked. What
+landed, commit by commit, is under "Results" at the end.
 
 ## What came in
 
@@ -324,3 +325,68 @@ new `native/ansi.rs`, `Cargo.toml` of launcher-core (`windows-sys` /
   Bedrock versions in the create-server wizard.
 - If any of these miss the mark, the part's file list above says exactly
   where to redirect.
+
+## Results (2026-12-30)
+
+Every commit is authored as `xREJENx` and pushed to `main`; each one
+compiles and its suites pass on its own.
+
+| Part | Commit | What landed |
+| --- | --- | --- |
+| 1 | `d9259ea4` | Create instance (Horizon): the Minecraft version is chosen first; the Horizon build appears after it and grows in. |
+| 2 | `0d9a3b29` | Settings ▸ Update: the update button is a filled pill with a tonal state badge (Check / Up to date / Update available) whose glyph turns, and a status chip that fades in. |
+| 3 | `9b6afec5` | Update card: the Notice reads on the card (three lines, click opens the notes at it), one Patch Notes button at the card's end; the "Notice" text button is gone; the notes slide-over leaves with motion. |
+| 4 | `9d6b0579` | Frosty Glass: one window-wide glass under the chrome and one floating content card; the blur is baked at the window's scale (1280 px wide, sigma = radius / 2); the tint follows the theme (the light theme lifts it toward white). |
+| 5 | `212fa653` | "Continue in background": the popup sinks into the top-bar pill as a ghost between the two, a click raises it back; Build Status pushes in and out; the pill gulps once when the popup lands. |
+| 6 | `efd0b886` (+ `2be9216a`, `ed6293cc`, `4ff77ad6`) | "Offline login" is back in the account dropdown; `offline-login` is a default feature; Ely.By and offline accounts download and play Horizon (only an empty account is refused). |
+| 7 | `dcc722d4` | Every tab's content sits in one card of one size (`tab_card`: 16 px padding, at least 220 px tall, 20 px corners). |
+| 8 | `9ab2f39a` | Bedrock's version is labelled "Bedrock version" and ordered by its own numbers. |
+| 9 | `0ea7f8fe` | The native builder runs on a pseudo-console (ConPTY on Windows, `openpty` on Unix), so its download progress is live ("99 of 198 MB", percent); its output arrives as clean lines (ANSI and carriage returns removed). |
+| 10 | `e7080888` | The engine's link is kept between builds; a launch no longer waits for the re-link (and the ~300 MB copy). |
+| 11 | `e2f4fcb9` | `PageMotion` and `page.rs`: the Settings page, the Update page and a Discover project's page are pages of their own — the launcher beneath unmounts, they slide in from the right and back out; the kit's lists remember where they were left. |
+| 12 | `a28ce6ac` | Dev builds keep line numbers but not DWARF type information: a clean workspace check takes 145 s instead of 165 s, and 1.2 GB instead of 1.7 GB. |
+| 13 | `de04f8f3` | A slow clock (120 ms) looks at work that runs without frames; a job in the pill and a running game no longer keep the launcher at 60 fps; the console is drawn again only when a line arrived; the Build Status panel lays out the newest 100 lines. |
+| 14 | this section, `ea76b429` | Verification below; one stale installer test fixed. |
+
+### Where the work differs from the plan above
+
+- **Part 8 (Bedrock):** no version list can be shown yet. Nothing
+  publishes one: Bedrock has no version API, and `server/bedrock/index.json`
+  is a 404 on FolaAssets (Release) and FolaAssets-BETA. The wizard now names
+  and orders Bedrock versions correctly and says why it has none; publishing
+  that `index.json` (the same format as the other software) turns the list on
+  with no code change.
+- **Part 11:** the plan named a slide-out and a stagger; what landed is one
+  page type (`PageMotion`) shared by three pages, with the back arrow's press
+  feedback and the Frosty Glass rule of the Settings page. The lists' scroll
+  place is kept across the unmount (new, found while testing the pages).
+- **Part 12:** only the debug-information knobs were changed, because they
+  were the ones measured (`codegen-units` and per-package `opt-level` were not).
+- **Part 13:** the plan's cached Home/Instances background layers, the merged
+  tint quad and the cached account-menu items were not done. The Home and
+  Instances backgrounds already animate only while their tab is visible, and
+  the frost is a baked image (Part 4), so the measured win came from
+  elsewhere: the slow clock, the console's line count and the job's summary.
+- **Part 2, 3, 7:** designed from the written brief (their pictures did not
+  arrive); see "Assumptions".
+
+### Verification
+
+- `cargo check --workspace --all-targets`: clean. Three warnings remain, all
+  older than this plan and all in the CLI crate (`src/cli/shared.rs`: unused
+  `engine_file`, unused `dir`; `src/version.rs`: `track_label` and
+  `display_version` never used).
+- `cargo test --workspace --no-fail-fast`, after `ea76b429`: all green —
+  `dayz-horizon-m3` 16, `folamc-installer` 9, `folamc-screens` 159 (2
+  ignored), `folamc-ui-kit` 32, `folamc-updater` 5, `launcher-core` 260 (7
+  ignored) and its 14 integration suites (114 tests). Before `ea76b429` one
+  installer test failed on `main` (it expected 0.1.0 from a 0.1.1 fixture).
+- Part 9's Windows branches (`pty.rs`, `process.rs`) were type-checked for
+  `x86_64-pc-windows-msvc` in an isolated crate with only `windows-sys`: the
+  whole of `launcher-core` cannot be checked for Windows here, because
+  `ring`'s build script needs a Windows compiler. The pseudo-console was
+  exercised end to end on Linux (a real builder run, live "N of M MB").
+- The launcher itself was not run with a display in this sandbox: the
+  screens are covered by their draw tests (the view is drawn without a
+  window), not by eye.
+
