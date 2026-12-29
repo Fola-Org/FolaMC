@@ -16,7 +16,8 @@ exclude = ["src/android"]
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.80"
-license = "GPL-3.0-or-later"
+# Non-FOSS: LicenseRef-Proprietary is the SPDX form of "All Rights Reserved"
+license = "LicenseRef-Proprietary"
 authors = ["xREJENx"]
 repository = "https://github.com/Fola-Org/FolaMC"
 

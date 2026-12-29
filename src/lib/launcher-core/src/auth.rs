@@ -1,11 +1,7 @@
 //! Minecraft authentication via Microsoft OAuth 2.0 Device-Code Flow.
 //!
-//! Copyright (C) <year>  <Your Name>
-//!
-//! This program is free software: you can redistribute it and/or modify
-//! it under the terms of the GNU General Public License as published by
-//! the Free Software Foundation, either version 3 of the License, or
-//! (at your option) any later version.
+//! Copyright (c) 2026 Fola-Org / FolaMC. All Rights Reserved.
+//! Proprietary — see the repository LICENSE file.
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
