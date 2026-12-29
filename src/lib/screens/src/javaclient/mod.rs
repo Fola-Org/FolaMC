@@ -3572,7 +3572,12 @@ impl Render for JavaClientView {
                     .update_popup
                     .notes
                     .as_ref()
-                    .is_some_and(|notes| now_ms - notes.opened_ms < 900.0));
+                    .is_some_and(|notes| now_ms - notes.opened_ms < 900.0)
+                // The download page's live byte counts.
+                || matches!(
+                    self.update_popup.download,
+                    update_popup::DownloadState::Running { .. }
+                ));
         if animating
             || games_live
             || rust_job_live

@@ -60,6 +60,8 @@ pub(super) struct UpdatePopup {
     pub error: Option<String>,
     /// The update being installed, when one is.
     pub target: Option<crate::launcher::update::UpdateRelease>,
+    /// The download page's progress.
+    pub download: DownloadState,
     /// When the current page appeared — the entrance animations count
     /// from here.
     pub entered_ms: f64,
@@ -69,6 +71,8 @@ pub(super) struct UpdatePopup {
     pub menu_open: bool,
     /// The slide-over reading a release's notes, when open.
     pub notes: Option<NotesView>,
+    /// The running download's progress cell, read every frame.
+    pub progress: Option<std::sync::Arc<std::sync::Mutex<(u64, u64)>>>,
 }
 
 /// Which of a release's two texts the slide-over shows.
@@ -162,6 +166,52 @@ impl NotesView {
     }
 }
 
+/// The download page's progress through the payload.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DownloadState {
+    Idle,
+    /// Bytes transferred so far and the artifact's size (0 = unknown yet).
+    Running {
+        done: u64,
+        total: u64,
+    },
+    /// The payload is on disk, ready for the updater.
+    Done {
+        path: std::path::PathBuf,
+    },
+    /// Why the download failed.
+    Failed(String),
+}
+
+impl DownloadState {
+    /// The fraction downloaded, when the size is known.
+    pub fn fraction(&self) -> Option<f32> {
+        match self {
+            Self::Running { done, total } if *total > 0 => {
+                Some((*done as f32 / *total as f32).clamp(0.0, 1.0))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// A byte count for people: "742 KB", "48.1 MB", "1.2 GB".
+pub fn format_bytes(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * KB;
+    const GB: f64 = MB * KB;
+    let bytes = bytes as f64;
+    if bytes >= GB {
+        format!("{:.1} GB", bytes / GB)
+    } else if bytes >= MB {
+        format!("{:.1} MB", bytes / MB)
+    } else if bytes >= KB {
+        format!("{:.0} KB", bytes / KB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
 impl Default for UpdatePopup {
     fn default() -> Self {
         Self {
@@ -172,10 +222,12 @@ impl Default for UpdatePopup {
             selected: None,
             error: None,
             target: None,
+            download: DownloadState::Idle,
             entered_ms: 0.0,
             generation: 0,
             menu_open: false,
             notes: None,
+            progress: None,
         }
     }
 }
@@ -269,6 +321,8 @@ impl JavaClientView {
         self.update_popup.error = None;
         self.update_popup.target = None;
         self.update_popup.notes = None;
+        self.update_popup.download = DownloadState::Idle;
+        self.update_popup.progress = None;
         self.update_popup.open = true;
         self.update_popup.enter(Page::Checking, now);
         self.update_popup_check(cx);
@@ -278,6 +332,10 @@ impl JavaClientView {
         self.update_popup.open = false;
         self.update_popup.menu_open = false;
         self.update_popup.notes = None;
+        // A download still running is dropped when it lands (the guard
+        // below); the page itself forgets it at once.
+        self.update_popup.download = DownloadState::Idle;
+        self.update_popup.progress = None;
         cx.notify();
     }
 
@@ -426,7 +484,8 @@ impl JavaClientView {
     }
 
     /// Install a release: the newest (`None`) or a selected one. The
-    /// popup moves to its download page and the updater takes over.
+    /// popup downloads the payload itself on its download page, then
+    /// hands the ready file to the updater and quits so it can swap it in.
     pub(super) fn update_popup_install(&mut self, verid: Option<u64>, cx: &mut Context<Self>) {
         // "Update to selected version" names the selected card; a verid
         // that is not the selection (a stale menu click) falls back to
@@ -444,21 +503,88 @@ impl JavaClientView {
             return;
         };
         self.update_popup.target = Some(target.clone());
+        self.update_popup.notes = None;
+        self.update_popup.download = DownloadState::Running { done: 0, total: 0 };
         self.update_popup.enter(Page::Downloading, self.now_ms());
-        self.update_popup.menu_open = false;
         cx.notify();
 
+        // The platform's artifact out of the release's family.
+        let Some(url) = crate::launcher::update::artifact_for(&target) else {
+            self.update_popup.download = DownloadState::Failed(format!(
+                "The FolaMC {} release ships no file for this platform — install it from {}.",
+                target.version,
+                self.update_popup.channel.releases_page_url()
+            ));
+            cx.notify();
+            return;
+        };
+
+        // Progress flows through a shared cell the page reads every frame
+        // (the frame loop keeps frames coming while the download runs).
+        let progress = std::sync::Arc::new(std::sync::Mutex::new((0u64, 0u64)));
+        let progress_for_download = progress.clone();
+        let verid = target.verid;
+        let version = target.version.clone();
+        cx.spawn(async move |this, cx| {
+            let downloaded = cx
+                .background_executor()
+                .spawn(async move {
+                    crate::launcher::update::download_update_blocking(&url, &|done, total| {
+                        if let Ok(mut cell) = progress_for_download.lock() {
+                            *cell = (done, total);
+                        }
+                    })
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                // The popup may have moved on (Back) while the download
+                // ran; a finished download for another target is dropped.
+                if !this.update_popup.open
+                    || this.update_popup.target.as_ref().map(|t| t.verid) != Some(verid)
+                    || this.update_popup.page != Page::Downloading
+                {
+                    if let Ok(path) = &downloaded {
+                        let _ = std::fs::remove_file(path);
+                    }
+                    return;
+                }
+                match downloaded {
+                    Ok(path) => {
+                        this.update_popup.download = DownloadState::Done { path: path.clone() };
+                        this.finish_update_download(&path, verid, &version, cx);
+                    }
+                    Err(error) => {
+                        this.update_popup.download = DownloadState::Failed(format!("{error:#}"));
+                    }
+                }
+                cx.notify();
+            })
+        })
+        .detach();
+        self.update_popup.progress = Some(progress);
+    }
+
+    /// The payload is on disk: write update.info pointing at it and start
+    /// the updater, which swaps it in without downloading again.
+    fn finish_update_download(
+        &mut self,
+        payload: &std::path::Path,
+        verid: u64,
+        version: &str,
+        cx: &mut Context<Self>,
+    ) {
         let install_dir = match crate::launcher::update::install_dir() {
             Ok(dir) => dir,
             Err(error) => {
-                self.update_popup.error = Some(format!(
+                self.update_popup.download = DownloadState::Failed(format!(
                     "Could not resolve the FolaMC install folder: {error:#}"
                 ));
                 return;
             }
         };
         let info = crate::launcher::update::UpdateInfo {
-            payload_path: None,
+            // Part 3's updater reads this and skips its own download.
+            payload_path: Some(payload.to_path_buf()),
             curr_version_id: crate::version::verid(),
             curr_version: crate::version::version(),
             installed_date: self
@@ -468,14 +594,12 @@ impl JavaClientView {
                 .installed_date
                 .clone()
                 .unwrap_or_default(),
-            update_version_id: target.verid,
-            update_version: target.version.clone(),
+            update_version_id: verid,
+            update_version: version.to_string(),
             channel: self.update_popup.channel,
         };
         if let Err(error) = self.hand_off_to_updater(&install_dir, &info, cx) {
-            self.update_popup.error = Some(error);
-            self.update_popup.enter(Page::List, self.now_ms());
-            cx.notify();
+            self.update_popup.download = DownloadState::Failed(error);
         }
     }
 
@@ -607,7 +731,7 @@ impl JavaClientView {
             match page {
                 Page::Checking => self.render_update_popup_checking(now, cx),
                 Page::List => self.render_update_popup_list(window, generation, now, cx),
-                Page::Downloading => self.render_update_popup_downloading(generation, cx),
+                Page::Downloading => self.render_update_popup_downloading(generation, now, cx),
             }
         };
 
@@ -695,10 +819,9 @@ impl JavaClientView {
     }
 
     /// Page 1: the running line under "Checking Releases of …".
-    fn render_update_popup_checking(&mut self, now: f64, cx: &mut Context<Self>) -> AnyElement {
+    fn render_update_popup_checking(&mut self, now: f64, _cx: &mut Context<Self>) -> AnyElement {
         let channel = self.update_popup.channel;
         let error = self.update_popup.error.clone();
-        let _ = cx;
         page_enter(
             Page::Checking,
             self.update_popup.generation,
@@ -870,54 +993,114 @@ impl JavaClientView {
         page_enter(Page::List, generation, div().w_full().child(scroll))
     }
 
-    /// Page 3: the updater takes over.
+    /// Page 3: the payload downloading into the popup, then the updater
+    /// taking over with the file ready.
     fn render_update_popup_downloading(
         &mut self,
         generation: u64,
-        cx: &mut Context<Self>,
+        now: f64,
+        _cx: &mut Context<Self>,
     ) -> AnyElement {
+        // The download's progress, read from the shared cell every frame.
+        if let Some(cell) = self.update_popup.progress.clone() {
+            if let Ok((done, total)) = cell.lock().map(|c| *c) {
+                if matches!(self.update_popup.download, DownloadState::Running { .. }) {
+                    self.update_popup.download = DownloadState::Running { done, total };
+                }
+            }
+        }
         let target = self.update_popup.target.clone();
-        let error = self.update_popup.error.clone();
-        let _ = cx;
-        page_enter(
-            Page::Downloading,
-            generation,
-            div()
+        let name = match &target {
+            Some(t) => format!("FolaMC {} ({})", t.version, t.verid),
+            None => "the update".to_string(),
+        };
+        let column: Div = match self.update_popup.download.clone() {
+            DownloadState::Running { done, total } => {
+                let line = if total > 0 {
+                    format!(
+                        "{} of {} · {:.0}%",
+                        format_bytes(done),
+                        format_bytes(total),
+                        100.0 * done as f32 / total as f32
+                    )
+                } else {
+                    format!("{} downloaded", format_bytes(done))
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(14.0))
+                    .py(px(28.0))
+                    .child(role_icon("download", 36.0, ColorRole::PRIMARY))
+                    .child(
+                        m3_type(div(), TypeRole::TitleMedium)
+                            .text_color(color(ColorRole::ON_SURFACE))
+                            .child(format!("Downloading {name}")),
+                    )
+                    .child(div().w(px(360.0)).child(m3_linear_indicator(
+                        self.update_popup.download.fraction().unwrap_or(0.0),
+                        now,
+                    )))
+                    .child(
+                        m3_type(div(), TypeRole::BodySmall)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .child(line),
+                    )
+                    .child(
+                        m3_type(div(), TypeRole::BodySmall)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .child("The launcher then closes and the updater opens with the update ready to install."),
+                    )
+            }
+            DownloadState::Done { .. } => div()
                 .flex()
                 .flex_col()
                 .items_center()
                 .gap(px(14.0))
                 .py(px(28.0))
-                .child(role_icon("system_update_alt", 36.0, ColorRole::PRIMARY))
+                .child(role_icon("check_circle", 36.0, ColorRole::PRIMARY))
                 .child(
                     m3_type(div(), TypeRole::TitleMedium)
                         .text_color(color(ColorRole::ON_SURFACE))
-                        .child(match &target {
-                            Some(t) => format!("Preparing FolaMC {} ({})", t.version, t.verid),
-                            None => "Preparing the update".to_string(),
-                        }),
+                        .child(format!("{name} downloaded")),
                 )
                 .child(
                     m3_type(div(), TypeRole::BodySmall)
                         .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                        .child(
-                            "The updater opens with the update ready and replaces this install.",
-                        ),
+                        .child("Starting the updater…"),
+                ),
+            DownloadState::Failed(error) => div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(14.0))
+                .py(px(28.0))
+                .child(role_icon("error", 36.0, ColorRole::ERROR))
+                .child(
+                    m3_type(div(), TypeRole::TitleMedium)
+                        .text_color(color(ColorRole::ON_SURFACE))
+                        .child(format!("Could not download {name}")),
                 )
-                .when_some(error, |el, error| {
-                    el.child(
-                        m3_type(div(), TypeRole::BodySmall)
-                            .text_color(color(ColorRole::ERROR))
-                            .child(error),
-                    )
-                }),
-        )
+                .child(
+                    m3_type(div(), TypeRole::BodySmall)
+                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                        .text_center()
+                        .child(error),
+                )
+                .child(
+                    m3_type(div(), TypeRole::BodySmall)
+                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                        .child("Press Back, then Refresh to try again."),
+                ),
+            DownloadState::Idle => div().flex().flex_col().items_center().py(px(28.0)).child(
+                m3_type(div(), TypeRole::BodyMedium)
+                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                    .child("Preparing the download…"),
+            ),
+        };
+        page_enter(Page::Downloading, generation, column)
     }
-}
-
-impl JavaClientView {
-    /// The notes slide-over: the release's Patch Notes or Notice as
-    /// Markdown, entering from the right over the list.
     fn render_update_popup_notes(
         &mut self,
         window: &mut Window,
@@ -1093,6 +1276,79 @@ mod tests {
         let mut view = NotesView::patch_notes(&release(7));
         view.failed("connection reset by peer".to_string());
         assert_eq!(view.error.as_deref(), Some("connection reset by peer"));
+    }
+
+    /// Byte counts read the way a downloader shows them — the unit
+    /// follows the size, one decimal from MB up, none for KB.
+    #[test]
+    fn byte_counts_read_like_a_downloader() {
+        assert_eq!(super::format_bytes(0), "0 B");
+        assert_eq!(super::format_bytes(512), "512 B");
+        assert_eq!(super::format_bytes(742 * 1024), "742 KB");
+        assert_eq!(super::format_bytes(1024 * 1024), "1.0 MB");
+        assert_eq!(super::format_bytes(1_500_000), "1.4 MB");
+        assert_eq!(super::format_bytes(1024 * 1024 * 1024), "1.0 GB");
+        assert_eq!(super::format_bytes(1_300_000_000), "1.2 GB");
+        // The unit never overflows into a four-digit figure: 1023 KB is
+        // still under an MB, 1024 KB is "1.0 MB".
+        assert_eq!(super::format_bytes(1023 * 1024), "1023 KB");
+        assert!(super::format_bytes(1023 * 1024).ends_with(" KB"));
+    }
+
+    /// The bar's fraction exists only while the size is known, and never
+    /// leaves 0..=1 even if a server over-reports.
+    #[test]
+    fn the_download_fraction_needs_a_known_size_and_stays_in_range() {
+        use super::DownloadState;
+        assert_eq!(DownloadState::Idle.fraction(), None);
+        assert_eq!(DownloadState::Failed("x".into()).fraction(), None);
+        assert_eq!(
+            DownloadState::Done {
+                path: "/tmp/x".into()
+            }
+            .fraction(),
+            None
+        );
+        // The size is not known until the first progress report.
+        assert_eq!(
+            DownloadState::Running { done: 0, total: 0 }.fraction(),
+            None
+        );
+        assert_eq!(
+            DownloadState::Running {
+                done: 5_000_000,
+                total: 0
+            }
+            .fraction(),
+            None,
+            "bytes without a size still have no fraction — the bar waits"
+        );
+        let quarter = DownloadState::Running {
+            done: 25,
+            total: 100,
+        }
+        .fraction()
+        .unwrap();
+        assert!((quarter - 0.25).abs() < 1e-6);
+        assert_eq!(
+            DownloadState::Running {
+                done: 150,
+                total: 100
+            }
+            .fraction(),
+            Some(1.0),
+            "over-reporting clamps to a full bar"
+        );
+    }
+
+    /// A fresh popup carries no download and no progress cell; the
+    /// states are plain values so Back can forget one without a thread.
+    #[test]
+    fn a_fresh_popup_has_no_download_in_flight() {
+        let popup = UpdatePopup::default();
+        assert_eq!(popup.download, super::DownloadState::Idle);
+        assert!(popup.progress.is_none());
+        assert_eq!(popup.target, None);
     }
 
     #[test]
