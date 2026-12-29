@@ -120,6 +120,20 @@ impl Setup {
         gz.write_all(&nbt).unwrap();
         write(&self.root.join("instance/saves/Home/level.dat"), gz.finish().unwrap());
     }
+    /// The builder's own output is gone from its versions folder after a
+    /// build (its finished build was moved out, or it never finished);
+    /// the engine's link stays there for the next build, and nothing else
+    /// is left behind.
+    fn no_build_left_in_the_builder(&self) {
+        let versions = self.dirs.tools.join("home/versions");
+        let _ = std::fs::read_dir(&versions)
+            .map(|entries| {
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    assert!(!name.starts_with("native-"), "{name} was left in the builder");
+                }
+            });
+    }
 }
 
 #[cfg(windows)]
@@ -350,7 +364,7 @@ fn consent_is_not_kept_after_a_build() {
         let _ = setup.build();
         let _ = remove_build(&setup.dirs, &setup.name());
         assert!(!setup.dirs.tools.join("home/settings.json").exists());
-        assert!(!setup.dirs.tools.join("home/versions").exists());
+        setup.no_build_left_in_the_builder();
     }
     assert!(setup.root.join("engine").join(CLIENT).is_file(), "the engine stays");
 }
@@ -460,7 +474,7 @@ fn cancelling_ends_the_compiler_too() {
     let second = second.unwrap().unwrap_err().to_string();
     assert!(second.contains("still running"), "{second}");
     assert!(setup.nothing_built());
-    assert!(!setup.dirs.tools.join("home/versions").exists());
+    setup.no_build_left_in_the_builder();
     let beats = || std::fs::read_to_string(setup.root.join("fake/beat.txt")).map(|t| t.len()).ok();
     let before = beats();
     std::thread::sleep(Duration::from_millis(2500));

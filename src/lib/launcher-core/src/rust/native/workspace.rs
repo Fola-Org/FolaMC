@@ -1,5 +1,11 @@
 //! What the builder finds in its data folder: the engine as an installed
 //! version, the prepared files it asks for, and the mods to build.
+//!
+//! The engine's link (about 300 MB in thousands of files) is made once and
+//! kept: a later build of the same engine finds it in place and only
+//! adds what changed, so the build starts at once instead of after a
+//! re-link. Only the builder's own output (`versions/native-*`) and the
+//! work folder are cleared between builds.
 
 use super::mods::{is_plain_name, sha256};
 use super::{BuildRequest, NativeDirs, NativeMod, CLIENT};
@@ -10,8 +16,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Emptied again when dropped, but for the builder's toolchain and caches.
-/// Its saved settings go too: they would remember the user's consent.
+/// Emptied again when dropped — its work folder and the builder's output
+/// builds, but not the engine's link, the builder's toolchain or its
+/// caches. The builder's saved settings go too: they would remember the
+/// user's consent.
 pub(super) struct Workspace {
     home: PathBuf,
     work: PathBuf,
@@ -28,6 +36,7 @@ impl Workspace {
         workspace.clear()?;
         fs::create_dir_all(&workspace.home)?;
         let base = workspace.home.join("versions").join(version);
+        // Already linked by an earlier build: only what changed is added.
         link_dir(request.engine_dir, &base).context("Could not hand the engine to the builder")?;
         copy_prepared(request.resources_dir, &base)?;
         for native_mod in request.mods {
@@ -76,8 +85,16 @@ impl Workspace {
 
     fn clear(&self) -> Result<()> {
         self.forget_consent()?;
-        for dir in [&self.work, &self.home.join("versions")] {
-            remove_dir(dir).with_context(|| format!("Could not clear {}", dir.display()))?;
+        remove_dir(&self.work).with_context(|| format!("Could not clear {}", self.work.display()))?;
+        // The builder's finished builds in its versions folder — never the
+        // engine's own link beside them, which the next build uses again.
+        let versions = self.home.join("versions");
+        for entry in fs::read_dir(&versions).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with("native-") {
+                remove_dir(&entry.path())
+                    .with_context(|| format!("Could not clear {}", entry.path().display()))?;
+            }
         }
         Ok(())
     }
@@ -117,6 +134,8 @@ fn remove_dir(dir: &Path) -> std::io::Result<()> {
 }
 
 /// Copies nothing where the disk can link: an engine is about 300 MB.
+/// A file already in place, as long as its source and no older, is left
+/// alone — that is the whole point of keeping the link between builds.
 fn link_dir(from: &Path, to: &Path) -> Result<()> {
     fs::create_dir_all(to)?;
     for entry in fs::read_dir(from)? {
@@ -129,11 +148,32 @@ fn link_dir(from: &Path, to: &Path) -> Result<()> {
         let (source, target) = (entry.path(), to.join(name));
         if entry.file_type()?.is_dir() {
             link_dir(&source, &target)?;
-        } else if fs::hard_link(&source, &target).is_err() {
-            fs::copy(&source, &target).with_context(|| source.display().to_string())?;
+        } else if is_in_place(&source, &target) {
+            continue;
+        } else {
+            // A changed file replaces its old link or copy.
+            let _ = fs::remove_file(&target);
+            if fs::hard_link(&source, &target).is_err() {
+                fs::copy(&source, &target).with_context(|| source.display().to_string())?;
+            }
         }
     }
     Ok(())
+}
+
+/// Whether `target` already is `source`: the same length, and made no
+/// earlier than it.
+fn is_in_place(source: &Path, target: &Path) -> bool {
+    let (Ok(source), Ok(target)) = (source.metadata(), target.metadata()) else {
+        return false;
+    };
+    if !target.is_file() || source.len() != target.len() {
+        return false;
+    }
+    match (source.modified(), target.modified()) {
+        (Ok(source), Ok(target)) => source <= target,
+        _ => false,
+    }
 }
 
 /// The builder refuses an engine whose game files are not prepared. It looks
@@ -176,5 +216,65 @@ impl BuildLog {
             self.line("");
             let _ = std::io::copy(&mut other, &mut self.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_in_place, link_dir};
+    use std::fs;
+    use std::path::PathBuf;
+    use std::time::{Duration, SystemTime};
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("folamc-link-{}-{}", std::process::id(), name));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write(path: &std::path::Path, text: &str, ago: Duration) {
+        fs::write(path, text).unwrap();
+        let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(SystemTime::now() - ago).unwrap();
+    }
+
+    /// An engine linked once is left alone the second time; a file the
+    /// engine changed since (the same length, a newer time) is linked anew.
+    #[test]
+    fn a_kept_link_only_takes_what_changed() {
+        let dir = scratch("kept");
+        let (from, to) = (dir.join("engine"), dir.join("versions").join("nightly"));
+        fs::create_dir_all(from.join("assets")).unwrap();
+        write(&from.join("horizon-client"), "client", Duration::from_secs(100));
+        write(&from.join("assets").join("index.json"), "{\"a\":1}", Duration::from_secs(100));
+        link_dir(&from, &to).unwrap();
+        let linked = fs::read_to_string(to.join("assets").join("index.json")).unwrap();
+
+        // The same engine again: nothing is touched.
+        link_dir(&from, &to).unwrap();
+        assert_eq!(fs::read_to_string(to.join("assets").join("index.json")).unwrap(), linked);
+
+        // The engine changed a file in place (same length, newer).
+        write(&from.join("assets").join("index.json"), "{\"b\":2}", Duration::from_secs(0));
+        link_dir(&from, &to).unwrap();
+        assert_eq!(fs::read_to_string(to.join("assets").join("index.json")).unwrap(), "{\"b\":2}");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_is_in_place_only_when_the_same_and_no_older() {
+        let dir = scratch("place");
+        let (source, target) = (dir.join("source"), dir.join("target"));
+        write(&source, "same", Duration::from_secs(0));
+        write(&target, "same", Duration::from_secs(100));
+        assert!(!is_in_place(&source, &target), "the target is older than its source");
+        write(&target, "same", Duration::from_secs(0));
+        assert!(is_in_place(&source, &target));
+        write(&target, "other", Duration::from_secs(0));
+        assert!(!is_in_place(&source, &target), "another length is another file");
+        assert!(!is_in_place(&source, &dir.join("missing")));
+        let _ = fs::remove_dir_all(&dir);
     }
 }
