@@ -118,7 +118,7 @@ impl InstalledInfo {
         Some(launcher_core::update::UpdateChannel::parse(channel))
     }
 
-    /// One readable line of the installed build — "FolaMC 0.1.0 (track 1,
+    /// One readable line of the installed build — "FolaMC 0.1.0 (1,
     /// release channel)" — from the launcher's own launcher.info.
     pub fn installed_summary(&self) -> Option<String> {
         let info = self.launcher_info.as_ref()?;
@@ -128,7 +128,7 @@ impl InstalledInfo {
             info.channel.as_str()
         };
         Some(format!(
-            "FolaMC {} (track {}, {} channel)",
+            "FolaMC {} ({}, {} channel)",
             info.version, info.verid, channel
         ))
     }
@@ -345,7 +345,7 @@ mod tests {
         });
         assert_eq!(
             info.installed_summary().as_deref(),
-            Some("FolaMC 0.1.0 (track 1, beta channel)")
+            Some("FolaMC 0.1.0 (1, beta channel)")
         );
         assert_eq!(
             info.installed_device().as_deref(),

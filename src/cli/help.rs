@@ -67,7 +67,7 @@ pub fn usage_line(mode: EngineMode, action: Action) -> String {
 
 pub fn top() -> String {
     format!(
-        r#"FolaMC {version} (verid {verid}) - unified launcher CLI
+        r#"FolaMC {version} ({verid}) - unified launcher CLI
 
 FolaMC ships two engines behind one command surface:
   java   the standard Java Minecraft engine (instances, preparation, launch)

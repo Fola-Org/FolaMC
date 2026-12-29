@@ -813,7 +813,7 @@ fn update_cmd(args: &[String], json_output: bool) -> Result<()> {
             printer.json_value(&value)?;
         } else {
             printer.line(format!(
-                "No releases are published on the {} channel yet (current: {current_version}, verid {current_verid}).",
+                "No releases are published on the {} channel yet (current: {current_version} ({current_verid})).",
                 channel.label()
             ));
         }
@@ -863,10 +863,10 @@ fn update_cmd(args: &[String], json_output: bool) -> Result<()> {
         printer.json_value(&value)?;
     } else {
         printer.line(format!(
-            "Current version: {current_version} (verid {current_verid})"
+            "Current version: {current_version} ({current_verid})"
         ));
         printer.line(format!(
-            "Latest {} release: {} (verid {})",
+            "Latest {} release: {} ({})",
             channel.label(),
             release.version,
             release.verid

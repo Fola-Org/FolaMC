@@ -205,10 +205,10 @@ pub fn render(view: &mut InstallerView, cx: &mut Context<InstallerView>) -> AnyE
         .child(match picked_custom(view) {
             Some(row) => m3_type(div(), TypeRole::BodySmall)
                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                .child(format!("Picked: {} (track {})", row.version, row.verid)),
+                .child(format!("Picked: {} ({})", row.version, row.verid)),
             None => m3_type(div(), TypeRole::BodySmall)
                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                .child("Pick a track from the version picker."),
+                .child("Pick a version from the version picker."),
         })
         .into_any_element();
     let update_supporting = match &installed.manifest {
@@ -372,29 +372,29 @@ fn installed_report_card(
         {
             match installed.vs_verid(newest.verid) {
                 Some(InstalledVsTarget::Older) => format!(
-                    "Update available: track {installed_verid} → track {} ({}).",
+                    "Update available: ({installed_verid}) → {} ({}).",
                     newest.verid,
                     newest.version
                 ),
                 Some(InstalledVsTarget::Same) => format!(
-                    "Already the newest {} build — track {} ({}). Installing it again replaces the same files.",
+                    "Already the newest {} build — {} ({}). Installing it again replaces the same files.",
                     view.channel.label().to_lowercase(),
                     newest.verid,
                     newest.version
                 ),
                 Some(InstalledVsTarget::Newer) => format!(
-                    "The installed build (track {installed_verid}) is NEWER than the newest {} track ({}). Installing this would downgrade.",
+                    "The installed build ({installed_verid}) is NEWER than the newest {} build ({}). Installing this would downgrade.",
                     view.channel.label().to_lowercase(),
                     newest.verid
                 ),
-                None => "The installed launcher.info carries no track number.".to_string(),
+                None => "The installed launcher.info carries no version id.".to_string(),
             }
         }
         // Cross-channel target: no comparison — a Release build's track
         // number means nothing on the Beta line and vice versa, so the
         // card only names what the install does.
         (Some(_), Some(_), Some(newest)) => format!(
-            "Install the latest {} version — {} (track {}).",
+            "Install the latest {} version — {} ({}).",
             view.channel.label(),
             newest.version,
             newest.verid

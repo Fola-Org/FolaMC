@@ -135,7 +135,7 @@ fn main() -> Result<()> {
         .init();
 
     tracing::info!(
-        "Starting FolaMC launcher v{} (update track {}{})",
+        "Starting FolaMC launcher v{} ({}){}",
         version::version(),
         version::verid(),
         if version::is_beta() { ", Beta build" } else { "" }

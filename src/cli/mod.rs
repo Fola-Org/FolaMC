@@ -376,7 +376,7 @@ pub fn run_with_args(args: &[String]) -> i32 {
         }
         Ok(Parsed::Version) => {
             println!(
-                "folamc {} (verid {})",
+                "folamc {} ({})",
                 crate::version::version(),
                 crate::version::verid()
             );
