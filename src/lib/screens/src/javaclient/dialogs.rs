@@ -1721,7 +1721,7 @@ impl JavaClientView {
         cx.notify();
     }
 
-    fn toggle_version_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn toggle_version_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.now_ms();
         if self.dialogs.version_picker_open {
             self.dialogs.version_picker_open = false;
@@ -2495,12 +2495,22 @@ impl JavaClientView {
                 this.toggle_version_picker(window, cx);
             }));
 
-        let version_field = div()
-            .flex()
-            .flex_col()
-            .gap(rem(8.0))
-            .child(field_label(if is_rust { "Horizon version" } else { "Game version" }))
-            .child(version_button);
+        let version_field = if is_rust {
+            // One joined control: the Minecraft version | the Horizon build.
+            div()
+                .flex()
+                .flex_col()
+                .gap(rem(8.0))
+                .child(field_label("Minecraft version · Horizon version"))
+                .child(self.render_rust_version_control(cx))
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .gap(rem(8.0))
+                .child(field_label("Game version"))
+                .child(version_button)
+        };
 
         // Version type flags (Vanilla only — modloaders stay on releases).
         let mut flags_row = div().flex().flex_row().flex_wrap().gap(rem(8.0));
@@ -3440,7 +3450,18 @@ impl JavaClientView {
                     .child(
                         m3_type(div(), TypeRole::TitleLarge)
                             .text_color(color(ColorRole::ON_SURFACE))
-                            .child(if is_rust { "Select Horizon version" } else { "Select game version" }),
+                            .child(if is_rust {
+                                if self.dialogs.rust.minecraft.is_empty() {
+                                    "Select Horizon version".to_string()
+                                } else {
+                                    format!(
+                                        "Select Horizon version for Minecraft {}",
+                                        self.dialogs.rust.minecraft
+                                    )
+                                }
+                            } else {
+                                "Select game version".to_string()
+                            }),
                     )
                     .child(div().flex_1())
                     .child(

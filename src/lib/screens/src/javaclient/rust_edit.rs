@@ -136,7 +136,9 @@ impl JavaClientView {
     }
 
     pub(super) fn render_rust_version_row(&self, version: &str, cx: &mut Context<Self>) -> Div {
-        let mut choices = self.dialogs.rust.choices("");
+        // Every build, whatever Minecraft version it plays: changing an
+        // instance's build may change the version it plays.
+        let mut choices = self.dialogs.rust.choices_all("");
         if !choices.iter().any(|(choice, _)| choice == version) {
             choices.push((version.to_string(), String::new()));
         }
