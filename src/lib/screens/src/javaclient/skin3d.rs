@@ -61,10 +61,15 @@ impl SkinTexture {
         let max_x = (((rx + rw) as f32 * s).ceil() as i64 - 1).max(min_x);
         let min_y = (ry as f32 * s) as i64;
         let max_y = (((ry + rh) as f32 * s).ceil() as i64 - 1).max(min_y);
-        let x = ((u * s).round() as i64)
+        // Texel `i` covers `[i, i + 1)`: `floor` gives every texel of a face
+        // the same width on the model. (`round` centred texels on whole
+        // numbers, so the first and last column and row of every face came
+        // out half as wide as the rest — the whole texture sat half a
+        // pixel toward the face's top-left corner.)
+        let x = ((u * s).floor() as i64)
             .clamp(min_x, max_x)
             .clamp(0, self.width as i64 - 1) as usize;
-        let y = ((v * s).round() as i64)
+        let y = ((v * s).floor() as i64)
             .clamp(min_y, max_y)
             .clamp(0, self.height as i64 - 1) as usize;
         self.pixels[y * self.width as usize + x]
@@ -710,6 +715,57 @@ fn render_boxes_posed(
     out_h: u32,
     pose: Option<(&[BoxSwing], f32)>,
 ) -> Arc<RenderImage> {
+    let buffer = raster_boxes_posed(
+        skin,
+        boxes,
+        yaw_deg,
+        pitch_deg,
+        unit_px,
+        center_y,
+        out_w,
+        out_h,
+        pose,
+    );
+    let img = image::ImageBuffer::from_fn(out_w, out_h, |x, y| {
+        image::Rgba(buffer[(y * out_w + x) as usize])
+    });
+    Arc::new(RenderImage::new(vec![image::Frame::new(img)]))
+}
+
+/// The head alone, rasterized — what [`render_head`] wraps for the window.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+fn raster_head(skin: &SkinTexture, yaw_deg: f32, pitch_deg: f32, out_w: u32, out_h: u32) -> Vec<[u8; 4]> {
+    let boxes = player_boxes(skin.slim);
+    let unit_px = (out_h as f32) / 12.0;
+    raster_boxes_posed(
+        skin,
+        &boxes[..2],
+        yaw_deg,
+        pitch_deg,
+        unit_px,
+        28.0,
+        out_w,
+        out_h,
+        None,
+    )
+}
+
+/// The raster on its own: the posed boxes as a `out_w * out_h` buffer of
+/// BGRA texels (the byte order GPUI paints), row by row. Pure, so the way
+/// the texture falls onto each face is tested without a window.
+#[allow(clippy::too_many_arguments)]
+fn raster_boxes_posed(
+    skin: &SkinTexture,
+    boxes: &[BoxDef],
+    yaw_deg: f32,
+    pitch_deg: f32,
+    unit_px: f32,
+    center_y: f32,
+    out_w: u32,
+    out_h: u32,
+    pose: Option<(&[BoxSwing], f32)>,
+) -> Vec<[u8; 4]> {
     let yaw = yaw_deg.to_radians();
     let pitch = pitch_deg.to_radians();
     let (syaw, cyaw) = yaw.sin_cos();
@@ -757,8 +813,11 @@ fn render_boxes_posed(
         [(5, 0.0, 1.0), (1, 1.0, 1.0), (2, 1.0, 0.0), (6, 0.0, 0.0)],
         // top (y+): u along +x, v along +z
         [(3, 0.0, 0.0), (2, 1.0, 0.0), (6, 1.0, 1.0), (7, 0.0, 1.0)],
-        // bottom (y-): u along +x, v along -z
-        [(4, 0.0, 0.0), (5, 1.0, 0.0), (1, 1.0, 1.0), (0, 0.0, 1.0)],
+        // bottom (y-): u along +x; the rect's top row (v = 0) is the BACK
+        // edge and its bottom row the front one, the way Minecraft lays the
+        // underside out (a head's underside shows hair at the back of the
+        // rect and the chin at the front).
+        [(4, 0.0, 1.0), (5, 1.0, 1.0), (1, 1.0, 0.0), (0, 0.0, 0.0)],
         // front (z+): u along +x, v down
         [(4, 0.0, 1.0), (5, 1.0, 1.0), (6, 1.0, 0.0), (7, 0.0, 0.0)],
         // back (z-): u along -x, v down
@@ -873,10 +932,7 @@ fn render_boxes_posed(
         raster_triangle(&mut buffer, &mut nearness, buf_size, f, 0, 2, 3, skin);
     }
 
-    let img = image::ImageBuffer::from_fn(out_w, out_h, |x, y| {
-        image::Rgba(buffer[(y * out_w + x) as usize])
-    });
-    Arc::new(RenderImage::new(vec![image::Frame::new(img)]))
+    buffer
 }
 
 /// Fill one textured triangle of a face (barycentric interpolation),
@@ -947,14 +1003,109 @@ mod tests {
     // NOTE: no `use super::*` here — it would import gpui-kit's custom
     // `test` attribute macro, which then shadows the built-in #[test].
     use super::{
-        apply_swing, render_head, render_player, render_player_posed, walk_pose, SkinTexture,
-        RENDER_H, RENDER_W,
+        apply_swing, raster_head, render_head, render_player, render_player_posed, walk_pose,
+        SkinTexture, RENDER_H, RENDER_W,
     };
     use crate::javaclient::skins::{SkinState, SKIN_PRESETS, WALK_STRIDE_MS};
 
     /// Evenly spaced phases of one stride.
     fn stride_phases(count: usize) -> impl Iterator<Item = f32> {
         (0..count).map(move |i| i as f32 * std::f32::consts::TAU / count as f32)
+    }
+
+    /// A pure-colour texel (red, green or blue) as the buffer holds it:
+    /// opaque, one channel lit, the other two dark. `channel` is the
+    /// buffer's index of the lit channel (the buffer is BGRA: red is 2,
+    /// green 1, blue 0).
+    fn lit(texel: [u8; 4], channel: usize) -> bool {
+        texel[3] > 200
+            && texel[channel] > 60
+            && (0..3).all(|other| other == channel || texel[other] < 24)
+    }
+
+    /// The buffer positions of the texels of one pure colour.
+    fn positions(buffer: &[[u8; 4]], width: u32, channel: usize) -> Vec<(usize, usize)> {
+        buffer
+            .iter()
+            .enumerate()
+            .filter(|(_, texel)| lit(**texel, channel))
+            .map(|(index, _)| (index % width as usize, index / width as usize))
+            .collect()
+    }
+
+    /// The average distance from each of `from` to its nearest of `to`.
+    fn average_distance(from: &[(usize, usize)], to: &[(usize, usize)]) -> usize {
+        from.iter()
+            .map(|p| {
+                to.iter()
+                    .map(|q| p.0.abs_diff(q.0) + p.1.abs_diff(q.1))
+                    .min()
+                    .unwrap_or(usize::MAX)
+            })
+            .sum::<usize>()
+            / from.len().max(1)
+    }
+
+    /// The underside of a box shows its texture the right way round: the
+    /// bottom row of the texture rect is the edge that meets the front
+    /// face. (It used to be the top row, so a head's underside showed the
+    /// hair under the chin and the skin at the back.)
+    #[test]
+    fn the_undersides_front_edge_meets_the_front_face() {
+        let mut t = SkinTexture::blank_64();
+        // The head's front face: green.
+        for y in 8..16u32 {
+            for x in 8..16u32 {
+                t.put(x, y, [0, 255, 0, 255]);
+            }
+        }
+        // The head's underside, (16,0)-(24,8): its top half red (the back
+        // edge), its bottom half blue (the front edge).
+        for x in 16..24u32 {
+            for y in 0..4u32 {
+                t.put(x, y, [255, 0, 0, 255]);
+            }
+            for y in 4..8u32 {
+                t.put(x, y, [0, 0, 255, 255]);
+            }
+        }
+        // Seen from the front and a little below: the front face and the
+        // underside are both on screen.
+        let buffer = raster_head(&t, 0.0, -30.0, 96, 96);
+        let green = positions(&buffer, 96, 1);
+        let red = positions(&buffer, 96, 2);
+        let blue = positions(&buffer, 96, 0);
+        assert!(!green.is_empty() && !red.is_empty() && !blue.is_empty());
+        let blue_to_front = average_distance(&blue, &green);
+        let red_to_front = average_distance(&red, &green);
+        assert!(
+            blue_to_front < red_to_front,
+            "the blue half is the front edge and must meet the front face: blue {blue_to_front}px away, red {red_to_front}px"
+        );
+    }
+
+    /// Every texel of a face is as wide as the others: the first and the
+    /// last used to come out half width (the texture sat half a pixel
+    /// toward the face's top-left).
+    #[test]
+    fn every_texel_of_a_face_is_the_same_width() {
+        let mut t = SkinTexture::blank_64();
+        // The head's front face: seven red columns and one blue column.
+        for y in 8..16u32 {
+            for x in 8..15u32 {
+                t.put(x, y, [255, 0, 0, 255]);
+            }
+            t.put(15, y, [0, 0, 255, 255]);
+        }
+        // Straight on, the face fills its width evenly.
+        let buffer = raster_head(&t, 0.0, 0.0, 160, 160);
+        let red = positions(&buffer, 160, 2).len();
+        let blue = positions(&buffer, 160, 0).len();
+        let share = blue as f32 / (red + blue) as f32;
+        assert!(
+            (0.115..=0.135).contains(&share),
+            "one column of eight is an eighth of the face: {share}"
+        );
     }
 
     #[test]
@@ -1050,11 +1201,7 @@ mod tests {
         let posed = render_player_posed(&tex, 18.0, 6.0, 1.0, std::f32::consts::FRAC_PI_2);
         let a = still.as_bytes(0).expect("still frame data");
         let b = posed.as_bytes(0).expect("posed frame data");
-        let differing = a
-            .chunks(4)
-            .zip(b.chunks(4))
-            .filter(|(x, y)| x != y)
-            .count();
+        let differing = a.chunks(4).zip(b.chunks(4)).filter(|(x, y)| x != y).count();
         assert!(
             differing > 200,
             "the walk pose must visibly move the model: {differing}"
@@ -1097,7 +1244,10 @@ mod tests {
                 state.is_animating(now_ms);
             }
             let turned = state.preview_yaw - start;
-            assert!((turned - 16.0).abs() < 0.1, "{fps} fps turned {turned} degrees");
+            assert!(
+                (turned - 16.0).abs() < 0.1,
+                "{fps} fps turned {turned} degrees"
+            );
         }
     }
 
@@ -1173,8 +1323,7 @@ mod tests {
         const COLUMNS: u32 = 8;
         let views = [(18.0, 6.0), (90.0, 0.0), (-45.0, 20.0), (180.0, 6.0)];
         let tex = SkinTexture::from_preset(&SKIN_PRESETS[0]);
-        let mut sheet =
-            image::RgbaImage::new(RENDER_W * COLUMNS, RENDER_H * views.len() as u32);
+        let mut sheet = image::RgbaImage::new(RENDER_W * COLUMNS, RENDER_H * views.len() as u32);
         for (row, (yaw, pitch)) in views.into_iter().enumerate() {
             for (column, t) in stride_phases(COLUMNS as usize).enumerate() {
                 let frame = render_player_posed(&tex, yaw, pitch, 1.0, t);
