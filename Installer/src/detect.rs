@@ -345,7 +345,7 @@ mod tests {
         });
         assert_eq!(
             info.installed_summary().as_deref(),
-            Some("FolaMC 0.1.0 (1, beta channel)")
+            Some("FolaMC 0.1.1 (1, beta channel)")
         );
         assert_eq!(
             info.installed_device().as_deref(),
