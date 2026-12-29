@@ -60,6 +60,7 @@ mod rust_updates;
 #[cfg(test)]
 mod rust_view_tests;
 pub(crate) mod settings;
+mod update_popup;
 mod skin3d;
 mod skin_create;
 mod server_process;
@@ -638,6 +639,8 @@ pub struct JavaClientView {
     skin_state: SkinState,
     // The fullscreen Settings page (three groups; see `settings`).
     settings: SettingsState,
+    // The update popup — the whole update menu (see `update_popup`).
+    update_popup: update_popup::UpdatePopup,
     engine: Engine,
     settings_panel_t: M3Motion,
     /// The Settings back arrow is held down (press feedback).
@@ -1119,6 +1122,7 @@ impl JavaClientView {
             skin_state: SkinState::new(now),
             engine: engine::from_settings(stored.engine.as_deref()),
             settings: SettingsState::new(stored),
+            update_popup: update_popup::UpdatePopup::default(),
             settings_panel_t: M3Motion::spatial(0.0, now),
             settings_back_pressed: false,
             settings_section_t: M3Motion::spatial(1.0, now),
@@ -3555,6 +3559,12 @@ impl Render for JavaClientView {
             && (self.settings.update.checking
                 || (self.settings.update.source_switched_ms > 0.0
                     && now_ms - self.settings.update.source_switched_ms < 600.0));
+        // The update popup animates on its own clock: the running line
+        // runs while a check is in flight and the pages' entrances play
+        // for a moment after each page change.
+        let update_popup_live = self.update_popup.open
+            && (self.update_popup.page == update_popup::Page::Checking
+                || now_ms - self.update_popup.entered_ms < 900.0);
         if animating
             || games_live
             || rust_job_live
@@ -3565,6 +3575,7 @@ impl Render for JavaClientView {
             || discover_live
             || noti_fading
             || update_live
+            || update_popup_live
         {
             window.request_animation_frame();
             cx.notify();
@@ -3892,6 +3903,14 @@ impl Render for JavaClientView {
         } else {
             div().into_any_element()
         };
+        // The update popup (Settings ▸ Update — "Check for updates").
+        // Paints above the Settings page, like the confirms above.
+        let update_popup = if self.update_popup.open {
+            self.render_update_popup(window, cx)
+                .into_any_element()
+        } else {
+            div().into_any_element()
+        };
 
         div()
             .size_full()
@@ -4011,6 +4030,7 @@ impl Render for JavaClientView {
             .child(java_remove_dialog)
             .child(beta_confirm_dialog)
             .child(leave_beta_confirm_dialog)
+            .child(update_popup)
             .child(add_account_dialog)
             .child(destination_dialog)
             .child(create_dialog)

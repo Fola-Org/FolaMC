@@ -6356,25 +6356,12 @@ impl JavaClientView {
             .latest
             .clone()
             .or_else(|| self.settings.data.updater.known_latest.clone());
-        let latest_verid = self
-            .settings
-            .update
-            .latest_verid
-            .or(self.settings.data.updater.known_latest_verid);
         let release_date = self
             .settings
             .update
             .release_date
             .clone()
             .or_else(|| self.settings.data.updater.known_release_date.clone());
-        // The outdated check runs on verids (the index's numeric keys vs
-        // the build's `verid()`), never on the display strings — and only
-        // when the build sits on the CHECKED channel: Release ids and
-        // Beta ids are separate sequences, so a cross-channel check
-        // (the Get Beta Release switch) never offers "Install update";
-        // the switch's own flow installs the channel's newest instead.
-        let newer = latest_verid.is_some_and(|verid| verid > crate::version::verid())
-            && crate::version::is_beta() == channel.is_beta();
 
         // The facts block: version / channel / source / latest / dates.
         // The Version row is the running build's animated chip — the
@@ -6447,108 +6434,24 @@ impl JavaClientView {
         ));
         facts = facts.child(info_row("Last check", last_check));
 
-        // The action row: Check always (against the CURRENT channel);
-        // the Version picker (every release the last check saw, newest
-        // first) next to it; Install (hand off to the bundled updater —
-        // its own dialog downloads with the wavy bar) once a NEWER
-        // version is known OR one was picked by hand.
-        let mut actions = div().flex().flex_row().flex_wrap().gap(rem(8.0));
-        actions = actions.child(
-            material_button("java-set-update-check", ButtonVariant::Filled)
-                .icon(button_icon("cloud_sync"))
-                .child(if self.settings.update.checking {
-                    "Checking…"
-                } else if channel.is_beta() {
+        // The action row: one button — the update menu is a popup
+        // (update_popup.rs): it reads the channel's releases, lists every
+        // version with its notes, and hands the chosen one to the updater.
+        // The channel switches below keep their own flows.
+        let actions = div().flex().flex_row().flex_wrap().gap(rem(8.0)).child(
+            material_button("java-set-update-open", ButtonVariant::Filled)
+                .icon(button_icon("system_update_alt"))
+                .child(if channel.is_beta() {
                     "Check for updates (Beta)"
                 } else {
                     "Check for updates"
                 })
-                .disabled(self.settings.update.checking)
-                .on_click(cx.listener(|this, _, _, cx| this.check_for_updates(cx))),
+                .on_click(cx.listener(|this, _, _, cx| this.open_update_popup(cx))),
         );
-
-        // The manual version picker: pick any release the channel
-        // publishes — downgrade to an older one, reinstall the current
-        // one — instead of only ever the newest.
-        let releases = self.settings.update.releases.clone();
-        let picked = self.settings.update.picked.clone();
-        if !releases.is_empty() {
-            let view = cx.entity().downgrade();
-            let labels: Vec<&str> = releases.iter().map(|r| r.version.as_str()).collect();
-            let value = picked
-                .as_ref()
-                .map(|(_, version)| version.clone())
-                .or_else(|| latest.clone())
-                .unwrap_or_else(|| releases[0].version.clone());
-            let active = picked
-                .as_ref()
-                .and_then(|(_, version)| releases.iter().position(|r| &r.version == version))
-                .or_else(|| releases.iter().position(|r| Some(r.version.clone()) == latest))
-                .unwrap_or(0);
-            let targets: Vec<(u64, String)> =
-                releases.iter().map(|r| (r.verid, r.version.clone())).collect();
-            actions = actions.child(menu_select(
-                "java-set-update-version",
-                "Version",
-                "system_update_alt",
-                &value,
-                &labels,
-                active,
-                self.open_menu == Some("java-set-update-version-popup"),
-                cx.listener(|this, open: &bool, _, cx| {
-                    this.set_menu_open("java-set-update-version-popup", *open, cx);
-                }),
-                &view,
-                move |this, idx, _window, cx| {
-                    if let Some((verid, version)) = targets.get(idx) {
-                        let target = (*verid, version.clone());
-                        this.settings.update.picked = Some(target.clone());
-                        this.settings.update.status = Some((
-                            format!("Will install FolaMC {} when you press Install.", target.1),
-                            false,
-                        ));
-                        cx.notify();
-                    }
-                },
-            ));
-        }
-
-        if newer || picked.is_some() {
-            actions = actions.child(
-                material_button("java-set-update-install", ButtonVariant::Tonal)
-                    .icon(button_icon("system_update_alt"))
-                    // The picked version rides in the picker's trigger and
-                    // the status line — a button child only accepts
-                    // 'static text.
-                    .child("Install update")
-                    .on_click(cx.listener(|this, _, _, cx| this.install_update(cx))),
-            );
-        }
 
         let mut body = div().flex().flex_col().gap(rem(12.0))
             .child(facts)
             .child(actions);
-
-        // A check in flight: the wavy M3E indeterminate bar over the name
-        // of the repo being read. The bar is time-driven — the frame loop
-        // in `mod.rs` keeps frames coming while `update.checking`.
-        if self.settings.update.checking {
-            body = body.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(rem(4.0))
-                    .child(m3_linear_indicator(0.0, self.now_ms()))
-                    .child(
-                        m3_type(div(), TypeRole::BodySmall)
-                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                            .child(format!(
-                                "Checking {} for a newer version…",
-                                channel.repo_name()
-                            )),
-                    ),
-            );
-        }
 
         // Auto-check preference (the launcher polls the channel's release
         // page — FolaAssets on Release, FolaAssets-BETA on Beta — on start
