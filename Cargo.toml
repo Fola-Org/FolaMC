@@ -55,11 +55,11 @@ name = "dayz-horizon-m3"
 path = "src/main.rs"
 
 [features]
-default = []
-# Opt-in offline profile login: the Settings ▸ Account "Offline profile"
-# entry, the offline launch prompt, and the offline account backend.
-# Off by default, so standard builds ship without offline login UI,
-# actions, or account storage.
+# Offline profile login is part of every build: the account dropdown's
+# "Offline login", the Settings ▸ Account "Offline profile" entry, the
+# offline launch prompt and the offline account storage. Build with
+# `--no-default-features` to leave it out.
+default = ["offline-login"]
 offline-login = ["folamc-screens/offline-login", "launcher-core/offline-login"]
 
 [dependencies]

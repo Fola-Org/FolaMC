@@ -789,20 +789,10 @@ impl JavaClientView {
     /// into the Users store, becomes the active profile and the dialog
     /// closes; errors land on the dialog's status line.
     ///
-    /// Ely.By sign-in is Microsoft-gated (the locked-notice rule the form
-    /// renders): without a saved Microsoft account the Ely.By form behaves
-    /// like the offline one — no online login. The guard here is the
-    /// enforcement behind the UI lock (a stale form submit cannot login).
+    /// Any player may sign in with Ely.By — no Microsoft account is needed
+    /// first.
     pub(super) fn submit_elyby_login(&mut self, cx: &mut Context<Self>) {
         if self.dialogs.ely_busy {
-            return;
-        }
-        if !crate::launcher::data::has_microsoft_account() {
-            self.dialogs.status = Some(
-                "Ely.By sign-in is locked — sign in with a Microsoft account first.".to_string(),
-            );
-            self.dialogs.status_error = true;
-            cx.notify();
             return;
         }
         let username = self
@@ -1029,50 +1019,6 @@ impl JavaClientView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // The Microsoft gate, same shape as the offline dialog's premium
-        // lock: Ely.By behaves like offline (no online login) until a
-        // Microsoft account is signed in.
-        if !crate::launcher::data::has_microsoft_account() {
-            return div()
-                .flex()
-                .flex_col()
-                .gap(rem(10.0))
-                .child(
-                    div()
-                        .w_full()
-                        .rounded(px(16.0))
-                        .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
-                        .p(rem(12.0))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(rem(12.0))
-                        .child(icon_badge(
-                            "lock",
-                            ColorRole::SURFACE_CONTAINER_HIGHEST,
-                            ColorRole::ON_SURFACE_VARIANT,
-                        ))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(rem(2.0))
-                                .child(
-                                    m3_type(div(), TypeRole::LabelLarge)
-                                        .text_color(color(ColorRole::ON_SURFACE))
-                                        .child("Ely.By sign-in is locked"),
-                                )
-                                .child(
-                                    m3_type(div(), TypeRole::BodySmall)
-                                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                                        .child(
-                                            "Ely.By behaves like an offline profile until a Microsoft account is signed in — add one first, then Ely.By unlocks here.",
-                                        ),
-                                ),
-                        ),
-                )
-                .into_any_element();
-        }
         let user = Self::ensure_ely_user_input(self, window, cx);
         let pass = Self::ensure_ely_pass_input(self, window, cx);
         let otp = Self::ensure_ely_otp_input(self, window, cx);
@@ -1146,51 +1092,7 @@ impl JavaClientView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let has_premium = crate::launcher::data::has_premium_account();
         let status = status_line(self.dialogs.status.clone(), self.dialogs.status_error);
-
-        if !has_premium {
-            // Locked notice (premium unlock, same rule as before).
-            return div()
-                .flex()
-                .flex_col()
-                .gap(rem(10.0))
-                .child(
-                    div()
-                        .w_full()
-                        .rounded(px(16.0))
-                        .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
-                        .p(rem(12.0))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(rem(12.0))
-                        .child(icon_badge(
-                            "lock",
-                            ColorRole::SURFACE_CONTAINER_HIGHEST,
-                            ColorRole::ON_SURFACE_VARIANT,
-                        ))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(rem(2.0))
-                                .child(
-                                    m3_type(div(), TypeRole::LabelLarge)
-                                        .text_color(color(ColorRole::ON_SURFACE))
-                                        .child("Offline profiles are locked"),
-                                )
-                                .child(
-                                    m3_type(div(), TypeRole::BodySmall)
-                                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                                        .child(
-                                            "Sign in with a Microsoft or Ely.By account                                              first; offline mode unlocks after that.",
-                                        ),
-                                ),
-                        ),
-                )
-                .into_any_element();
-        }
 
         let name = Self::ensure_offline_name_input(self, window, cx);
         div()

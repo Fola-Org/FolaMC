@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicBool;
 use super::settings::human_bytes;
 use super::*;
 use crate::launcher::rust::instances as rust_instances;
-use crate::launcher::rust::play::signed_in_owner;
+use crate::launcher::rust::play::signed_in_account;
 use crate::launcher::rust::release::{
     installed_engines, list_engine_releases, minecraft_versions,
 };
@@ -143,7 +143,7 @@ fn find_builds() -> Found {
     Found {
         builds: merge(listed, installed),
         error,
-        account_error: signed_in_owner().err().map(|e| e.to_string()),
+        account_error: signed_in_account().err().map(|e| e.to_string()),
     }
 }
 

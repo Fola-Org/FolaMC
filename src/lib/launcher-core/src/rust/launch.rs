@@ -20,17 +20,13 @@ const CRASH_REPORT_LINE: &str = "Horizon: crash report saved to ";
 const NO_PING: &str = "HORIZON_NO_HEARTBEAT";
 const NOT_SIGNED_IN_LINE: &str = "Horizon: not signed in: ";
 
-/// Horizon is only for owners of Minecraft: Java Edition, so only for a
-/// Microsoft account: FolaMC signs one in only when it owns the game.
-pub fn require_owner(account: &LaunchAccount) -> Result<()> {
-    let is_owner = account.user_type == "msa"
-        && [&account.username, &account.uuid, &account.access_token]
-            .iter()
-            .all(|value| !value.is_empty());
-    if !is_owner {
+/// Horizon is for anyone signed in: a Microsoft, an Ely.By or an offline
+/// account may download and play it. Only a missing account is refused.
+pub fn require_account(account: &LaunchAccount) -> Result<()> {
+    if account.username.is_empty() {
         bail!(
-            "Horizon needs a Microsoft account that owns Minecraft: Java Edition. \
-             Offline and Ely.By accounts cannot play it. Add one in Settings ▸ Accounts first."
+            "Sign in to download and play Horizon: add a Microsoft, Ely.By or offline \
+             account in Settings ▸ Account first."
         );
     }
     Ok(())
@@ -150,7 +146,7 @@ fn session_json(account: &LaunchAccount) -> Vec<u8> {
 /// Start the game for `account`. Its stdout and stderr are pipes the caller
 /// has to read; keep the last stderr lines for [`HorizonExit::new`].
 pub fn spawn_horizon(plan: &HorizonLaunchPlan, account: &LaunchAccount) -> Result<Child> {
-    require_owner(account)?;
+    require_account(account)?;
     std::fs::create_dir_all(&plan.game_dir)
         .with_context(|| format!("creating {}", plan.game_dir.display()))?;
     let mut command = Command::new(&plan.program);
@@ -279,12 +275,12 @@ mod tests {
     }
 
     #[test]
-    fn only_a_microsoft_account_may_play() {
-        assert!(require_owner(&account("msa", "token")).is_ok());
-        for other in [account("legacy", "token"), account("msa", "")] {
-            let error = require_owner(&other).unwrap_err().to_string();
-            assert!(error.contains("Microsoft account"), "{error}");
-        }
+    fn any_signed_in_account_may_play() {
+        assert!(require_account(&account("msa", "token")).is_ok());
+        assert!(require_account(&account("legacy", "")).is_ok());
+        let nobody = LaunchAccount { username: String::new(), ..account("msa", "token") };
+        let error = require_account(&nobody).unwrap_err().to_string();
+        assert!(error.contains("Sign in"), "{error}");
     }
 
     #[test]

@@ -10,7 +10,7 @@ use crate::java::launch::{active_launch_account, LaunchAccount};
 use crate::rust::content::{self, InstalledContent};
 use crate::rust::index::{cached_index_blocking, load_index_blocking, Provider};
 use crate::rust::instances;
-use crate::rust::launch::require_owner;
+use crate::rust::launch::require_account;
 use crate::rust::native::{
     build_blocking, build_name, find_build, read_native_mods, BuildRequest, NativeBuild,
     NativeConsent, NativeDirs, NativeError, NativeMod, NativeProgress,
@@ -51,7 +51,7 @@ pub struct Ready {
 }
 
 /// The signed-in account, when it may play Horizon. Does not go online.
-pub fn signed_in_owner() -> Result<LaunchAccount> {
+pub fn signed_in_account() -> Result<LaunchAccount> {
     let account = active_launch_account(false).unwrap_or_else(|| LaunchAccount {
         username: String::new(),
         uuid: String::new(),
@@ -59,7 +59,7 @@ pub fn signed_in_owner() -> Result<LaunchAccount> {
         user_type: "legacy",
         offline: false,
     });
-    require_owner(&account)?;
+    require_account(&account)?;
     Ok(account)
 }
 
@@ -78,7 +78,7 @@ pub fn set_up(
     cancel: &AtomicBool,
 ) -> Result<Ready> {
     progress(starting(SetupStep::Account));
-    require_owner(account)?;
+    require_account(account)?;
     let version = engine_version(rel)?;
     progress(starting(SetupStep::Engine));
     let engine = ensure_engine(&version, progress, cancel)?;

@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use crate::config;
 use crate::java::launch::LaunchAccount;
-use crate::rust::launch::require_owner;
+use crate::rust::launch::require_account;
 use crate::rust::release::fetch::check_cancelled;
 use crate::rust::release::{rename, Engine};
 use api::{LaunchApi, PreparerApi, ANSWER_TIMEOUT};
@@ -152,7 +152,7 @@ pub fn prepare_engine_from(
     progress: PrepareProgressFn<'_>,
     cancel: &AtomicBool,
 ) -> Result<PathBuf> {
-    require_owner(account)?;
+    require_account(account)?;
     let _turn = wait_for_turn(cancel)?;
     let api = ask_preparer(engine, cancel)?;
     let names = folder_names(&api, &engine.version);

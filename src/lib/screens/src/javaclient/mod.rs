@@ -104,7 +104,7 @@ pub(super) use folamc_ui_kit::gui::tokens::{
     radius, sp, H_LIST_1LINE, LIST_ROW_GAP, R_CARD, R_LIST, SP_2, SP_3, SP_4, SP_5,
 };
 pub(super) use folamc_ui_kit::gui::widgets::{
-    action_button, avatar_initial, block_card, empty_state, icon_badge, info_row, m3_list,
+    action_button, avatar_initial, block_card, empty_state, info_row, m3_list,
     menu_item, menu_select, menu_trigger, section_header, status_chip,
 };
 pub(super) use folamc_ui_kit::gui::{button_icon, hex_rgba, role_icon, symbol};
@@ -2128,6 +2128,23 @@ impl JavaClientView {
                                     this.open_settings(settings::SECTION_ACCOUNT, cx);
                                 },
                             ),
+                            // Offline login lives here, in the account
+                            // dropdown (never on the main menu): the form
+                            // of the account manager's offline profile.
+                            #[cfg(feature = "offline-login")]
+                            menu_item(
+                                "Offline login",
+                                "cloud_off",
+                                false,
+                                &view,
+                                |this, _window, cx| {
+                                    this.open_add_account_dialog(
+                                        dialogs::AddAccountMethod::Offline,
+                                        cx,
+                                    );
+                                },
+                            )
+                            .supporting_text("Play with a player name, without signing in"),
                             menu_item(
                                 "Update profile",
                                 "refresh",

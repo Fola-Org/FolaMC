@@ -13,7 +13,7 @@ use crate::launcher::java::launch::active_launch_account;
 use crate::launcher::java::modpack::ExportSection;
 use crate::launcher::rust::index::{load_index_blocking, LoadedIndex, Provider};
 use crate::launcher::rust::instances as rust_instances;
-use crate::launcher::rust::launch::require_owner;
+use crate::launcher::rust::launch::require_account;
 use crate::launcher::rust::modpack::{
     export_pack_blocking, import_pack_blocking, install_pack_blocking, native_mods_of,
     preview_pack_blocking, ExportOptions, PackFormat, PackOptions, PackPreview, PackReport,
@@ -123,11 +123,11 @@ impl JavaClientView {
             move |task| {
                 let account = active_launch_account(false).ok_or_else(|| {
                     anyhow::anyhow!(
-                        "Horizon needs a Microsoft account that owns Minecraft: Java Edition. \
-                         Add one in Settings ▸ Accounts first."
+                        "Sign in to download Horizon: add a Microsoft, Ely.By or offline \
+                         account in Settings ▸ Account first."
                     )
                 })?;
-                require_owner(&account)?;
+                require_account(&account)?;
                 let index = match known {
                     Some(index) => index,
                     None => Arc::new(load_index_blocking(Provider::Horizon, false)?),

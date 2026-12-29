@@ -9,9 +9,9 @@ repository.workspace = true
 description = "FolaMC's launcher screens — login, engine select, the Java client"
 
 [features]
-default = []
-# Opt-in offline profile login (the Add-account "Offline profile" entry
-# and the offline launch prompt). Forwarded from the launcher binary.
+# Offline profile login ships in every build (see the root Cargo.toml).
+default = ["offline-login"]
+# The Add-account "Offline profile" entry and the offline launch prompt.
 offline-login = ["launcher-core/offline-login"]
 
 [dependencies]

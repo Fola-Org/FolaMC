@@ -12,7 +12,7 @@ use super::rust_console::RustGame;
 use super::rust_job::{JobKind, JobLink, JobProgress, JobStep, Question, RustJob};
 use super::*;
 use crate::launcher::java::launch::{self, LaunchAccount};
-use crate::launcher::rust::launch::{plan_launch, require_owner, spawn_horizon};
+use crate::launcher::rust::launch::{plan_launch, require_account, spawn_horizon};
 use crate::launcher::rust::native::{
     NativeBuild, NativeConsent, NativeDirs, NativeError, NativeMod, NativeProgress,
 };
@@ -57,7 +57,7 @@ fn run_job(kind: JobKind, rel: &str, name: &str, link: &JobLink) -> Result<JobEn
 
 fn prepare(rel: &str, link: &JobLink) -> Result<Ready> {
     link.enter(JobStep::Account);
-    let account = play::signed_in_owner()?;
+    let account = play::signed_in_account()?;
     set_up(rel, &account, link)
 }
 
@@ -71,12 +71,12 @@ fn start(rel: &str, name: &str, link: &JobLink) -> Result<JobEnd> {
     let online = launch::internet_online();
     let account = if online {
         // Says what to do when nobody is signed in.
-        play::signed_in_owner()?;
+        play::signed_in_account()?;
         launch::refresh_active_account_blocking()?
     } else {
         launch::active_launch_account(true).context(OFFLINE_WITHOUT_ACCOUNT)?
     };
-    require_owner(&account)?;
+    require_account(&account)?;
 
     link.enter(JobStep::Mods);
     let mut intro: Vec<String> = play::turn_off_taken_down(rel, online)?
