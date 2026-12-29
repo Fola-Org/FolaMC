@@ -3,7 +3,7 @@
   
 # FolaMC
 
-**A modern, high-performance Rust and Java Minecraft Launcher crafted with Material You (Material UI 3) design.**
+**A modern, Rust and Java Minecraft Launcher with Material UI 3.**
 
 [![License: All Rights Reserved](https://img.shields.io/badge/LICENSE-ALL%20RIGHTS%20RESERVED-2196F3?style=for-the-badge)](https://github.com/Fola-Org/FolaMC/blob/main/LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-Join%20Server-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/VKNT9GPxPr)
@@ -21,8 +21,8 @@ https://github.com/user-attachments/assets/1eb57a48-b731-4bc5-b113-a086f66bd7f4
 | Feature | Description |
 | :--- | :--- |
 | **Material UI 3 Design** | Clean, adaptive, and responsive interface following Material You guidelines. |
-| **Java Edition First** | Instances, loaders, Modrinth + CurseForge discovery, skins and accounts for Minecraft: Java Edition. |
-| **Rust Mode** | Switch the launcher between Java and Rust/Horizon. Rust mode plays Horizon, with its mods, shaders and modpacks, using Horizon's own release builds (`horizon-client` and `horizon-prepare`). Native mods and Sunrise are coming later. |
+| **Java Edition** | Instances, loaders, Modrinth + CurseForge discovery, skins and accounts for Minecraft: Java Edition. |
+| **Rust Edition** | Switch the launcher between Java and Rust/Horizon. Rust mode plays Horizon, with its mods, shaders and modpacks, using Horizon's own release builds (`horizon-client` and `horizon-prepare`). Native mods and Sunrise are coming later. |
 
 
 </div>
