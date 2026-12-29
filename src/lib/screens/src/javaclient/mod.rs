@@ -3594,6 +3594,9 @@ impl Render for JavaClientView {
                 )
                 // The Refresh arrow's spin and its ease to a stop.
                 || self.update_popup.refresh_spin.moving(now_ms));
+        // The Icon editor's preview growing in on open.
+        let icon_editor_live = self.dialogs.icon_editor_open
+            && now_ms - self.dialogs.icon_editor_opened_ms < 700.0;
         // A group folder opening or closing on the Instances tab.
         let groups_live = self
             .group_reveals
@@ -3611,6 +3614,7 @@ impl Render for JavaClientView {
             || update_live
             || update_popup_live
             || groups_live
+            || icon_editor_live
         {
             window.request_animation_frame();
             cx.notify();
@@ -3780,12 +3784,9 @@ impl Render for JavaClientView {
         } else {
             div().into_any_element()
         };
-        let icon_editor_dialog = if self.dialogs.icon_editor_open {
-            self.render_icon_editor_dialog(window, cx)
-                .into_any_element()
-        } else {
-            div().into_any_element()
-        };
+        // The Icon editor stays in the tree while closed, so the kit's
+        // dialog motion has a closed state to open from (and to close to).
+        let icon_editor_dialog = self.render_icon_editor_dialog(window, cx).into_any_element();
         // Fullscreen version picker: covers every other layer while open.
         let version_picker = if self.dialogs.version_picker_open {
             self.render_version_picker(window, cx).into_any_element()

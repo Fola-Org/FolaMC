@@ -9,6 +9,7 @@
 //! dismissal. Every control is a kit component (`MaterialCard`, `FilterChip`,
 //! `TextField`, `IconButton`, `MaterialButton`).
 
+use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
 use gpui_kit::component::input::InputState;
 use gpui_kit::PathPromptOptions;
 use std::path::PathBuf;
@@ -188,6 +189,17 @@ pub(super) struct JavaDialogs {
     pub editor_bg_idx: usize,
     pub editor_symbol_idx: usize,
     pub editor_image: Option<PathBuf>,
+    /// A background colour the user picked herself, when it is not one of
+    /// the palette's: the icon's colour is this, else the palette swatch.
+    pub icon_custom_bg: Option<u32>,
+    pub editor_custom_bg: Option<u32>,
+    /// The "Pick color" picker's state (the kit's ColorPicker), made on the
+    /// editor's first render (it needs a window).
+    pub color_picker: Option<Entity<ColorPickerState>>,
+    /// When the editor last closed — its content stays for the close motion.
+    pub icon_editor_closed_ms: Option<f64>,
+    /// When the editor last opened — the preview's morph reads this clock.
+    pub icon_editor_opened_ms: f64,
 
     pub import_add_mode: bool,
     pub import_paths: Vec<PathBuf>,
@@ -264,6 +276,11 @@ impl JavaDialogs {
             editor_bg_idx: 2,
             editor_symbol_idx: 0,
             editor_image: None,
+            icon_custom_bg: None,
+            editor_custom_bg: None,
+            color_picker: None,
+            icon_editor_closed_ms: None,
+            icon_editor_opened_ms: 0.0,
             import_add_mode: false,
             import_paths: Vec::new(),
             pending_import_path: None,
@@ -299,13 +316,89 @@ impl JavaDialogs {
         self.icon_bg_idx = self.next_rand(ICON_BACKGROUNDS.len());
         self.icon_symbol_idx = self.next_rand(ICON_SYMBOLS.len());
         self.icon_image = None;
+        self.icon_custom_bg = None;
     }
 
     fn randomize_editor_icon(&mut self) {
         self.editor_bg_idx = self.next_rand(ICON_BACKGROUNDS.len());
         self.editor_symbol_idx = self.next_rand(ICON_SYMBOLS.len());
         self.editor_image = None;
+        self.editor_custom_bg = None;
     }
+
+    /// The dialog's icon colour: her own pick, else the palette's swatch.
+    fn icon_bg_hex(&self) -> u32 {
+        icon_background(self.icon_custom_bg, self.icon_bg_idx)
+    }
+
+    /// The editor's icon colour, the same way.
+    fn editor_bg_hex(&self) -> u32 {
+        icon_background(self.editor_custom_bg, self.editor_bg_idx)
+    }
+
+    /// Give the editor a colour: one of the palette's selects that swatch
+    /// (so it shows as chosen); anything else is her own pick.
+    fn set_editor_colour(&mut self, hex: u32) {
+        match palette_swatch_of(hex) {
+            Some(index) => {
+                self.editor_custom_bg = None;
+                self.editor_bg_idx = index;
+            }
+            None => self.editor_custom_bg = Some(hex & 0xFF_FFFF),
+        }
+    }
+}
+
+/// The icon's background colour: the picked one when there is one, else the
+/// palette's swatch at `idx`.
+pub(super) fn icon_background(custom: Option<u32>, idx: usize) -> u32 {
+    custom.unwrap_or(ICON_BACKGROUNDS[idx % ICON_BACKGROUNDS.len()])
+}
+
+/// The palette swatch that is exactly `hex`, if there is one.
+pub(super) fn palette_swatch_of(hex: u32) -> Option<usize> {
+    ICON_BACKGROUNDS.iter().position(|swatch| *swatch == hex & 0xFF_FFFF)
+}
+
+/// How far the editor's preview has grown, 0 (the Create dialog's icon
+/// size) to 1 (the editor's), `elapsed_ms` after the editor opened: the
+/// expressive bouncy arrival — it grows past full size and settles back.
+pub(super) fn editor_morph(elapsed_ms: f64) -> f32 {
+    let t = (elapsed_ms / EDITOR_MORPH_MS).clamp(0.0, 1.0) as f32;
+    let c1 = 1.30158_f32;
+    let c3 = c1 + 1.0;
+    let u = t - 1.0;
+    1.0 + c3 * u * u * u + c1 * u * u
+}
+
+/// How long the preview's growth takes.
+pub(super) const EDITOR_MORPH_MS: f64 = 460.0;
+
+/// `#RRGGBB` for the instance file.
+pub(super) fn hex_text(hex: u32) -> String {
+    format!("#{:06X}", hex & 0xFF_FFFF)
+}
+
+/// The Hsla of an opaque `0xRRGGBB` colour.
+pub(super) fn hsla_of(hex: u32) -> Hsla {
+    Hsla::from(hex_rgba(hex & 0xFF_FFFF, 1.0))
+}
+
+/// The opaque `0xRRGGBB` colour of an Hsla. Icon backgrounds are solid, so
+/// the alpha is not kept.
+pub(super) fn hex_of(color: Hsla) -> u32 {
+    let c = color.to_rgb();
+    let channel = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+    (channel(c.r) << 16) | (channel(c.g) << 8) | channel(c.b)
+}
+
+/// How long the editor's content stays after it closed — the surface's
+/// close motion needs something to show while it fades.
+pub(super) const ICON_EDITOR_CLOSE_MS: f64 = 420.0;
+
+/// The editor's content is built while it is open, and for the close motion.
+pub(super) fn editor_content_on_screen(open: bool, closed_ms: Option<f64>, now_ms: f64) -> bool {
+    open || closed_ms.is_some_and(|closed| now_ms - closed < ICON_EDITOR_CLOSE_MS)
 }
 
 fn field_label(text: &'static str) -> Div {
@@ -338,14 +431,14 @@ pub(super) fn status_line(status: Option<String>, is_error: bool) -> Option<Div>
 }
 
 fn render_icon_preview(
-    bg_idx: usize,
+    bg_hex: u32,
     symbol_idx: usize,
     image: Option<&PathBuf>,
     size: f32,
     radius: f32,
     icon_size: f32,
 ) -> AnyElement {
-    let hex = ICON_BACKGROUNDS[bg_idx % ICON_BACKGROUNDS.len()];
+    let hex = bg_hex & 0xFF_FFFF;
     let symbol_name = ICON_SYMBOLS[symbol_idx % ICON_SYMBOLS.len()];
     let mut el = div()
         .size(px(size))
@@ -1365,12 +1458,15 @@ impl JavaClientView {
         self.dialogs.editor_bg_idx = self.dialogs.icon_bg_idx;
         self.dialogs.editor_symbol_idx = self.dialogs.icon_symbol_idx;
         self.dialogs.editor_image = self.dialogs.icon_image.clone();
+        self.dialogs.editor_custom_bg = self.dialogs.icon_custom_bg;
         self.dialogs.icon_editor_open = true;
+        self.dialogs.icon_editor_opened_ms = self.now_ms();
         cx.notify();
     }
 
     fn close_icon_editor(&mut self, cx: &mut Context<Self>) {
         self.dialogs.icon_editor_open = false;
+        self.dialogs.icon_editor_closed_ms = Some(self.now_ms());
         cx.notify();
     }
 
@@ -1378,7 +1474,9 @@ impl JavaClientView {
         self.dialogs.icon_bg_idx = self.dialogs.editor_bg_idx;
         self.dialogs.icon_symbol_idx = self.dialogs.editor_symbol_idx;
         self.dialogs.icon_image = self.dialogs.editor_image.clone();
+        self.dialogs.icon_custom_bg = self.dialogs.editor_custom_bg;
         self.dialogs.icon_editor_open = false;
+        self.dialogs.icon_editor_closed_ms = Some(self.now_ms());
         self.dialogs.status = Some("Icon updated".into());
         self.dialogs.status_error = false;
         cx.notify();
@@ -1526,10 +1624,7 @@ impl JavaClientView {
 
     /// Give the new instance the dialog's icon and ask for its group.
     pub(super) fn choose_destination(&mut self, mut cfg: InstanceConfig, cx: &mut Context<Self>) {
-        cfg.icon_bg = Some(format!(
-            "#{:06X}",
-            ICON_BACKGROUNDS[self.dialogs.icon_bg_idx % ICON_BACKGROUNDS.len()]
-        ));
+        cfg.icon_bg = Some(hex_text(self.dialogs.icon_bg_hex()));
         cfg.icon_symbol =
             Some(ICON_SYMBOLS[self.dialogs.icon_symbol_idx % ICON_SYMBOLS.len()].to_string());
         cfg.icon_image = self
@@ -1694,6 +1789,9 @@ impl JavaClientView {
                 }
             }
             self.dialogs.icon_bg_idx = best;
+            // Nearest swatch for the palette's selection; her icon keeps the
+            // project's own colour when the palette has no such swatch.
+            self.dialogs.icon_custom_bg = (accent != ICON_BACKGROUNDS[best]).then_some(accent);
         }
         self.dialogs.icon_image = None;
         if let Some(input) = self.dialogs.name_input.clone() {
@@ -2306,7 +2404,7 @@ impl JavaClientView {
             self.dialogs.game_version.clone()
         };
         let preview = render_icon_preview(
-            self.dialogs.icon_bg_idx,
+            self.dialogs.icon_bg_hex(),
             self.dialogs.icon_symbol_idx,
             self.dialogs.icon_image.as_ref(),
             80.0,
@@ -2605,28 +2703,111 @@ impl JavaClientView {
             .into_any_element()
     }
 
+    /// The Icon editor. The dialog stays in the tree while closed (the kit
+    /// draws nothing for it once its close motion has settled): a dialog's
+    /// motion starts from the state it is first drawn in, so one that only
+    /// enters the tree once it is open appears at once and leaves at once.
+    /// The editor used to pop in and out with no motion at all.
     pub(super) fn render_icon_editor_dialog(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let view = cx.entity().downgrade();
+        let open = self.dialogs.icon_editor_open;
+        // The body is built while the editor is open and for its close
+        // motion.
+        let show_body = editor_content_on_screen(
+            open,
+            self.dialogs.icon_editor_closed_ms,
+            self.now_ms(),
+        );
+        let body: AnyElement = if show_body {
+            self.render_icon_editor_body(window, cx)
+        } else {
+            div().into_any_element()
+        };
+
+        let view_dialog = view.clone();
+        MaterialDialog::new("java-icon-editor-dialog")
+            .size(DialogSize::Medium)
+            .width(560.0)
+            .headline("Icon editor")
+            .close_button("Close")
+            .animation(DialogAnimation::SlideUp)
+            .modal(open)
+            .content(dialog_content(body))
+            .action(
+                material_button("java-editor-cancel", ButtonVariant::Text)
+                    .icon(button_icon("close"))
+                    .child("Cancel")
+                    .on_click(cx.listener(|this, _, _, cx| this.close_icon_editor(cx))),
+            )
+            .action(
+                material_button("java-editor-save", ButtonVariant::Filled)
+                    .icon(button_icon("save"))
+                    .child("Save icon")
+                    .on_click(cx.listener(|this, _, _, cx| this.save_icon_editor(cx))),
+            )
+            .on_dismiss(move |_window, cx| {
+                let _ = view_dialog.update(cx, |this, cx| this.close_icon_editor(cx));
+            })
+    }
+
+    /// The "Pick color" picker's state, made (and listened to) on first use.
+    fn ensure_color_picker(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<ColorPickerState> {
+        if let Some(picker) = self.dialogs.color_picker.clone() {
+            return picker;
+        }
+        let picker = cx.new(|cx| ColorPickerState::new(window, cx));
+        cx.subscribe(&picker, |this, _, event: &ColorPickerEvent, cx| {
+            if let ColorPickerEvent::Change(Some(color)) = event {
+                let hex = hex_of(*color);
+                this.dialogs.set_editor_colour(hex);
+                cx.notify();
+            }
+        })
+        .detach();
+        self.dialogs.color_picker = Some(picker.clone());
+        picker
+    }
+
+    /// The editor's content: the preview growing in from the Create
+    /// dialog's icon (the container transform), then the palette with the
+    /// "Pick color" picker and the symbols, each arriving a beat later.
+    fn render_icon_editor_body(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let hex = self.dialogs.editor_bg_hex();
+        let custom = self.dialogs.editor_custom_bg;
         let bg_idx = self.dialogs.editor_bg_idx;
         let symbol_idx = self.dialogs.editor_symbol_idx;
         let image = self.dialogs.editor_image.clone();
+        let morph = editor_morph(self.now_ms() - self.dialogs.icon_editor_opened_ms);
+        let scale = |full: f32, rest: f32| rest + (full - rest) * morph;
+        let opacity = morph.clamp(0.0, 1.0);
 
         let preview = div()
             .flex()
             .flex_col()
             .items_center()
             .gap(rem(10.0))
+            .opacity(opacity)
+            // The big preview grows from the Create dialog's icon (80 px)
+            // to the editor's (132 px).
             .child(render_icon_preview(
-                bg_idx,
+                hex,
                 symbol_idx,
                 image.as_ref(),
-                132.0,
-                38.0,
-                62.0,
+                scale(132.0, 80.0),
+                scale(38.0, 24.0),
+                scale(62.0, 36.0),
             ))
             .child(
                 div()
@@ -2634,30 +2815,9 @@ impl JavaClientView {
                     .flex_row()
                     .items_center()
                     .gap(rem(8.0))
-                    .child(render_icon_preview(
-                        bg_idx,
-                        symbol_idx,
-                        image.as_ref(),
-                        34.0,
-                        10.0,
-                        17.0,
-                    ))
-                    .child(render_icon_preview(
-                        bg_idx,
-                        symbol_idx,
-                        image.as_ref(),
-                        24.0,
-                        8.0,
-                        12.0,
-                    ))
-                    .child(render_icon_preview(
-                        bg_idx,
-                        symbol_idx,
-                        image.as_ref(),
-                        18.0,
-                        6.0,
-                        9.0,
-                    )),
+                    .child(render_icon_preview(hex, symbol_idx, image.as_ref(), 34.0, 10.0, 17.0))
+                    .child(render_icon_preview(hex, symbol_idx, image.as_ref(), 24.0, 8.0, 12.0))
+                    .child(render_icon_preview(hex, symbol_idx, image.as_ref(), 18.0, 6.0, 9.0)),
             )
             .child(
                 material_button("java-editor-random", ButtonVariant::Tonal)
@@ -2670,15 +2830,16 @@ impl JavaClientView {
                     })),
             );
 
-        // Background palette swatches.
+        // Background palette swatches. A colour of her own leaves none of
+        // them chosen.
         let mut bg_grid = div().flex().flex_row().flex_wrap().gap(rem(8.0));
-        for (i, hex) in ICON_BACKGROUNDS.iter().enumerate() {
-            let selected = i == bg_idx;
-            let view_bg = view.clone();
+        for (i, swatch_hex) in ICON_BACKGROUNDS.iter().enumerate() {
+            let selected = custom.is_none() && i == bg_idx;
+            let view_bg = cx.entity().downgrade();
             let mut swatch = div()
                 .size_full()
                 .rounded(px(12.0))
-                .bg(hex_rgba(*hex, 1.0))
+                .bg(hex_rgba(*swatch_hex, 1.0))
                 .flex()
                 .items_center()
                 .justify_center();
@@ -2694,27 +2855,65 @@ impl JavaClientView {
                         .child(role_icon("check", 15.0, ColorRole::ON_PRIMARY)),
                 );
             }
-            bg_grid = bg_grid.child(
-                MaterialCard::new(format!("java-editor-bg-{i}"), CardVariant::Filled)
-                    .rounded(px(14.0))
-                    .w(px(44.0))
-                    .h(px(44.0))
-                    .accessibility_label(format!("Background color {}", i + 1))
-                    .on_click(move |_, _, cx| {
-                        let _ = view_bg.update(cx, |this, cx| {
-                            this.dialogs.editor_bg_idx = i;
-                            cx.notify();
-                        });
-                    })
-                    .child(div().size_full().p(px(3.0)).child(swatch)),
-            );
+            let card = MaterialCard::new(format!("java-editor-bg-{i}"), CardVariant::Filled)
+                .rounded(px(14.0))
+                .w(px(44.0))
+                .h(px(44.0))
+                .selected(selected)
+                .accessibility_label(format!("Background color {}", i + 1))
+                .on_click(move |_, _, cx| {
+                    let _ = view_bg.update(cx, |this, cx| {
+                        // A palette swatch is always the palette's own colour.
+                        this.dialogs.editor_custom_bg = None;
+                        this.dialogs.editor_bg_idx = i;
+                        cx.notify();
+                    });
+                })
+                .child(div().size_full().p(px(3.0)).child(swatch));
+            bg_grid = bg_grid.child(stagger_in(
+                ElementId::NamedInteger("java-editor-bg-enter".into(), i as u64),
+                140 + 18 * i as u64,
+                card,
+            ));
         }
+
+        // "Pick color": the kit's colour picker (its popover carries the
+        // spectrum, a hex field and the sliders), with the palette as its
+        // featured colours. It follows the editor's colour, and a change
+        // from it becomes the editor's colour.
+        let picker = self.ensure_color_picker(window, cx);
+        if picker.read(cx).value().map(hex_of) != Some(hex) {
+            picker.update(cx, |state, cx| state.set_value(hsla_of(hex), window, cx));
+        }
+        let featured: Vec<Hsla> = ICON_BACKGROUNDS.iter().map(|h| hsla_of(*h)).collect();
+        let pick = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(rem(10.0))
+            .child(
+                ColorPicker::new(&picker)
+                    .label("Pick color")
+                    .featured_colors(featured),
+            )
+            .when(custom.is_some(), |el| {
+                el.child(
+                    m3_type(div(), TypeRole::LabelMedium)
+                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                        .child(format!("Your color {}", hex_text(hex))),
+                )
+            });
+        let pick = stagger_in(
+            ElementId::NamedInteger("java-editor-pick-enter".into(), 0),
+            140 + 18 * ICON_BACKGROUNDS.len() as u64,
+            pick,
+        );
 
         // Symbol grid.
         let mut symbol_grid = div().flex().flex_row().flex_wrap().gap(rem(7.0));
         for (i, sym_name) in ICON_SYMBOLS.iter().enumerate() {
             let selected = i == symbol_idx && image.is_none();
-            let view_sym = view.clone();
+            let view_sym = cx.entity().downgrade();
             let mut tile = div()
                 .size_full()
                 .rounded(px(12.0))
@@ -2750,21 +2949,24 @@ impl JavaClientView {
                         .child(role_icon("check", 9.0, ColorRole::ON_PRIMARY)),
                 );
             }
-            symbol_grid = symbol_grid.child(
-                MaterialCard::new(format!("java-editor-symbol-{i}"), CardVariant::Filled)
-                    .rounded(px(14.0))
-                    .w(px(44.0))
-                    .h(px(44.0))
-                    .accessibility_label(*sym_name)
-                    .on_click(move |_, _, cx| {
-                        let _ = view_sym.update(cx, |this, cx| {
-                            this.dialogs.editor_symbol_idx = i;
-                            this.dialogs.editor_image = None;
-                            cx.notify();
-                        });
-                    })
-                    .child(div().size_full().p(px(3.0)).child(tile)),
-            );
+            let card = MaterialCard::new(format!("java-editor-symbol-{i}"), CardVariant::Filled)
+                .rounded(px(14.0))
+                .w(px(44.0))
+                .h(px(44.0))
+                .accessibility_label(*sym_name)
+                .on_click(move |_, _, cx| {
+                    let _ = view_sym.update(cx, |this, cx| {
+                        this.dialogs.editor_symbol_idx = i;
+                        this.dialogs.editor_image = None;
+                        cx.notify();
+                    });
+                })
+                .child(div().size_full().p(px(3.0)).child(tile));
+            symbol_grid = symbol_grid.child(stagger_in(
+                ElementId::NamedInteger("java-editor-symbol-enter".into(), i as u64),
+                360 + 12 * i.min(20) as u64,
+                card,
+            ));
         }
 
         let body = div()
@@ -2801,7 +3003,8 @@ impl JavaClientView {
                                     .text_color(color(ColorRole::ON_SURFACE))
                                     .child("Background"),
                             )
-                            .child(bg_grid),
+                            .child(bg_grid)
+                            .child(pick),
                     )
                     .child(MaterialDivider::new("java-editor-divider"))
                     .child(
@@ -2817,31 +3020,7 @@ impl JavaClientView {
                             .child(symbol_grid),
                     ),
             );
-
-        let view_dialog = view.clone();
-        MaterialDialog::new("java-icon-editor-dialog")
-            .size(DialogSize::Medium)
-            .width(560.0)
-            .headline("Icon editor")
-            .close_button("Close")
-            .animation(DialogAnimation::SlideUp)
-            .modal(self.dialogs.icon_editor_open)
-            .content(dialog_content(body))
-            .action(
-                material_button("java-editor-cancel", ButtonVariant::Text)
-                    .icon(button_icon("close"))
-                    .child("Cancel")
-                    .on_click(cx.listener(|this, _, _, cx| this.close_icon_editor(cx))),
-            )
-            .action(
-                material_button("java-editor-save", ButtonVariant::Filled)
-                    .icon(button_icon("save"))
-                    .child("Save icon")
-                    .on_click(cx.listener(|this, _, _, cx| this.save_icon_editor(cx))),
-            )
-            .on_dismiss(move |_window, cx| {
-                let _ = view_dialog.update(cx, |this, cx| this.close_icon_editor(cx));
-            })
+        body.into_any_element()
     }
 
     pub(super) fn render_import_dialog(
@@ -3307,5 +3486,79 @@ impl JavaClientView {
                     .child(list_slot),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod icon_editor_tests {
+    // No `use super::*` — see version.rs for why.
+    use super::{
+        editor_content_on_screen, editor_morph, hex_text, icon_background, palette_swatch_of,
+        EDITOR_MORPH_MS, ICON_BACKGROUNDS, ICON_EDITOR_CLOSE_MS,
+    };
+
+    /// A colour of her own wins over the palette; without one the palette's
+    /// swatch is the icon's colour, and the index wraps.
+    #[test]
+    fn a_picked_colour_wins_over_the_palette() {
+        assert_eq!(icon_background(None, 2), ICON_BACKGROUNDS[2]);
+        assert_eq!(icon_background(Some(0x12_3456), 2), 0x12_3456);
+        assert_eq!(
+            icon_background(None, ICON_BACKGROUNDS.len()),
+            ICON_BACKGROUNDS[0]
+        );
+    }
+
+    /// Picking the exact colour of a palette swatch selects that swatch
+    /// (so it shows as chosen); any other colour is her own.
+    #[test]
+    fn a_palette_colour_picked_again_selects_its_swatch() {
+        assert_eq!(palette_swatch_of(ICON_BACKGROUNDS[5]), Some(5));
+        assert_eq!(palette_swatch_of(0x12_3456), None);
+        assert_eq!(
+            palette_swatch_of(0x100_0000 | ICON_BACKGROUNDS[5]),
+            Some(5),
+            "stray high bits are not part of the colour"
+        );
+    }
+
+    /// The instance file's form: `#` and six upper-case hex digits.
+    #[test]
+    fn hex_text_is_six_upper_case_digits() {
+        assert_eq!(hex_text(0x4A_7CF3), "#4A7CF3");
+        assert_eq!(hex_text(0x00_00FF), "#0000FF");
+        assert_eq!(hex_text(0x00_0001), "#000001");
+    }
+
+    /// The preview starts at the Create dialog's icon, grows past the
+    /// editor's size and settles back on it (the bouncy arrival).
+    #[test]
+    fn the_preview_grows_past_full_size_and_settles() {
+        assert_eq!(editor_morph(0.0), 0.0);
+        assert_eq!(editor_morph(EDITOR_MORPH_MS), 1.0);
+        assert_eq!(editor_morph(10_000.0), 1.0, "long after opening it rests");
+        assert_eq!(editor_morph(-50.0), 0.0, "before opening it has not begun");
+        let peak = (1..20)
+            .map(|k| editor_morph(EDITOR_MORPH_MS * k as f64 / 20.0))
+            .fold(0.0_f32, |a, b| a.max(b));
+        assert!(peak > 1.02, "the growth overshoots (peak {peak})");
+        assert!(peak < 1.2, "but not by much (peak {peak})");
+    }
+
+    /// The editor's body stays for the close motion and then leaves.
+    #[test]
+    fn the_editor_body_outlives_the_close_for_its_motion() {
+        assert!(editor_content_on_screen(true, None, 1.0e9));
+        assert!(editor_content_on_screen(
+            false,
+            Some(1_000.0),
+            1_000.0 + ICON_EDITOR_CLOSE_MS - 1.0
+        ));
+        assert!(!editor_content_on_screen(
+            false,
+            Some(1_000.0),
+            1_000.0 + ICON_EDITOR_CLOSE_MS
+        ));
+        assert!(!editor_content_on_screen(false, None, 5.0));
     }
 }
