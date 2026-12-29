@@ -574,6 +574,9 @@ fn option_card(
 impl JavaClientView {
     pub(super) fn open_create_dialog(&mut self, cx: &mut Context<Self>) {
         if self.engine == Engine::Rust {
+            // A new instance starts with the Minecraft version: the Horizon
+            // build appears once it is chosen.
+            self.dialogs.rust.reset_choice();
             self.load_rust_builds(cx);
         }
         let now = self.now_ms();
@@ -2496,12 +2499,17 @@ impl JavaClientView {
             }));
 
         let version_field = if is_rust {
-            // One joined control: the Minecraft version | the Horizon build.
+            // Two steps: the Minecraft version first, then the Horizon
+            // build that plays it (see `render_rust_version_control`).
+            let step = self.dialogs.rust.step();
             div()
                 .flex()
                 .flex_col()
                 .gap(rem(8.0))
-                .child(field_label("Minecraft version · Horizon version"))
+                .child(field_label(match step {
+                    super::rust_create::VersionStep::Minecraft => "Minecraft version",
+                    super::rust_create::VersionStep::Build => "Minecraft version · Horizon version",
+                }))
                 .child(self.render_rust_version_control(cx))
         } else {
             div()

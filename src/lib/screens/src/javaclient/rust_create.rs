@@ -148,10 +148,14 @@ fn find_builds() -> Found {
 }
 
 /// The Rust side of the create dialog, also used to change an instance's build.
+///
+/// The choice is two steps (`VersionStep`): the Minecraft version is picked
+/// first, and only then does the Horizon build that plays it appear.
 #[derive(Default)]
 pub(super) struct RustCreate {
     is_sunrise: bool,
-    /// The Minecraft version the build must play; empty: any (the newest).
+    /// The Minecraft version the build must play; empty: not chosen yet
+    /// (a new instance) or no build says which it plays.
     pub minecraft: String,
     /// Empty: the newest build of that version.
     pub version: String,
@@ -163,7 +167,34 @@ pub(super) struct RustCreate {
     pub minecraft_menu_open: bool,
 }
 
+/// Where the version control is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum VersionStep {
+    /// The Minecraft version is not chosen and the builds say which they
+    /// play: only the Minecraft half shows.
+    Minecraft,
+    /// The build is chosen among those that play the chosen Minecraft
+    /// version (or among all of them when none says which it plays).
+    Build,
+}
+
 impl RustCreate {
+    /// A new instance starts over: the Minecraft version is chosen first.
+    pub(super) fn reset_choice(&mut self) {
+        self.minecraft.clear();
+        self.version.clear();
+        self.minecraft_menu_open = false;
+        self.error = None;
+    }
+
+    /// The step the version control is on.
+    pub(super) fn step(&self) -> VersionStep {
+        if self.minecraft.is_empty() && !self.minecraft_choices().is_empty() {
+            VersionStep::Minecraft
+        } else {
+            VersionStep::Build
+        }
+    }
     /// The builds the choice is among: those playing the chosen Minecraft
     /// version (all of them when none is chosen, or when none plays it).
     fn candidates(&self) -> Vec<&Build> {
@@ -198,13 +229,19 @@ impl RustCreate {
 
     /// What the control shows for the Minecraft version.
     pub(super) fn minecraft_label(&self) -> String {
-        if self.minecraft.is_empty() {
-            match self.selected().and_then(|build| build.minecraft.as_deref()) {
-                Some(version) => format!("Minecraft {version}"),
-                None => "Minecraft version".into(),
-            }
-        } else {
-            format!("Minecraft {}", self.minecraft)
+        if !self.minecraft.is_empty() {
+            return format!("Minecraft {}", self.minecraft);
+        }
+        if self.step() == VersionStep::Minecraft {
+            return "Choose the Minecraft version".into();
+        }
+        // No build says which Minecraft version it plays.
+        if self.is_loading && self.builds.is_empty() {
+            return "Loading the Minecraft versions…".into();
+        }
+        match self.selected().and_then(|build| build.minecraft.as_deref()) {
+            Some(version) => format!("Minecraft {version}"),
+            None => "Minecraft version".into(),
         }
     }
 
@@ -275,6 +312,14 @@ impl RustCreate {
         if let Some(error) = self.account_error.as_ref().or(self.error.as_ref()) {
             return (error.clone(), true);
         }
+        if self.step() == VersionStep::Minecraft {
+            return (
+                "Each Horizon build plays one Minecraft version. Choose the Minecraft version \
+                 you want to play, and the Horizon builds that play it follow."
+                    .into(),
+                false,
+            );
+        }
         let note = match self.selected() {
             Some(build) if build.is_installed => {
                 "This version is on this computer already. Missing game files are downloaded \
@@ -292,6 +337,12 @@ impl RustCreate {
     fn creatable(&self) -> Result<Build, String> {
         if self.is_sunrise {
             return Err(SUNRISE_LATER.into());
+        }
+        if self.step() == VersionStep::Minecraft {
+            return Err(
+                "Choose the Minecraft version first, then the Horizon build that plays it."
+                    .into(),
+            );
         }
         self.selected().cloned().ok_or_else(|| {
             let missing = if self.is_loading {
@@ -375,11 +426,16 @@ impl JavaClientView {
         self.dialogs.rust.button_label()
     }
 
-    /// The version control of a Horizon instance: one full-width pill,
-    /// `( Minecraft <version> ▾ | <Horizon build> ▾ )` — the Minecraft
-    /// version on the left narrows the builds, the build on the right is
-    /// the one that plays it. With one Minecraft version the left half is
-    /// a plain label.
+    /// The version control of a Horizon instance, in two steps.
+    ///
+    /// 1. Only the Minecraft half shows, the full width of the pill:
+    ///    `Choose the Minecraft version ▾`.
+    /// 2. Once a version is chosen the pill becomes
+    ///    `( Minecraft <version> ▾ | <Horizon build> ▾ )`: the Minecraft
+    ///    half shrinks to its label and the build half grows out of it on the
+    ///    fast spatial spring (opacity, width and a slide from the right),
+    ///    so the build visibly *follows* the Minecraft version. The build
+    ///    half is the newest one that plays the chosen version.
     pub(super) fn render_rust_version_control(&self, cx: &mut Context<Self>) -> Div {
         let rust = &self.dialogs.rust;
         let minecraft = rust.minecraft_label();
@@ -387,40 +443,69 @@ impl JavaClientView {
         let chosen = rust.minecraft.clone();
         let open = rust.minecraft_menu_open;
         let view = cx.entity().downgrade();
+        let waiting = rust.step() == VersionStep::Minecraft;
 
-        let left: AnyElement = if versions.len() > 1 {
-            let items: Vec<_> = versions
-                .iter()
-                .map(|version| {
-                    let selected = chosen == *version;
-                    let version = version.clone();
-                    menu_item(
-                        format!("Minecraft {version}"),
-                        "check_circle",
-                        selected,
-                        &view,
-                        move |this, _, cx| {
-                            this.dialogs.rust.pick_minecraft(&version);
-                            this.dialogs.version_choices_dirty = true;
-                            cx.notify();
-                        },
+        let items: Vec<_> = versions
+            .iter()
+            .map(|version| {
+                let selected = chosen == *version;
+                let version = version.clone();
+                menu_item(
+                    format!("Minecraft {version}"),
+                    "check_circle",
+                    selected,
+                    &view,
+                    move |this, _, cx| {
+                        this.dialogs.rust.pick_minecraft(&version);
+                        this.dialogs.version_choices_dirty = true;
+                        cx.notify();
+                    },
+                )
+            })
+            .collect();
+        let minecraft_ink = if waiting {
+            ColorRole::PRIMARY
+        } else {
+            ColorRole::ON_SURFACE
+        };
+        // The Minecraft half. While it is the whole choice it fills the pill
+        // with its caret at the end; as a menu it is also the trigger.
+        let trigger = material_button("java-minecraft-button", ButtonVariant::Text)
+            .w_full()
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(rem(6.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(rem(6.0))
+                            .child(role_icon("grass", 18.0, minecraft_ink))
+                            .child(
+                                m3_type(div().min_w_0().truncate(), TypeRole::LabelLarge)
+                                    .text_color(color(minecraft_ink))
+                                    .child(minecraft.clone()),
+                            ),
                     )
-                })
-                .collect();
-            let trigger = material_button("java-minecraft-button", ButtonVariant::Text)
+                    .child(button_icon("expand_more")),
+            );
+        let left: AnyElement = if versions.is_empty() {
+            div()
+                .pl(rem(16.0))
+                .pr(rem(8.0))
                 .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(rem(6.0))
-                        .child(
-                            m3_type(div(), TypeRole::LabelLarge)
-                                .text_color(color(ColorRole::ON_SURFACE))
-                                .child(minecraft),
-                        )
-                        .child(button_icon("expand_more")),
-                );
+                    m3_type(div(), TypeRole::LabelLarge)
+                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                        .child(minecraft),
+                )
+                .into_any_element()
+        } else {
             MenuPopup::new(
                 "java-minecraft-menu",
                 trigger,
@@ -434,21 +519,34 @@ impl JavaClientView {
                 cx.notify();
             }))
             .into_any_element()
-        } else {
-            div()
-                .pl(rem(16.0))
-                .pr(rem(8.0))
-                .child(
-                    m3_type(div(), TypeRole::LabelLarge)
-                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                        .child(minecraft),
-                )
-                .into_any_element()
         };
 
-        let right = material_button("java-version-button", ButtonVariant::Text)
-            .flex_1()
-            .min_w_0()
+        // Step 1: the Minecraft half is the whole control.
+        if waiting {
+            return div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .items_center()
+                .rounded(px(28.0))
+                .border_1()
+                .border_color(color(ColorRole::OUTLINE))
+                .pl(px(6.0))
+                .pr(px(6.0))
+                .child(div().flex_1().min_w_0().child(left));
+        }
+
+        // Step 2: both halves. Each half's animation starts the frame the
+        // build half mounts, so the Minecraft half eases from the full pill
+        // to its label's width exactly while the build half grows in.
+        let token = folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_SPATIAL;
+        // One clock for both halves: the same token, started in the same frame.
+        let anim = || {
+            gpui_kit::Animation::new(std::time::Duration::from_millis(token.duration_ms))
+                .with_easing(folamc_ui_kit::xml::motion::easing(token))
+        };
+        let build = material_button("java-version-button", ButtonVariant::Text)
+            .w_full()
             .child(
                 div()
                     .w_full()
@@ -467,6 +565,28 @@ impl JavaClientView {
             .on_click(cx.listener(|this, _, window, cx| {
                 this.toggle_version_picker(window, cx);
             }));
+        let build_half = div()
+            .id("java-rust-build-half")
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .with_animation("java-rust-build-half-grow", anim(), |el, delta| {
+                let d = delta.clamp(0.0, 1.0);
+                el.flex_grow(d).opacity(d)
+            })
+            .child(
+                div()
+                    .id("java-rust-build-slide")
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .with_animation("java-rust-build-slide-in", anim(), |el, delta| {
+                        el.ml(px(48.0 * (1.0 - delta.clamp(0.0, 1.0))))
+                    })
+                    .child(div().w(px(1.0)).h(px(24.0)).flex_shrink_0().bg(color(ColorRole::OUTLINE)))
+                    .child(div().flex_1().min_w_0().pl(px(6.0)).child(build)),
+            );
 
         div()
             .w_full()
@@ -479,8 +599,7 @@ impl JavaClientView {
             .pl(px(6.0))
             .pr(px(6.0))
             .child(left)
-            .child(div().w(px(1.0)).h(px(24.0)).flex_shrink_0().bg(color(ColorRole::OUTLINE)))
-            .child(right)
+            .child(build_half)
     }
 
     pub(super) fn render_rust_note(&self) -> Div {
@@ -491,7 +610,9 @@ impl JavaClientView {
 
 #[cfg(test)]
 mod tests {
-    use super::{default_name, merge, minecraft_choices_of, minecraft_newer, RustCreate};
+    use super::{
+        default_name, merge, minecraft_choices_of, minecraft_newer, RustCreate, VersionStep,
+    };
 
     fn builds() -> RustCreate {
         RustCreate {
@@ -565,16 +686,66 @@ mod tests {
         );
     }
 
+    /// A new instance chooses the Minecraft version first: until then the
+    /// control is on its first step, names no build and creates nothing.
+    #[test]
+    fn the_minecraft_version_is_chosen_before_any_build() {
+        let mut create = builds();
+        assert_eq!(create.step(), VersionStep::Minecraft);
+        assert_eq!(create.minecraft_label(), "Choose the Minecraft version");
+        assert_eq!(create.version, "", "no build is chosen yet");
+        let reason = create.creatable().unwrap_err();
+        assert!(reason.contains("Minecraft version first"), "{reason}");
+        assert_eq!(
+            create.note(),
+            (
+                "Each Horizon build plays one Minecraft version. Choose the Minecraft \
+                 version you want to play, and the Horizon builds that play it follow."
+                    .to_string(),
+                false
+            )
+        );
+
+        // Choosing moves to the build, the newest that plays the version.
+        create.pick_minecraft("26.4.1");
+        assert_eq!(create.step(), VersionStep::Build);
+        assert_eq!(create.minecraft_label(), "Minecraft 26.4.1");
+        assert_eq!(create.creatable().unwrap().version, "nightly-2026-12-26-b");
+    }
+
+    /// A build list that says no Minecraft version cannot ask for one: the
+    /// builds are chosen directly.
+    #[test]
+    fn builds_that_say_no_minecraft_version_skip_the_choice() {
+        let mut create = builds();
+        for build in &mut create.builds {
+            build.minecraft = None;
+        }
+        assert_eq!(create.step(), VersionStep::Build);
+        assert_eq!(create.minecraft_label(), "Minecraft version");
+        assert_eq!(create.creatable().unwrap().version, "nightly-2026-12-26-b");
+    }
+
+    /// Opening the create dialog again starts over at the Minecraft version.
+    #[test]
+    fn reset_choice_returns_to_the_first_step() {
+        let mut create = builds();
+        create.pick_minecraft("26.3");
+        create.error = Some("old list error".into());
+
+        create.reset_choice();
+
+        assert_eq!(create.step(), VersionStep::Minecraft);
+        assert!(create.minecraft.is_empty() && create.version.is_empty());
+        assert!(!create.minecraft_menu_open && create.error.is_none());
+    }
+
     /// Choosing a Minecraft version narrows the builds to those that play
     /// it and picks the newest of them; the instance editor still sees all.
     #[test]
     fn choosing_a_minecraft_version_narrows_the_builds() {
         let mut create = builds();
-        assert_eq!(
-            create.minecraft_label(),
-            "Minecraft 26.4.1",
-            "the chosen build's version"
-        );
+        assert_eq!(create.step(), VersionStep::Minecraft);
 
         create.pick_minecraft("26.3");
         assert_eq!(create.selected_version(), "nightly-2026-12-10-c");
@@ -607,6 +778,7 @@ mod tests {
     #[test]
     fn the_newest_is_chosen_until_the_player_picks_one() {
         let mut create = builds();
+        create.pick_minecraft("26.4.1");
         assert_eq!(create.selected_version(), "nightly-2026-12-26-b");
         assert_eq!(create.minecraft_of("nightly-2026-12-26-b"), "26.4.1");
 
