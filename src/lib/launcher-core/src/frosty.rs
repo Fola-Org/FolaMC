@@ -90,7 +90,11 @@ pub fn cached_signature() -> String {
 /// gradient of the user's tint when no wallpaper could be found (the
 /// frost must still render on servers and minimal window managers).
 fn load_base(wallpaper: &Option<PathBuf>, settings: &FrostyGlassSettings) -> image::RgbaImage {
-    const BASE_WIDTH: u32 = 640;
+    // The canvas is about a launcher window's width, so the blur's radius
+    // and the grain's speckle keep their size on screen instead of being
+    // magnified by an upscale (the old 640 px canvas doubled every speckle
+    // on a 1300 px window, which read as blocky noise, not glass).
+    const BASE_WIDTH: u32 = 1280;
     if let Some(path) = wallpaper {
         if let Ok(open) = image::open(path) {
             // Downscale hard: the blur erases detail anyway, and a small
@@ -138,10 +142,10 @@ fn gradient_base(w: u32, h: u32, settings: &FrostyGlassSettings) -> image::RgbaI
 /// grain. Pure over an image, so it is unit-testable.
 pub fn frost_image(base: image::RgbaImage, settings: &FrostyGlassSettings) -> image::RgbaImage {
     let blurred = if settings.blur_radius > 0 {
-        // Radius 0-100dp → Gaussian sigma 0-25: a radius knob that reads
-        // like Android's (large = very smeared), capped so the cache bake
-        // stays fast on the 640px canvas.
-        let sigma = settings.blur_radius.min(100) as f32 / 4.0;
+        // Radius 0-100dp → Gaussian sigma 0-50 on the ~1280 px canvas: a
+        // radius knob that reads like Android's (80 px is a real frost —
+        // shapes behind it, not letters), capped so the bake stays quick.
+        let sigma = settings.blur_radius.min(100) as f32 * 0.5;
         image::imageops::blur(&base, sigma)
     } else {
         base.clone()

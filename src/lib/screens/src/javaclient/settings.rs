@@ -2131,14 +2131,17 @@ impl JavaClientView {
 
         let page_body = if frosty_page {
             // The frosted pane is the page's background layer (absolute,
-            // first child = painted under); the translucent surface rides
-            // over it.
+            // first child = painted under): the whole page as one glass
+            // following the window's shape, tinted for the theme; the
+            // translucent surface rides over it.
             div()
                 .size_full()
                 .relative()
                 .child(div().absolute().inset_0().child(
-                    self.frost_bg
-                        .render(&self.settings.data.appearance.frosty),
+                    self.frost_bg.render_page(
+                        &self.settings.data.appearance.frosty,
+                        frosty::light_theme(),
+                    ),
                 ))
                 .child(
                     div()
@@ -3420,7 +3423,7 @@ impl JavaClientView {
                 cx,
                 "java-set-frosty-chrome",
                 "Frost the top bar and rail",
-                "The navigation chrome paints translucent, so the frost shows through it.",
+                "The top bar and the rail lie on the window's own glass; off, they keep the plain surface and only the content is frosted.",
                 frosty.blur_chrome,
                 |this, on, _window, cx| {
                     this.settings.data.appearance.frosty.blur_chrome = *on;

@@ -1894,7 +1894,10 @@ impl JavaClientView {
                         .inset_0()
                         .overflow_hidden()
                         .rounded(px(28.0))
-                        .child(self.frost_bg.render(&frosty_settings)),
+                        .child(self.frost_bg.render_dialog(
+                        &frosty_settings,
+                        frosty::light_theme(),
+                    )),
                 )
                 .child(Scope::new("java-create-dialog-frost").scheme(scheme).child(dialog))
                 .into_any_element()
