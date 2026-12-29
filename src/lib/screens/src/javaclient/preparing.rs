@@ -1000,6 +1000,20 @@ impl JavaClientView {
                     .as_deref()
                     == Some(group.as_str());
 
+            // The folder's reveal on the spatial spring: the layout says
+            // where it should end (collapsed or open), the spring travels
+            // there from wherever it is. A folder seen for the first time
+            // starts at rest in its layout's state.
+            let reveal = {
+                let target = if collapsed { 0.0 } else { 1.0 };
+                let motion = self
+                    .group_reveals
+                    .entry(group.clone())
+                    .or_insert_with(|| M3Motion::spatial(target, now_ms));
+                motion.set_target(target, now_ms);
+                motion.sample(now_ms)
+            };
+
             // The header: a full-width banner (click toggles collapse,
             // right-click opens the M3 menu anchored *here*).
             let header_row = div()
@@ -1039,15 +1053,11 @@ impl JavaClientView {
                         this.open_group_menu(&group_for_menu, cx);
                     }),
                 )
-                .child(role_icon(
-                    if collapsed {
-                        "expand_more"
-                    } else {
-                        "expand_less"
-                    },
-                    18.0,
-                    ColorRole::ON_SURFACE_VARIANT,
-                ))
+                // The chevron turns half a round as the folder opens.
+                .child(
+                    role_icon("expand_more", 18.0, ColorRole::ON_SURFACE_VARIANT)
+                        .rotate(reveal.clamp(0.0, 1.0) * std::f32::consts::PI),
+                )
                 .child(role_icon("folder", 18.0, ColorRole::PRIMARY))
                 .child(
                     m3_type(div(), TypeRole::TitleMedium)
@@ -1087,22 +1097,57 @@ impl JavaClientView {
                     .size_full(),
                 );
 
-            if !collapsed {
+            // While the folder is open, or on its way there or back, its
+            // tiles row is on screen: the row keeps its natural height and
+            // a veil over it shows `reveal` of it (the height scales and
+            // the tiles fade), so the folder unfolds instead of snapping.
+            // Fully closed, the row is not built at all — so opening it
+            // again replays every tile's entrance.
+            if row_on_screen(reveal, collapsed) {
                 // The tiles row — also the drop target for dragging a tile
                 // into this group.
                 let tiles_row = self.render_instance_tiles(&members, tile_base, cx);
                 tile_base += members.len();
-                section = section.child(
-                    div()
-                        .w_full()
-                        .min_h(px(96.0))
-                        .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .gap(rem(10.0))
-                        .px(rem(6.0))
-                        .children(tiles_row),
-                );
+                let natural = self
+                    .group_row_heights
+                    .lock()
+                    .ok()
+                    .and_then(|heights| heights.get(group).copied());
+                let measure_slot = Arc::clone(&self.group_row_heights);
+                let measure_name = group.clone();
+                let inner = div()
+                    .w_full()
+                    .min_h(px(96.0))
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap(rem(10.0))
+                    .px(rem(6.0))
+                    .relative()
+                    .children(tiles_row)
+                    // The row's natural height, read at paint (the canvas
+                    // fills the row, which is never squeezed by the veil).
+                    .child(
+                        canvas(
+                            |_, _, _| {},
+                            move |bounds, _, _window, _| {
+                                if let Ok(mut heights) = measure_slot.lock() {
+                                    heights.insert(
+                                        measure_name.clone(),
+                                        f32::from(bounds.size.height),
+                                    );
+                                }
+                            },
+                        )
+                        .absolute()
+                        .inset_0(),
+                    );
+                let shown = reveal.clamp(0.0, 1.0);
+                let mut veil = div().w_full().overflow_hidden().opacity(shown);
+                if let Some(height) = reveal_height(reveal, natural) {
+                    veil = veil.h(px(height));
+                }
+                section = section.child(veil.child(inner));
             }
             // Section entrance: each section slides in 60ms after the
             // previous one (the tab-level "all animations" pass).
@@ -1458,6 +1503,22 @@ impl JavaClientView {
 /// The sentinel section name recorded for the "No group" area — a real
 /// group folder can never be named "" on disk, so it cannot collide.
 const GROUPLESS_TARGET: &str = "";
+
+/// How tall the veil over a group's tiles row is: the row's natural height
+/// times the reveal, held between fully closed and fully open (the spring
+/// may overshoot either end). `None` until the first paint has measured
+/// the row — the row then lays out at its natural height, which is what
+/// gets measured.
+pub(super) fn reveal_height(reveal: f32, natural: Option<f32>) -> Option<f32> {
+    natural.map(|height| height * reveal.clamp(0.0, 1.0))
+}
+
+/// Whether a group's tiles row is built at all: while the folder is open
+/// or travelling (either way); a folder that has fully closed shows no
+/// row, so opening it again replays the tiles' entrances.
+pub(super) fn row_on_screen(reveal: f32, collapsed: bool) -> bool {
+    reveal > 0.001 || !collapsed
+}
 
 /// An in-flight tile drag: the card jumps to the pointer (Finder-style
 /// pickup) on the ghost springs; releasing over a group header / section
@@ -3592,3 +3653,46 @@ impl DupMove {
 /// arming a drag snapshots the real pitch and falls back to this.
 const BANNER_ROW_H: f32 = 56.0;
 const BANNER_PITCH: f32 = BANNER_ROW_H + 10.0;
+
+#[cfg(test)]
+mod reveal_tests {
+    // No `use super::*` — see version.rs for why.
+    use super::{reveal_height, row_on_screen};
+
+    /// The veil is exactly the row at rest, and the spring's overshoot
+    /// never shows more than the row or less than nothing.
+    #[test]
+    fn the_veil_is_the_row_times_the_reveal_within_its_ends() {
+        assert_eq!(reveal_height(1.0, Some(140.0)), Some(140.0));
+        assert_eq!(reveal_height(0.0, Some(140.0)), Some(0.0));
+        assert_eq!(reveal_height(0.5, Some(140.0)), Some(70.0));
+        assert_eq!(
+            reveal_height(1.04, Some(140.0)),
+            Some(140.0),
+            "an overshoot past open shows the row, not more than it"
+        );
+        assert_eq!(
+            reveal_height(-0.03, Some(140.0)),
+            Some(0.0),
+            "an overshoot past closed shows nothing"
+        );
+        assert_eq!(
+            reveal_height(1.0, None),
+            None,
+            "an unmeasured row is not squeezed: the first paint measures it"
+        );
+    }
+
+    /// The row is built while the folder is open or moving; a folder that
+    /// has fully closed builds none, so the next open replays the tiles.
+    #[test]
+    fn the_row_leaves_the_tree_only_once_the_folder_has_closed() {
+        assert!(row_on_screen(1.0, false), "open at rest");
+        assert!(row_on_screen(0.6, true), "closing: still travelling");
+        assert!(row_on_screen(0.3, false), "opening: still travelling");
+        assert!(row_on_screen(0.002, true), "just short of closed");
+        assert!(!row_on_screen(0.0, true), "closed at rest");
+        assert!(!row_on_screen(-0.02, true), "closed, overshooting");
+        assert!(row_on_screen(0.0, false), "open asks for 0: still on screen");
+    }
+}

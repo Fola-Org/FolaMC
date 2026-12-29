@@ -249,6 +249,11 @@ impl M3Motion {
         Self::new(initial, now_ms, SPATIAL_STIFF, BOUNCY_DAMP)
     }
 
+    /// Whether the value is still travelling to its target.
+    pub(super) fn is_settled(&self) -> bool {
+        !self.unsettled
+    }
+
     pub(super) fn set_target(&mut self, target: f32, now_ms: f64) {
         if (self.to - target).abs() > 0.0005 {
             self.from = self.value;
@@ -593,6 +598,13 @@ pub struct JavaClientView {
     banner_bounds: Arc<Mutex<Vec<(String, Pixels, Pixels)>>>,
     /// Recorded group-section bounds (paint-time canvases of the tab).
     group_section_bounds: Arc<Mutex<Vec<(String, Point<Pixels>, Size<Pixels>)>>>,
+    /// Each group folder's reveal on the spatial spring (1 = open, 0 =
+    /// collapsed): the Instances tab opens and closes a folder on this
+    /// instead of adding and removing its tiles in one frame.
+    group_reveals: std::collections::HashMap<String, M3Motion>,
+    /// The natural height of each group's tiles row, measured at paint —
+    /// what the reveal scales while a folder opens or closes.
+    group_row_heights: Arc<Mutex<std::collections::HashMap<String, f32>>>,
     /// The in-flight tile drag.
     tile_drag: Option<preparing::TileDrag>,
     /// The Java picker's polled install progress (done, total bytes).
@@ -1097,6 +1109,8 @@ impl JavaClientView {
             recent_group_move: None,
             banner_bounds: Arc::new(Mutex::new(Vec::new())),
             group_section_bounds: Arc::new(Mutex::new(Vec::new())),
+            group_reveals: std::collections::HashMap::new(),
+            group_row_heights: Arc::new(Mutex::new(std::collections::HashMap::new())),
             tile_drag: None,
             java_picker_progress: None,
             java_runtime: JavaRuntimeState::Unknown,
@@ -3580,6 +3594,11 @@ impl Render for JavaClientView {
                 )
                 // The Refresh arrow's spin and its ease to a stop.
                 || self.update_popup.refresh_spin.moving(now_ms));
+        // A group folder opening or closing on the Instances tab.
+        let groups_live = self
+            .group_reveals
+            .values()
+            .any(|reveal| !reveal.is_settled());
         if animating
             || games_live
             || rust_job_live
@@ -3591,6 +3610,7 @@ impl Render for JavaClientView {
             || noti_fading
             || update_live
             || update_popup_live
+            || groups_live
         {
             window.request_animation_frame();
             cx.notify();
