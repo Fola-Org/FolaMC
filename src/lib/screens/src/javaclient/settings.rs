@@ -5992,6 +5992,8 @@ impl JavaClientView {
         };
 
         let info = crate::launcher::update::UpdateInfo {
+            // The updater fetches the artifact itself on this path.
+            payload_path: None,
             curr_version_id: crate::version::verid(),
             curr_version: crate::version::version(),
             installed_date: self

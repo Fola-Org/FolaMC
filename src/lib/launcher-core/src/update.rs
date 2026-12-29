@@ -172,13 +172,58 @@ pub struct UpdateRelease {
     /// release's own `name` when GitHub carries one. Never used for
     /// ordering.
     pub version: String,
+    /// The release's Git tag (`r4`, `b6`) — the identity its assets
+    /// download under (`releases/download/<tag>/<asset>`).
+    pub tag: String,
     /// When GitHub published the release, as `yyyy-mm-dd` (display
     /// only). `None` for a release GitHub dates as unknown.
     pub date_added: Option<String>,
+    /// The release's notes as written on its GitHub page (the release's
+    /// `body`) — the "Notice" the update popup shows beside the patch
+    /// notes. Empty when none were written.
+    pub body: String,
     /// The release's assets, in file order: `(asset name,
     /// browser_download_url)`. [`artifact_for`] picks THIS platform's
     /// asset out of the family.
     pub artifacts: Vec<(String, String)>,
+}
+
+/// The file name of a release's patch notes asset — the Markdown the
+/// update popup renders as "Patch Notes".
+pub const PATCHES_ASSET: &str = "patches.md";
+
+impl UpdateRelease {
+    /// The download URL of the release's `patches.md` asset, when the
+    /// release published one.
+    pub fn asset_url(&self, name: &str) -> Option<&str> {
+        self.artifacts
+            .iter()
+            .find(|(asset, _)| asset.eq_ignore_ascii_case(name))
+            .map(|(_, url)| url.as_str())
+    }
+
+    /// Where the release's patch notes ([`PATCHES_ASSET`]) download from:
+    /// the asset's own URL when the release lists it, else the tag-based
+    /// URL GitHub serves any release asset under — a release published
+    /// before the workflow attached the file answers 404 there, which the
+    /// popup reports as "no patch notes published for this version".
+    pub fn patches_notes_url(&self, channel: UpdateChannel) -> String {
+        match self.asset_url(PATCHES_ASSET) {
+            Some(url) => url.to_string(),
+            None => format!(
+                "https://github.com/{}/releases/download/{}/{PATCHES_ASSET}",
+                channel.repo(),
+                self.tag
+            ),
+        }
+    }
+
+    /// The release's notice — its GitHub notes, trimmed — when it wrote
+    /// any.
+    pub fn notice(&self) -> Option<&str> {
+        let body = self.body.trim();
+        (!body.is_empty()).then_some(body)
+    }
 }
 
 /// The parsed releases list: every release the requested channel
@@ -282,10 +327,20 @@ fn collect_releases(list: &[Value]) -> UpdateIndex {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
+        // The release's own notes — the "Notice" the popup shows. The
+        // Build workflow's draft notes are replaced by a human before
+        // publishing, so an untouched draft body is simply what it says.
+        let body = entry
+            .get("body")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         releases.push(UpdateRelease {
             verid,
             version,
+            tag: tag.to_string(),
             date_added,
+            body,
             artifacts,
         });
     }
@@ -530,6 +585,37 @@ pub fn download_update_blocking(
         .build()
         .context("building the update download runtime")?;
     rt.block_on(download_update(url_or_path, progress))
+}
+
+/// Blocking wrapper of [`fetch_text`] for GPUI's background executor.
+pub fn fetch_text_blocking(url: &str) -> Result<String> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("building the text fetch runtime")?;
+    rt.block_on(fetch_text(url))
+}
+
+/// Fetch a small UTF-8 text document from a release (the patch notes
+/// asset). A 404 — the release published no such asset — is reported as
+/// it is, so the caller can say "no patch notes for this version"
+/// instead of "the network failed".
+async fn fetch_text(url: &str) -> Result<String> {
+    let response = artifact_client()?
+        .get(url)
+        .header("Accept", "text/plain, text/markdown, */*")
+        .send()
+        .await
+        .with_context(|| format!("requesting {url}"))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(anyhow!("the document at {url} answered HTTP {status}"));
+    }
+    let bytes = response
+        .bytes()
+        .await
+        .with_context(|| format!("reading {url}"))?;
+    String::from_utf8(bytes.to_vec()).with_context(|| format!("reading {url} as text"))
 }
 
 /// `.../launcher/update` — where downloaded update artifacts land.
@@ -829,6 +915,12 @@ pub struct UpdateInfo {
     /// `UpdateChannel::key()` ("release" / "beta"). Older files carry no
     /// CHANNEL leaf and read as release.
     pub channel: UpdateChannel,
+    /// The update payload, already downloaded and verified by the
+    /// launcher (the update popup's download page) — the updater then
+    /// swaps it in without fetching anything. `None` (and every older
+    /// hand-off file) means the updater resolves and downloads the
+    /// artifact itself.
+    pub payload_path: Option<PathBuf>,
 }
 
 impl UpdateInfo {
@@ -850,7 +942,10 @@ impl UpdateInfo {
             self.update_version_id,
             self.update_version,
             self.channel.key(),
-        )
+        ) + &match &self.payload_path {
+            Some(path) => format!("PAYLOAD_PATH = {}\n", path.display()),
+            None => String::new(),
+        }
     }
 
     /// Parse the documented shape (comments `# …`, blank lines and
@@ -865,6 +960,7 @@ impl UpdateInfo {
         let mut update_id: Option<u64> = None;
         let mut update_version: Option<String> = None;
         let mut channel = UpdateChannel::Release;
+        let mut payload_path: Option<PathBuf> = None;
         let mut section = String::new();
         for raw in text.lines() {
             let line = raw.trim();
@@ -891,6 +987,8 @@ impl UpdateInfo {
                 ("UPGRADE INFO", "CURR_VERSION") => update_version = Some(value),
                 // Which channel of the release page the target lives in.
                 ("UPGRADE INFO", "CHANNEL") => channel = UpdateChannel::parse(&value),
+                // The payload the launcher already downloaded, when it did.
+                ("UPGRADE INFO", "PAYLOAD_PATH") => payload_path = Some(value.into()),
                 _ => {}
             }
         }
@@ -901,6 +999,7 @@ impl UpdateInfo {
             update_version_id: update_id?,
             update_version: update_version?,
             channel,
+            payload_path,
         })
     }
 }
@@ -1363,7 +1462,9 @@ mod tests {
         let release = UpdateRelease {
             verid: 1,
             version: "r1".into(),
+            tag: "r1".into(),
             date_added: None,
+            body: String::new(),
             artifacts: assets,
         };
         let (expected_key, expected_asset) = PLATFORM_ASSETS
@@ -1391,7 +1492,9 @@ mod tests {
         let release = UpdateRelease {
             verid: 1,
             version: "r1".into(),
+            tag: "r1".into(),
             date_added: None,
+            body: String::new(),
             artifacts: vec![(
                 format!("folamc{ext}"),
                 "https://example.test/folamc".to_string() + ext,
@@ -1408,7 +1511,9 @@ mod tests {
         let release = UpdateRelease {
             verid: 1,
             version: "r1".into(),
+            tag: "r1".into(),
             date_added: None,
+            body: String::new(),
             artifacts: vec![(
                 "payload.bin".to_string(),
                 "https://example.test/payload.bin".to_string(),
@@ -1425,7 +1530,9 @@ mod tests {
         let release = UpdateRelease {
             verid: 1,
             version: "r1".into(),
+            tag: "r1".into(),
             date_added: None,
+            body: String::new(),
             artifacts: Vec::new(),
         };
         assert_eq!(artifact_for(&release), None);
@@ -1453,6 +1560,7 @@ mod tests {
     #[test]
     fn update_info_round_trips_the_documented_shape() {
         let info = UpdateInfo {
+            payload_path: None,
             curr_version_id: 1,
             curr_version: "0.1.0".into(),
             installed_date: "23/12/2026".into(),
@@ -1474,6 +1582,106 @@ mod tests {
              CHANNEL = beta\n"
         );
         assert_eq!(UpdateInfo::parse(&text), Some(info));
+    }
+
+    /// A hand-off written before the popup downloaded the payload itself
+    /// carries no PAYLOAD_PATH — the updater then fetches the artifact.
+    #[test]
+    fn update_info_without_a_payload_path_still_parses() {
+        let text = "# UPDATE INFO\n\
+                    CURR_VERSION_ID = 1\n\
+                    CURR_VERSION = 0.1.0\n\
+                    INSTALLED_DATE = 23/12/2026\n\
+                    \n\
+                    # UPGRADE INFO\n\
+                    UPDATE_VERSION_ID = 2\n\
+                    UPDATE_VERSION = 0.1.1\n\
+                    CHANNEL = beta\n";
+        let info = UpdateInfo::parse(text).expect("parses");
+        assert_eq!(info.payload_path, None);
+    }
+
+    /// The update popup downloads the payload itself and hands the
+    /// updater the ready file: the leaf round-trips, and a path with
+    /// spaces or an `=` in it survives (the parser takes everything
+    /// after the first `=`).
+    #[test]
+    fn update_info_carries_a_ready_payload_path() {
+        let info = UpdateInfo {
+            payload_path: Some(PathBuf::from("/data/FolaMC Files/update/folamc=dmg.zip")),
+            curr_version_id: 1,
+            curr_version: "0.1.0".into(),
+            installed_date: "23/12/2026".into(),
+            update_version_id: 2,
+            update_version: "0.1.1 Beta 2".into(),
+            channel: UpdateChannel::Beta,
+        };
+        let text = info.to_text();
+        assert!(
+            text.ends_with("PAYLOAD_PATH = /data/FolaMC Files/update/folamc=dmg.zip\n"),
+            "{text}"
+        );
+        assert_eq!(UpdateInfo::parse(&text), Some(info));
+    }
+
+    #[test]
+    fn releases_keep_their_tag_and_their_notes() {
+        let page = r###"[
+          {
+            "tag_name": "b6",
+            "name": "0.1.2 Beta 3",
+            "draft": false,
+            "prerelease": false,
+            "published_at": "2026-12-29T10:00:00Z",
+            "body": "## What changed\n\n- the running line\n",
+            "assets": [
+              {"name": "patches.md", "browser_download_url": "https://github.com/Fola-Org/FolaAssets-BETA/releases/download/b6/patches.md"}
+            ]
+          },
+          {
+            "tag_name": "b5",
+            "name": "0.1.2 Beta 2",
+            "draft": false,
+            "prerelease": false,
+            "published_at": "2026-12-28T10:00:00Z",
+            "assets": []
+          }
+        ]"###;
+        let index = parse_releases(page);
+        let b6 = index.find(6).expect("b6");
+        assert_eq!(b6.tag, "b6");
+        assert_eq!(b6.notice(), Some("## What changed\n\n- the running line"));
+        assert_eq!(
+            b6.patches_notes_url(UpdateChannel::Beta),
+            "https://github.com/Fola-Org/FolaAssets-BETA/releases/download/b6/patches.md"
+        );
+        // b5 published neither notes nor a patches.md: its notice is
+        // absent and its patch notes resolve to the tag-based URL, where
+        // GitHub answers 404 — "no patch notes published".
+        let b5 = index.find(5).expect("b5");
+        assert_eq!(b5.tag, "b5");
+        assert_eq!(b5.notice(), None);
+        assert_eq!(
+            b5.patches_notes_url(UpdateChannel::Beta),
+            "https://github.com/Fola-Org/FolaAssets-BETA/releases/download/b5/patches.md"
+        );
+    }
+
+    #[test]
+    fn an_untouched_draft_notice_is_just_its_text() {
+        // The workflow's draft body reaches the launcher as written; the
+        // popup shows it verbatim. Only whitespace-only notes read as
+        // "no notice".
+        let release = UpdateRelease {
+            verid: 7,
+            version: "0.1.2 Beta 4".into(),
+            tag: "b7".into(),
+            date_added: None,
+            body: "  \n\t".into(),
+            artifacts: Vec::new(),
+        };
+        assert_eq!(release.notice(), None);
+        assert!(release.asset_url(PATCHES_ASSET).is_none());
     }
 
     #[test]
