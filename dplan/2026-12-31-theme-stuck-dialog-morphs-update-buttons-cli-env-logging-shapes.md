@@ -322,4 +322,38 @@ implementation tracks; one reviewer audits the whole series.
 
 ## Results
 
-Filled in as the parts land.
+Every part landed on `main` as its own commit, authored `xREJENx`, each
+compile-checked on `main` with `cargo check --workspace --locked
+--all-targets` (no errors; the three warnings that predate this round stay:
+two unused variables in `src/cli/shared.rs`, one helper in a launcher-core
+test). The `launcher-core` suite passes on the final tree (260 passed, 0
+failed). The `folamc-screens` test binary does not link in the build sandbox
+it was made in (no display libraries), so the headless view tests this round
+added are compiled, not run; and no display was available, so the look of
+the motion is unchecked. Both are the first things to try on a desktop.
+
+| Part | Commit | What landed |
+| :--- | :--- | :--- |
+| Plan | `bb908e12` | This file. |
+| 11 | `3dd3f255` | `FOLAMC_LOG`, `FOLAMC_HOME`, `FOLAMC_TARGETS`; the old names fall back and warn once. Ten unit tests. |
+| 4 | `677e2b6c` | `reveal_between` in `preparing.rs`; the travel layer spans the window, so the pill's dialog lands where the travel says. |
+| 7 | `ad9af635` | The pill's download icon no longer rotates; a click on the pill grows the dialog out of it on the bouncy spring. |
+| 3 | `fb23ba54` | The Create server body has the scroll cap; software cards shrink and keep the check area only when selected. |
+| 8 | `76b86c4b` | Fixed Patch Notes and Notice buttons; Patch Notes for the running version with the built-in file as fallback; Notice from the repository's `NOTICE`, one text row per line; the release-body preview is gone. |
+| 1 | `6d5cf004` | One `ThemeStepper` chain with a latest-target slot; nothing advances inline; unit tests against a fake paint. |
+| 2 | `cebc1520` | The colour pad, hue, hex field and saved palettes go through the request slot: one scheme build per frame. |
+| 10 | `94c2899e` | `src/cli/flags.rs`: one option table per command drives parsing and help; every flag has a short form; four renames keep their old names as hidden aliases. |
+| 12 | `7e6b4b3e` | The background shapes hold a `ColorRole` and paint it per frame. |
+| 5 | `4c57ef36` | The Icon editor grows out of the big icon and shrinks back into it; `dialog_layer_over` gives the scrim a strength. |
+| 6 | `76c4c3e7` | Create instance stays mounted and fades while the picker grows out of it; Cancel shrinks it back. |
+| 9 | `97e47eee` | The filter covers all three crates; `logs/launcher.log`; the date on every line; the silent operations logged; the misplaced levels corrected. |
+| 13 | `patches.md` commit | The patch notes for this round. |
+
+Deviations from the plan, as reported by each part: the icon editor's scrim
+press now stops propagation (every `dialog_layer` caller); the dialog bounds
+are still recorded while the popup rises (Part 4's placement fix is what made
+those bounds right); the log file opens after the data folder's legacy
+rename so an early file cannot block it; the log's time is local; the
+instance delete in `preparing.rs` is still unlogged. Not done: the Android
+JNI library name `dayzmc_mobile_java` (not an environment variable) and the
+crate name `dayz-horizon-m3`.
