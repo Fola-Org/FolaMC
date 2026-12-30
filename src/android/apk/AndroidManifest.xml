@@ -43,7 +43,7 @@
         android:requestLegacyExternalStorage="true"
         android:supportsRtl="true">
 
-        <!-- The engine shell: loads libdayzmc_mobile_java.so and shows the
+        <!-- The engine shell: loads libfolamc_mobile.so and shows the
              probe report. Rotations must not recreate the activity while a
              JVM is attached (P2+), hence the configChanges pin. -->
         <activity

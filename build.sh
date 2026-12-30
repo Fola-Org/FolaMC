@@ -45,7 +45,7 @@
 #              macos-arm64.dmg        (the installer wizard as its own
 #                                      program, not inside the payload)
 #   Build/android/FolaMC-<version>-<abi>.apk   <- installable (org.fola.folamc)
-#   Build/android/<abi>/libdayzmc_mobile_java.{a,so,rlib}
+#   Build/android/<abi>/libfolamc_mobile.{a,so,rlib}
 #
 # Arch tags: 'universal' is the universal x86-64 baseline (every
 # 64-bit AMD/Intel PC — the one and only x86-64 flavor now), 'arm64'
@@ -1332,7 +1332,7 @@ build_android() {
             note "android: no NDK clang wrapper for $abi — cannot cross-build launcher-core"
             return 1
         fi
-        say "==> android: cargo build --target $abi --release (dayzmc-mobile-java)"
+        say "==> android: cargo build --target $abi --release (folamc-mobile)"
         if ! (cd src/android/lib/mobile-java && cargo build --target "$abi" --release); then
             note "android: build failed for $abi"
             return 1
@@ -1340,10 +1340,10 @@ build_android() {
         outdir="Build/android/$abi"
         mkdir -p "$outdir"
         artifacts=()
-        [ -f "src/android/lib/mobile-java/target/$abi/release/libdayzmc_mobile_java.a" ] \
-            && artifacts+=("src/android/lib/mobile-java/target/$abi/release/libdayzmc_mobile_java.a")
-        [ -f "src/android/lib/mobile-java/target/$abi/release/libdayzmc_mobile_java.rlib" ] \
-            && artifacts+=("src/android/lib/mobile-java/target/$abi/release/libdayzmc_mobile_java.rlib")
+        [ -f "src/android/lib/mobile-java/target/$abi/release/libfolamc_mobile.a" ] \
+            && artifacts+=("src/android/lib/mobile-java/target/$abi/release/libfolamc_mobile.a")
+        [ -f "src/android/lib/mobile-java/target/$abi/release/libfolamc_mobile.rlib" ] \
+            && artifacts+=("src/android/lib/mobile-java/target/$abi/release/libfolamc_mobile.rlib")
         [ "${#artifacts[@]}" -gt 0 ] || { note "android: no library artifacts for $abi"; return 1; }
         cp "${artifacts[@]}" "$outdir/"
         for f in "${artifacts[@]}"; do say "    -> $outdir/$(basename "$f")"; done
@@ -1374,11 +1374,11 @@ build_android() {
         fi
         local so
         so="$(find "src/android/lib/mobile-java/target/$abi/release" -type f \
-                -name 'libdayzmc_mobile_java*.so' -exec ls -t {} + 2>/dev/null | head -1)"
+                -name 'libfolamc_mobile*.so' -exec ls -t {} + 2>/dev/null | head -1)"
         [ -n "$so" ] \
             || { note "android: the cdylib build finished but no .so appeared"; return 1; }
-        cp "$so" "Build/android/$abi/libdayzmc_mobile_java.so"
-        say "    -> Build/android/$abi/libdayzmc_mobile_java.so"
+        cp "$so" "Build/android/$abi/libfolamc_mobile.so"
+        say "    -> Build/android/$abi/libfolamc_mobile.so"
         so_abis+=("$abi")
         # The .a/.rlib/cdylib intermediates for one ABI run 2-4 GB on disk
         # (the whole launcher-core dependency tree, cross-compiled). Once
@@ -1574,7 +1574,7 @@ build_android_apk() {
         dir="$(android_abi_dir "$abi")"
         [ -n "$dir" ] || { note "android apk: unknown ABI dir for $abi"; return 1; }
         mkdir -p "$work/jni/lib/$dir"
-        cp "Build/android/$abi/libdayzmc_mobile_java.so" "$work/jni/lib/$dir/"
+        cp "Build/android/$abi/libfolamc_mobile.so" "$work/jni/lib/$dir/"
     done
     zip_add_to_archive "$abs/unsigned.apk" "$work/jni" store lib \
         || { note "android apk: could not add the native libraries"; return 1; }

@@ -3,5 +3,5 @@
     <string name="app_name">FolaMC</string>
     <!-- The Home tab engine card keeps the P0 probe alive as a status line. -->
     <string name="engine_loading">Loading engine…</string>
-    <string name="engine_missing">Native library not loaded — the APK is missing libdayzmc_mobile_java.so for this device\'s ABI.</string>
+    <string name="engine_missing">Native library not loaded — the APK is missing libfolamc_mobile.so for this device\'s ABI.</string>
 </resources>

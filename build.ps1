@@ -41,7 +41,7 @@
 #                                      and the wizard's own
 #                                      folamc-installer-macos-arm64.dmg —
 #                                      the bash flow assembles)
-#   Build/android/<abi>/libdayzmc_mobile_java.{a,so,rlib}
+#   Build/android/<abi>/libfolamc_mobile.{a,so,rlib}
 #
 # Arch tags: 'universal' is the universal x86-64 baseline (every
 # 64-bit AMD/Intel PC — the one and only x86-64 flavor now), 'arm64'
@@ -780,7 +780,7 @@ function Build-Android {
             Note "android: build failed for $abi (the rustup target is not installed)"
             return $false
         }
-        Say "==> android: cargo build --target $abi --release (dayzmc-mobile-java)"
+        Say "==> android: cargo build --target $abi --release (folamc-mobile)"
         $mobileJava = Join-Path $Root 'src/android/lib/mobile-java'
         Push-Location $mobileJava
         try {
@@ -795,7 +795,7 @@ function Build-Android {
         $outdir = Join-Path $Root "Build/android/$abi"
         New-Item -ItemType Directory -Force -Path $outdir | Out-Null
         $artifacts = Get-ChildItem (Join-Path $mobileJava "target/$abi/release/*") `
-            -Include 'libdayzmc_mobile_java.a', 'libdayzmc_mobile_java.so', 'libdayzmc_mobile_java.rlib' `
+            -Include 'libfolamc_mobile.a', 'libfolamc_mobile.so', 'libfolamc_mobile.rlib' `
             -File -ErrorAction SilentlyContinue
         if (-not $artifacts) {
             Note "android: no library artifacts for $abi"
@@ -817,10 +817,10 @@ function Build-Android {
             }
             finally { Pop-Location }
             if ($soBuilt) {
-                $so = Join-Path $mobileJava "target/$abi/release/libdayzmc_mobile_java.so"
+                $so = Join-Path $mobileJava "target/$abi/release/libfolamc_mobile.so"
                 if (Test-Path $so) {
                     Copy-Item $so $outdir -Force
-                    Say "    -> Build/android/$abi/libdayzmc_mobile_java.so"
+                    Say "    -> Build/android/$abi/libfolamc_mobile.so"
                 }
             } else {
                 Note "android: the .so build failed for $abi (the .a/.rlib artifacts are still copied)"

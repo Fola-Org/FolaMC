@@ -4,7 +4,7 @@ The repository's Android side has two parts:
 
 | Piece | What it is | Output |
 | --- | --- | --- |
-| `lib/mobile-java/` | the `dayzmc-mobile-java` crate: the mobile Java engine + the launcher bridge — it links `launcher-core` (the exact launcher logic the desktop app uses) and serves it over JNI | `libdayzmc_mobile_java.{a,so,rlib}` |
+| `lib/mobile-java/` | the `folamc-mobile` crate: the mobile Java engine + the launcher bridge — it links `launcher-core` (the exact launcher logic the desktop app uses) and serves it over JNI | `libfolamc_mobile.{a,so,rlib}` |
 | `apk/` | the full launcher app: splash → login → engine select → the six tabs (Home, **Instances**, Discover, Skins, Gallery, Servers), settings, dialogs — framework-only (no Gradle, no AndroidX), UI sized by device | the installable `FolaMC-<version>-<abi>.apk` |
 
 Picking target `3` in `build.sh` produces the **signed .apk installer**:
@@ -20,7 +20,7 @@ FOLAMC_TARGETS=3 ./build.sh
 # The library-only flow (CI — no APK, no javac/aapt2; cross-building
 # launcher-core's crypto still needs the NDK, which the script resolves):
 FOLAMC_ANDROID_LIB_ONLY=1 FOLAMC_TARGETS=3 ./build.sh
-# -> Build/android/<abi>/libdayzmc_mobile_java.{a,rlib}
+# -> Build/android/<abi>/libfolamc_mobile.{a,rlib}
 ```
 
 ## How the APK is built
@@ -69,7 +69,7 @@ duplicates in `src/android/`); the Material-style icon set lives in
 The app is the Android re-housing of the desktop launcher — **the launcher
 logic is not duplicated**: `launcher-core` (settings.json, the `folamc`
 Users account store, instances, the catalog caches, the Microsoft/Ely.By
-auth flows) is compiled into `libdayzmc_mobile_java.so` and served to the
+auth flows) is compiled into `libfolamc_mobile.so` and served to the
 Java UI over the `Launcher` JNI bridge (JSON in/out, blocking calls on
 worker threads). The desktop reads and writes the exact same files.
 

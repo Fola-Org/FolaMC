@@ -15,7 +15,7 @@
 //!
 //! ```java
 //! public final class Engine {
-//!     static { System.loadLibrary("dayzmc_mobile_java"); }
+//!     static { System.loadLibrary("folamc_mobile"); }
 //!     public static native String nativeVersion();
 //!     public static native String nativeProbe();
 //! }

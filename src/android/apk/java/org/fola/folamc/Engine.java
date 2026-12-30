@@ -2,7 +2,7 @@ package org.fola.folamc;
 
 /**
  * Bridge into the native FolaMC mobile Java engine
- * (libdayzmc_mobile_java.so, built from src/android/lib/mobile-java).
+ * (libfolamc_mobile.so, built from src/android/lib/mobile-java).
  *
  * The two methods below bind to the #[no_mangle] JNI shims in
  * src/android/lib/mobile-java/src/jni.rs — keep the class name and the
@@ -12,7 +12,7 @@ package org.fola.folamc;
 public final class Engine {
 
     static {
-        System.loadLibrary("dayzmc_mobile_java");
+        System.loadLibrary("folamc_mobile");
     }
 
     private Engine() {

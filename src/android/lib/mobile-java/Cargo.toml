@@ -1,10 +1,10 @@
 [package]
-name = "dayzmc-mobile-java"
+name = "folamc-mobile"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.80"
 license = "LicenseRef-Proprietary"
-description = "DayzMC mobile Java engine: run the JVM (Minecraft: Java Edition) on Android"
+description = "FolaMC mobile Java engine: run the JVM (Minecraft: Java Edition) on Android"
 publish = false
 
 # P0 was zero-dependency on purpose: the crate modeled the engine pipeline
@@ -17,7 +17,7 @@ publish = false
 path = "src/lib.rs"
 # rlib for `cargo check` everywhere + staticlib so an Android app can link
 # the runtime straight from this build. The cdylib form
-# (libdayzmc_mobile_java.so, what an APK embeds under lib/<abi>/) is built
+# (libfolamc_mobile.so, what an APK embeds under lib/<abi>/) is built
 # on demand by the build scripts with `cargo rustc -- --crate-type cdylib`
 # — it needs an NDK clang to link against bionic, so it is NOT a default
 # crate-type (the default build must stay Rust-only, no NDK).

@@ -1,4 +1,4 @@
-# DayzMC mobile Java engine (`src/android/lib/mobile-java`)
+# FolaMC mobile Java engine (`src/android/lib/mobile-java`)
 
 Runs Minecraft: Java Edition's JVM on mobile — the "Java engine" half of the
 launcher's Android story (the Rust engine half is the Horizon port under
@@ -9,7 +9,7 @@ launcher's Android story (the Rust engine half is the Horizon port under
   FCL, Boardwalk)
 - **Phase status**: [`docs/phases.md`](docs/phases.md)
 
-The crate (`dayzmc-mobile-java`) is intentionally dependency-free at P0: it
+The crate (`folamc-mobile`) is intentionally dependency-free at P0: it
 models the pipeline — runtime catalog, bundle provisioning layout, JVM spec,
 JNI bridge traits, input bridge, renderer selection — so desktop CI and the
 Android NDK build both compile it before the FFI layers land in P2+.

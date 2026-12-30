@@ -1,7 +1,7 @@
 //! On-disk layout and verification model for runtime bundles.
 //!
 //! Bundles are *content*, not code: downloaded archives unpacked under the
-//! DayzMC data folder (renamed `folamc` on desktop, 2026-12-19), never compiled
+//! FolaMC data folder (renamed `folamc` on desktop, 2026-12-19), never compiled
 //! into the APK. This keeps the app small
 //! and lets runtimes upgrade independently of app releases.
 

@@ -333,7 +333,7 @@ public final class HomeTab extends FrameLayout {
         } catch (Throwable missing) {
             TextView status = Ui.text(activity,
                     "Native library not loaded \u2014 the APK is missing "
-                            + "libdayzmc_mobile_java.so for this device's ABI.",
+                            + "libfolamc_mobile.so for this device's ABI.",
                     12, theme.error, false);
             status.setLineSpacing(Ui.dp(activity, 2), 1f);
             engineCard.addView(status, Ui.linear(

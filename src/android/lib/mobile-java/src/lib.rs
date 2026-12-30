@@ -1,4 +1,4 @@
-//! DayzMC mobile Java engine — runs the JVM (Minecraft: Java Edition) on
+//! FolaMC mobile Java engine — runs the JVM (Minecraft: Java Edition) on
 //! Android devices.
 //!
 //! Plan: `dplan/2026-12-17-mobile-java-engine.md`. Engine scaffold: P0;

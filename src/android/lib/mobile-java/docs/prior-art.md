@@ -8,7 +8,7 @@ the plan progresses.
 The reference Android launcher for Minecraft: Java Edition. What we take
 from its architecture:
 
-| Problem | PojavLauncher's approach | DayzMC engine equivalent |
+| Problem | PojavLauncher's approach | FolaMC engine equivalent |
 |---|---|---|
 | No JVM on Android | Prebuilt OpenJDK-based runtimes (`jre8`, `jre17`, `jre21`) per MC era | `catalog.rs` — version → feature level → bundle id |
 | Can't exec binaries | Creates the JVM in-process via `JNI_CreateJavaVM` from bundled `libjvm.so` | `bridge.rs` — `JniBridge::start(spec, surface)` |
@@ -17,7 +17,7 @@ from its architecture:
 | Touch controls | Configurable virtual controls + virtual mouse + gamepad support | `input.rs` — `ControlProfile` per instance |
 | Low device memory | Tunable `-Xmx`, per-instance JVM args, GC choice | `runtime.rs` — `JvmOptions` |
 
-Licensing: PojavLauncher is GPL-3.0, as is DayzMC — compatible if we ever
+Licensing: PojavLauncher is GPL-3.0, as is FolaMC — compatible if we ever
 vendor pieces, but the plan treats it as reference + optional dependency,
 with attribution.
 

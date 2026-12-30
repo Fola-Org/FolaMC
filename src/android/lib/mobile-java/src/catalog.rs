@@ -135,7 +135,7 @@ mod tests {
         assert_eq!(JavaFeatureLevel::for_game_version("1.20.4"), JavaFeatureLevel::Java17);
         assert_eq!(JavaFeatureLevel::for_game_version("1.20.5"), JavaFeatureLevel::Java21);
         assert_eq!(JavaFeatureLevel::for_game_version("1.21.4"), JavaFeatureLevel::Java21);
-        // DayzMC-style future versions (26.x) stay on the newest level.
+        // FolaMC-style future versions (26.x) stay on the newest level.
         assert_eq!(JavaFeatureLevel::for_game_version("26.4"), JavaFeatureLevel::Java21);
     }
 

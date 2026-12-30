@@ -2,7 +2,7 @@ package org.fola.folamc;
 
 /**
  * The launcher bridge into the shared FolaMC launcher core
- * (libdayzmc_mobile_java.so, built from src/android/lib/mobile-java which
+ * (libfolamc_mobile.so, built from src/android/lib/mobile-java which
  * links src/lib/launcher-core — the exact launcher logic the desktop app
  * uses).
  *
@@ -20,7 +20,7 @@ package org.fola.folamc;
 public final class Launcher {
 
     static {
-        System.loadLibrary("dayzmc_mobile_java");
+        System.loadLibrary("folamc_mobile");
     }
 
     private Launcher() {
