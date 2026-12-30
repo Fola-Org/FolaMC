@@ -1501,16 +1501,8 @@ impl UpdateReady {
         }
     }
 
-    /// The chip at the end of the button: its text and its tone.
-    fn chip(self) -> (&'static str, ColorRole) {
-        match self {
-            Self::Unknown => ("Check", ColorRole::ON_SECONDARY_CONTAINER),
-            Self::UpToDate => ("Up to date", ColorRole::ON_SECONDARY_CONTAINER),
-            Self::Available => ("Update available", ColorRole::ON_TERTIARY_CONTAINER),
-        }
-    }
-
-    /// The glyph in the leading badge.
+    /// The glyph in the leading badge: the plain update glyph, or the
+    /// download glyph once an update is known to be waiting.
     fn glyph(self) -> &'static str {
         match self {
             Self::Unknown | Self::UpToDate => "system_update_alt",
@@ -1519,27 +1511,24 @@ impl UpdateReady {
     }
 }
 
-/// The update button of Settings ▸ Update: one filled, pill-shaped Material
-/// 3 Expressive button — a tonal badge with the update glyph, the label in
-/// the title type, and a status chip at the end that says what the newest
-/// release means for this build (`UpdateReady`).
+/// The update button of Settings ▸ Update: one compact filled Material 3
+/// Expressive pill — a tonal badge with the update glyph and the label in
+/// the title type, nothing else. It keeps one width whatever the last
+/// check found, so the row it sits in never reflows when a check lands.
 ///
-/// Motion: the chip and the glyph enter on the fast spatial spring each
-/// time the state changes (the ids carry the state, so a new state replays
-/// the entrance), and when an update is available the glyph turns a whole
-/// round as it lands. The press itself is the kit's: ripple, state layer.
+/// What the newest release means for this build (`UpdateReady`) shows in
+/// the facts above the button (Latest version, Last check), and in the
+/// button only as motion: the glyph enters on the fast spatial spring
+/// each time the state changes (the id carries the state, so a new state
+/// replays the entrance), and when an update is available it is the
+/// download glyph, turning a whole round as it lands. The press itself is
+/// the kit's: ripple, state layer.
 pub(super) fn render_update_button(
     id: &'static str,
     label: SharedString,
     ready: UpdateReady,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let (chip_text, chip_ink) = ready.chip();
-    let chip_bg = if ready == UpdateReady::Available {
-        ColorRole::TERTIARY_CONTAINER
-    } else {
-        ColorRole::SECONDARY_CONTAINER
-    };
     let token = folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_SPATIAL;
     let enter = || {
         gpui_kit::Animation::new(std::time::Duration::from_millis(token.duration_ms))
@@ -1563,26 +1552,11 @@ pub(super) fn render_update_button(
                     .rotate(glyph_turns * (1.0 - d) * std::f32::consts::TAU),
             )
         });
-    let chip = div()
-        .id(SharedString::from(format!("{id}-chip-{ready:?}")))
-        .px(px(10.0))
-        .py(px(4.0))
-        .rounded_full()
-        .bg(color(chip_bg))
-        .with_animation("java-update-button-chip", enter(), |el, delta| {
-            let d = delta.clamp(0.0, 1.0);
-            el.opacity(d).ml(px(12.0 * (1.0 - d)))
-        })
-        .child(
-            m3_type(div(), TypeRole::LabelMedium)
-                .text_color(color(chip_ink))
-                .child(chip_text),
-        );
     material_button(id, ButtonVariant::Filled)
         .rounded(px(28.0))
         .h(px(56.0))
         .pl(px(8.0))
-        .pr(px(10.0))
+        .pr(px(24.0))
         .gap(px(12.0))
         .child(badge)
         .child(
@@ -1590,7 +1564,6 @@ pub(super) fn render_update_button(
                 .text_color(color(ColorRole::ON_PRIMARY))
                 .child(label),
         )
-        .child(chip)
         .on_click(on_click)
         .into_any_element()
 }
@@ -1783,8 +1756,10 @@ mod tests {
         assert!(super::NOTES_EXIT_MS >= 150, "{}", super::NOTES_EXIT_MS);
     }
 
-    /// The update button's chip follows the last check's verid against
-    /// this build's: nothing checked, the same build, a newer release.
+    /// The update button's state follows the last check's verid against
+    /// this build's: nothing checked, the same build, a newer release. The
+    /// button wears no chip — only the glyph changes, to the download
+    /// glyph once an update is waiting.
     #[test]
     fn the_update_button_state_follows_the_last_check() {
         use super::UpdateReady;
@@ -1793,9 +1768,9 @@ mod tests {
         assert_eq!(UpdateReady::of(Some(here)), UpdateReady::UpToDate);
         assert_eq!(UpdateReady::of(Some(here + 1)), UpdateReady::Available);
         assert_eq!(UpdateReady::of(Some(here.saturating_sub(1))), UpdateReady::UpToDate);
-        assert_eq!(UpdateReady::Available.chip().0, "Update available");
-        assert_eq!(UpdateReady::UpToDate.chip().0, "Up to date");
-        assert_eq!(UpdateReady::Unknown.chip().0, "Check");
+        assert_eq!(UpdateReady::Available.glyph(), "cloud_download");
+        assert_eq!(UpdateReady::UpToDate.glyph(), "system_update_alt");
+        assert_eq!(UpdateReady::Unknown.glyph(), "system_update_alt");
     }
 
     #[test]
