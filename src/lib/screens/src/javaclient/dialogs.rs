@@ -401,7 +401,7 @@ pub(super) fn editor_content_on_screen(open: bool, closed_ms: Option<f64>, now_m
     open || closed_ms.is_some_and(|closed| now_ms - closed < ICON_EDITOR_CLOSE_MS)
 }
 
-fn field_label(text: &'static str) -> Div {
+pub(super) fn field_label(text: &'static str) -> Div {
     m3_type(div(), TypeRole::LabelLarge)
         .text_color(color(ColorRole::ON_SURFACE))
         .child(text)
@@ -2142,7 +2142,7 @@ impl JavaClientView {
                     "tune",
                     "Custom setup",
                     match self.engine {
-                        Engine::Java => "Start from scratch by picking a loader and game version.",
+                        Engine::Java => "Start from scratch by picking an engine and game version.",
                         Engine::Rust => "Start from scratch by picking a Horizon version.",
                     },
                     v,
@@ -2366,18 +2366,11 @@ impl JavaClientView {
             }));
 
         let version_field = if is_rust {
-            // Two steps: the Minecraft version first, then the Horizon
-            // build that plays it (see `render_rust_version_control`).
-            let step = self.dialogs.rust.step();
-            div()
-                .flex()
-                .flex_col()
-                .gap(rem(8.0))
-                .child(field_label(match step {
-                    super::rust_create::VersionStep::Minecraft => "Minecraft version",
-                    super::rust_create::VersionStep::Build => "Minecraft version · Horizon version",
-                }))
-                .child(self.render_rust_version_control(cx))
+            // Two fields, game version then engine version: the Minecraft
+            // version first, then the Horizon build that plays it (see
+            // `render_rust_version_control`). The control carries its own
+            // field labels, as the engine fields below carry theirs.
+            self.render_rust_version_control(cx)
         } else {
             div()
                 .flex()
@@ -2515,13 +2508,13 @@ impl JavaClientView {
                 .flex()
                 .flex_col()
                 .gap(rem(8.0))
-                .child(field_label("Loader version"))
+                .child(field_label("Engine version"))
                 .child(lv_popup)
                 .child(
                     m3_type(div(), TypeRole::BodySmall)
                         .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                         .child(if loader_builds.is_empty() {
-                            "No loader list cached yet — the default build is used.".to_string()
+                            "No engine list cached yet — the default build is used.".to_string()
                         } else {
                             format!("{} builds for {}", loader_builds.len(), version)
                         }),
@@ -2570,7 +2563,7 @@ impl JavaClientView {
                     .flex()
                     .flex_col()
                     .gap(rem(8.0))
-                    .child(field_label(if is_rust { "Provider" } else { "Loader" }))
+                    .child(field_label(if is_rust { "Provider" } else { "Engine" }))
                     .child(loader_row),
             )
             .child(version_field)

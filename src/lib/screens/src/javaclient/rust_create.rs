@@ -426,16 +426,16 @@ impl JavaClientView {
         self.dialogs.rust.button_label()
     }
 
-    /// The version control of a Horizon instance, in two steps.
+    /// The version control of a Horizon instance: two fields, one under
+    /// the other, in the shape of the Java dialog's — "Game version" over
+    /// "Engine version".
     ///
-    /// 1. Only the Minecraft half shows, the full width of the pill:
-    ///    `Choose the Minecraft version ▾`.
-    /// 2. Once a version is chosen the pill becomes
-    ///    `( Minecraft <version> ▾ | <Horizon build> ▾ )`: the Minecraft
-    ///    half shrinks to its label and the build half grows out of it on the
-    ///    fast spatial spring (opacity, width and a slide from the right),
-    ///    so the build visibly *follows* the Minecraft version. The build
-    ///    half is the newest one that plays the chosen version.
+    /// The game version is chosen first. Until one is, the engine field
+    /// waits beside it: dimmed, and saying that it wants a game version.
+    /// The moment one is chosen the engine field wakes, and its choice
+    /// (the newest Horizon build that plays that game version) rises into
+    /// place on the fast spatial spring — once for every newly chosen
+    /// game version, so the engine visibly follows the game.
     pub(super) fn render_rust_version_control(&self, cx: &mut Context<Self>) -> Div {
         let rust = &self.dialogs.rust;
         let minecraft = rust.minecraft_label();
@@ -463,44 +463,38 @@ impl JavaClientView {
                 )
             })
             .collect();
+        // The game field is the live one while no game version is chosen:
+        // its label takes the primary colour to say so.
         let minecraft_ink = if waiting {
             ColorRole::PRIMARY
         } else {
             ColorRole::ON_SURFACE
         };
-        // The Minecraft half. While it is the whole choice it fills the pill
-        // with its caret at the end; as a menu it is also the trigger.
-        let trigger = material_button("java-minecraft-button", ButtonVariant::Text)
-            .w_full()
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap(rem(6.0))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(rem(6.0))
-                            .child(role_icon("grass", 18.0, minecraft_ink))
-                            .child(
-                                m3_type(div().min_w_0().truncate(), TypeRole::LabelLarge)
-                                    .text_color(color(minecraft_ink))
-                                    .child(minecraft.clone()),
-                            ),
-                    )
-                    .child(button_icon("expand_more")),
-            );
-        let left: AnyElement = if versions.is_empty() {
+        let outlined = |id: &'static str| {
+            material_button(id, ButtonVariant::Outlined)
+                .w_full()
+                .button_size(ButtonSize::Medium)
+        };
+        let game_trigger = outlined("java-minecraft-button").child(
             div()
-                .pl(rem(16.0))
-                .pr(rem(8.0))
+                .w_full()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(rem(12.0))
                 .child(
-                    m3_type(div(), TypeRole::LabelLarge)
+                    m3_type(div().flex_1().min_w_0().truncate(), TypeRole::BodyLarge)
+                        .text_color(color(minecraft_ink))
+                        .child(minecraft.clone()),
+                )
+                .child(button_icon("expand_more")),
+        );
+        let game_field: AnyElement = if versions.is_empty() {
+            // Nothing to list yet: the field says what it is waiting for.
+            outlined("java-minecraft-button")
+                .disabled(true)
+                .child(
+                    m3_type(div().w_full(), TypeRole::BodyLarge)
                         .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                         .child(minecraft),
                 )
@@ -508,7 +502,7 @@ impl JavaClientView {
         } else {
             MenuPopup::new(
                 "java-minecraft-menu",
-                trigger,
+                game_trigger,
                 MaterialMenu::new("java-minecraft-menu-items")
                     .width(232.0)
                     .items(items),
@@ -521,32 +515,25 @@ impl JavaClientView {
             .into_any_element()
         };
 
-        // Step 1: the Minecraft half is the whole control.
-        if waiting {
-            return div()
-                .w_full()
-                .flex()
-                .flex_row()
-                .items_center()
-                .rounded(px(28.0))
-                .border_1()
-                .border_color(color(ColorRole::OUTLINE))
-                .pl(px(6.0))
-                .pr(px(6.0))
-                .child(div().flex_1().min_w_0().child(left));
-        }
-
-        // Step 2: both halves. Each half's animation starts the frame the
-        // build half mounts, so the Minecraft half eases from the full pill
-        // to its label's width exactly while the build half grows in.
+        // The engine's choice rises in each time a game version is chosen
+        // (the element's id carries the game version, so a new one replays
+        // the entrance).
         let token = folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_SPATIAL;
-        // One clock for both halves: the same token, started in the same frame.
-        let anim = || {
-            gpui_kit::Animation::new(std::time::Duration::from_millis(token.duration_ms))
-                .with_easing(folamc_ui_kit::xml::motion::easing(token))
+        let rise = gpui_kit::Animation::new(std::time::Duration::from_millis(token.duration_ms))
+            .with_easing(folamc_ui_kit::xml::motion::easing(token));
+        let build_label = self.dialogs.rust.build_label();
+        let engine_ink = if waiting {
+            ColorRole::ON_SURFACE_VARIANT
+        } else {
+            ColorRole::ON_SURFACE
         };
-        let build = material_button("java-version-button", ButtonVariant::Text)
-            .w_full()
+        let engine_text = if waiting {
+            "Choose a game version first".to_string()
+        } else {
+            build_label
+        };
+        let engine_field = outlined("java-version-button")
+            .disabled(waiting)
             .child(
                 div()
                     .w_full()
@@ -554,52 +541,43 @@ impl JavaClientView {
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(rem(8.0))
+                    .gap(rem(12.0))
                     .child(
-                        m3_type(div().flex_1().min_w_0().overflow_hidden(), TypeRole::LabelLarge)
-                            .text_color(color(ColorRole::ON_SURFACE))
-                            .child(self.dialogs.rust.build_label()),
+                        div().flex_1().min_w_0().overflow_hidden().child(
+                            div()
+                                .id(SharedString::from(format!(
+                                    "java-rust-build-choice-{}-{}",
+                                    chosen,
+                                    !waiting
+                                )))
+                                .with_animation("java-rust-build-choice", rise, |el, delta| {
+                                    let d = delta.clamp(0.0, 1.0);
+                                    el.opacity(d).mt(px(10.0 * (1.0 - d)))
+                                })
+                                .child(
+                                    m3_type(div().min_w_0().truncate(), TypeRole::BodyLarge)
+                                        .text_color(color(engine_ink))
+                                        .child(engine_text),
+                                ),
+                        ),
                     )
                     .child(button_icon("expand_more")),
             )
             .on_click(cx.listener(|this, _, window, cx| {
-                this.toggle_version_picker(window, cx);
+                if this.dialogs.rust.step() == VersionStep::Build {
+                    this.toggle_version_picker(window, cx);
+                }
             }));
-        let build_half = div()
-            .id("java-rust-build-half")
-            .flex_1()
-            .min_w_0()
-            .overflow_hidden()
-            .with_animation("java-rust-build-half-grow", anim(), |el, delta| {
-                let d = delta.clamp(0.0, 1.0);
-                el.flex_grow(d).opacity(d)
-            })
-            .child(
-                div()
-                    .id("java-rust-build-slide")
-                    .w_full()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .with_animation("java-rust-build-slide-in", anim(), |el, delta| {
-                        el.ml(px(48.0 * (1.0 - delta.clamp(0.0, 1.0))))
-                    })
-                    .child(div().w(px(1.0)).h(px(24.0)).flex_shrink_0().bg(color(ColorRole::OUTLINE)))
-                    .child(div().flex_1().min_w_0().pl(px(6.0)).child(build)),
-            );
 
         div()
             .w_full()
             .flex()
-            .flex_row()
-            .items_center()
-            .rounded(px(28.0))
-            .border_1()
-            .border_color(color(ColorRole::OUTLINE))
-            .pl(px(6.0))
-            .pr(px(6.0))
-            .child(left)
-            .child(build_half)
+            .flex_col()
+            .gap(rem(8.0))
+            .child(super::dialogs::field_label("Game version"))
+            .child(game_field)
+            .child(super::dialogs::field_label("Engine version"))
+            .child(engine_field)
     }
 
     pub(super) fn render_rust_note(&self) -> Div {

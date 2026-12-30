@@ -190,6 +190,38 @@ fn a_project_page_takes_the_window_over_and_gives_it_back(cx: &mut TestAppContex
 /// The Update menu is a popup, not a page: the launcher stays on screen
 /// beneath it (the rail is exactly where it was), it sinks back when
 /// closed, and forgets what it held once it has left.
+/// The Horizon version control is two fields, "Game version" over "Engine
+/// version". The engine field waits until a game version is chosen, and
+/// the dialog draws in both states.
+#[gpui_kit::test]
+fn the_horizon_control_draws_two_fields_and_the_engine_waits_for_a_game_version(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = open_rust(cx);
+    view.update(cx, |view, cx| {
+        view.dialogs.rust.builds = vec![super::rust_create::Build {
+            version: "nightly-2026-12-25-a".to_string(),
+            size: 5,
+            is_installed: false,
+            minecraft: Some("26.4.1".to_string()),
+        }];
+        view.dialogs.rust.is_loading = false;
+        view.open_create_dialog(cx);
+        view.set_create_page(CreatePage::Custom, cx);
+    });
+    draw(cx);
+    view.read_with(cx, |view, _| {
+        assert!(view.dialogs.rust.step() == super::rust_create::VersionStep::Minecraft);
+    });
+
+    view.update(cx, |view, _| view.dialogs.rust.pick_minecraft("26.4.1"));
+    draw(cx);
+    view.read_with(cx, |view, _| {
+        assert!(view.dialogs.rust.step() == super::rust_create::VersionStep::Build);
+        assert!(view.dialogs.rust.build_label().starts_with("nightly-2026-12-25-a"));
+    });
+}
+
 #[gpui_kit::test]
 fn the_update_popup_floats_over_the_launcher_and_forgets_what_it_held(cx: &mut TestAppContext) {
     let (view, cx) = open_rust(cx);
