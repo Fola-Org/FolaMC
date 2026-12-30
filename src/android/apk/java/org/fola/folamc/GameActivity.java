@@ -5,16 +5,22 @@ import android.graphics.Typeface;
 import android.os.Bundle;
 import android.os.Handler;
 import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.fola.folamc.ui.FolaApp;
+import org.fola.folamc.ui.GameInput;
 import org.fola.folamc.ui.FolaTheme;
 import org.fola.folamc.ui.ModeSelectView;
 import org.fola.folamc.ui.Ui;
@@ -53,6 +59,9 @@ public final class GameActivity extends Activity {
     private TextView statusText;
     private TextView console;
     private View stopButton;
+    private View keyboardButton;
+    /** True while the game session is starting or running. */
+    private volatile boolean gameLive;
     private boolean running = true;
 
     private final Runnable pollTask = new Runnable() {
@@ -111,7 +120,15 @@ public final class GameActivity extends Activity {
         // hand-off itself is live: every surfaceCreated parks the real
         // ANativeWindow where the bridge reads it, surfaceDestroyed
         // releases and forgets it.
-        SurfaceView surface = new SurfaceView(this);
+        final GameSurface surface = new GameSurface(this);
+        surface.setFocusableInTouchMode(true);
+        surface.requestFocus();
+        surface.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                return GameInput.get().touch(event);
+            }
+        });
         surface.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override
             public void surfaceCreated(SurfaceHolder holder) {
@@ -132,6 +149,12 @@ public final class GameActivity extends Activity {
             @Override
             public void surfaceChanged(SurfaceHolder holder, int format,
                     int width, int height) {
+                // The gestures and the cursor follow the surface's size.
+                try {
+                    Launcher.gameResizeInput(width, height);
+                } catch (Throwable ignored) {
+                    // an older engine library: the host sizes itself
+                }
             }
 
             @Override
@@ -172,6 +195,21 @@ public final class GameActivity extends Activity {
         LinearLayout stopRow = Ui.row(this, theme.surface);
         stopRow.setGravity(Gravity.CENTER_VERTICAL);
         stopRow.setPadding(pad, Ui.dp(this, 8), pad, Ui.dp(this, 12));
+        keyboardButton = ModeSelectView.pillButton(this, "Keyboard",
+                theme.surfaceHigh, theme.onSurfaceVariant, 18);
+        stopRow.addView(keyboardButton, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 44)));
+        keyboardButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                imm.showSoftInput(surface, InputMethodManager.SHOW_IMPLICIT);
+                surface.requestFocus();
+            }
+        });
+        LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(
+                Ui.dp(GameActivity.this, 8), 1);
+        stopRow.addView(new View(this), gap);
         stopButton = ModeSelectView.pillButton(this, "Stop the game",
                 theme.primary, theme.onPrimary, 20);
         stopRow.addView(stopButton, new LinearLayout.LayoutParams(
@@ -204,7 +242,63 @@ public final class GameActivity extends Activity {
     @Override
     public void onBackPressed() {
         // Back stays on the session (the console is the way to watch the
-        // JVM boot); Stop is the way out.
+        // JVM boot); Stop is the way out. While the game runs, Back is
+        // forwarded to it as Escape instead (see dispatchKeyEvent).
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        // Every key goes to the running game — Back included, which the
+        // engine turns into the game's Escape. Before the game is up (or
+        // after it ended) the keys keep their normal behaviour.
+        if (gameLive) {
+            GameInput.get().key(event);
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public boolean onGenericMotionEvent(MotionEvent event) {
+        // A mouse or trackpad hovering or scrolling over the surface.
+        if (gameLive && GameInput.get().hover(event)) {
+            return true;
+        }
+        return super.onGenericMotionEvent(event);
+    }
+
+    /**
+     * The game surface: a SurfaceView that also accepts text from a soft
+     * keyboard — the characters an IME commits go to the game as typed
+     * text, its key presses through {@link #dispatchKeyEvent}.
+     */
+    private static final class GameSurface extends SurfaceView {
+        GameSurface(GameActivity activity) {
+            super(activity);
+        }
+
+        @Override
+        public boolean onCheckIsTextEditor() {
+            return true;
+        }
+
+        @Override
+        public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
+            outAttrs.inputType = EditorInfo.TYPE_CLASS_TEXT;
+            outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN
+                    | EditorInfo.IME_FLAG_NO_EXTRACT_UI;
+            return new android.view.inputmethod.BaseInputConnection(this, false) {
+                @Override
+                public boolean commitText(CharSequence text, int newCursorPosition) {
+                    for (int i = 0; i < text.length(); ) {
+                        int codepoint = Character.codePointAt(text, i);
+                        Launcher.gameSendChar(codepoint);
+                        i += Character.charCount(codepoint);
+                    }
+                    return true;
+                }
+            };
+        }
     }
 
     @Override
@@ -251,6 +345,7 @@ public final class GameActivity extends Activity {
             }
             String jre = status.optString("jre", "");
             boolean fallback = status.optBoolean("renderer_fallback", false);
+            gameLive = "launching".equals(phase) || "running".equals(phase);
 
             String pill = "Idle";
             int pillInk = theme.onSurfaceVariant;

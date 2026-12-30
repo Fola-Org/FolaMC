@@ -272,6 +272,16 @@ impl TouchInput {
         ]
     }
 
+    /// A mouse pointer moved over the window without a button: the
+    /// cursor follows it absolutely, grabbed or not (a real mouse is a
+    /// pointer, not a finger).
+    pub fn hover(&mut self, x: f32, y: f32) -> Vec<Event> {
+        self.cursor_x = x;
+        self.cursor_y = y;
+        self.clamp_cursor();
+        vec![self.cursor_event()]
+    }
+
     /// A mouse event from a real peripheral (the shell forwards USB/Bluetooth
     /// mice and styluses as absolute positions with a button).
     pub fn mouse_button(&mut self, button: i32, action: i32, mods: i32) -> Vec<Event> {
@@ -487,6 +497,10 @@ mod tests {
             vec![Event::MouseButton { button: 2, action: 1, mods: 1 }]
         );
         assert_eq!(t.wheel(0.0, -1.0), vec![Event::Scroll { dx: 0.0, dy: -1.0 }]);
+        // A real mouse moves the cursor absolutely, even when grabbed.
+        t.set_grabbed(true);
+        assert_eq!(t.hover(3.0, 4.0), vec![pos(3.0, 4.0)]);
+        assert_eq!(t.hover(99.0, 99.0), vec![pos(10.0, 10.0)]);
         let cfg = GestureConfig { tap_ms: 1, long_press_ms: 2, slop_px: 3.0, scroll_px_per_unit: 4.0 };
         assert_eq!(TouchInput::new(1.0, 1.0).with_config(cfg).config, cfg);
     }

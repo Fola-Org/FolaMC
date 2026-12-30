@@ -826,6 +826,102 @@ pub extern "C" fn Java_org_fola_folamc_Launcher_gameSetSurface(
     })
 }
 
+/// `Launcher.gameSendMotion(action, pointer, x, y, nowMs)`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_gameSendMotion(
+    env: JNIEnv,
+    _class: JClass,
+    action: i32,
+    pointer: i32,
+    x: f32,
+    y: f32,
+    now_ms: i64,
+) -> JString {
+    guarded(env, "gameSendMotion", move || {
+        launcher_jni::game_send_motion(action, pointer, x, y, now_ms)
+    })
+}
+
+/// `Launcher.gameSendKey(keycode, scancode, action, metaState)`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_gameSendKey(
+    env: JNIEnv,
+    _class: JClass,
+    keycode: i32,
+    scancode: i32,
+    action: i32,
+    meta_state: i32,
+) -> JString {
+    guarded(env, "gameSendKey", move || {
+        launcher_jni::game_send_key(keycode, scancode, action, meta_state)
+    })
+}
+
+/// `Launcher.gameSendChar(codepoint)`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_gameSendChar(
+    env: JNIEnv,
+    _class: JClass,
+    codepoint: i32,
+) -> JString {
+    guarded(env, "gameSendChar", move || launcher_jni::game_send_char(codepoint))
+}
+
+/// `Launcher.gameSendHover(x, y)`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_gameSendHover(
+    env: JNIEnv,
+    _class: JClass,
+    x: f32,
+    y: f32,
+) -> JString {
+    guarded(env, "gameSendHover", move || launcher_jni::game_send_hover(x, y))
+}
+
+/// `Launcher.gameSendScroll(dx, dy)`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_gameSendScroll(
+    env: JNIEnv,
+    _class: JClass,
+    dx: f32,
+    y: f32,
+) -> JString {
+    guarded(env, "gameSendScroll", move || launcher_jni::game_send_scroll(dx, y))
+}
+
+/// `Launcher.gameSendMouseButton(button, action)`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_gameSendMouseButton(
+    env: JNIEnv,
+    _class: JClass,
+    button: i32,
+    action: i32,
+) -> JString {
+    guarded(env, "gameSendMouseButton", move || {
+        launcher_jni::game_send_mouse_button(button, action)
+    })
+}
+
+/// `Launcher.gameResizeInput(width, height)`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_gameResizeInput(
+    env: JNIEnv,
+    _class: JClass,
+    width: i32,
+    height: i32,
+) -> JString {
+    guarded(env, "gameResizeInput", move || launcher_jni::game_resize_input(width, height))
+}
+
+/// `Launcher.gameInputState()`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_gameInputState(
+    env: JNIEnv,
+    _class: JClass,
+) -> JString {
+    guarded(env, "gameInputState", launcher_jni::game_input_state)
+}
+
 /// `Launcher.engineBundles()` — the Android runtime list for Settings.
 #[no_mangle]
 pub extern "C" fn Java_org_fola_folamc_Launcher_engineBundles(

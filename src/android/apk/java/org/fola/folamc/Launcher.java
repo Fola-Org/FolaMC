@@ -282,6 +282,48 @@ public final class Launcher {
      */
     public static native String gameSetSurfaceObject(android.view.Surface surface);
 
+    // ── the game's input ──────────────────────────────────────────────
+    // The engine's GL bridge translates these into the game's mouse and
+    // keyboard: a virtual cursor, tap = left click, long press = right
+    // click, two fingers = scroll. Coordinates are surface pixels.
+
+    /**
+     * One pointer event: action 0 down, 1 move, 2 up, 3 tick (sent every
+     * ~90 ms while the first finger is down), 4 cancel; pointer 0 is the
+     * first finger, 1 the second. Answers {queued: n}.
+     */
+    public static native String gameSendMotion(int action, int pointer,
+            float x, float y, long nowMs);
+
+    /**
+     * A key as Android reports it (action 0 down, 1 up, 2 repeat); the
+     * engine maps the keycode onto the game's key table. Answers
+     * {delivered: bool}.
+     */
+    public static native String gameSendKey(int keycode, int scancode,
+            int action, int metaState);
+
+    /** A typed character (an IME commit or a key's own character). */
+    public static native String gameSendChar(int codepoint);
+
+    /** A mouse pointer moved over the surface (pixels). */
+    public static native String gameSendHover(float x, float y);
+
+    /** A mouse wheel, in units. */
+    public static native String gameSendScroll(float dx, float dy);
+
+    /**
+     * A real mouse button: 0 left, 1 right, 2 middle; action 1 press,
+     * 0 release.
+     */
+    public static native String gameSendMouseButton(int button, int action);
+
+    /** The surface's pixel size changed. */
+    public static native String gameResizeInput(int width, int height);
+
+    /** {grabbed, window, error} — whether the game holds the mouse, whether the host has a window, and the last EGL diagnostic. */
+    public static native String gameInputState();
+
     /**
      * {bundles:[{id, version, installed, size_mib, needed_for,
      * download_mib}]} — the Android JVM runtimes for Settings ▸ Java.

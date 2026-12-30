@@ -1697,6 +1697,85 @@ pub fn game_set_surface(handle: usize) -> String {
     crate::game::game_set_surface(handle)
 }
 
+/// The shell's pointer actions as `Launcher.gameSendMotion` numbers
+/// them (GameInput.DOWN … CANCEL).
+fn pointer_motion(action: i32) -> Option<folamc_glbridge::input::Motion> {
+    use folamc_glbridge::input::Motion;
+    match action {
+        0 => Some(Motion::Down),
+        1 => Some(Motion::Move),
+        2 => Some(Motion::Up),
+        3 => Some(Motion::Tick),
+        4 => Some(Motion::Cancel),
+        _ => None,
+    }
+}
+
+/// `Launcher.gameSendMotion(action, pointer, x, y, nowMs)` — one touch
+/// or mouse event on the game surface, in surface pixels. Answers the
+/// number of game events the gesture produced.
+pub fn game_send_motion(action: i32, pointer: i32, x: f32, y: f32, now_ms: i64) -> String {
+    let count = match pointer_motion(action) {
+        Some(motion) => folamc_glbridge::host::shell_motion(motion, pointer.max(0) as u32, x, y, now_ms.max(0) as u64),
+        None => 0,
+    };
+    json!({ "ok": true, "queued": count }).to_string()
+}
+
+/// `Launcher.gameSendKey(keycode, scancode, action, metaState)` — a key
+/// event as Android reports it (action 0 down, 1 up, 2 repeat).
+pub fn game_send_key(keycode: i32, scancode: i32, action: i32, meta_state: i32) -> String {
+    let delivered = folamc_glbridge::host::shell_key(keycode, scancode, action, meta_state);
+    json!({ "ok": true, "delivered": delivered }).to_string()
+}
+
+/// `Launcher.gameSendChar(codepoint)` — a typed character (an IME commit
+/// or a key's own character).
+pub fn game_send_char(codepoint: i32) -> String {
+    if let Some(character) = char::from_u32(codepoint as u32) {
+        folamc_glbridge::host::shell_char(character as u32);
+    }
+    json!({ "ok": true }).to_string()
+}
+
+/// `Launcher.gameSendHover(x, y)` — a mouse pointer moved over the surface.
+pub fn game_send_hover(x: f32, y: f32) -> String {
+    folamc_glbridge::host::shell_hover(x, y);
+    json!({ "ok": true }).to_string()
+}
+
+/// `Launcher.gameSendScroll(dx, dy)` — a mouse wheel, in units.
+pub fn game_send_scroll(dx: f32, dy: f32) -> String {
+    folamc_glbridge::host::shell_wheel(dx, dy);
+    json!({ "ok": true }).to_string()
+}
+
+/// `Launcher.gameSendMouseButton(button, action)` — a real mouse button
+/// (GLFW numbering: 0 left, 1 right, 2 middle; action 1 press, 0 release).
+pub fn game_send_mouse_button(button: i32, action: i32) -> String {
+    folamc_glbridge::host::shell_mouse_button(button, action);
+    json!({ "ok": true }).to_string()
+}
+
+/// `Launcher.gameResizeInput(width, height)` — the surface's pixel size
+/// changed; the gesture rules and the cursor stay in proportion.
+pub fn game_resize_input(width: i32, height: i32) -> String {
+    folamc_glbridge::host::shell_resize(width, height);
+    json!({ "ok": true }).to_string()
+}
+
+/// `Launcher.gameInputState()` — `{grabbed, window, error}`: whether the
+/// game holds the mouse, whether the host has a window, and the host's
+/// last EGL diagnostic ("" when none).
+pub fn game_input_state() -> String {
+    json!({
+        "grabbed": folamc_glbridge::host::shell_grabbed(),
+        "window": folamc_glbridge::host::shell_has_window(),
+        "error": folamc_glbridge::host::shell_last_error(),
+    })
+    .to_string()
+}
+
 /// `Launcher.engineBundles()` — Settings ▸ Java's Android runtime list.
 pub fn engine_bundles() -> String {
     crate::game::engine_bundles(device_abi())

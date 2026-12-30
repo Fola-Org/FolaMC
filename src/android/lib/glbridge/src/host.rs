@@ -412,6 +412,27 @@ pub fn shell_char(codepoint: u32) {
     Bridge::global().queue.push(Event::Char { codepoint });
 }
 
+/// The shell forwards a mouse hover (pixels, relative to the surface).
+pub fn shell_hover(x: f32, y: f32) {
+    let bridge = Bridge::global();
+    let events = bridge.host.lock().unwrap_or_else(|p| p.into_inner()).touch.hover(x, y);
+    bridge.queue(events);
+}
+
+/// The shell forwards a mouse wheel (units).
+pub fn shell_wheel(dx: f32, dy: f32) {
+    let bridge = Bridge::global();
+    let events = bridge.host.lock().unwrap_or_else(|p| p.into_inner()).touch.wheel(dx, dy);
+    bridge.queue(events);
+}
+
+/// The shell forwards a real mouse button (GLFW button and action).
+pub fn shell_mouse_button(button: i32, action: i32) {
+    let bridge = Bridge::global();
+    let events = bridge.host.lock().unwrap_or_else(|p| p.into_inner()).touch.mouse_button(button, action, 0);
+    bridge.queue(events);
+}
+
 /// The shell resizes the input surface (the window's pixel size).
 pub fn shell_resize(width: i32, height: i32) {
     let bridge = Bridge::global();
