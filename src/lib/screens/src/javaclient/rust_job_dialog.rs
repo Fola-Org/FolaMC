@@ -2,7 +2,7 @@
 //! wrong with Retry. While a build-capable job is running, its Status Menu can
 //! sit beside a live Build Status panel with the builder's own output.
 
-use super::rust_job::{step_rows_at, JobKind, JobPhase, JobProgress, JobStep, Question, RustJob};
+use super::rust_job::{step_rows_at, ActivityKind, JobKind, JobPhase, JobProgress, JobStep, Question, RustJob};
 use super::*;
 use gpui_kit::component::scroll::ScrollableElement;
 
@@ -36,7 +36,6 @@ impl JavaClientView {
         };
         let is_running = job.running;
         let is_cancelling = job.link.is_cancelled();
-        let involves_build = job.involves_build();
         // On its way up out of the pill the popup is revealed through a
         // window that grows from the pill's bounds (see `rising_surface`).
         let rising = job.phase == JobPhase::Rising;
@@ -48,7 +47,7 @@ impl JavaClientView {
         // out — and only its fade is held between 0 and 1.
         let build_t = job.build_panel.value;
         let build_fade = build_t.clamp(0.0, 1.0);
-        let show_build = job.show_build && involves_build;
+        let show_build = job.show_build;
         let panel_mounted = show_build || build_t > 0.01;
         let view = cx.entity().downgrade();
         // Where the popup is: its ghost starts from these bounds when the
@@ -78,14 +77,15 @@ impl JavaClientView {
                         })),
                 ),
             None if is_running => {
-                if involves_build {
-                    dialog = dialog.action(text_action(
-                        "rust-job-build",
-                        if show_build { "Hide build" } else { "Show build" },
-                        cx,
-                        Self::toggle_rust_build,
-                    ));
-                }
+                // The Build Status panel is for every job: its journal says
+                // what the launcher did, and the builder's output joins it
+                // when the job builds.
+                dialog = dialog.action(text_action(
+                    "rust-job-build",
+                    if show_build { "Hide build" } else { "Show build" },
+                    cx,
+                    Self::toggle_rust_build,
+                ));
                 dialog
                     // Sinks the popup into the top bar's pill; the job itself
                     // keeps running there.
@@ -112,6 +112,8 @@ impl JavaClientView {
                     ))
             }
             None => {
+                // A job that stopped keeps its panel if it was open: the
+                // journal is how the player reads what went wrong.
                 if show_build {
                     dialog = dialog.action(text_action(
                         "rust-job-build",
@@ -254,7 +256,6 @@ impl JavaClientView {
         let opened = self
             .rust_job
             .as_mut()
-            .filter(|job| job.involves_build())
             .is_some_and(|job| {
                 job.show_build = !job.show_build;
                 job.show_build
@@ -263,6 +264,8 @@ impl JavaClientView {
             // A newly opened panel starts at the latest compiler line.
             self.rust_build_scroll = ScrollHandle::new();
             self.rust_build_seen = 0;
+            self.rust_activity_scroll = ScrollHandle::new();
+            self.rust_activity_seen = 0;
         }
         cx.notify();
     }
@@ -320,10 +323,14 @@ impl JavaClientView {
             .into_any_element()
     }
 
-    /// The Material 3 card beside the Status Menu: live status and the
-    /// builder's own stdout/stderr in a scrollable monospace log.
+    /// The Material 3 card beside the Status Menu: the live status line,
+    /// then the journal — everything the launcher did for this job, each
+    /// line stamped with the seconds since the job began — and under it
+    /// the builder's own stdout/stderr in a scrollable monospace log when
+    /// the job builds. Both lists follow their newest lines unless the
+    /// player scrolled up to read earlier ones.
     fn build_status_panel(&mut self) -> AnyElement {
-        let (lines, count, status, status_role) = {
+        let (lines, count, journal, builds, status, status_role) = {
             let Some(job) = self.rust_job.as_ref() else {
                 return div().into_any_element();
             };
@@ -332,25 +339,78 @@ impl JavaClientView {
             // hundred it keeps: a frame lays out and paints every line it
             // is given, and the lines above are scrolled out of view.
             let lines = progress.lines.iter().rev().take(BUILD_LOG_SHOWN).rev().cloned().collect::<Vec<_>>();
-            let count = progress.line_count;
+            let journal = job.link.activity();
             let status = build_status_line(job, &progress);
-            (lines, count, status, status_ink(job, &progress))
+            let builds = job.involves_build();
+            (lines, progress.line_count, journal, builds, status, status_ink(job, &progress))
         };
         // Follow new lines unless the player scrolled up to read earlier ones.
         let scroll = &self.rust_build_scroll;
         let at_bottom = scroll.offset().y <= BUILD_LOG_FOLLOW_SLACK - scroll.max_offset().y;
-        let first_lines = self.rust_build_seen == 0;
-        if count != self.rust_build_seen && (at_bottom || first_lines) {
+        if count != self.rust_build_seen && (at_bottom || self.rust_build_seen == 0) {
             scroll.scroll_to_bottom();
         }
         self.rust_build_seen = count;
+        let scroll = &self.rust_activity_scroll;
+        let at_bottom = scroll.offset().y <= BUILD_LOG_FOLLOW_SLACK - scroll.max_offset().y;
+        if journal.len() != self.rust_activity_seen && (at_bottom || self.rust_activity_seen == 0) {
+            scroll.scroll_to_bottom();
+        }
+        self.rust_activity_seen = journal.len();
+
+        let mut activity = div().flex().flex_col().gap(px(4.0));
+        if journal.is_empty() {
+            activity = activity.child(
+                m3_type(div(), TypeRole::BodySmall)
+                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                    .child("Nothing done yet."),
+            );
+        }
+        for entry in &journal {
+            let (ink, weight, mark) = match entry.kind {
+                ActivityKind::Step => (ColorRole::ON_SURFACE, FontWeight::MEDIUM, ""),
+                ActivityKind::Detail => (ColorRole::ON_SURFACE_VARIANT, FontWeight::NORMAL, ""),
+                ActivityKind::Done => (ColorRole::PRIMARY, FontWeight::MEDIUM, "\u{2713} "),
+                ActivityKind::Asked => (ColorRole::TERTIARY, FontWeight::MEDIUM, "? "),
+                ActivityKind::Answered => (ColorRole::TERTIARY, FontWeight::NORMAL, "  "),
+                ActivityKind::Error => (ColorRole::ERROR, FontWeight::MEDIUM, "! "),
+            };
+            let indent = if matches!(entry.kind, ActivityKind::Detail | ActivityKind::Answered) {
+                px(12.0)
+            } else {
+                px(0.0)
+            };
+            activity = activity.child(
+                div()
+                    .pl(indent)
+                    .flex()
+                    .flex_row()
+                    .items_baseline()
+                    .gap(px(8.0))
+                    .child(
+                        m3_type(div(), TypeRole::LabelSmall)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .child(format!("+{:.1}s", entry.at_s)),
+                    )
+                    .child(
+                        m3_type(div().min_w_0(), TypeRole::BodySmall)
+                            .font_weight(weight)
+                            .text_color(color(ink))
+                            .child(format!("{mark}{}", entry.text)),
+                    ),
+            );
+        }
 
         let mut log = div().flex().flex_col().gap(px(2.0));
         if lines.is_empty() {
             log = log.child(
                 m3_type(div(), TypeRole::BodySmall)
                     .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                    .child("Waiting for the native build to start…"),
+                    .child(if builds {
+                        "Waiting for the builder's first line…"
+                    } else {
+                        "This job builds nothing — the activity above is all it does."
+                    }),
             );
         } else {
             for line in &lines {
@@ -362,6 +422,25 @@ impl JavaClientView {
                 );
             }
         }
+        let section = |title: &'static str| {
+            m3_type(div(), TypeRole::LabelLarge)
+                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                .child(title)
+        };
+        let pane = |id: &'static str, scroll: &ScrollHandle, body: AnyElement| {
+            div()
+                .id(id)
+                .debug_selector(move || format!("{id}-pane"))
+                .flex_1()
+                .min_h(px(150.0))
+                .w_full()
+                .rounded(px(18.0))
+                .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
+                .p(rem(12.0))
+                .overflow_y_scroll()
+                .track_scroll(scroll)
+                .child(body)
+        };
 
         MaterialCard::new("rust-job-build-status", CardVariant::Filled)
             .w(px(SPLIT_PANEL_WIDTH))
@@ -372,7 +451,7 @@ impl JavaClientView {
                     .size_full()
                     .flex()
                     .flex_col()
-                    .gap(rem(14.0))
+                    .gap(rem(10.0))
                     .p(rem(20.0))
                     .child(
                         div()
@@ -406,23 +485,22 @@ impl JavaClientView {
                                     .child(status),
                             ),
                     )
-                    .child(
-                        div()
-                            .id("rust-job-build-log")
-                            .flex_1()
-                            .min_h_0()
-                            .w_full()
-                            .rounded(px(18.0))
-                            .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
-                            .p(rem(12.0))
-                            .overflow_y_scrollbar()
-                            .child(log),
-                    ),
+                    .child(section("Activity \u{2014} what the launcher did"))
+                    .child(pane(
+                        "rust-job-activity",
+                        &self.rust_activity_scroll,
+                        activity.into_any_element(),
+                    ))
+                    .child(section("Builder output"))
+                    .child(pane(
+                        "rust-job-build-log",
+                        &self.rust_build_scroll,
+                        log.into_any_element(),
+                    )),
             )
             .into_any_element()
     }
 }
-
 
 fn build_status_line(job: &RustJob, progress: &JobProgress) -> String {
     if let Some(error) = &job.error {

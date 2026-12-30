@@ -195,9 +195,83 @@ pub(super) struct JobSummary {
     pub message: String,
 }
 
+/// How many activity entries the journal keeps in memory.
+pub(super) const ACTIVITY_ENTRIES: usize = 200;
+
+/// What kind of line an activity entry is — its colour in the panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ActivityKind {
+    /// A step began.
+    Step,
+    /// Something the launcher is doing or found, under the step.
+    Detail,
+    /// A step finished.
+    Done,
+    /// The launcher asked the player something.
+    Asked,
+    /// The player's answer.
+    Answered,
+    /// Something that went wrong.
+    Error,
+}
+
+/// One line of the journal: what the launcher did, and when.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Activity {
+    /// Seconds since the job began.
+    pub at_s: f64,
+    pub kind: ActivityKind,
+    pub text: String,
+}
+
+/// What a step is called in the journal.
+pub(super) fn step_title(step: JobStep) -> &'static str {
+    match step {
+        JobStep::Account => "Checking the account",
+        JobStep::Mods => "Checking the mods",
+        JobStep::Engine => "Downloading Horizon",
+        JobStep::GameFiles => "Downloading the Minecraft files",
+        JobStep::Java => "Getting Java",
+        JobStep::Resources => "Preparing the game files",
+        JobStep::Native => "Building the native mods",
+        JobStep::Start => "Starting the game",
+    }
+}
+
+/// A message with its numbers removed, so "1 / 2 MB" and "3 / 4 MB" count
+/// as the same thing: the journal notes a progress message once for each
+/// thing it says, not once per byte.
+fn message_shape(message: &str) -> String {
+    let mut shape = String::with_capacity(message.len());
+    let mut in_number = false;
+    for c in message.chars() {
+        if c.is_ascii_digit() {
+            in_number = true;
+        } else {
+            if in_number {
+                shape.push('#');
+                in_number = false;
+            }
+            shape.push(c);
+        }
+    }
+    if in_number {
+        shape.push('#');
+    }
+    shape.trim().to_string()
+}
+
 /// The part of a job its worker and the popup share.
 pub(super) struct JobLink {
     progress: Mutex<JobProgress>,
+    /// The journal: everything the launcher did for this job, oldest first.
+    activity: Mutex<VecDeque<Activity>>,
+    /// The shape of the progress message last noted, so a changing number
+    /// does not fill the journal with the same line.
+    last_shape: Mutex<String>,
+    /// Which step the journal last opened.
+    open_step: Mutex<Option<JobStep>>,
+    started: std::time::Instant,
     question: Mutex<Option<(Question, Sender<bool>)>>,
     pub cancel: AtomicBool,
     finished: AtomicBool,
@@ -220,6 +294,10 @@ impl JobLink {
                 lines: VecDeque::new(),
                 line_count: 0,
             }),
+            activity: Mutex::default(),
+            last_shape: Mutex::new(String::new()),
+            open_step: Mutex::new(None),
+            started: std::time::Instant::now(),
             question: Mutex::default(),
             cancel: AtomicBool::new(false),
             finished: AtomicBool::new(false),
@@ -236,18 +314,44 @@ impl JobLink {
         self.revision.load(Ordering::Acquire)
     }
 
-    /// Step status updates keep the build lines already collected.
+    /// Step status updates keep the build lines already collected. A
+    /// progress message saying something new (a new thing, not a new
+    /// number) is noted in the journal.
     pub(super) fn report(&self, progress: JobProgress) {
+        let shape = message_shape(&progress.message);
+        let fresh = !shape.is_empty() && {
+            let mut last = locked(&self.last_shape);
+            let fresh = *last != shape;
+            if fresh {
+                *last = shape;
+            }
+            fresh
+        };
         {
             let mut current = locked(&self.progress);
             current.step = progress.step;
             current.fraction = progress.fraction;
             current.message = progress.message;
         }
+        if fresh {
+            let message = locked(&self.progress).message.trim().to_string();
+            self.note(message, ActivityKind::Detail);
+        }
         self.touched();
     }
 
+    /// Begin a step: the journal closes the step that was open and opens
+    /// this one.
     pub(super) fn enter(&self, step: JobStep) {
+        {
+            let mut open = locked(&self.open_step);
+            if let Some(previous) = *open {
+                self.note(format!("Finished: {}", step_title(previous)), ActivityKind::Done);
+            }
+            *open = Some(step);
+        }
+        self.note(step_title(step).to_string(), ActivityKind::Step);
+        locked(&self.last_shape).clear();
         self.report(JobProgress {
             step,
             fraction: 0.0,
@@ -255,6 +359,22 @@ impl JobLink {
             lines: VecDeque::new(),
             line_count: 0,
         });
+    }
+
+    /// Write one line to the journal.
+    pub(super) fn note(&self, text: String, kind: ActivityKind) {
+        let at_s = self.started.elapsed().as_secs_f64();
+        let mut activity = locked(&self.activity);
+        if activity.len() >= ACTIVITY_ENTRIES {
+            activity.pop_front();
+        }
+        activity.push_back(Activity { at_s, kind, text });
+        self.touched();
+    }
+
+    /// The journal, oldest first.
+    pub(super) fn activity(&self) -> Vec<Activity> {
+        locked(&self.activity).iter().cloned().collect()
     }
 
     /// Keep one live build output line (from the builder's stdout or stderr).
@@ -273,9 +393,12 @@ impl JobLink {
         JobSummary { step: current.step, fraction: current.fraction, message: current.message.clone() }
     }
 
-    /// Ask the player and wait. A cancelled job counts as "no".
+    /// Ask the player and wait. A cancelled job counts as "no". Both the
+    /// question and the answer are journaled.
     pub(super) fn ask(&self, question: Question) -> bool {
         let (reply, answer) = mpsc::channel();
+        let asked = format!("Asked: {} — {}", question.title, question.text.trim());
+        self.note(asked, ActivityKind::Asked);
         *locked(&self.question) = Some((question, reply));
         let agreed = loop {
             if self.is_cancelled() {
@@ -288,6 +411,10 @@ impl JobLink {
             }
         };
         locked(&self.question).take();
+        self.note(
+            if agreed { "You answered yes".to_string() } else { "You answered no".to_string() },
+            ActivityKind::Answered,
+        );
         agreed
     }
 
@@ -306,6 +433,9 @@ impl JobLink {
     }
 
     pub(super) fn cancel(&self) {
+        if !self.is_cancelled() {
+            self.note("Cancelled — stopping what the launcher was doing".to_string(), ActivityKind::Error);
+        }
         self.cancel.store(true, Ordering::Release);
     }
 
@@ -613,6 +743,77 @@ mod tests {
         }
         assert!(low < -0.005, "the panel tucks a touch past closed on its way out: {low}");
         assert!(job.build_panel.value.abs() < 0.01, "it rests hidden: {}", job.build_panel.value);
+    }
+
+    /// The journal says what the launcher did: each step as it opens and
+    /// closes, each new progress message once (a changing number is not a
+    /// new message), questions and their answers, and a cancellation.
+    #[test]
+    fn the_journal_records_the_steps_the_messages_and_the_answers() {
+        use super::{ActivityKind, step_title};
+        let link = Arc::new(JobLink::new());
+        link.enter(JobStep::Account);
+        link.note("Signed in as Alex".into(), ActivityKind::Detail);
+        link.enter(JobStep::Engine);
+        link.report(at(JobStep::Engine, 0.1, "Downloading 1 / 9 MB"));
+        link.report(at(JobStep::Engine, 0.5, "Downloading 5 / 9 MB"));
+        link.report(at(JobStep::Engine, 0.5, "Unpacking Horizon"));
+        link.enter(JobStep::GameFiles);
+
+        let journal = link.activity();
+        let texts: Vec<&str> = journal.iter().map(|entry| entry.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "Checking the account",
+                "Signed in as Alex",
+                "Finished: Checking the account",
+                "Downloading Horizon",
+                "Downloading 1 / 9 MB",
+                "Unpacking Horizon",
+                "Finished: Downloading Horizon",
+                "Downloading the Minecraft files",
+            ]
+        );
+        assert!(journal.windows(2).all(|pair| pair[0].at_s <= pair[1].at_s));
+        assert_eq!(journal[0].kind, ActivityKind::Step);
+        assert_eq!(journal[2].kind, ActivityKind::Done);
+        assert_eq!(step_title(JobStep::Native), "Building the native mods");
+
+        // A question, its answer, and a cancellation.
+        let asked = ask_in_background(&link, "Build them in?");
+        link.answer(&question("Build them in?"), true);
+        assert!(asked.join().unwrap());
+        let journal = link.activity();
+        assert_eq!(journal.last().unwrap().text, "You answered yes");
+        assert!(journal.iter().any(|entry| {
+            entry.kind == ActivityKind::Asked && entry.text.starts_with("Asked: Build them in?")
+        }));
+        link.cancel();
+        assert!(link.activity().last().unwrap().text.starts_with("Cancelled"));
+        // Cancelling again does not say it twice.
+        link.cancel();
+        assert_eq!(
+            link.activity().iter().filter(|entry| entry.text.starts_with("Cancelled")).count(),
+            1
+        );
+    }
+
+    /// Numbers apart, a message that says the same thing is noted once.
+    #[test]
+    fn a_message_is_journaled_once_per_thing_it_says() {
+        use super::{message_shape, ActivityKind};
+        assert_eq!(message_shape("Downloading 1 / 9 MB"), "Downloading # / # MB");
+        assert_eq!(message_shape("42%"), "#%");
+        assert_eq!(message_shape("Java 21 is ready"), "Java # is ready");
+        assert_eq!(message_shape(""), "");
+        let link = JobLink::new();
+        link.enter(JobStep::Java);
+        for percent in 0..10 {
+            link.report(at(JobStep::Java, percent as f32 / 10.0, &format!("Downloading Java {percent}0%")));
+        }
+        let journal = link.activity();
+        assert_eq!(journal.iter().filter(|e| e.kind == ActivityKind::Detail).count(), 1, "one line for ten percentages");
     }
 
     #[test]

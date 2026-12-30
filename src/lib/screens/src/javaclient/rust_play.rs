@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use super::details::{detail_tabs, DetailTab};
 use super::launch::{push_capped, ConsoleLines, LiveGame};
 use super::rust_console::RustGame;
-use super::rust_job::{JobKind, JobLink, JobPhase, JobProgress, JobStep, Question, RustJob};
+use super::rust_job::{ActivityKind, JobKind, JobLink, JobPhase, JobProgress, JobStep, Question, RustJob};
 use super::*;
 use crate::launcher::java::launch::{self, LaunchAccount};
 use crate::launcher::rust::launch::{plan_launch, require_account, spawn_horizon};
@@ -58,7 +58,21 @@ fn run_job(kind: JobKind, rel: &str, name: &str, link: &JobLink) -> Result<JobEn
 fn prepare(rel: &str, link: &JobLink) -> Result<Ready> {
     link.enter(JobStep::Account);
     let account = play::signed_in_account()?;
+    note_account(&account, link);
     set_up(rel, &account, link)
+}
+
+/// Say in the journal whose account the job runs as, and how it signs in.
+fn note_account(account: &LaunchAccount, link: &JobLink) {
+    let how = match (account.offline, account.user_type) {
+        (true, _) => "an offline profile",
+        (false, "msa") => "a Microsoft account",
+        (false, _) => "an Ely.By account",
+    };
+    link.note(
+        format!("Playing as {} with {}", account.username, how),
+        ActivityKind::Detail,
+    );
 }
 
 fn set_up(rel: &str, account: &LaunchAccount, link: &JobLink) -> Result<Ready> {
@@ -69,6 +83,14 @@ fn set_up(rel: &str, account: &LaunchAccount, link: &JobLink) -> Result<Ready> {
 fn start(rel: &str, name: &str, link: &JobLink) -> Result<JobEnd> {
     link.enter(JobStep::Account);
     let online = launch::internet_online();
+    link.note(
+        if online {
+            "Online — checking the account with its service".to_string()
+        } else {
+            "Offline — no connection; using the saved account".to_string()
+        },
+        ActivityKind::Detail,
+    );
     let account = if online {
         // Says what to do when nobody is signed in.
         play::signed_in_account()?;
@@ -77,6 +99,7 @@ fn start(rel: &str, name: &str, link: &JobLink) -> Result<JobEnd> {
         launch::active_launch_account(true).context(OFFLINE_WITHOUT_ACCOUNT)?
     };
     require_account(&account)?;
+    note_account(&account, link);
 
     link.enter(JobStep::Mods);
     let mut intro: Vec<String> = play::turn_off_taken_down(rel, online)?
@@ -86,7 +109,18 @@ fn start(rel: &str, name: &str, link: &JobLink) -> Result<JobEnd> {
             format!("{} was taken down and is turned off now. {reason}", item.name)
         })
         .collect();
+    for line in &intro {
+        link.note(line.clone(), ActivityKind::Detail);
+    }
     let mods = play::enabled_native_mods(rel)?;
+    link.note(
+        if mods.is_empty() {
+            "No native mods to build in".to_string()
+        } else {
+            format!("{} native mod{} to build in", mods.len(), if mods.len() == 1 { "" } else { "s" })
+        },
+        ActivityKind::Detail,
+    );
     let Some(consent) = consent_for(rel, &mods, link)? else {
         return Ok(JobEnd::Cancelled);
     };
@@ -98,6 +132,10 @@ fn start(rel: &str, name: &str, link: &JobLink) -> Result<JobEnd> {
         let Some(build) = build(&ready, rel, &mods, &consent, link)? else {
             return Ok(JobEnd::Cancelled);
         };
+        link.note(
+            format!("Built {} native mod{}", mods.len(), if mods.len() == 1 { "" } else { "s" }),
+            ActivityKind::Done,
+        );
         intro.extend(build.left_out.iter().map(|left| {
             format!("{} {} is not in the game: {}", left.id, left.version, left.reason)
         }));
@@ -105,6 +143,10 @@ fn start(rel: &str, name: &str, link: &JobLink) -> Result<JobEnd> {
     };
 
     link.enter(JobStep::Start);
+    link.note(
+        format!("Launching Horizon {}", ready.engine.version),
+        ActivityKind::Detail,
+    );
     let settings = crate::launcher::data::load_settings().unwrap_or_default();
     let options = horizon_options(&settings.horizon);
     let plan = plan_launch(&client, &ready.resources, rel, &options, &link.cancel)?;
@@ -282,14 +324,22 @@ impl JavaClientView {
         };
         match end {
             Ok(JobEnd::Prepared) => {
+                job.link.note("The instance is ready to play".to_string(), ActivityKind::Done);
                 self.set_notice(format!("{} is ready to play.", job.name), false, cx);
             }
-            Ok(JobEnd::Started(started)) => self.show_rust_game(rel, &job.name, *started, cx),
+            Ok(JobEnd::Started(started)) => {
+                job.link.note("The game started".to_string(), ActivityKind::Done);
+                self.show_rust_game(rel, &job.name, *started, cx)
+            }
             Ok(JobEnd::Cancelled) => {
+                if !job.link.activity().iter().any(|entry| entry.text.starts_with("Cancelled")) {
+                    job.link.note("Cancelled".to_string(), ActivityKind::Error);
+                }
                 self.set_notice(format!("{}: cancelled.", job.name), false, cx);
             }
             Err(error) => {
                 let error = format!("{error:#}");
+                job.link.note(error.clone(), ActivityKind::Error);
                 tracing::error!("Rust instance {rel}: {error}");
                 // The popup shows the error when it is up or coming up.
                 let shown = matches!(job.phase, JobPhase::Open | JobPhase::Rising);

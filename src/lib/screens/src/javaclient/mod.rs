@@ -629,6 +629,10 @@ pub struct JavaClientView {
     /// Scroll position and last-seen line count of the Build Status log.
     rust_build_scroll: ScrollHandle,
     rust_build_seen: u64,
+    /// The Build Status panel's activity journal: where it is scrolled, and
+    /// how many entries the last frame showed (to follow new ones).
+    rust_activity_scroll: ScrollHandle,
+    rust_activity_seen: usize,
     /// The job popup's bounds, recorded at paint: its ghost starts here
     /// when "Continue in background" sinks it into the top bar's pill.
     job_dialog_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
@@ -1146,6 +1150,8 @@ impl JavaClientView {
             live_games: engine::PerEngine::shown(engine::from_settings(stored.engine.as_deref())),
             rust_job: None,
             rust_build_scroll: ScrollHandle::new(),
+            rust_activity_scroll: ScrollHandle::new(),
+            rust_activity_seen: 0,
             rust_build_seen: 0,
             profile_editor: ProfileEditor::new(),
             mod_page: ModPage::new(),

@@ -11,6 +11,7 @@ use super::dialogs::CreatePage;
 use super::modpage::empty_item;
 use super::launch::LiveGame;
 use super::rust_job::{JobKind, JobPhase, JobProgress, JobStep, Question, RustJob};
+use super::rust_job::ActivityKind as JobActivity;
 use super::rust_play::Started;
 use super::update_popup::DownloadState;
 use super::{engine, JavaClientView};
@@ -126,6 +127,32 @@ fn a_hidden_job_comes_back_with_its_question(cx: &mut TestAppContext) {
 /// it, a click on the pill mounts the popup from the first frame and
 /// reveals it through a window that starts no smaller than the pill and
 /// ends as the popup itself.
+/// The Build Status panel is for every job. A job that builds nothing
+/// still opens it, and it shows the journal of what the launcher did.
+#[gpui_kit::test]
+fn the_build_panel_shows_the_journal_for_a_job_that_builds_nothing(cx: &mut TestAppContext) {
+    let (view, cx) = open_rust(cx);
+    let job = RustJob::new(JobKind::Prepare, "pack", "Pack", 0.0);
+    job.link.enter(JobStep::Engine);
+    job.link.note("Playing as Alex with a Microsoft account".into(), JobActivity::Detail);
+    view.update(cx, |view, cx| {
+        view.rust_job = Some(job);
+        view.toggle_rust_build(cx);
+    });
+    for _ in 0..60 {
+        draw(cx);
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    let activity = cx.debug_bounds("rust-job-activity-pane").expect("the journal's pane");
+    let output = cx.debug_bounds("rust-job-build-log-pane").expect("the builder output's pane");
+    assert!(activity.origin.y < output.origin.y, "the journal sits above the output");
+    view.read_with(cx, |view, _| {
+        let journal = view.rust_job.as_ref().unwrap().link.activity();
+        assert_eq!(journal[0].text, "Downloading Horizon", "the step the worker entered");
+        assert!(journal.iter().any(|entry| entry.text.starts_with("Playing as Alex")));
+    });
+}
+
 #[gpui_kit::test]
 fn a_popup_rises_out_of_the_pill_mounted_from_the_first_frame(cx: &mut TestAppContext) {
     let (view, cx) = open_rust(cx);
