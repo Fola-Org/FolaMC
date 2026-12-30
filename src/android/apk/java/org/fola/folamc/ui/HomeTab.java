@@ -150,7 +150,7 @@ public final class HomeTab extends FrameLayout {
         createRow.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rowLp.topMargin = Ui.dp(activity, 4);
+        rowLp.topMargin = Ui.dp(activity, 10);
         createRow.addView(link("Custom setup", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -272,7 +272,7 @@ public final class HomeTab extends FrameLayout {
         TextView importButton = ModeSelectView.pillButton(activity, "Import from launcher",
                 theme.secondaryContainer, theme.onSecondaryContainer, 22);
         LinearLayout.LayoutParams importLp = new LinearLayout.LayoutParams(
-                Ui.dp(activity, 220), Ui.dp(activity, 48));
+                Ui.dp(activity, 264), Ui.dp(activity, 48));
         importLp.gravity = Gravity.CENTER_HORIZONTAL;
         importLp.topMargin = Ui.dp(activity, 8);
         importLp.bottomMargin = Ui.dp(activity, 12);
@@ -321,15 +321,26 @@ public final class HomeTab extends FrameLayout {
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             engineCard.addView(row, Ui.linear(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            // Keep the version on its own line and the probe line under it:
-            // joined with a separator they wrapped to a short second line
-            // ("mobile Java engine") that read as a stray fragment.
-            TextView status = Ui.text(activity,
-                    version + "\n" + firstLine,
+            // The version and the probe line are two separate views: a
+            // joined "\n" string relies on the framework's multiline
+            // handling, and a cramped two-line read is worse than two
+            // clearly separated lines.
+            TextView versionLine = Ui.text(activity, version,
+                    12, theme.onSurfaceVariant, true);
+            versionLine.setSingleLine(true);
+            versionLine.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+            LinearLayout.LayoutParams versionLp = Ui.linear(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            versionLp.topMargin = Ui.dp(activity, 6);
+            engineCard.addView(versionLine, versionLp);
+            TextView probeLine = Ui.text(activity, firstLine,
                     12, theme.onSurfaceVariant, false);
-            status.setLineSpacing(Ui.dp(activity, 2), 1f);
-            engineCard.addView(status, Ui.linear(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            probeLine.setSingleLine(true);
+            probeLine.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams probeLp = Ui.linear(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            probeLp.topMargin = Ui.dp(activity, 2);
+            engineCard.addView(probeLine, probeLp);
         } catch (Throwable missing) {
             TextView status = Ui.text(activity,
                     "Native library not loaded \u2014 the APK is missing "
@@ -450,12 +461,18 @@ public final class HomeTab extends FrameLayout {
 
         String meta = cfg.optString("loader", "Vanilla")
                 + " \u00B7 " + cfg.optString("game_version", "");
-        card.addView(Ui.text(activity, meta, 12, theme.onSurfaceVariant, false),
-                Ui.linear(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView metaView = Ui.text(activity, meta, 12, theme.onSurfaceVariant, false);
+        metaView.setSingleLine(true);
+        metaView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        card.addView(metaView, Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         String created = "Created " + Ui.relativeTime(cfg.optString("created_at", ""));
-        card.addView(Ui.text(activity, created, 11, theme.onSurfaceFaint, false),
-                Ui.linear(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView createdView = Ui.text(activity, created, 11, theme.onSurfaceFaint, false);
+        createdView.setSingleLine(true);
+        createdView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        card.addView(createdView, Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // §6: the card's body opens the details view (the desktop's rule).
         card.setOnClickListener(new View.OnClickListener() {

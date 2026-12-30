@@ -101,6 +101,17 @@ public final class Ui {
         return d;
     }
 
+    /** A rounded solid with a 1dp stroke — the framed elevated card
+     *  (the login card's outline-variant border, M3's outlined look). */
+    public static GradientDrawable strokedRounded(
+            Context c, int color, int stroke, int radiusDp) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(c, radiusDp));
+        d.setStroke(dp(c, 1), stroke);
+        return d;
+    }
+
     /** Ripple on a rounded solid — every touch target. */
     public static RippleDrawable ripple(Context c, int baseColor, int radiusDp) {
         GradientDrawable content = new GradientDrawable();

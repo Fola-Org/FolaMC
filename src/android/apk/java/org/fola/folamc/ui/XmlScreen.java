@@ -570,11 +570,14 @@ public final class XmlScreen {
     public View render(Activity activity) {
         FolaTheme.Spec theme = FolaApp.get().theme();
         FrameLayout root = new FrameLayout(activity);
+        // The desktop paints the root ONLY when the screen declares a
+        // background role — a screen without one renders transparent over
+        // whatever hosts it (the login card, a dialog). Painting the
+        // theme background here instead stacked a same-colored panel
+        // INSIDE the login card, reading as a card-within-a-card.
         int background = colorRole(theme, doc.background);
         if (background != 0) {
             root.setBackgroundColor(background);
-        } else if (theme.background != 0) {
-            root.setBackgroundColor(theme.background);
         }
         LinearLayout column = Ui.column(activity, 0);
         if ("center".equals(doc.align)) {

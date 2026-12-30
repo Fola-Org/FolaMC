@@ -493,6 +493,17 @@ public final class SettingsLayer extends FrameLayout {
         void onChange(boolean value);
     }
 
+    /** Perceived luminance test — picks a black/white checkmark for a
+     *  palette dot (the M3 swatch's selected check stays readable on
+     *  any of the 20 palettes, pale or deep). */
+    private static boolean isDarkColor(int color) {
+        int red = (color >>> 16) & 0xFF;
+        int green = (color >>> 8) & 0xFF;
+        int blue = color & 0xFF;
+        // Rec. 601 luma; below ~0.45 counts as dark.
+        return (0.299f * red + 0.587f * green + 0.114f * blue) / 255f < 0.45f;
+    }
+
     /** Save one settings field; path is section.field. */
     private void saveField(String sectionName, String field, Object value) {
         FolaApp app = FolaApp.get();
@@ -706,6 +717,10 @@ public final class SettingsLayer extends FrameLayout {
     private void buildAppearance() {
         final FolaTheme.Spec theme = FolaApp.get().theme();
         LinearLayout paletteBlock = block("Theme palette", null);
+        // The 20 palettes ride one horizontal scroll (the M3 theme-picker
+        // pattern). The row lives ONLY inside the scroll — adding it to
+        // two parents throws IllegalStateException and took the whole
+        // Appearance page down with it.
         LinearLayout swatchRow = new LinearLayout(activity);
         swatchRow.setOrientation(LinearLayout.HORIZONTAL);
         String currentLabel = FolaApp.optString(FolaApp.get().settings(),
@@ -714,18 +729,32 @@ public final class SettingsLayer extends FrameLayout {
             final int index = i;
             String label = FolaTheme.THEME_NAMES[i];
             boolean selectedOne = FolaTheme.settingsLabelToThemeId(label).equals(currentLabel);
-            android.view.View swatch = new android.view.View(activity);
             int color = FolaTheme.specOf(
                     FolaTheme.settingsLabelToThemeId(label), "dark", "standard").primary;
-            swatch.setBackground(Ui.rounded(activity, selectedOne
-                    ? theme.secondaryContainer : theme.surfaceHighest, 14));
+
+            // The M3 swatch: a 36dp color dot on a 52dp touch target,
+            // the selected one wearing the secondary-container pill and
+            // a contrast-checked checkmark over its color.
             android.widget.FrameLayout cell = new android.widget.FrameLayout(activity);
+            cell.setBackground(Ui.rounded(activity, selectedOne
+                    ? theme.secondaryContainer : Color.TRANSPARENT, 26));
             android.view.View dot = new android.view.View(activity);
-            dot.setBackground(Ui.rounded(activity, color, 26));
-            int dotSize = Ui.dp(activity, 26);
+            dot.setBackground(Ui.rounded(activity, color, 18));
+            int dotSize = Ui.dp(activity, 36);
             android.widget.FrameLayout.LayoutParams dotLp =
                     new android.widget.FrameLayout.LayoutParams(dotSize, dotSize, Gravity.CENTER);
             cell.addView(dot, dotLp);
+            if (selectedOne) {
+                ImageView check = new ImageView(activity);
+                check.setImageResource(R.drawable.ic_check);
+                check.setColorFilter(isDarkColor(color) ? Color.WHITE : Color.BLACK);
+                int checkSize = Ui.dp(activity, 20);
+                android.widget.FrameLayout.LayoutParams checkLp =
+                        new android.widget.FrameLayout.LayoutParams(
+                                checkSize, checkSize, Gravity.CENTER);
+                cell.addView(check, checkLp);
+            }
+            cell.setContentDescription(label);
             cell.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -736,16 +765,15 @@ public final class SettingsLayer extends FrameLayout {
                 }
             });
             LinearLayout.LayoutParams cellLp = new LinearLayout.LayoutParams(
-                    Ui.dp(activity, 44), Ui.dp(activity, 44));
-            cellLp.rightMargin = Ui.dp(activity, 8);
+                    Ui.dp(activity, 52), Ui.dp(activity, 52));
+            cellLp.rightMargin = Ui.dp(activity, 4);
             swatchRow.addView(cell, cellLp);
         }
-        paletteBlock.addView(swatchRow, Ui.linear(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         android.widget.HorizontalScrollView scroll = new android.widget.HorizontalScrollView(activity);
-        scroll.removeAllViews();
-        scroll.addView(swatchRow);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.addView(swatchRow, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         paletteBlock.addView(scroll, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 

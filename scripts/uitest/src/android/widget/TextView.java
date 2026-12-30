@@ -36,6 +36,7 @@ public class TextView extends View {
     private float lineSpacingMultiplier = 1f;
     private CharSequence hint;
     private int hintColor = 0xFF888888;
+    private android.text.TextUtils.TruncateAt truncateAt;
 
     private String[] wrapped = new String[0];
 
@@ -160,6 +161,8 @@ public class TextView extends View {
     }
 
     public void setEllipsize(TextUtils.TruncateAt where) {
+        this.truncateAt = where;
+        this.wrapped = new String[0];
     }
 
     public void setHint(CharSequence hint) {
@@ -207,6 +210,20 @@ public class TextView extends View {
         return allCaps ? source.toUpperCase() : source;
     }
 
+    /** The END truncation the real framework paints: cut to fit + "…". */
+    private static String ellipsize(String source, FontMetrics m, float limit) {
+        if (m.stringWidth(source) <= limit) {
+            return source;
+        }
+        String ellipsis = "\u2026";
+        String candidate = source;
+        while (candidate.length() > 1
+                && m.stringWidth(candidate + ellipsis) > limit) {
+            candidate = candidate.substring(0, candidate.length() - 1);
+        }
+        return candidate + ellipsis;
+    }
+
     String[] wrap(int availablePx) {
         if (wrapped.length > 0) {
             return wrapped;
@@ -219,7 +236,8 @@ public class TextView extends View {
         float limit = Math.max(8, availablePx
                 - letterSpacing * source.length() * textSizePx * 0.25f);
         if (singleLine || availablePx <= 0) {
-            wrapped = new String[]{source};
+            wrapped = new String[]{singleLine && truncateAt != null
+                    ? ellipsize(source, m, limit) : source};
             return wrapped;
         }
         String[] words = source.split(" ", -1);

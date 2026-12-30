@@ -6,11 +6,14 @@ import android.graphics.Color;
  * The launcher's Material 3 token set - the Android voice of the same
  * design language the desktop launcher paints with gpui-kit-material.
  *
- * Values follow the desktop where the desktop states them (the Microsoft
- * purple identity, the account status dots); the rest is the M3 baseline
- * purple scheme. The 20 theme palettes are hue rotations of the baseline
- * (the name persisted to settings.json is the one the desktop resolves
- * exactly - the preview here is the mobile approximation of it).
+ * The default scheme is the M3 baseline exactly as m3.material.io
+ * publishes it: the purple-blue seed (#6750A4 light / #D0BCFF dark)
+ * with its neutral surface-container ramp (#1C1B1F / #211F26 /
+ * #2B2930 / #36343B) - "Baseline" is one of the 20 pickable palettes,
+ * the fresh-install default, and the rotation base for the rest. The
+ * 20 theme palettes are hue rotations of the baseline (the name
+ * persisted to settings.json is the one the desktop resolves exactly -
+ * the preview here is the mobile approximation of it).
  */
 public final class FolaTheme {
 
@@ -80,21 +83,30 @@ public final class FolaTheme {
     public static final int STATUS_REFRESH = 0xFFF5C542;
     public static final int STATUS_OFFLINE = 0xFF9CA3AF;
 
-    /** The M3 baseline dark scheme (mode "dark" - the launcher default). */
+    /**
+     * The M3 baseline dark scheme (mode "dark" - the launcher default),
+     * token-for-token the values m3.material.io's baseline publishes:
+     * surface #1C1B1F, containers #211F26/#2B2930/#36343B, primary
+     * #D0BCFF on #381E72, on-surface #E6E1E5, outline #938F99.
+     */
     public static Spec dark() {
         return new Spec(
-                0xFF101018, 0xFF16161F, 0xFF1B1B26, 0xFF20202C, 0xFF262633,
-                0xFFE6E1EC, 0xFFCAC4D0, 0xFF948F99, 0xFF36364A,
-                0xFFCFC6FF, 0xFF381E72, 0xFF4F378B, 0xFFEADDFF,
+                0xFF1C1B1F, 0xFF211F26, 0xFF2B2930, 0xFF36343B, 0xFF36343B,
+                0xFFE6E1E5, 0xFFCAC4D0, 0xFF938F99, 0xFF49454F,
+                0xFFD0BCFF, 0xFF381E72, 0xFF4F378B, 0xFFEADDFF,
                 0xFF4A4458, 0xFFE8DEF8,
-                0xFF635470, 0xFFEADFF3,
+                0xFF633B48, 0xFFFFD8E4,
                 0xFFF2B8B5, 0xFF8C1D18, 0xFFF9DEDC);
     }
 
-    /** The M3 baseline light scheme (mode "light"). */
+    /**
+     * The M3 baseline light scheme (mode "light"): primary #6750A4 on
+     * white, surface #FEF7FF, containers #F3EDF7/#ECE6F0/#E6E0E9,
+     * on-surface #1D1B20, on-surface-variant #49454F.
+     */
     public static Spec light() {
         return new Spec(
-                0xFFFDF8FF, 0xFFFDF8FF, 0xFFF3EDF7, 0xFFECE6F0, 0xFFE6E0E9,
+                0xFFFEF7FF, 0xFFF3EDF7, 0xFFECE6F0, 0xFFE6E0E9, 0xFFE6E0E9,
                 0xFF1D1B20, 0xFF49454F, 0xFF79747E, 0xFFCAC4D0,
                 0xFF6750A4, 0xFFFFFFFF, 0xFFEADDFF, 0xFF21005D,
                 0xFFE8DEF8, 0xFF1D192B,
@@ -246,6 +258,15 @@ public final class FolaTheme {
         Color.colorToHSV(color, hsv);
         hsv[0] = (hsv[0] + degrees + 360f) % 360f;
         return Color.HSVToColor(hsv);
+    }
+
+    /** Blend two opaque colors (t = 0 keeps a, t = 1 is b). */
+    public static int mix(int a, int b, float t) {
+        int alpha = (int) (((a >>> 24) & 0xFF) + (((b >>> 24) & 0xFF) - ((a >>> 24) & 0xFF)) * t);
+        int red = (int) (((a >>> 16) & 0xFF) + (((b >>> 16) & 0xFF) - ((a >>> 16) & 0xFF)) * t);
+        int green = (int) (((a >>> 8) & 0xFF) + (((b >>> 8) & 0xFF) - ((a >>> 8) & 0xFF)) * t);
+        int blue = (int) ((a & 0xFF) + ((b & 0xFF) - (a & 0xFF)) * t);
+        return (alpha << 24) | (red << 16) | (green << 8) | blue;
     }
 
     /** Parse "#RRGGBB" (from instance icon_bg) into an ARGB int. */

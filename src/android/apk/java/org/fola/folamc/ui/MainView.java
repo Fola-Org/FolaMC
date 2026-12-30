@@ -52,18 +52,25 @@ public final class MainView extends FrameLayout {
         }
     }
 
-    // Four destinations, not six: six bottom-nav items on a phone gives each
-    // about 60dp, which is narrower than "Instances" set at 12sp, so labels
-    // clipped mid-word. Gallery and Servers are still placeholder screens, so
-    // they move into the More sheet instead of occupying a tab.
+    // The destinations (the rail keeps all six — the desktop's side
+    // menu order). The PHONE bottom bar carries only the first four
+    // plus a "More" item that opens a bottom sheet with Gallery and
+    // Servers: M3 navigation bars hold 3-5 destinations, and six
+    // squeezed ~60dp each — narrower than the "Instances" label.
     private static final Destination[] DESTINATIONS = {
             new Destination("home", "Home", R.drawable.ic_home),
             new Destination("instances", "Instances", R.drawable.ic_folder),
             new Destination("discover", "Discover", R.drawable.ic_explore),
-            new Destination("skins", "Skins", R.drawable.ic_apparel),
+            new Destination("skins", "Skins", R.drawable.ic_checkroom),
             new Destination("gallery", "Gallery", R.drawable.ic_photo_library),
             new Destination("servers", "Servers", R.drawable.ic_dns),
     };
+
+    /** How many destinations the phone bottom bar shows before More. */
+    private static final int BAR_DESTINATIONS = 4;
+
+    /** The bar's More slot (tag_nav_index) — opens the bottom sheet. */
+    private static final int MORE_SLOT = BAR_DESTINATIONS;
 
     private final Activity activity;
     private DeviceProfile profile;
@@ -106,6 +113,7 @@ public final class MainView extends FrameLayout {
             return;
         }
         hideAccountMenu();
+        hideMoreSheet();
         this.profile = newProfile;
         int keep = selected;
         if (homeTab != null) {
@@ -529,6 +537,112 @@ public final class MainView extends FrameLayout {
         }
     }
 
+    // ----------------------------------------------------------------
+    // The More sheet (the phone bar's fifth slot) — Gallery and Servers
+    // in an M3 modal bottom sheet: scrim + rounded-top surface + drag
+    // handle, one row per destination.
+
+    private FrameLayout moreSheetLayer;
+    private boolean moreSheetOpen;
+
+    private void showMoreSheet() {
+        hideAccountMenu();
+        hideMoreSheet();
+        final FolaTheme.Spec theme = FolaApp.get().theme();
+
+        final FrameLayout layer = new FrameLayout(activity);
+        layer.setBackgroundColor(theme.scrim);
+        layer.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                hideMoreSheet();
+            }
+        });
+
+        LinearLayout sheet = Ui.column(activity, theme.surfaceLow);
+        sheet.setBackground(Ui.roundedCorners(activity, theme.surfaceLow, 28, 28, 0, 0));
+        int hpad = Ui.dp(activity, 8);
+        sheet.setPadding(hpad, Ui.dp(activity, 12), hpad, Ui.dp(activity, 20));
+
+        // The M3 drag handle.
+        View handle = new View(activity);
+        int handleColor = (theme.onSurfaceVariant & 0x00FFFFFF) | 0x66000000;
+        handle.setBackground(Ui.rounded(activity, handleColor, 2));
+        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(
+                Ui.dp(activity, 32), Ui.dp(activity, 4));
+        handleLp.gravity = Gravity.CENTER_HORIZONTAL;
+        handleLp.bottomMargin = Ui.dp(activity, 12);
+        sheet.addView(handle, handleLp);
+
+        sheet.addView(sheetRow(theme, "Gallery",
+                "Screenshots and clips from your instances",
+                R.drawable.ic_photo_library, 4));
+        sheet.addView(sheetRow(theme, "Servers",
+                "Saved multiplayer servers",
+                R.drawable.ic_dns, 5));
+
+        layer.addView(sheet, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM));
+
+        addView(layer, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        layer.bringToFront();
+        Motion.springIn(sheet);
+        moreSheetLayer = layer;
+        moreSheetOpen = true;
+    }
+
+    /** One sheet destination row: icon, title, supporting text. */
+    private LinearLayout sheetRow(FolaTheme.Spec theme, String title,
+                                  String supporting, int iconRes, final int dest) {
+        LinearLayout row = Ui.row(activity);
+        int pad = Ui.dp(activity, 16);
+        row.setPadding(pad, pad, pad, pad);
+        row.setBackground(Ui.ripple(activity, theme.surfaceLow, Ui.R_ROW));
+        row.setMinimumHeight(Ui.dp(activity, 56));
+
+        ImageView icon = new ImageView(activity);
+        icon.setImageResource(iconRes);
+        icon.setColorFilter(theme.onSecondaryContainer);
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(
+                Ui.dp(activity, 24), Ui.dp(activity, 24));
+        iconLp.rightMargin = Ui.dp(activity, 16);
+        row.addView(icon, iconLp);
+
+        LinearLayout texts = Ui.column(activity, 0);
+        texts.addView(Ui.text(activity, title, 16, theme.onBackground, true));
+        texts.addView(Ui.text(activity, supporting, 13, theme.onSurfaceVariant, false));
+        row.addView(texts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                hideMoreSheet();
+                setSelected(dest, true);
+            }
+        });
+        Motion.press(row);
+        return row;
+    }
+
+    private void hideMoreSheet() {
+        moreSheetOpen = false;
+        final FrameLayout layer = moreSheetLayer;
+        if (layer != null) {
+            moreSheetLayer = null;
+            Motion.fadeOut(layer, new Runnable() {
+                @Override
+                public void run() {
+                    if (!moreSheetOpen && layer.getParent() == MainView.this) {
+                        removeView(layer);
+                    }
+                }
+            });
+        }
+    }
+
     private void onAccountMenu(int index) {
         if (index == 0 || index == 1) {
             openSettings(SettingsLayer.SECTION_ACCOUNT);
@@ -659,13 +773,33 @@ public final class MainView extends FrameLayout {
         LinearLayout bar = new LinearLayout(activity);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setBackgroundColor(theme.surfaceLow);
-        for (int i = 0; i < DESTINATIONS.length; i++) {
+        for (int i = 0; i < BAR_DESTINATIONS; i++) {
             final int index = i;
             LinearLayout item = buildNavItem(theme, DESTINATIONS[i], index);
             bar.addView(item, new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         }
+        // The fifth slot: More — the bottom sheet with Gallery, Servers
+        // and whatever else arrives (M3 bars top out at five items).
+        LinearLayout more = buildMoreNavItem(theme);
+        bar.addView(more, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         return bar;
+    }
+
+    /** The More nav item — the same anatomy as a destination, opening
+     *  the bottom sheet instead of a tab. */
+    private LinearLayout buildMoreNavItem(FolaTheme.Spec theme) {
+        Destination dest = new Destination("more", "More", R.drawable.ic_menu);
+        LinearLayout item = buildNavItem(theme, dest, MORE_SLOT);
+        // The sheet's own click — replacing the destination tap.
+        item.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showMoreSheet();
+            }
+        });
+        return item;
     }
 
     /** The create-instance tile — a rounded-square olive tile, not a FAB. */
@@ -698,7 +832,11 @@ public final class MainView extends FrameLayout {
             ImageView icon = (ImageView) child.getTag(R.id.tag_nav_icon);
             TextView label = (TextView) child.getTag(R.id.tag_nav_label);
             View pill = (View) child.getTag(R.id.tag_nav_pill);
-            boolean active = index == selected;
+            // On the phone bar, slot 4 is the More item: it stays lit
+            // while a sheet destination (Gallery, Servers) is showing.
+            boolean moreSlot = rail == null && index == MORE_SLOT;
+            boolean active = moreSlot ? selected >= BAR_DESTINATIONS
+                    : index == selected;
 
             icon.setColorFilter(active ? theme.onSecondaryContainer : theme.onSurfaceVariant);
             label.setTextColor(active ? theme.onSecondaryContainer : theme.onSurfaceVariant);
@@ -1018,6 +1156,10 @@ public final class MainView extends FrameLayout {
 
     /** @return true when the shell handled the back press. */
     public boolean onBack() {
+        if (moreSheetOpen && moreSheetLayer != null) {
+            hideMoreSheet();
+            return true;
+        }
         if (consoleFullscreenOpen && consoleFullscreenLayer != null) {
             closeConsoleFullscreen();
             return true;

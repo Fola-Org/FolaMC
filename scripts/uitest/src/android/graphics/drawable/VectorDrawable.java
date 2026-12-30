@@ -21,9 +21,12 @@ public class VectorDrawable extends Drawable {
             "<vector[^>]*android:width=\"(\\d+)dp\"[^>]*android:height=\"(\\d+)dp\"");
     private static final Pattern PATH = Pattern.compile(
             "<path[^>]*android:fillColor=\"([^\"]*)\"[^>]*android:pathData=\"([^\"]*)\"");
+    private static final Pattern GROUP_TRANSLATE_Y = Pattern.compile(
+            "<group[^>]*android:translateY=\"([-\\d.]+)\"");
 
     private float viewportWidth = 24f;
     private float viewportHeight = 24f;
+    private float groupTranslateY = 0f;
     private int intrinsicWidth = 48;
     private int intrinsicHeight = 48;
     private final List<Part> parts = new ArrayList<Part>();
@@ -50,6 +53,13 @@ public class VectorDrawable extends Drawable {
         if (size.find()) {
             drawable.intrinsicWidth = Integer.parseInt(size.group(1));
             drawable.intrinsicHeight = Integer.parseInt(size.group(2));
+        }
+        // Material-Symbols icons carry "0 -960 960 960" glyph coordinates
+        // re-homed through a <group android:translateY="960"> — the real
+        // VectorDrawable applies the group transform to every child path.
+        Matcher groupY = GROUP_TRANSLATE_Y.matcher(xml);
+        if (groupY.find()) {
+            drawable.groupTranslateY = Float.parseFloat(groupY.group(1));
         }
         Matcher path = PATH.matcher(xml);
         while (path.find()) {
@@ -349,6 +359,9 @@ public class VectorDrawable extends Drawable {
         canvas.translate(b.left + (b.width() - viewportWidth * scale) / 2f,
                 b.top + (b.height() - viewportHeight * scale) / 2f);
         canvas.scale(scale, scale);
+        if (groupTranslateY != 0f) {
+            canvas.translate(0f, groupTranslateY);
+        }
         Paint paint = new Paint();
         for (Part part : parts) {
             paint.setColor(tint != 0 ? (tint | 0xFF000000) : part.color);
