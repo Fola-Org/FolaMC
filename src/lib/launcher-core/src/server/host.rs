@@ -149,6 +149,7 @@ pub fn delete(name: &str) -> Result<bool> {
     }
     fs::remove_dir_all(&dir)
         .with_context(|| format!("deleting the host '{name}'"))?;
+    tracing::info!("Server deleted — {name}");
     Ok(true)
 }
 

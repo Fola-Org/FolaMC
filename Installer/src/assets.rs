@@ -76,11 +76,11 @@ pub fn register_fonts(cx: &mut gpui_kit::App) {
     for path in ROBOTO_FACES {
         match EmbeddedAssets::get(path) {
             Some(file) => faces.push(file.data),
-            None => eprintln!("bundled font missing: {path}"),
+            None => tracing::warn!("bundled font missing: {path}"),
         }
     }
     if let Err(e) = cx.text_system().add_fonts(faces) {
-        eprintln!("registering bundled Roboto fonts: {e}");
+        tracing::warn!("registering bundled Roboto fonts: {e}");
     }
 }
 

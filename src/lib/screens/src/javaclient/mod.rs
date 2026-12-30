@@ -1036,7 +1036,7 @@ impl JavaClientView {
                                 any = true;
                             }
                             Err(err) => {
-                                tracing::debug!("Icon download failed for {url}: {err}");
+                                tracing::warn!("Icon download failed for {url}: {err}");
                                 view.failed_icons.insert(url);
                             }
                         }

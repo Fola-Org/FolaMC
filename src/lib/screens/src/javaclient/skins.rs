@@ -655,6 +655,10 @@ impl JavaClientView {
                 let active = active_microsoft_account();
                 match result {
                     Ok(path) => {
+                        tracing::info!(
+                            "Skin uploaded — {} model",
+                            if upload.slim { "slim" } else { "classic" }
+                        );
                         view.skin_state
                             .set_status(Some("Your account now wears this skin.".into()), false);
                         // Shown from the uploaded file: Mojang can keep
@@ -672,7 +676,7 @@ impl JavaClientView {
                     Err(e) => {
                         view.skin_state
                             .set_status(Some(format!("Upload failed: {e:#}")), true);
-                        tracing::warn!("Skin upload failed: {e:#}");
+                        tracing::error!("Skin upload failed: {e:#}");
                     }
                 }
                 let next = view.skin_state.take_next_upload(active.as_deref());
@@ -706,11 +710,12 @@ impl JavaClientView {
             saved_skins::skins_dir().and_then(|dir| saved_skins::remove(&dir, &skin.id));
         match removed {
             Ok(()) => {
+                tracing::info!("Saved skin deleted — {}", skin.id);
                 let now = self.now_ms();
                 self.skin_state.forget_saved(index, now);
             }
             Err(e) => {
-                tracing::warn!("Deleting the skin failed: {e:#}");
+                tracing::error!("Deleting the skin failed: {e:#}");
                 self.skin_state
                     .set_status(Some(format!("Couldn't delete the skin: {e:#}")), true);
             }
@@ -1307,7 +1312,7 @@ impl JavaClientView {
                             .icon(button_icon("login"))
                             .child("Sign in to Microsoft")
                             .on_click(cx.listener(|_, _, _, _| {
-                                tracing::info!("Skin sign-in clicked");
+                                tracing::debug!("Skin sign-in clicked");
                             })),
                     ),
             );

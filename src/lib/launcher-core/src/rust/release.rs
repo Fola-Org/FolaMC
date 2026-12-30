@@ -418,6 +418,7 @@ impl ReleaseSource {
         let root = config::horizon_download_dir()?;
         let staging = TempFolder::new(&root)?;
         let archive = staging.path().join(&release.archive.name);
+        tracing::debug!("Downloading Horizon {} ({} bytes) from {}", release.version, release.archive.size, release.archive.url);
         fetch::to_file(
             &release.archive.url,
             &archive,
@@ -427,6 +428,7 @@ impl ReleaseSource {
             cancel,
         )
         .with_context(|| format!("Could not download Horizon {}", release.version))?;
+        tracing::info!("Downloaded Horizon {} ({} bytes)", release.version, release.archive.size);
         let unpacked = unpack(&archive, &staging.path().join("unpacked"))
             .with_context(|| format!("Could not unpack Horizon {}", release.version))?;
         check_cancelled(cancel)?;

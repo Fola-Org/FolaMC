@@ -144,7 +144,13 @@ pub async fn authenticate_xbl(ms_access_token: &str) -> Result<(String, String)>
     if !res.status().is_success() {
         let status = res.status();
         let body_text = res.text().await.unwrap_or_default();
-        tracing::error!("XBL HTTP {} body: {}", status, body_text);
+        // A refused sign-in is a recovered problem, not a launcher fault:
+        // the caller reports it to the player, and the operation-level
+        // error is logged where the sign-in fails. The body is kept to its
+        // first 200 characters — it names the reason (a child account, a
+        // blocked account) and nothing after that is worth a log line.
+        let body_head: String = body_text.trim().chars().take(200).collect();
+        tracing::warn!("XBL refused the sign-in — HTTP {status}: {body_head}");
         bail!("XBL HTTP {} body: {}", status, body_text);
     }
 

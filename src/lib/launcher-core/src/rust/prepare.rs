@@ -305,13 +305,15 @@ fn make_resources(
     report.report(fraction, &message);
     let code = process::run(command, None, cancel, &mut |stream, line| {
         if stream == Stream::Err {
-            tracing::info!("horizon-prepare: {line}");
+            // Every line the preparer prints is detail: the journal shows
+            // it, and the failure (if it comes) is logged where it fails.
+            tracing::debug!("horizon-prepare: {line}");
             stderr = vec![line];
             return;
         }
         match parse_progress(&line) {
             Some(ProgressLine::Message(text)) => {
-                tracing::info!("horizon-prepare: {text}");
+                tracing::debug!("horizon-prepare: {text}");
                 message = text;
             }
             Some(ProgressLine::Fraction(value)) => fraction = fraction.max(value),

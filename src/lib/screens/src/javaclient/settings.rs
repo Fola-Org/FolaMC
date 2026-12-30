@@ -1494,9 +1494,16 @@ impl JavaClientView {
 
     /// Persist the live settings copy to `settings.json`.
     pub(super) fn save_settings_now(&mut self, cx: &mut Context<Self>) {
-        if let Err(e) = crate::launcher::data::save_settings(&self.settings.data) {
-            tracing::error!("Could not save settings: {e}");
-            self.settings.status = Some((format!("Could not save settings: {e}"), true));
+        match crate::launcher::data::save_settings(&self.settings.data) {
+            Ok(()) => {
+                if let Ok(path) = crate::launcher::data::settings_path() {
+                    tracing::debug!("Settings saved — {}", path.display());
+                }
+            }
+            Err(e) => {
+                tracing::error!("Could not save settings: {e}");
+                self.settings.status = Some((format!("Could not save settings: {e}"), true));
+            }
         }
         cx.notify();
     }
@@ -2015,7 +2022,7 @@ impl JavaClientView {
                         this.settings.java_sources = Some(sources);
                     }
                     Err(e) => {
-                        tracing::error!("Java provider refresh failed: {e}");
+                        tracing::warn!("Java provider refresh failed: {e}");
                         this.settings.status =
                             Some((format!("Could not load Java providers: {e}"), true));
                     }
@@ -2094,6 +2101,7 @@ impl JavaClientView {
         let link = entry.download_link.clone();
         let provider_for_install = provider.clone();
         let key_for_install = key.clone();
+        let key_for_status = key.clone();
         let provider_for_status = provider.clone();
         cx.spawn(async move |this, cx| {
             let result = exec.spawn(async move {
@@ -2126,6 +2134,20 @@ impl JavaClientView {
                 this.settings.java_install_progress = None;
                 match result {
                     Ok(entry) => {
+                        match &verified {
+                            Some((major, banner)) => tracing::info!(
+                                "Java installed — {} ({}) from {} — verified: Java {major} ({banner})",
+                                entry.version,
+                                key_for_status,
+                                provider_label(&provider_for_status)
+                            ),
+                            None => tracing::warn!(
+                                "Java installed — {} ({}) from {}, but it did not answer java -version",
+                                entry.version,
+                                key_for_status,
+                                provider_label(&provider_for_status)
+                            ),
+                        }
                         this.reload_settings_java_installed();
                         if verified.is_some() {
                             this.java_runtime = JavaRuntimeState::Found;
@@ -6066,6 +6088,29 @@ impl JavaClientView {
                         // GitHub dates the release itself — no second
                         // request for the date line.
                         let date = latest.and_then(|r| r.date_added.clone());
+                        match &version {
+                            Some(latest) if crate::version::is_beta() == channel.is_beta() => {
+                                if index.is_outdated(crate::version::verid()) {
+                                    tracing::info!(
+                                        "Update available — FolaMC {latest} (running {})",
+                                        crate::version::version()
+                                    );
+                                } else {
+                                    tracing::info!(
+                                        "Up to date — FolaMC {latest} is the newest on the {} channel",
+                                        channel.label()
+                                    );
+                                }
+                            }
+                            Some(latest) => tracing::info!(
+                                "Update check — the {} channel's newest release is FolaMC {latest}",
+                                channel.label()
+                            ),
+                            None => tracing::info!(
+                                "Update check — the {} channel publishes no versions yet",
+                                channel.label()
+                            ),
+                        }
                         this.settings.update.latest = version.clone();
                         this.settings.update.latest_verid = verid;
                         this.settings.update.release_date = date.clone();

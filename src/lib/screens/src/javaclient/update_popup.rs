@@ -813,6 +813,7 @@ impl JavaClientView {
         let progress_for_download = progress.clone();
         let verid = target.verid;
         let version = target.version.clone();
+        tracing::info!("Update download started — FolaMC {version} from {url}");
         cx.spawn(async move |this, cx| {
             let downloaded = cx
                 .background_executor()
@@ -839,10 +840,13 @@ impl JavaClientView {
                 }
                 match downloaded {
                     Ok(path) => {
+                        let bytes = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+                        tracing::info!("Update download finished — FolaMC {version} — {bytes} bytes");
                         this.update_popup.download = DownloadState::Done { path: path.clone() };
                         this.finish_update_download(&path, verid, &version, cx);
                     }
                     Err(error) => {
+                        tracing::error!("Update download failed — FolaMC {version}: {error:#}");
                         this.update_popup.download = DownloadState::Failed(format!("{error:#}"));
                     }
                 }

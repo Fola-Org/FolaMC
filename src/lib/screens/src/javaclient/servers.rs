@@ -1410,6 +1410,7 @@ impl JavaClientView {
         };
 
         let draft = wizard.host(name);
+        let was_name = draft.name.clone();
         if let Err(err) = launcher_core::server::host::validate(&draft) {
             self_set_error(self, &err.to_string(), cx);
             return;
@@ -1500,6 +1501,7 @@ impl JavaClientView {
                         this.server_creating = None;
                         match result {
                             Ok(()) => {
+                                tracing::info!("Server created — {was_name} ({was_label} {was_mc})");
                                 this.reload_server_hosts(cx);
                                 this.set_notice(
                                     format!("Server created — {was_label} {was_mc}"),
@@ -1508,6 +1510,7 @@ impl JavaClientView {
                                 );
                             }
                             Err(err) => {
+                                tracing::error!("Server not created — {err}");
                                 self_set_error(this, &err, cx);
                             }
                         }
@@ -1638,10 +1641,12 @@ impl JavaClientView {
         let name = edited.name.clone();
         match launcher_core::server::host::save(&edited) {
             Ok(()) => {
+                tracing::info!("Server settings saved — {name}");
                 self.set_notice(format!("Saved — {name}"), false, cx);
                 self.reload_server_hosts(cx);
             }
             Err(err) => {
+                tracing::error!("Server settings not saved — {name}: {err}");
                 self.set_notice(format!("Not saved — {err}"), true, cx);
             }
         }

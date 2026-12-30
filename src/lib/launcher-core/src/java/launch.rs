@@ -1115,6 +1115,13 @@ pub fn spawn_game(
     plan: &LaunchPlan,
     wrapper: Option<&str>,
 ) -> std::io::Result<std::process::Child> {
+    game_command(plan, wrapper).spawn()
+}
+
+/// The command [`spawn_game`] runs, built here and only here — the log's
+/// command line ([`redacted_command_line`]) reads it back, so the two can
+/// never drift apart.
+fn game_command(plan: &LaunchPlan, wrapper: Option<&str>) -> std::process::Command {
     let separator = if cfg!(windows) { ";" } else { ":" };
     let classpath: Vec<String> = plan
         .classpath
@@ -1143,7 +1150,48 @@ pub fn spawn_game(
     for (key, value) in &plan.env {
         cmd.env(key, value);
     }
-    cmd.spawn()
+    cmd
+}
+
+/// What the session token reads as in the log's command line.
+pub const REDACTED: &str = "***";
+
+/// The command line [`spawn_game`] runs — the wrapper (if any), java and
+/// every argument, in order — with one thing left out: the session token.
+/// The command line carries it in two shapes, the value after
+/// `--accessToken` (every modern version) and the `token:<session>`
+/// positional of a pre-1.6 launch, and both read `{REDACTED}` here.
+/// Nothing else is touched; the rest is what the game was given.
+pub fn redacted_command_line(plan: &LaunchPlan, wrapper: Option<&str>) -> String {
+    let command = game_command(plan, wrapper);
+    let mut words = vec![quoted(&command.get_program().to_string_lossy())];
+    let mut hide_next = false;
+    for arg in command.get_args() {
+        let arg = arg.to_string_lossy();
+        let shown = if hide_next {
+            hide_next = false;
+            REDACTED.to_string()
+        } else if arg == "--accessToken" {
+            hide_next = true;
+            arg.into_owned()
+        } else if arg.starts_with("token:") {
+            format!("token:{REDACTED}")
+        } else {
+            arg.into_owned()
+        };
+        words.push(quoted(&shown));
+    }
+    words.join(" ")
+}
+
+/// A word of a command line: quoted when it has a space or a quote in it,
+/// so the line can be read back as the words it was made of.
+fn quoted(word: &str) -> String {
+    if word.contains([' ', '\t', '"']) {
+        format!("{word:?}")
+    } else {
+        word.to_string()
+    }
 }
 
 /// The settings' launch wrapper: `gamemoderun` when GameMode is on,
@@ -1308,6 +1356,66 @@ mod tests {
             "NeoForge"
         );
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    // ─── The logged command line ────────────────────────────────────────
+
+    #[test]
+    fn the_logged_command_line_is_the_one_run_minus_the_session_token() {
+        let plan = LaunchPlan {
+            java_exe: PathBuf::from("/java/bin/java"),
+            jvm_args: vec!["-Xmx2G".into(), "-Duser.name=a b".into()],
+            classpath: vec![PathBuf::from("/libs/a.jar"), PathBuf::from("/libs/b.jar")],
+            main_class: "net.minecraft.client.main.Main".into(),
+            args: vec![
+                "--username".into(),
+                "Alex".into(),
+                "--accessToken".into(),
+                "SECRET-MODERN-TOKEN".into(),
+                "--uuid".into(),
+                "069a79f4".into(),
+            ],
+            cwd: PathBuf::from("/instance/minecraft"),
+            env: Vec::new(),
+            legacy_gateway: None,
+        };
+        let separator = if cfg!(windows) { ";" } else { ":" };
+        let line = redacted_command_line(&plan, Some("gamemoderun"));
+        assert_eq!(
+            line,
+            format!(
+                "gamemoderun /java/bin/java -Xmx2G \"-Duser.name=a b\" -cp /libs/a.jar{separator}/libs/b.jar \
+                 net.minecraft.client.main.Main --username Alex --accessToken {REDACTED} --uuid 069a79f4"
+            )
+        );
+        assert!(!line.contains("SECRET"), "the token stays out of the log");
+
+        // The pre-1.6 shape: the session is the second positional.
+        let mut legacy = plan.clone();
+        legacy.args = vec!["Alex".into(), "token:SECRET-LEGACY-TOKEN".into(), "--gameDir".into(), ".".into()];
+        let line = redacted_command_line(&legacy, None);
+        assert!(line.starts_with("/java/bin/java -Xmx2G"), "no wrapper: java is the program");
+        assert!(line.contains(&format!(" Alex token:{REDACTED} --gameDir .")));
+        assert!(!line.contains("SECRET"), "the legacy token stays out of the log");
+    }
+
+    #[test]
+    fn an_access_token_flag_with_no_value_prints_the_flag_alone() {
+        let plan = LaunchPlan {
+            java_exe: PathBuf::from("/java/bin/java"),
+            jvm_args: Vec::new(),
+            classpath: Vec::new(),
+            main_class: "Main".into(),
+            args: vec!["--accessToken".into()],
+            cwd: PathBuf::from("/instance/minecraft"),
+            env: Vec::new(),
+            legacy_gateway: None,
+        };
+        assert_eq!(
+            redacted_command_line(&plan, Some("  ")),
+            "/java/bin/java -cp  Main --accessToken",
+            "a blank wrapper is no wrapper"
+        );
     }
 
     // ─── The pre-1.6 data-dir redirect ─────────────────────────────────

@@ -154,6 +154,17 @@ fn start(rel: &str, name: &str, link: &JobLink) -> Result<JobEnd> {
         bail!(Cancelled);
     }
     let child = spawn_horizon(&plan, &account)?;
+    tracing::info!(
+        "Horizon launched — {name} (Horizon {}, {rel}) — pid {}",
+        ready.engine.version,
+        child.id()
+    );
+    // The session travels over stdin, never the command line.
+    let command = std::iter::once(plan.program.to_string_lossy().into_owned())
+        .chain(plan.args.iter().map(|arg| arg.to_string_lossy().into_owned()))
+        .collect::<Vec<_>>()
+        .join(" ");
+    tracing::debug!("Horizon command line: {command}");
     intro.insert(0, format!("Launching {name} — Horizon {}", ready.engine.version));
     Ok(JobEnd::Started(Box::new(Started { child, token: account.access_token, intro })))
 }

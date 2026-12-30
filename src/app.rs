@@ -10,7 +10,6 @@ pub fn run() -> Result<()> {
 
     if let Err(e) = crate::launcher::deps::check_dependencies() {
         tracing::error!("\n\n{}\n\n", e);
-        eprintln!("\n\n{}\n\n", e);
         std::process::exit(1);
     }
 

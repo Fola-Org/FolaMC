@@ -141,6 +141,7 @@ impl LiveGame {
             None => "a signal".into(),
         };
         push_capped(&self.lines, format!("[FolaMC] The game exited ({code})."));
+        tracing::info!("Game exited — {} (pid {}): {code}", self.name, self.pid);
         let message = self.rust.as_ref()?.exit_message(status.code())?;
         push_capped(&self.lines, format!("[FolaMC] {message}"));
         Some(message)
@@ -616,11 +617,32 @@ impl JavaClientView {
                 let pid = child.id();
                 let stdout = child.stdout.take();
                 let stderr = child.stderr.take();
-                anyhow::Ok((plan, child, pid, stdout, stderr))
+                anyhow::Ok((plan, child, pid, stdout, stderr, wrapper))
             })
             .await;
 
-        let (plan, child, pid, stdout, stderr) = spawn_result.map_err(|e| format!("{e:#}"))?;
+        let (plan, child, pid, stdout, stderr, wrapper) = match spawn_result {
+            Ok(spawned) => spawned,
+            Err(e) => {
+                tracing::error!("Game launch failed — {} ({} {}): {e:#}", profile.name, cfg.loader, cfg.game_version);
+                return Err(format!("{e:#}"));
+            }
+        };
+        // The launch, for the log: what started, and — in detail — exactly
+        // how, minus the session token.
+        tracing::info!(
+            "Game launched — {} ({} {}, {}) — pid {}",
+            profile.name,
+            cfg.loader,
+            cfg.game_version,
+            rel,
+            pid
+        );
+        tracing::debug!("Java: {}", plan.java_exe.display());
+        tracing::debug!("Command line: {}", launch::redacted_command_line(&plan, wrapper.as_deref()));
+        if let Some(warning) = &files_warning {
+            tracing::warn!("{} — {warning}", profile.name);
+        }
 
         // The console's shared line buffer + the reader threads that fill
         // it (the game's stdout and stderr, merged, capped, noise-filtered).
