@@ -4,10 +4,13 @@
 //! - Import instance (launcher paths + portal folder picker)
 //! - Upload modpack (portal file picker)
 //!
-//! All modals are real `MaterialDialog`s from `gpui-kit-material`, with the
-//! kit's expressive slide/fade motion, scrim, focus trap and Escape/scrim
-//! dismissal. Every control is a kit component (`MaterialCard`, `FilterChip`,
-//! `TextField`, `IconButton`, `MaterialButton`).
+//! The dialogs are real `MaterialDialog`s from `gpui-kit-material`, and every
+//! control is a kit component (`MaterialCard`, `FilterChip`, `TextField`,
+//! `IconButton`, `MaterialButton`). Create instance and the Icon editor are
+//! mounted in FolaMC's own dialog layer (`dialog_layer_with`, preparing.rs):
+//! the Icon editor is one window that grows out of the Create dialog's big
+//! icon and shrinks back into it (`reveal_between`), instead of a kit modal
+//! sliding up over it.
 
 use crate::scale::sx;
 use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
@@ -16,6 +19,7 @@ use gpui_kit::PathPromptOptions;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use super::preparing::reveal_between;
 use super::*;
 use crate::launcher::java::catalog::{CatalogItem, CatalogSource};
 use crate::launcher::java::instances::{self, InstanceConfig};
@@ -187,6 +191,20 @@ pub(super) struct JavaDialogs {
     pub icon_image: Option<PathBuf>,
 
     pub icon_editor_open: bool,
+    /// The editor is asked for and on its way back into the Create dialog's
+    /// icon (Cancel, Save, the close icon): still mounted, until the travel
+    /// below has settled at the icon.
+    pub icon_editor_closing: bool,
+    /// The editor's travel between two rects: 0 at the Create dialog's big
+    /// icon preview, 1 at the editor's own, on the bouncy spring — the
+    /// window grows out of the icon, a touch past the editor, and back.
+    pub icon_editor_t: M3Motion,
+    /// Where the Create dialog's big icon preview rests: the editor's
+    /// window starts there and shrinks back into it.
+    pub icon_preview_bounds: RestingBounds,
+    /// Where the editor rests when it is simply there: what its window
+    /// grows towards.
+    pub icon_editor_bounds: RestingBounds,
     pub editor_bg_idx: usize,
     pub editor_symbol_idx: usize,
     pub editor_image: Option<PathBuf>,
@@ -197,8 +215,6 @@ pub(super) struct JavaDialogs {
     /// The "Pick color" picker's state (the kit's ColorPicker), made on the
     /// editor's first render (it needs a window).
     pub color_picker: Option<Entity<ColorPickerState>>,
-    /// When the editor last closed — its content stays for the close motion.
-    pub icon_editor_closed_ms: Option<f64>,
     /// When the editor last opened — the preview's morph reads this clock.
     pub icon_editor_opened_ms: f64,
 
@@ -274,13 +290,16 @@ impl JavaDialogs {
             icon_symbol_idx: 0,
             icon_image: None,
             icon_editor_open: false,
+            icon_editor_closing: false,
+            icon_editor_t: M3Motion::bouncy(0.0, now_ms),
+            icon_preview_bounds: Arc::default(),
+            icon_editor_bounds: Arc::default(),
             editor_bg_idx: 2,
             editor_symbol_idx: 0,
             editor_image: None,
             icon_custom_bg: None,
             editor_custom_bg: None,
             color_picker: None,
-            icon_editor_closed_ms: None,
             icon_editor_opened_ms: 0.0,
             import_add_mode: false,
             import_paths: Vec::new(),
@@ -299,7 +318,30 @@ impl JavaDialogs {
     pub(super) fn tick(&mut self, now_ms: f64) -> bool {
         let _ = self.page_t.sample(now_ms);
         let _ = self.version_panel_t.sample(now_ms);
-        self.page_t.unsettled || self.version_panel_t.unsettled
+        // The Icon editor's window: once it has shrunk back into the icon,
+        // the editor leaves the tree.
+        let _ = self.icon_editor_t.sample(now_ms);
+        if self.icon_editor_closing && self.icon_editor_t.is_settled() {
+            self.icon_editor_closing = false;
+        }
+        self.page_t.unsettled
+            || self.version_panel_t.unsettled
+            || !self.icon_editor_t.is_settled()
+    }
+
+    /// The Icon editor is on screen: open, or shrinking back into the
+    /// Create dialog's icon.
+    pub(super) fn icon_editor_shown(&self) -> bool {
+        self.icon_editor_open || self.icon_editor_closing
+    }
+
+    /// The editor leaves at once, its travel forgotten (the Create dialog
+    /// it grows out of is closing under it): the next opening starts from
+    /// the icon again.
+    pub(super) fn drop_icon_editor(&mut self, now_ms: f64) {
+        self.icon_editor_open = false;
+        self.icon_editor_closing = false;
+        self.icon_editor_t = M3Motion::bouncy(0.0, now_ms);
     }
 
     fn next_rand(&mut self, max: usize) -> usize {
@@ -393,14 +435,53 @@ pub(super) fn hex_of(color: Hsla) -> u32 {
     (channel(c.r) << 16) | (channel(c.g) << 8) | channel(c.b)
 }
 
-/// How long the editor's content stays after it closed — the surface's
-/// close motion needs something to show while it fades.
-pub(super) const ICON_EDITOR_CLOSE_MS: f64 = 420.0;
+/// Where a dialog's surface — or a thing a dialog grows out of — rested
+/// when it was last painted, in window coordinates. A canvas inside it
+/// records this every frame it is painted; a travel (`reveal_between`)
+/// reads it.
+pub(super) type RestingBounds = Arc<Mutex<Option<Bounds<Pixels>>>>;
 
-/// The editor's content is built while it is open, and for the close motion.
-pub(super) fn editor_content_on_screen(open: bool, closed_ms: Option<f64>, now_ms: f64) -> bool {
-    open || closed_ms.is_some_and(|closed| now_ms - closed < ICON_EDITOR_CLOSE_MS)
+/// The canvas that records what it is painted over: absolute, filling the
+/// box it is put in, so that box should be exactly the surface's size.
+pub(super) fn bounds_recorder(slot: RestingBounds) -> AnyElement {
+    canvas(
+        move |bounds, _, _| {
+            *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(bounds);
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
 }
+
+/// A dialog surface that records where it rests: the wrapper is exactly
+/// the surface's size, so the canvas inside records the surface's own
+/// bounds at its own place — laid out at rest by the plain layer, or at
+/// the same place from the first frame of a travel (see `reveal_between`,
+/// which lays its content out where the plain layer will put it).
+pub(super) fn tracked_surface(
+    surface: impl IntoElement,
+    selector: &'static str,
+    bounds: RestingBounds,
+) -> AnyElement {
+    div()
+        .relative()
+        .debug_selector(move || selector.into())
+        .child(surface)
+        .child(bounds_recorder(bounds))
+        .into_any_element()
+}
+
+/// The kit dialog's corner, which the kit fixes at 28 px whatever the
+/// dialog's size: what a window that grows into one of its dialogs rounds
+/// to.
+pub(super) const DIALOG_CORNER: f32 = 28.0;
+
+/// The Create dialog's big icon preview: the rect the Icon editor's window
+/// grows out of.
+pub(super) const CREATE_ICON_SIZE: f32 = 80.0;
+pub(super) const CREATE_ICON_CORNER: f32 = 24.0;
 
 pub(super) fn field_label(text: &'static str) -> Div {
     m3_type(div(), TypeRole::LabelLarge)
@@ -596,7 +677,9 @@ impl JavaClientView {
     pub(super) fn close_create_dialog(&mut self, cx: &mut Context<Self>) {
         self.dialogs.create_open = false;
         self.dialogs.version_picker_open = false;
-        self.dialogs.icon_editor_open = false;
+        // The Create dialog is going too: there is nothing left for the
+        // editor to shrink into, so it leaves with it.
+        self.dialogs.drop_icon_editor(self.now_ms());
         cx.notify();
     }
 
@@ -1379,32 +1462,46 @@ impl JavaClientView {
         .detach();
     }
 
-    fn open_icon_editor(&mut self, cx: &mut Context<Self>) {
+    /// Open the Icon editor: its window grows out of the Create dialog's big
+    /// icon preview on the bouncy spring. It mounts from the first frame,
+    /// revealed through that window (`render_icon_editor_dialog`).
+    pub(super) fn open_icon_editor(&mut self, cx: &mut Context<Self>) {
         self.dialogs.editor_bg_idx = self.dialogs.icon_bg_idx;
         self.dialogs.editor_symbol_idx = self.dialogs.icon_symbol_idx;
         self.dialogs.editor_image = self.dialogs.icon_image.clone();
         self.dialogs.editor_custom_bg = self.dialogs.icon_custom_bg;
+        let now = self.now_ms();
         self.dialogs.icon_editor_open = true;
-        self.dialogs.icon_editor_opened_ms = self.now_ms();
+        self.dialogs.icon_editor_closing = false;
+        // From wherever the travel is: an editor asked for again while it
+        // is still shrinking turns around mid-flight instead of starting
+        // over at the icon.
+        self.dialogs.icon_editor_t.set_target(1.0, now);
+        self.dialogs.icon_editor_opened_ms = now;
         cx.notify();
     }
 
-    fn close_icon_editor(&mut self, cx: &mut Context<Self>) {
+    /// Cancel, the close icon, Save and Escape: the editor's window shrinks
+    /// back into the Create dialog's icon preview. The editor stays mounted
+    /// until the spring has settled there (`JavaDialogs::tick` unmounts it).
+    pub(super) fn close_icon_editor(&mut self, cx: &mut Context<Self>) {
+        if !self.dialogs.icon_editor_open {
+            return;
+        }
         self.dialogs.icon_editor_open = false;
-        self.dialogs.icon_editor_closed_ms = Some(self.now_ms());
+        self.dialogs.icon_editor_closing = true;
+        self.dialogs.icon_editor_t.set_target(0.0, self.now_ms());
         cx.notify();
     }
 
-    fn save_icon_editor(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn save_icon_editor(&mut self, cx: &mut Context<Self>) {
         self.dialogs.icon_bg_idx = self.dialogs.editor_bg_idx;
         self.dialogs.icon_symbol_idx = self.dialogs.editor_symbol_idx;
         self.dialogs.icon_image = self.dialogs.editor_image.clone();
         self.dialogs.icon_custom_bg = self.dialogs.editor_custom_bg;
-        self.dialogs.icon_editor_open = false;
-        self.dialogs.icon_editor_closed_ms = Some(self.now_ms());
         self.dialogs.status = Some("Icon updated".into());
         self.dialogs.status_error = false;
-        cx.notify();
+        self.close_icon_editor(cx);
     }
 
     pub(super) fn create_instance_from_modpack(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -2293,14 +2390,24 @@ impl JavaClientView {
         } else {
             self.dialogs.game_version.clone()
         };
-        let preview = render_icon_preview(
-            self.dialogs.icon_bg_hex(),
-            self.dialogs.icon_symbol_idx,
-            self.dialogs.icon_image.as_ref(),
-            80.0,
-            24.0,
-            36.0,
-        );
+        // The big icon opens the Icon editor, whose window grows out of it
+        // and shrinks back into it: a click here is the Customize button,
+        // and the canvas records the icon's rect for that travel.
+        let preview = div()
+            .id("java-custom-icon")
+            .relative()
+            .cursor_pointer()
+            .debug_selector(|| "java-custom-icon".into())
+            .on_click(cx.listener(|this, _, _, cx| this.open_icon_editor(cx)))
+            .child(render_icon_preview(
+                self.dialogs.icon_bg_hex(),
+                self.dialogs.icon_symbol_idx,
+                self.dialogs.icon_image.as_ref(),
+                CREATE_ICON_SIZE,
+                CREATE_ICON_CORNER,
+                36.0,
+            ))
+            .child(bounds_recorder(Arc::clone(&self.dialogs.icon_preview_bounds)));
 
         let icon_buttons = div()
             .flex()
@@ -2601,39 +2708,45 @@ impl JavaClientView {
             .into_any_element()
     }
 
-    /// The Icon editor. The dialog stays in the tree while closed (the kit
-    /// draws nothing for it once its close motion has settled): a dialog's
-    /// motion starts from the state it is first drawn in, so one that only
-    /// enters the tree once it is open appears at once and leaves at once.
-    /// The editor used to pop in and out with no motion at all.
+    /// The Icon editor: a window that grows out of the Create dialog's big
+    /// icon preview and shrinks back into it on the bouncy spring. The
+    /// editor — the kit dialog's surface, with no modal of its own — is
+    /// mounted from the first frame of the opening until the shrink has
+    /// settled. While the travel runs it is seen through `reveal_between`,
+    /// which lays it out exactly where the plain layer puts it, so when the
+    /// spring settles the plain layer takes over with no jump and no second
+    /// entrance (the same id). The layer's scrim deepens as the window
+    /// grows and lifts as it shrinks: the Create dialog's own scrim is all
+    /// that is left on the frame the editor leaves.
+    ///
+    /// It used to be a kit modal that slid up over the Create dialog and
+    /// faded out in place: its window never moved.
     pub(super) fn render_icon_editor_dialog(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let view = cx.entity().downgrade();
-        let open = self.dialogs.icon_editor_open;
-        // The body is built while the editor is open and for its close
-        // motion.
-        let show_body = editor_content_on_screen(
-            open,
-            self.dialogs.icon_editor_closed_ms,
-            self.now_ms(),
-        );
-        let body: AnyElement = if show_body {
-            self.render_icon_editor_body(window, cx)
-        } else {
-            div().into_any_element()
-        };
-
-        let view_dialog = view.clone();
-        MaterialDialog::new("java-icon-editor-dialog")
+    ) -> AnyElement {
+        if !self.dialogs.icon_editor_shown() {
+            return div().into_any_element();
+        }
+        let view_dialog = cx.entity().downgrade();
+        // The kit caps a modal dialog's surface to the window; this surface
+        // is not a modal any more, so the body takes the Create dialog's
+        // scroll cap (the headline and actions stay reachable on a short or
+        // zoomed window).
+        let vh = f32::from(window.viewport_size().height);
+        let scroll_cap = px((vh - 300.0).max(320.0));
+        let body = div()
+            .id("java-icon-editor-body")
+            .w_full()
+            .max_h(scroll_cap)
+            .overflow_y_scroll()
+            .child(self.render_icon_editor_body(window, cx));
+        let dialog = MaterialDialog::new("java-icon-editor-dialog")
             .size(DialogSize::Medium)
             .width(560.0)
             .headline("Icon editor")
             .close_button("Close")
-            .animation(DialogAnimation::SlideUp)
-            .modal(open)
             .content(dialog_content(body))
             .action(
                 material_button("java-editor-cancel", ButtonVariant::Text)
@@ -2649,7 +2762,53 @@ impl JavaClientView {
             )
             .on_dismiss(move |_window, cx| {
                 let _ = view_dialog.update(cx, |this, cx| this.close_icon_editor(cx));
-            })
+            });
+        let editor = tracked_surface(
+            dialog,
+            "icon-editor-surface",
+            Arc::clone(&self.dialogs.icon_editor_bounds),
+        );
+        // At rest the editor is the plain layer's. Otherwise it is seen
+        // through the window between the icon's rect and its own, placed by
+        // the spring's raw value: it grows a touch past the editor as it
+        // lands, and a touch past the icon on the way back. On the first
+        // opening the editor has never been laid out, so that frame grows
+        // from the icon to the icon — it lays the editor out and records
+        // where it rests — and the travel runs from the next frame.
+        let u = self.dialogs.icon_editor_t.value;
+        let (preview, rest) = (
+            self.dialogs.icon_preview_bounds.lock().ok().and_then(|b| *b),
+            self.dialogs.icon_editor_bounds.lock().ok().and_then(|b| *b),
+        );
+        let resting = self.dialogs.icon_editor_open && self.dialogs.icon_editor_t.is_settled();
+        let (surface, enter, shade) = match (resting, preview) {
+            (true, _) | (_, None) => (editor, true, 1.0),
+            (false, Some(preview)) => {
+                let to = rest.unwrap_or(preview);
+                let corner = if rest.is_some() { DIALOG_CORNER } else { CREATE_ICON_CORNER };
+                (
+                    reveal_between(
+                        preview,
+                        to,
+                        u,
+                        window.viewport_size(),
+                        CREATE_ICON_CORNER,
+                        corner,
+                        editor,
+                    ),
+                    false,
+                    u.clamp(0.0, 1.0),
+                )
+            }
+        };
+        self.dialog_layer_over(
+            "java-icon-editor-dialog",
+            surface,
+            Self::close_icon_editor,
+            enter,
+            shade,
+            cx,
+        )
     }
 
     /// The "Pick color" picker's state, made (and listened to) on first use.
@@ -3402,8 +3561,8 @@ impl JavaClientView {
 mod icon_editor_tests {
     // No `use super::*` — see version.rs for why.
     use super::{
-        editor_content_on_screen, editor_morph, hex_text, icon_background, palette_swatch_of,
-        EDITOR_MORPH_MS, ICON_BACKGROUNDS, ICON_EDITOR_CLOSE_MS,
+        editor_morph, hex_text, icon_background, palette_swatch_of, EDITOR_MORPH_MS,
+        ICON_BACKGROUNDS,
     };
 
     /// A colour of her own wins over the palette; without one the palette's
@@ -3452,23 +3611,6 @@ mod icon_editor_tests {
             .fold(0.0_f32, |a, b| a.max(b));
         assert!(peak > 1.02, "the growth overshoots (peak {peak})");
         assert!(peak < 1.2, "but not by much (peak {peak})");
-    }
-
-    /// The editor's body stays for the close motion and then leaves.
-    #[test]
-    fn the_editor_body_outlives_the_close_for_its_motion() {
-        assert!(editor_content_on_screen(true, None, 1.0e9));
-        assert!(editor_content_on_screen(
-            false,
-            Some(1_000.0),
-            1_000.0 + ICON_EDITOR_CLOSE_MS - 1.0
-        ));
-        assert!(!editor_content_on_screen(
-            false,
-            Some(1_000.0),
-            1_000.0 + ICON_EDITOR_CLOSE_MS
-        ));
-        assert!(!editor_content_on_screen(false, None, 5.0));
     }
 }
 

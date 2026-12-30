@@ -3797,9 +3797,14 @@ impl Render for JavaClientView {
         } else {
             div().into_any_element()
         };
-        // The Icon editor stays in the tree while closed, so the kit's
-        // dialog motion has a closed state to open from (and to close to).
-        let icon_editor_dialog = self.render_icon_editor_dialog(window, cx).into_any_element();
+        // The Icon editor mounts when it opens and leaves once its window
+        // has shrunk back into the Create dialog's icon (`closing`): while
+        // it travels, it is seen through `reveal_between`.
+        let icon_editor_dialog = if self.dialogs.icon_editor_shown() {
+            self.render_icon_editor_dialog(window, cx)
+        } else {
+            div().into_any_element()
+        };
         // Fullscreen version picker: covers every other layer while open.
         let version_picker = if self.dialogs.version_picker_open {
             self.render_version_picker(window, cx).into_any_element()
@@ -3855,7 +3860,7 @@ impl Render for JavaClientView {
             && !chrome_destroyed
             && !self.dialogs.create_open
             && !self.dialogs.import_open
-            && !self.dialogs.icon_editor_open
+            && !self.dialogs.icon_editor_shown()
             && !self.dialogs.add_account_open;
         // The Instance Group Select component (modpack_groupselect, §3.1):
         // opens on top of the create flow (which unmounts beneath it) and
@@ -4006,7 +4011,15 @@ impl Render for JavaClientView {
                 }),
             )
             .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
-                if ev.keystroke.key == "escape" && gallery_has_escape {
+                if ev.keystroke.key != "escape" {
+                    return;
+                }
+                // The Icon editor is FolaMC's own layer, so Escape is read
+                // here: the editor shrinks back into the Create dialog's
+                // icon, like its Cancel.
+                if this.dialogs.icon_editor_open {
+                    this.close_icon_editor(cx);
+                } else if gallery_has_escape {
                     this.gallery
                         .update(cx, |gallery, cx| gallery.escape(window, cx));
                 }
@@ -4018,7 +4031,7 @@ impl Render for JavaClientView {
                 // Quick-create only when no other dialog is open.
                 if !this.dialogs.create_open
                     && !this.dialogs.import_open
-                    && !this.dialogs.icon_editor_open
+                    && !this.dialogs.icon_editor_shown()
                     && !this.dialogs.add_account_open
                     && this.skin_state.draft.is_none()
                     && !this.settings.motion.open

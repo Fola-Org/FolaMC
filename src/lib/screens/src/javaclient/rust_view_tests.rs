@@ -321,6 +321,128 @@ fn a_click_on_the_pill_sucks_the_popup_out_of_it_and_it_lands_in_place(cx: &mut 
     view.read_with(cx, |view, _| assert_eq!(view.rust_job.as_ref().unwrap().phase, JobPhase::Background));
 }
 
+/// The Icon editor grows out of the Create dialog's big icon and shrinks
+/// back into it. Customize mounts the editor from the first frame, seen
+/// through a window that starts at the icon's rect and ends at the editor's
+/// own — where the plain layer then takes over, with no jump. Cancel runs
+/// the same window back down to the icon before the editor leaves.
+#[gpui_kit::test]
+fn the_icon_editor_grows_out_of_the_icon_and_shrinks_back_into_it(cx: &mut TestAppContext) {
+    let (view, cx) = open_rust(cx);
+    view.update(cx, |view, cx| {
+        view.open_create_dialog(cx);
+        view.set_create_page(CreatePage::Custom, cx);
+    });
+    // The dialog's rise and the page's slide play out: the icon is read at rest.
+    for _ in 0..50 {
+        draw(cx);
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    let icon = view.read_with(cx, |view, _| *view.dialogs.icon_preview_bounds.lock().unwrap())
+        .expect("the Create dialog's icon was painted");
+    let near = |a, b| f32::from(a - b).abs() <= 1.0;
+    let editor_bounds = |view: &JavaClientView, _: &gpui_kit::App| {
+        (view.dialogs.icon_editor_t.value, *view.dialogs.icon_editor_bounds.lock().unwrap())
+    };
+
+    view.update(cx, |view, cx| view.open_icon_editor(cx));
+    view.read_with(cx, |view, _| {
+        assert!(view.dialogs.icon_editor_open && view.dialogs.icon_editor_shown(), "mounted from the first frame");
+    });
+    draw(cx);
+    // The first frame is the icon: the editor has never been laid out, so
+    // this frame lays it out and records where it rests.
+    let reveal = cx.debug_bounds("dialog-reveal").expect("the editor's window is on screen from the first frame");
+    assert!(
+        near(reveal.origin.x, icon.origin.x)
+            && near(reveal.origin.y, icon.origin.y)
+            && near(reveal.size.width, icon.size.width)
+            && near(reveal.size.height, icon.size.height),
+        "the window {reveal:?} starts at the icon {icon:?}"
+    );
+    // The window's origin is on the line from the icon's to the editor's, at
+    // the spring's value, until the plain layer takes over.
+    let (mut checked, mut travelling) = (0, None);
+    for _ in 0..200 {
+        draw(cx);
+        std::thread::sleep(Duration::from_millis(16));
+        let (u, rest) = view.read_with(cx, editor_bounds);
+        let Some(reveal) = cx.debug_bounds("dialog-reveal") else {
+            break;
+        };
+        if (0.1..0.9).contains(&u) {
+            let rest = rest.expect("the editor is laid out while it travels");
+            let expected = point(
+                icon.origin.x + (rest.origin.x - icon.origin.x) * u,
+                icon.origin.y + (rest.origin.y - icon.origin.y) * u,
+            );
+            assert!(
+                near(reveal.origin.x, expected.x) && near(reveal.origin.y, expected.y),
+                "u {u}: the window {reveal:?} is off its place {expected:?}"
+            );
+            checked += 1;
+        }
+        travelling = Some(reveal);
+    }
+    assert!(checked >= 3, "the growth was followed mid-flight ({checked} frames)");
+    view.read_with(cx, |view, _| {
+        assert!(view.dialogs.icon_editor_open && !view.dialogs.icon_editor_closing);
+        assert!(view.dialogs.icon_editor_t.is_settled(), "the spring came home");
+    });
+    assert!(cx.debug_bounds("dialog-reveal").is_none(), "the plain layer took over");
+    let (rest, surface) = (
+        view.read_with(cx, |view, _| *view.dialogs.icon_editor_bounds.lock().unwrap())
+            .expect("the editor's rect was recorded"),
+        cx.debug_bounds("icon-editor-surface").expect("the editor is on screen at rest"),
+    );
+    let travelling = travelling.expect("the growth was followed");
+    assert!(
+        near(travelling.origin.x, rest.origin.x)
+            && near(travelling.origin.y, rest.origin.y)
+            && near(travelling.size.width, rest.size.width)
+            && near(travelling.size.height, rest.size.height)
+            && near(surface.origin.x, rest.origin.x)
+            && near(surface.size.height, rest.size.height),
+        "the window's last bounds {travelling:?} are the editor's {rest:?} (the plain layer's {surface:?}): no jump"
+    );
+
+    // Cancel: the window leaves the editor's rect and shrinks into the
+    // icon's; the editor stays mounted until it has arrived.
+    view.update(cx, |view, cx| view.close_icon_editor(cx));
+    view.read_with(cx, |view, _| {
+        assert!(!view.dialogs.icon_editor_open);
+        assert!(view.dialogs.icon_editor_closing && view.dialogs.icon_editor_shown(), "still mounted while it shrinks");
+    });
+    draw(cx);
+    let reveal = cx.debug_bounds("dialog-reveal").expect("the window is back from the first frame of the shrink");
+    assert!(
+        near(reveal.origin.x, rest.origin.x)
+            && near(reveal.origin.y, rest.origin.y)
+            && near(reveal.size.width, rest.size.width)
+            && near(reveal.size.height, rest.size.height),
+        "the window {reveal:?} leaves the editor's rect {rest:?}"
+    );
+    let mut last = None;
+    for _ in 0..200 {
+        draw(cx);
+        std::thread::sleep(Duration::from_millis(16));
+        match cx.debug_bounds("dialog-reveal") {
+            Some(reveal) => last = Some(reveal),
+            None => break,
+        }
+    }
+    view.read_with(cx, |view, _| assert!(!view.dialogs.icon_editor_shown(), "the editor left once it had shrunk into the icon"));
+    assert!(cx.debug_bounds("icon-editor-surface").is_none(), "nothing of the editor is on screen");
+    let last = last.expect("the shrink was followed");
+    assert!(
+        near(last.origin.x, icon.origin.x)
+            && near(last.origin.y, icon.origin.y)
+            && near(last.size.width, icon.size.width)
+            && near(last.size.height, icon.size.height),
+        "the window's last bounds {last:?} are the icon's {icon:?}"
+    );
+}
+
 #[gpui_kit::test]
 fn a_job_in_the_pill_wakes_the_client_only_when_it_moved(cx: &mut TestAppContext) {
     let (view, cx) = open_rust(cx);

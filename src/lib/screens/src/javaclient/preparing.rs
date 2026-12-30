@@ -2212,6 +2212,26 @@ impl JavaClientView {
         enter: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.dialog_layer_over(enter_id, surface, close, enter, 1.0, cx)
+    }
+
+    /// [`Self::dialog_layer_with`] with a say over the scrim. `shade` is
+    /// how much of the scrim's darkening shows, 0 to 1. A layer stacked on
+    /// another of FolaMC's dialog layers takes 0: the layer beneath carries
+    /// the one scrim (the Create instance dialog under Choose a
+    /// destination), and this one only takes the click. A layer whose
+    /// window travels out of the dialog beneath it follows its travel
+    /// instead (the Icon editor): the scrim deepens as the window grows and
+    /// lifts as it shrinks, so nothing changes on the frame it leaves.
+    pub(super) fn dialog_layer_over(
+        &self,
+        enter_id: &'static str,
+        surface: impl IntoElement,
+        close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        enter: bool,
+        shade: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         // Scrim fade: the fast-effects token, like the kit's overlay fade.
         let fade_token = folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_EFFECTS;
         let fade = gpui_kit::Animation::new(std::time::Duration::from_millis(
@@ -2222,16 +2242,19 @@ impl JavaClientView {
         let rise = gpui_kit::Animation::new(std::time::Duration::from_millis(300)).with_easing(
             folamc_ui_kit::xml::motion::easing(folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL),
         );
+        // The press is the scrim's alone: a layer stacked on another of
+        // these layers cancels itself, never the dialog under it (the kit's
+        // scrim stops the press the same way).
         let scrim = div()
             .absolute()
             .size_full()
             .top_0()
             .left_0()
-            .bg(color(ColorRole::SCRIM).opacity(0.32))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _: &MouseDownEvent, _, cx| close(this, cx)),
-            );
+            .bg(color(ColorRole::SCRIM).opacity(0.32 * shade.clamp(0.0, 1.0)))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                close(this, cx);
+            }));
         // While a travel runs (`enter` is false) the surface wrapper spans
         // the window: an absolute child places itself against its parent,
         // and a wrapper whose only child was the absolute reveal laid out as
