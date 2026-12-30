@@ -442,6 +442,38 @@ fn a_selected_server_software_card_keeps_its_label_clear_of_its_check(cx: &mut T
     assert!(label.bottom() <= card.bottom(), "the label leaves the card: {label:?} in {card:?}");
 }
 
+/// On a short window the Create server card fits: its body scrolls inside
+/// Create instance's cap instead of running past the window, and the card —
+/// headline, body and the action row with the gated Create button — stays
+/// on screen. Page 1 is the taller page; the EULA gate sits at its bottom.
+#[gpui_kit::test]
+fn the_server_wizard_fits_a_short_window(cx: &mut TestAppContext) {
+    let (view, cx) = open_rust(cx);
+    let short = 560.0;
+    cx.simulate_resize(size(sx(1100.0), px(short)));
+    view.update(cx, |view, cx| {
+        view.selected_nav = 5;
+        view.open_server_wizard(cx);
+        view.server_wizard.as_mut().unwrap().page = 1;
+    });
+    // The surface rises for 300 ms; let it come to rest.
+    for _ in 0..40 {
+        draw(cx);
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    let vh = f32::from(cx.update(|window, _| window.viewport_size()).height);
+    let cap = (vh - 300.0).max(320.0);
+    let body = cx.debug_bounds("java-server-wizard-body").expect("the wizard's body is on screen");
+    let surface = cx.debug_bounds("java-server-wizard-surface").expect("the wizard's card is on screen");
+    let create = cx.debug_bounds("java-server-wizard-create-action").expect("the Create button is on screen");
+    assert!(vh <= short, "the window is short: {vh}");
+    let body_h = f32::from(body.size.height);
+    assert!(body_h <= cap + 0.5, "the body is {body_h} px tall, over the {cap} px cap: {body:?}");
+    assert!(f32::from(surface.size.height) <= vh, "the card runs past the window: {surface:?}");
+    assert!(f32::from(create.bottom()) <= vh, "the Create button leaves the window: {create:?}");
+    assert!(f32::from(create.top()) >= f32::from(surface.top()), "the button is off the card");
+}
+
 #[gpui_kit::test]
 fn the_update_popup_floats_over_the_launcher_and_forgets_what_it_held(cx: &mut TestAppContext) {
     let (view, cx) = open_rust(cx);

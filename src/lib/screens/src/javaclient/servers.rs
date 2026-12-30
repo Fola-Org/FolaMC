@@ -645,6 +645,29 @@ impl JavaClientView {
         // the caller — every other dialog wears `dialog_content`'s side
         // rails, and so does this one (the wizard used to sit flush
         // against the dialog's left and right edges).
+        //
+        // The scroll cap is Create instance's (`dialogs.rs`): FolaMC's own
+        // dialog layer mounts the kit surface as a specimen, which has no
+        // height cap of its own, so on a short or zoomed window the card
+        // ran past the window on both sides — the EULA checkbox that gates
+        // the Create button was clipped away. The body now scrolls inside
+        // the window height minus the headline, the action row and the
+        // margins. The wizard's chrome (headline, close button, one or two
+        // actions) is the same height as Create instance's Custom page, so
+        // the same 300 px reserve holds. `overflow_y_scroll` needs an id,
+        // and the selector lets a view test measure the body.
+        let vh = f32::from(window.viewport_size().height);
+        let scroll_cap = px((vh - 300.0).max(320.0));
+        let body = div()
+            .id("java-server-wizard-body")
+            .debug_selector(|| "java-server-wizard-body".into())
+            .w_full()
+            .min_w_0()
+            .max_h(scroll_cap)
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .child(body);
         let body = dialog_content(body);
 
         let mut dialog = MaterialDialog::new("java-server-wizard")
@@ -713,12 +736,21 @@ impl JavaClientView {
                             cx.notify();
                         })),
                 )
-                .action(create.on_click(cx.listener(|this, _, _, cx| {
-                    this.submit_server_create(cx);
-                })));
+                // The wrapper's selector lets a view test find the action row.
+                .action(
+                    div()
+                        .debug_selector(|| "java-server-wizard-create-action".into())
+                        .child(create.on_click(cx.listener(|this, _, _, cx| {
+                            this.submit_server_create(cx);
+                        }))),
+                );
         }
 
-        let surface: AnyElement = dialog.into_any_element();
+        // The selector lets a view test measure the whole card.
+        let surface: AnyElement = div()
+            .debug_selector(|| "java-server-wizard-surface".into())
+            .child(dialog)
+            .into_any_element();
 
         self.dialog_layer(
             "java-server-wizard",
@@ -787,7 +819,10 @@ impl JavaClientView {
             .child(category_group);
 
         // The software cards of the picked family.
-        let mut cards = div().flex().flex_row().flex_wrap().gap(rem(10.0));
+        // The row may be narrower than a card's label: the cards wrap, and a
+        // card too wide for the row shrinks to its minimum and truncates
+        // its label instead of pushing the row past the dialog.
+        let mut cards = div().flex().flex_row().flex_wrap().gap(rem(10.0)).min_w_0();
         for software in launcher_core::server::ServerSoftware::ALL
             .into_iter()
             .filter(|s| s.category() == wizard.category)
@@ -804,22 +839,26 @@ impl JavaClientView {
             let slug = software.slug();
             // The card: a column of the label and its state line. The kit's
             // selected card draws its check-circle at the top-end corner (24
-            // px, 8 px from the edge), so every card keeps that corner
-            // clear — the end padding holds the check's room whether or not
-            // it shows — and the label never wraps or clips: the card takes
-            // its label's width and never shrinks in the wrapping row.
+            // px, 8 px from the edge), so the SELECTED card keeps that corner
+            // clear — its end padding holds the check's room. A card that is
+            // not selected reserves nothing: its rails match and the label
+            // reads centred. A card never grows past the row; one wider than
+            // the row shrinks to its minimum and its label truncates with an
+            // ellipsis rather than wrapping or clipping.
             let card = MaterialCard::new(
-                SharedString::from(format!("java-server-sw-{}", software.slug()).leak()),
+                SharedString::from(format!("java-server-sw-{}", software.slug())),
                 CardVariant::Filled,
             )
             .selected(selected)
             .rounded(sx(16.0))
             .pl(rem(14.0))
-            .pr(sx(40.0))
+            .when(selected, |card| card.pr(sx(40.0)))
+            .when(!selected, |card| card.pr(rem(14.0)))
             .pt(rem(10.0))
             .pb(rem(10.0))
             .min_h(sx(56.0))
-            .flex_shrink_0()
+            .min_w(sx(96.0))
+            .max_w_full()
             .accessibility_label(label)
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(wizard) = this.server_wizard.as_mut() {
@@ -834,10 +873,12 @@ impl JavaClientView {
                     .flex_col()
                     .justify_center()
                     .gap(rem(2.0))
+                    .min_w_0()
                     .child(
                         m3_type(
                             div()
-                                .whitespace_nowrap()
+                                .min_w_0()
+                                .truncate()
                                 .debug_selector(move || format!("java-server-sw-label-{slug}")),
                             TypeRole::LabelLarge,
                         )
@@ -846,7 +887,7 @@ impl JavaClientView {
                     )
                     .when_some(state, |col, state| {
                         col.child(
-                            m3_type(div().whitespace_nowrap(), TypeRole::LabelSmall)
+                            m3_type(div().min_w_0().truncate(), TypeRole::LabelSmall)
                                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                                 .child(state),
                         )
@@ -858,7 +899,7 @@ impl JavaClientView {
             // selected state, so the pop replays on every change of it.
             cards = cards.child(
                 div()
-                    .id(SharedString::from(format!("java-server-sw-pop-{slug}-{selected}").leak()))
+                    .id(SharedString::from(format!("java-server-sw-pop-{slug}-{selected}")))
                     .debug_selector(move || format!("java-server-sw-card-{slug}"))
                     .with_animation(
                         "java-server-sw-pop",
@@ -1501,7 +1542,7 @@ fn segmented_choice_row(
         let view = view.clone();
         row = row.child(
             FilterChip::new(
-                SharedString::from(format!("{id_prefix}-{idx}").leak()),
+                SharedString::from(format!("{id_prefix}-{idx}")),
                 choice,
             )
             .selected(selected)
