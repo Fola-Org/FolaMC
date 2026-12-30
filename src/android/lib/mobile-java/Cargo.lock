@@ -342,11 +342,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "folamc-glbridge"
+version = "0.1.0"
+
+[[package]]
 name = "folamc-mobile"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "folamc-glbridge",
  "launcher-core",
  "serde_json",
  "tokio",

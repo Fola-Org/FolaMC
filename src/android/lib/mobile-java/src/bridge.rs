@@ -226,7 +226,13 @@ pub(crate) mod platform {
         let vm_and_env = create_vm(spec)?;
         let (vm, env) = vm_and_env;
         let _ = RUNNING_VM.set(RunningVm { vm, env });
-        let _ = surface; // handed to the graphics bridge (its phase)
+        // The window itself reaches the bridge through `game_set_surface`
+        // (the activity hands the surface over); nothing to pass here.
+        let _ = surface;
+        // Bind the window host before any game class initializes: the
+        // LWJGL component's natives resolve to this library wherever it
+        // was loaded from.
+        bind_glbridge(env);
 
         crate::game::report_game_running();
         let exit = run_main(env, spec);
@@ -284,8 +290,17 @@ pub(crate) mod platform {
             } else {
                 "arm"
             };
-            let lib_path =
+            // Then the engine's own libraries: the LWJGL bionic natives
+            // and the translation shims, so `liblwjgl.so` and
+            // `libgl4es_114.so` resolve by name when the game loads them.
+            let mut lib_path =
                 format!("{home}/lib/{slot}:{home}/lib");
+            for dir in [&spec.natives_dir, &spec.renderers_dir] {
+                if !dir.is_empty() {
+                    lib_path.push(':');
+                    lib_path.push_str(dir);
+                }
+            }
             pairs.insert(0, ("LD_LIBRARY_PATH".into(), lib_path));
         }
         for (key, value) in pairs {
@@ -376,6 +391,19 @@ pub(crate) mod platform {
                 )?);
             }
             cstrings.push(CString::new(b"-Dfile.encoding=UTF-8".as_slice())?);
+            // Where LWJGL's own `System.loadLibrary` looks: the bionic
+            // natives and the translation shims (bionic also resolves them
+            // through LD_LIBRARY_PATH, set above — both, so neither path
+            // through the loader can miss).
+            if !spec.natives_dir.is_empty() || !spec.renderers_dir.is_empty() {
+                let libraries = [&spec.natives_dir, &spec.renderers_dir]
+                    .iter()
+                    .filter(|d| !d.is_empty())
+                    .map(|d| d.as_str())
+                    .collect::<Vec<_>>()
+                    .join(":");
+                cstrings.push(CString::new(format!("-Djava.library.path={libraries}").as_bytes())?);
+            }
             let mut options: Vec<JavaVMOption> = cstrings
                 .iter()
                 .map(|c| JavaVMOption {
@@ -404,6 +432,22 @@ pub(crate) mod platform {
                 bail!("JNI_CreateJavaVM returned null handles");
             }
             Ok((vm, env))
+        }
+    }
+
+    /// Hand the game's LWJGL component its natives. `RegisterNatives`
+    /// binds every native the GL bridge implements to the three classes
+    /// that declare them, before those classes initialize — so the
+    /// binding never depends on the library being found by name.
+    fn bind_glbridge(env: JNIEnv) {
+        let problems = unsafe { folamc_glbridge::jni_bridge::register_natives(env) };
+        if problems.is_empty() {
+            eprintln!("[folamc] the LWJGL window host is bound (GLFW, CallbackBridge, renderer hook)");
+        } else {
+            eprintln!(
+                "[folamc] the LWJGL window host could not bind: {} — is the patched LWJGL component first on the classpath?",
+                problems.join(", ")
+            );
         }
     }
 
@@ -632,6 +676,7 @@ mod tests {
             },
             classpath: vec!["/x/a.jar".into(), "/x/b.jar".into()],
             natives_dir: "/x/natives".into(),
+            renderers_dir: "/x/renderers".into(),
             main_class: "net.minecraft.client.main.Main".into(),
             game_args: vec!["--username".into(), "Steve".into()],
             env: vec![("LIBGL_ES".into(), "2".into())],

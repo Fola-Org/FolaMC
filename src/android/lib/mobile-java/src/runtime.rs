@@ -72,6 +72,10 @@ pub struct JvmSpec {
     pub classpath: Vec<String>,
     /// Directory containing the LWJGL port natives for this launch.
     pub natives_dir: String,
+    /// Directory containing the translation shims (`libgl4es_114.so`,
+    /// the ANGLE pair) for this launch — on the loader path and
+    /// `java.library.path` beside the natives.
+    pub renderers_dir: String,
     /// Minecraft main class (e.g. `net.minecraft.client.main.Main`).
     pub main_class: String,
     /// Game arguments (version json `minecraftArguments` or the modern
@@ -87,7 +91,15 @@ impl JvmSpec {
     /// the user-visible properties when the bridge starts the JVM.
     pub fn bridge_properties(&self) -> Vec<(String, String)> {
         vec![
-            ("java.library.path".to_string(), self.natives_dir.clone()),
+            (
+                "java.library.path".to_string(),
+                [self.natives_dir.as_str(), self.renderers_dir.as_str()]
+                    .iter()
+                    .filter(|d| !d.is_empty())
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(":"),
+            ),
             ("org.lwjgl.opengl.libname".to_string(), "libgl4es_114.so".to_string()),
         ]
     }

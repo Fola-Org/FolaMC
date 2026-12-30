@@ -47,6 +47,7 @@ use launcher_core::java::loaders::LoaderKind;
 use crate::bridge;
 use crate::runtime::{JvmOptions, JreRuntime, JvmSpec, MemorySize};
 
+
 // ---------------------------------------------------------------------------
 // The renderer table
 // ---------------------------------------------------------------------------
@@ -364,6 +365,9 @@ pub fn build_game_plan(
         options,
         classpath,
         natives_dir: content.lwjgl_natives.to_string_lossy().to_string(),
+        renderers_dir: engine::renderer_dir(abi)
+            .map(|dir| dir.to_string_lossy().to_string())
+            .unwrap_or_default(),
         main_class,
         game_args,
         env,
@@ -678,16 +682,20 @@ pub fn game_stop() -> String {
 /// bridge phase (the JVM itself needs no surface; the renderer will).
 static SURFACE: Mutex<usize> = Mutex::new(0);
 
-/// `Launcher.gameSetSurface(handle)` — remember (0 forgets) the window
-/// the renderer will draw into. Answers the current handle so the
-/// activity can confirm the hand-off.
+/// `Launcher.gameSetSurface(handle)` — hand the window the renderer
+/// draws into to the GL bridge (0 forgets it: the surface went away).
+/// Answers the handle so the activity can confirm the hand-off.
 pub fn game_set_surface(handle: usize) -> String {
-    let mut guard = SURFACE.lock().unwrap_or_else(|p| p.into_inner());
-    *guard = handle;
+    {
+        let mut guard = SURFACE.lock().unwrap_or_else(|p| p.into_inner());
+        *guard = handle;
+    }
+    let window = if handle == 0 { None } else { Some(handle as *mut std::ffi::c_void) };
+    folamc_glbridge::host::shell_set_window(window);
     json!({ "ok": true, "surface": handle }).to_string()
 }
 
-/// The parked surface handle (the graphics bridge reads this).
+/// The parked surface handle (0 = none handed over yet).
 pub fn current_surface() -> usize {
     *SURFACE.lock().unwrap_or_else(|p| p.into_inner())
 }
