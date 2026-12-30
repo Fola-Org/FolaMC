@@ -132,6 +132,10 @@ public class LinearLayout extends ViewGroup {
 
         for (int i = 0; i < getChildCount(); i++) {
             View child = getChildAt(i);
+            if (child.getVisibility() == GONE) {
+                // A gone child takes no space and is never measured.
+                continue;
+            }
             Sized s = new Sized();
             s.child = child;
             LayoutParams lp = normalize(child.getLayoutParams());

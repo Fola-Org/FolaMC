@@ -8,7 +8,6 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.fola.folamc.Launcher;
@@ -199,10 +198,7 @@ public final class ProfileEditorDialog extends Dialog implements Dialogs.Now {
         });
         fields.addView(actions, actionsLp);
 
-        ScrollView scroll = new ScrollView(activity);
-        scroll.addView(root, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        setContentView(scroll);
+        setContentView(Dialogs.card(activity, root));
         Dialogs.frame(this, root, activity, 460);
     }
 
@@ -221,7 +217,7 @@ public final class ProfileEditorDialog extends Dialog implements Dialogs.Now {
         final FolaTheme.Spec theme = FolaApp.get().theme();
         EditText field = new EditText(activity);
         field.setHint(hint);
-        field.setTextSize(13);
+        Ui.size(field, 13);
         field.setTextColor(theme.onBackground);
         field.setHintTextColor(theme.onSurfaceFaint);
         field.setBackground(Ui.outlinedField(activity, theme.surface,

@@ -105,7 +105,8 @@ public final class InstancesTab extends FrameLayout {
         // of that bar, so content already ends above it, and the extra 64dp
         // showed up as a dead band under the instance grid.
         int hpad = Ui.dp(activity, profile.pageSidePaddingDp(24));
-        content.setPadding(hpad, Ui.dp(activity, 20), hpad, Ui.dp(activity, 24));
+        SafeInsets.pad(content, hpad, Ui.dp(activity, 20), hpad, Ui.dp(activity, 24),
+                SafeInsets.SIDES | (profile.useNavigationRail() ? SafeInsets.BOTTOM : 0));
 
         LinearLayout header = Ui.row(activity);
         android.widget.ImageView mark = new android.widget.ImageView(activity);
@@ -724,7 +725,7 @@ public final class InstancesTab extends FrameLayout {
                 Ui.linear(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         final android.widget.EditText field = new android.widget.EditText(activity);
         field.setHint("Group name");
-        field.setTextSize(14);
+        Ui.size(field, 14);
         field.setTextColor(theme.onBackground);
         field.setHintTextColor(theme.onSurfaceFaint);
         field.setBackground(Ui.outlinedField(activity, theme.surface,
@@ -778,7 +779,7 @@ public final class InstancesTab extends FrameLayout {
                 });
             }
         });
-        dialog.setContentView(root);
+        dialog.setContentView(org.fola.folamc.ui.dialogs.Dialogs.card(activity, root));
         org.fola.folamc.ui.dialogs.Dialogs.frame(dialog, root, activity, 380);
         dialog.show();
     }

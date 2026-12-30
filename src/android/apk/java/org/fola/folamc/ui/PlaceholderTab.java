@@ -35,7 +35,8 @@ public final class PlaceholderTab extends ScrollView {
 
         LinearLayout content = Ui.column(activity, 0);
         int hpad = Ui.dp(activity, profile.pageSidePaddingDp(24));
-        content.setPadding(hpad, Ui.dp(activity, 20), hpad, Ui.dp(activity, 24));
+        SafeInsets.pad(content, hpad, Ui.dp(activity, 20), hpad, Ui.dp(activity, 24),
+                SafeInsets.SIDES | (profile.useNavigationRail() ? SafeInsets.BOTTOM : 0));
 
         TextView heading = Ui.text(activity, title, 24, theme.onBackground, true);
         content.addView(heading, Ui.linear(

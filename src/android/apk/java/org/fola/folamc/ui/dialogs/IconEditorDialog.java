@@ -185,7 +185,7 @@ public final class IconEditorDialog extends Dialog implements Dialogs.Now {
         actionLp.topMargin = Ui.dp(activity, 12);
         root.addView(actions, actionLp);
 
-        setContentView(root);
+        setContentView(Dialogs.card(activity, root));
         Dialogs.frame(this, root, activity, 480);
         refreshSymbols();
     }

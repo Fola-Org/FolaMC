@@ -114,7 +114,7 @@ public final class ModpackInstallDialog extends Dialog implements Dialogs.Now {
         card.addView(done, doneLp);
         doneButton = done;
 
-        setContentView(card);
+        setContentView(Dialogs.card(activity, card));
         Dialogs.frame(this, card, activity, 420);
     }
 

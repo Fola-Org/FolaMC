@@ -177,7 +177,7 @@ public final class DiscoverTab extends LinearLayout {
 
         search = new EditText(activity);
         search.setHint("Search modpacks, mods, and more...");
-        search.setTextSize(14);
+        Ui.size(search, 14);
         search.setTextColor(theme.onBackground);
         search.setHintTextColor(theme.onSurfaceFaint);
         search.setBackground(Ui.outlinedField(activity, theme.surface,
@@ -299,7 +299,8 @@ public final class DiscoverTab extends LinearLayout {
         list.setDivider(null);
         list.setDividerHeight(0);
         list.setAdapter(adapter);
-        list.setPadding(hpad, Ui.dp(activity, 8), hpad, Ui.dp(activity, 16));
+        SafeInsets.pad(list, hpad, Ui.dp(activity, 8), hpad, Ui.dp(activity, 16),
+                SafeInsets.SIDES | (profile.useNavigationRail() ? SafeInsets.BOTTOM : 0));
         list.setClipToPadding(false);
         addView(list, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -768,7 +769,7 @@ public final class DiscoverTab extends LinearLayout {
             right.setGravity(Gravity.CENTER_VERTICAL);
             TextView install = ModeSelectView.pillButton(activity, "Install",
                     theme.primaryContainer, theme.onPrimaryContainer, 20);
-            install.setTextSize(13);
+            Ui.size(install, 13);
             right.addView(install, new LinearLayout.LayoutParams(
                     Ui.dp(activity, 108), Ui.dp(activity, 44)));
             install.setOnClickListener(new View.OnClickListener() {

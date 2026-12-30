@@ -2,6 +2,7 @@ package org.fola.folamc.ui;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -29,6 +30,12 @@ import android.widget.TextView;
  * 36px everywhere), so the UI keeps one fixed, desktop-like scale
  * instead of re-flowing per device density; DeviceProfile still reads
  * the system dp for the phone/tablet/extended layout decisions.
+ *
+ * <p>Text follows the same canvas: {@link #sp} is the pinned density
+ * times the user's font scale (clamped), never the device's scaled
+ * density — a box laid out at 1.5 px/dp cannot hold glyphs sized at
+ * the device's own 2–3× density. Size every TextView through
+ * {@link #text} or {@link #size}.
  */
 public final class Ui {
 
@@ -42,6 +49,21 @@ public final class Ui {
 
     /** The target density scale: 240 / 160 = 1.5. */
     public static final float TARGET_DENSITY = 1.5f;
+
+    /** The font scale the user may ask for before the pinned boxes win:
+     *  the type keeps its shape at 0.85–1.3×, and clamps beyond. */
+    private static final float FONT_SCALE_MIN = 0.85f;
+    private static final float FONT_SCALE_MAX = 1.3f;
+
+    /** The user's font scale, clamped to the range the boxes survive. */
+    private static float fontScale(Context c) {
+        Configuration configuration = c.getResources().getConfiguration();
+        float scale = configuration == null ? 1f : configuration.fontScale;
+        if (scale <= 0f || Float.isNaN(scale)) {
+            scale = 1f;
+        }
+        return Math.max(FONT_SCALE_MIN, Math.min(FONT_SCALE_MAX, scale));
+    }
 
     /**
      * The metrics every dp/sp conversion uses: a copy of the display
@@ -63,9 +85,64 @@ public final class Ui {
                 TypedValue.COMPLEX_UNIT_DIP, d, pinnedMetrics(c));
     }
 
+    /**
+     * The one text-size source: pinned density × the (clamped) user font
+     * scale, in px. {@link #text} and {@link #size} feed it to
+     * setTextSize(COMPLEX_UNIT_PX) — the SP unit would multiply by the
+     * device's scaledDensity again and blow the type out of its boxes.
+     */
     public static float sp(Context c, int s) {
-        return TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_SP, s, pinnedMetrics(c));
+        return s * TARGET_DENSITY * fontScale(c);
+    }
+
+    /**
+     * A wanted width in dp clamped to the window (in px) less
+     * {@code marginDp} on either side — the clamp for cards that mix a
+     * dp size with the real glass, so they can never run off it.
+     */
+    public static int fitWidthPx(Context c, int wantedDp, int marginDp) {
+        int available = SafeInsets.visibleWidthPx(c) - dp(c, marginDp * 2);
+        return Math.min(dp(c, wantedDp), Math.max(0, available));
+    }
+
+    /**
+     * The x (window px) a popup of {@code popupWidthPx} should use to
+     * hang off {@code anchor} on its right, kept {@code marginPx} inside
+     * the screen on both sides — a menu must never lose its right edge.
+     */
+    public static int clampPopupX(View anchor, int popupWidthPx, int marginPx) {
+        int[] pos = new int[2];
+        anchor.getLocationInWindow(pos);
+        int screen = anchor.getResources().getDisplayMetrics().widthPixels;
+        int wanted = pos[0] + anchor.getWidth() - popupWidthPx;
+        int low = marginPx;
+        int high = Math.max(low, screen - marginPx - popupWidthPx);
+        return Math.max(low, Math.min(high, wanted));
+    }
+
+    /** Single line, ellipsized at the end — titles that share a row. */
+    public static void ellipsis(TextView text) {
+        text.setSingleLine(true);
+        text.setEllipsize(android.text.TextUtils.TruncateAt.END);
+    }
+
+    /** At most {@code n} lines, ellipsized at the end — body copy in a box. */
+    public static void lines(TextView text, int n) {
+        text.setMaxLines(n);
+        text.setEllipsize(android.text.TextUtils.TruncateAt.END);
+    }
+
+    /** Clip a view to its rounded outline (the dialog card's corners). */
+    public static void clipRounded(final View view, final int radiusPx) {
+        view.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override
+            public void getOutline(View v, android.graphics.Outline outline) {
+                // A pill (radius ≥ half the side) would otherwise reject.
+                float radius = Math.min(radiusPx, Math.min(v.getWidth(), v.getHeight()) / 2f);
+                outline.setRoundRect(0, 0, v.getWidth(), v.getHeight(), radius);
+            }
+        });
+        view.setClipToOutline(true);
     }
 
     // ------------------------------------------------- spacing + radii scale
@@ -193,12 +270,21 @@ public final class Ui {
             Context c, CharSequence value, int sizeSp, int color, boolean bold) {
         TextView text = new TextView(c);
         text.setText(value);
-        text.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp);
+        text.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(c, sizeSp));
         text.setTextColor(color);
         if (bold) {
             text.setTypeface(Typeface.DEFAULT_BOLD);
         }
         return text;
+    }
+
+    /**
+     * Size an existing TextView on the pinned type scale — fields and
+     * buttons built by hand. The bare setTextSize(sp) would scale by the
+     * device's density and outgrow the box it sits in.
+     */
+    public static void size(TextView text, int sizeSp) {
+        text.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(text.getContext(), sizeSp));
     }
 
     /** One Material pill label (chips, status pills, topbar tags). */

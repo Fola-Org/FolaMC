@@ -14,6 +14,7 @@ import org.fola.folamc.ui.LoginView;
 import org.fola.folamc.ui.MainView;
 import org.fola.folamc.ui.ModeSelectView;
 import org.fola.folamc.ui.Motion;
+import org.fola.folamc.ui.SafeInsets;
 import org.fola.folamc.ui.SplashView;
 import org.fola.folamc.ui.StorageGateView;
 
@@ -63,6 +64,8 @@ public final class MainActivity extends Activity {
         root.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
+        // The one insets listener: every layer pads through SafeInsets.
+        SafeInsets.install(root);
 
         // The desktop starts on Login under the splash; the splash then
         // falls away. Do the same: build Login first, cover it.
@@ -191,6 +194,11 @@ public final class MainActivity extends Activity {
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         profile = DeviceProfile.of(getResources());
+        // The bars move with the window (rotation, fold, multi-window):
+        // ask for a fresh dispatch so every padded layer re-pads.
+        if (root != null) {
+            root.requestApplyInsets();
+        }
         if (login != null) {
             login.applyProfile(profile);
         }

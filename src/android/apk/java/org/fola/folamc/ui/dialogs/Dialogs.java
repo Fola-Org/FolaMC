@@ -2,14 +2,19 @@ package org.fola.folamc.ui.dialogs;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.Context;
 import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.fola.folamc.ui.FolaApp;
 import org.fola.folamc.ui.FolaTheme;
 import org.fola.folamc.ui.Motion;
+import org.fola.folamc.ui.SafeInsets;
 import org.fola.folamc.ui.Ui;
 
 /**
@@ -18,6 +23,12 @@ import org.fola.folamc.ui.Ui;
  * scrim, that pops in with the expressive spatial curve and scales away
  * on dismissal. Plus the shared pill-button factory so no dialog paints
  * the platform Button chrome.
+ *
+ * <p>The card never leaves the window. Its width is clamped to the glass
+ * less the system-bar and cutout insets, a scrolling card's height to
+ * the same frame, and the rounded root clips its children to its
+ * corners — so Export / Cancel / Save stay reachable on a short phone
+ * and nothing draws under the status or navigation bar.
  */
 public final class Dialogs {
 
@@ -30,20 +41,78 @@ public final class Dialogs {
     }
 
     /**
-     * Dress {@code root} as the M3 modal card and center the window on a
-     * dimmed scrim. Call inside build(), right after setContentView().
+     * A ScrollView that never grows past the visible window less a
+     * margin — the card of a scrolling dialog. The window alone cannot
+     * be trusted with that bound: on some devices it offers the full
+     * display, and the card's last button ends up under the gesture bar.
+     */
+    public static final class Card extends ScrollView {
+        private int maxHeightPx;
+
+        public Card(Context context) {
+            super(context);
+        }
+
+        @Override
+        protected void onMeasure(int widthSpec, int heightSpec) {
+            if (maxHeightPx > 0) {
+                int mode = MeasureSpec.getMode(heightSpec);
+                int size = MeasureSpec.getSize(heightSpec);
+                if (mode == MeasureSpec.UNSPECIFIED || size > maxHeightPx) {
+                    heightSpec = MeasureSpec.makeMeasureSpec(maxHeightPx,
+                            MeasureSpec.AT_MOST);
+                }
+            }
+            super.onMeasure(widthSpec, heightSpec);
+        }
+    }
+
+    /**
+     * The scrolling card of a dialog: setContentView(card(activity,
+     * content)). {@link #frame} then dresses the card (not the content)
+     * as the rounded surface, so the corners stay put while the content
+     * scrolls under them.
+     */
+    public static ScrollView card(Context context, View content) {
+        Card card = new Card(context);
+        card.addView(content, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        return card;
+    }
+
+    /**
+     * Dress {@code root}'s card as the M3 modal and center the window on
+     * a dimmed scrim. Call inside build(), right after setContentView().
+     * When the content sits inside a {@link #card} the card wears the
+     * surface and clips to its corners; a dialog without one (the
+     * fixed-height version picker) is dressed in place.
      */
     public static void frame(final Dialog dialog, final LinearLayout root,
                              final Activity activity, int widthDp) {
         FolaTheme.Spec theme = FolaApp.get().theme();
-        root.setBackground(Ui.rounded(activity, theme.surfaceHigh, 28));
         int pad = Ui.dp(activity, 22);
         root.setPadding(pad, Ui.dp(activity, 20), pad, Ui.dp(activity, 20));
 
+        final View card = root.getParent() instanceof Card
+                ? (View) root.getParent() : root;
+        if (card != root) {
+            // The surface belongs to the card; the content scrolls under it.
+            root.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+        }
+        card.setBackground(Ui.rounded(activity, theme.surfaceHigh, 28));
+        Ui.clipRounded(card, Ui.dp(activity, 28));
+
+        if (card instanceof Card) {
+            // The scrolling card's ceiling: the visible window less a margin.
+            ((Card) card).maxHeightPx = Math.max(Ui.dp(activity, 160),
+                    SafeInsets.visibleHeightPx(activity) - Ui.dp(activity, 32));
+        }
+
         Window window = dialog.getWindow();
         if (window != null) {
-            int max = activity.getResources().getDisplayMetrics().widthPixels
-                    - Ui.dp(activity, 32);
+            // Inside the glass, clear of the bars and cutouts on both sides.
+            int max = SafeInsets.visibleWidthPx(activity) - Ui.dp(activity, 32);
             int width = Math.min(Ui.dp(activity, widthDp), max);
             window.setLayout(width, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
             window.setGravity(Gravity.CENTER);
@@ -60,7 +129,7 @@ public final class Dialogs {
         root.post(new Runnable() {
             @Override
             public void run() {
-                Motion.popIn(root);
+                Motion.popIn(card);
             }
         });
     }

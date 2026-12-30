@@ -8,7 +8,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.fola.folamc.Launcher;
@@ -123,10 +122,7 @@ public final class ModUpdatesDialog extends Dialog implements Dialogs.Now {
         });
         root.addView(actions, actionsLp);
 
-        ScrollView scroll = new ScrollView(activity);
-        scroll.addView(root, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        setContentView(scroll);
+        setContentView(Dialogs.card(activity, root));
         Dialogs.frame(this, root, activity, 480);
     }
 
@@ -223,7 +219,7 @@ public final class ModUpdatesDialog extends Dialog implements Dialogs.Now {
             TextView apply = Dialogs.pill(activity, updated ? "Updated" : "Update",
                     updated ? theme.secondaryContainer : theme.primary,
                     updated ? theme.onSecondaryContainer : theme.onPrimary, 18);
-            apply.setTextSize(13);
+            Ui.size(apply, 13);
             LinearLayout.LayoutParams applyLp = new LinearLayout.LayoutParams(
                     Ui.dp(activity, 118), Ui.dp(activity, 42));
             applyLp.topMargin = Ui.dp(activity, 8);

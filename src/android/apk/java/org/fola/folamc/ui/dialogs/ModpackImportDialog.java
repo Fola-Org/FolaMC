@@ -7,7 +7,6 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.fola.folamc.Launcher;
@@ -46,7 +45,6 @@ public final class ModpackImportDialog extends Dialog implements Dialogs.Now {
     private void build() {
         final FolaTheme.Spec theme = FolaApp.get().theme();
 
-        ScrollView scroll = new ScrollView(activity);
         LinearLayout card = Ui.column(activity, 0);
 
         // header: the pack icon tile + name + format pill
@@ -125,9 +123,7 @@ public final class ModpackImportDialog extends Dialog implements Dialogs.Now {
         cancelLp.topMargin = Ui.dp(activity, 8);
         card.addView(cancel, cancelLp);
 
-        scroll.addView(card, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        setContentView(scroll);
+        setContentView(Dialogs.card(activity, card));
         Dialogs.frame(this, card, activity, 420);
     }
 

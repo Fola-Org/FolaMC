@@ -114,7 +114,8 @@ public final class HomeBackgroundView extends View {
     private void respawn(Floater f) {
         f.x = nextF(0.04f, 0.96f);
         f.y = nextF(0.04f, 0.96f);
-        f.size = nextF(56f, 206f);
+        // Design dp, not raw px: the shapes scale with the rest of the canvas.
+        f.size = nextF(56f, 206f) * Ui.dp(getContext(), 1);
         f.rotation = nextF(0f, 360f);
         f.rotationSpeed = nextF(6f, 22f) * (next() % 2 == 0 ? 1f : -1f);
         f.driftX = nextF(0.012f, 0.010f) * (next() % 2 == 0 ? 1f : -1f);
@@ -153,9 +154,11 @@ public final class HomeBackgroundView extends View {
             }
             paint.setColor(PALETTE[f.colorIndex]);
             paint.setAlpha((int) (alpha * 255f));
-            float cx = f.x * w;
-            float cy = f.y * h;
             float r = f.size / 2f;
+            // A shape's center stays inside [r, w - r]: no floaters
+            // bleeding off the edges of the glass.
+            float cx = Math.max(r, Math.min(w - r, f.x * w));
+            float cy = Math.max(r, Math.min(h - r, f.y * h));
             canvas.save();
             canvas.rotate(f.rotation, cx, cy);
             buildShape(f.shape, cx, cy, r);

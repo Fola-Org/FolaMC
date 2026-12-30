@@ -84,7 +84,7 @@ public final class DestinationDialog extends Dialog implements Dialogs.Now {
         createGroupRow.setVisibility(View.GONE);
         groupName = new EditText(activity);
         groupName.setHint("Group name");
-        groupName.setTextSize(14);
+        Ui.size(groupName, 14);
         groupName.setTextColor(theme.onBackground);
         groupName.setHintTextColor(theme.onSurfaceFaint);
         groupName.setBackground(Ui.outlinedField(activity, theme.surface,
@@ -147,7 +147,7 @@ public final class DestinationDialog extends Dialog implements Dialogs.Now {
             }
         });
 
-        setContentView(root);
+        setContentView(Dialogs.card(activity, root));
         Dialogs.frame(this, root, activity, 460);
     }
 

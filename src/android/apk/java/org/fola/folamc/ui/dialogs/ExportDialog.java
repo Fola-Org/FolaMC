@@ -201,7 +201,7 @@ public final class ExportDialog extends Dialog implements Dialogs.Now {
         });
         root.addView(actions, actionsLp);
 
-        setContentView(root);
+        setContentView(Dialogs.card(activity, root));
         Dialogs.frame(this, root, activity, 420);
     }
 

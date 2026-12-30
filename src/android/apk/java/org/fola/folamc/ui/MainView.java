@@ -230,7 +230,11 @@ public final class MainView extends FrameLayout {
     private LinearLayout buildTopbar(FolaTheme.Spec theme) {
         LinearLayout bar = Ui.row(activity, theme.surfaceLow);
         int hpad = Ui.dp(activity, profile.topbarHorizontalPaddingDp());
-        bar.setPadding(hpad, Ui.dp(activity, 4), hpad, Ui.dp(activity, 4));
+        // The bar touches the status bar and, without a rail beside it, the
+        // left glass edge too (a landscape cutout).
+        SafeInsets.pad(bar, hpad, Ui.dp(activity, 4), hpad, Ui.dp(activity, 4),
+                SafeInsets.TOP | SafeInsets.RIGHT
+                        | (profile.useNavigationRail() ? 0 : SafeInsets.LEFT));
 
         ImageView icon = new ImageView(activity);
         icon.setImageResource(R.mipmap.launcher);
@@ -627,7 +631,9 @@ public final class MainView extends FrameLayout {
         LinearLayout rail = Ui.column(activity, theme.surfaceLow);
         rail.setGravity(Gravity.CENTER_HORIZONTAL);
         int vpad = Ui.dp(activity, 12);
-        rail.setPadding(0, vpad, 0, vpad);
+        // The rail spans the window edge to edge: cutout, status bar, gesture bar.
+        SafeInsets.pad(rail, 0, vpad, 0, vpad,
+                SafeInsets.LEFT | SafeInsets.TOP | SafeInsets.BOTTOM);
 
         // The "+" tile opens the rail — the desktop's primary action is a
         // large rounded-square olive tile above the destinations, never a
@@ -659,6 +665,8 @@ public final class MainView extends FrameLayout {
         LinearLayout bar = new LinearLayout(activity);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setBackgroundColor(theme.surfaceLow);
+        // The labels must clear the gesture / navigation bar under them.
+        SafeInsets.pad(bar, 0, 0, 0, 0, SafeInsets.BOTTOM | SafeInsets.SIDES);
         for (int i = 0; i < DESTINATIONS.length; i++) {
             final int index = i;
             LinearLayout item = buildNavItem(theme, DESTINATIONS[i], index);
@@ -672,7 +680,7 @@ public final class MainView extends FrameLayout {
     private TextView fabButton(FolaTheme.Spec theme) {
         TextView fab = new TextView(activity);
         fab.setText("+");
-        fab.setTextSize(24);
+        Ui.size(fab, 24);
         fab.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         fab.setTextColor(theme.onPrimary);
         fab.setGravity(Gravity.CENTER);
@@ -925,7 +933,7 @@ public final class MainView extends FrameLayout {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         noticeLp.bottomMargin = Ui.dp(activity,
-                profile.useNavigationRail() ? 24 : 92);
+                profile.useNavigationRail() ? 24 : 92) + SafeInsets.get().bottom;
         return noticeLp;
     }
 

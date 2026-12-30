@@ -65,7 +65,8 @@ public final class ModeSelectView extends ScrollView {
     private void build() {
         LinearLayout content = Ui.column(activity, 0);
         int hpad = Ui.dp(activity, profile.isTwoPane() ? 48 : 24);
-        content.setPadding(hpad, Ui.dp(activity, 32), hpad, Ui.dp(activity, 32));
+        SafeInsets.pad(content, hpad, Ui.dp(activity, 32), hpad, Ui.dp(activity, 32),
+                SafeInsets.TOP | SafeInsets.BOTTOM | SafeInsets.SIDES);
 
         TextView title = Ui.text(activity, "Choose your engine", 28, 0xFFE6E0E9, true);
         content.addView(title);
@@ -206,7 +207,7 @@ public final class ModeSelectView extends ScrollView {
         TextView button = new TextView(c);
         button.setText(label);
         button.setAllCaps(false);
-        button.setTextSize(15);
+        Ui.size(button, 15);
         button.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         button.setTextColor(ink);
         button.setGravity(Gravity.CENTER);

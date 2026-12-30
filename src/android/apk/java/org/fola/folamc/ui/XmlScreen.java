@@ -719,7 +719,8 @@ public final class XmlScreen {
                 shape.setColor(android.graphics.Color.TRANSPARENT);
             }
             if (!Float.isNaN(radius)) {
-                shape.setCornerRadius(radius);
+                // A desktop design px, like every other length here.
+                shape.setCornerRadius(Ui.dp(activity, (int) radius));
             }
             container.setBackground(shape);
         }
@@ -814,14 +815,26 @@ public final class XmlScreen {
             text.setEllipsize(android.text.TextUtils.TruncateAt.END);
         }
         if (flag(node.clip) || flag(node.overflow)) {
+            // The clip wears the node's own radius (design dp; "full" is a
+            // pill) — width / 2 would round every card into a capsule.
+            float clipRadius = radiusValue(node.radius);
+            if (Float.isNaN(clipRadius)) {
+                clipRadius = 0f;
+            } else if (clipRadius >= 999f) {
+                clipRadius = Float.MAX_VALUE;
+            } else {
+                clipRadius = Ui.dp(activity, (int) clipRadius);
+            }
+            final float radius = clipRadius;
             try {
                 view.setClipToOutline(true);
                 view.setOutlineProvider(new android.view.ViewOutlineProvider() {
                     @Override
                     public void getOutline(View view, android.graphics.Outline outline) {
-                        float radius = view.getWidth() / 2f;
-                        outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(),
-                                radius);
+                        // A pill: half the shorter side.
+                        float r = radius == Float.MAX_VALUE
+                                ? Math.min(view.getWidth(), view.getHeight()) / 2f : radius;
+                        outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), r);
                     }
                 });
             } catch (Throwable noOutline) {

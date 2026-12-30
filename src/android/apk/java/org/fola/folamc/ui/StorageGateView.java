@@ -73,7 +73,7 @@ public final class StorageGateView extends ScrollView {
 
         TextView path = Ui.pill(activity, DataHome.publicDir().getAbsolutePath(),
                 theme.onSecondaryContainer, theme.secondaryContainer);
-        path.setTextSize(12);
+        Ui.size(path, 12);
         LinearLayout.LayoutParams pathLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         pathLp.topMargin = Ui.dp(activity, 4);
@@ -113,7 +113,8 @@ public final class StorageGateView extends ScrollView {
         center = Ui.column(activity, 0);
         center.setGravity(Gravity.CENTER);
         int margin = Ui.dp(activity, profile.gateMarginDp());
-        center.setPadding(margin, margin, margin, margin);
+        SafeInsets.pad(center, margin, margin, margin, margin,
+                SafeInsets.TOP | SafeInsets.BOTTOM | SafeInsets.SIDES);
         LinearLayout.LayoutParams cardLp = Ui.linear(
                 profile.gateCardWidthDp() > 0
                         ? Ui.dp(activity, profile.gateCardWidthDp())
@@ -132,7 +133,8 @@ public final class StorageGateView extends ScrollView {
         this.profile = newProfile;
         if (center != null) {
             int margin = Ui.dp(activity, profile.gateMarginDp());
-            center.setPadding(margin, margin, margin, margin);
+            SafeInsets.pad(center, margin, margin, margin, margin,
+                    SafeInsets.TOP | SafeInsets.BOTTOM | SafeInsets.SIDES);
         }
         if (card != null) {
             ViewGroup.LayoutParams lp = card.getLayoutParams();

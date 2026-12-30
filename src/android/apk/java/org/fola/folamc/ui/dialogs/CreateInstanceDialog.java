@@ -84,7 +84,7 @@ public final class CreateInstanceDialog extends Dialog implements Dialogs.Now {
         root.addView(customPage, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        setContentView(root);
+        setContentView(Dialogs.card(activity, root));
         Dialogs.frame(this, root, activity, 560);
     }
 
@@ -111,7 +111,7 @@ public final class CreateInstanceDialog extends Dialog implements Dialogs.Now {
 
         final EditText search = new EditText(activity);
         search.setHint("Search mods, modpacks, and more...");
-        search.setTextSize(14);
+        Ui.size(search, 14);
         search.setTextColor(theme.onBackground);
         search.setHintTextColor(theme.onSurfaceFaint);
         search.setBackground(Ui.outlinedField(activity, theme.surface, theme.outlineVariant, 14));
@@ -251,7 +251,7 @@ public final class CreateInstanceDialog extends Dialog implements Dialogs.Now {
         nameColumn.addView(Ui.text(activity, "Instance name", 12, theme.onSurfaceVariant, false));
         nameField = new EditText(activity);
         nameField.setHint("My instance");
-        nameField.setTextSize(14);
+        Ui.size(nameField, 14);
         nameField.setTextColor(theme.onBackground);
         nameField.setHintTextColor(theme.onSurfaceFaint);
         nameField.setBackground(Ui.outlinedField(activity, theme.surface, theme.outlineVariant, 14));
@@ -267,7 +267,7 @@ public final class CreateInstanceDialog extends Dialog implements Dialogs.Now {
         iconActions.setGravity(Gravity.CENTER);
         TextView customize = Dialogs.pill(activity, "Customize",
                 theme.secondaryContainer, theme.onSecondaryContainer, 20);
-        customize.setTextSize(12);
+        Ui.size(customize, 12);
         customize.setPadding(Ui.dp(activity, 14), Ui.dp(activity, 8),
                 Ui.dp(activity, 14), Ui.dp(activity, 8));
         iconActions.addView(customize, new LinearLayout.LayoutParams(
@@ -280,7 +280,7 @@ public final class CreateInstanceDialog extends Dialog implements Dialogs.Now {
         });
         TextView randomize = Dialogs.pill(activity, "Randomize",
                 theme.secondaryContainer, theme.onSecondaryContainer, 20);
-        randomize.setTextSize(12);
+        Ui.size(randomize, 12);
         randomize.setPadding(Ui.dp(activity, 14), Ui.dp(activity, 8),
                 Ui.dp(activity, 14), Ui.dp(activity, 8));
         LinearLayout.LayoutParams randLp = new LinearLayout.LayoutParams(

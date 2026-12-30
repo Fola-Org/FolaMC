@@ -22,6 +22,7 @@ import org.fola.folamc.ui.FolaTheme;
 import org.fola.folamc.ui.MainView;
 import org.fola.folamc.ui.ModeSelectView;
 import org.fola.folamc.ui.Motion;
+import org.fola.folamc.ui.SafeInsets;
 import org.fola.folamc.ui.Ui;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -140,7 +141,9 @@ public final class SettingsLayer extends FrameLayout {
         // Top bar: back arrow + title + save status.
         LinearLayout bar = Ui.row(activity, theme.surfaceLow);
         int hpad = Ui.dp(activity, 8);
-        bar.setPadding(hpad, Ui.dp(activity, 6), Ui.dp(activity, 12), Ui.dp(activity, 6));
+        // A full-screen layer: its bar sits under the status bar.
+        SafeInsets.pad(bar, hpad, Ui.dp(activity, 6), Ui.dp(activity, 12), Ui.dp(activity, 6),
+                SafeInsets.TOP | SafeInsets.SIDES);
         panel.addView(bar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 Ui.dp(activity, profile.topbarHeightDp())));
@@ -171,8 +174,8 @@ public final class SettingsLayer extends FrameLayout {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         navList = Ui.column(activity, theme.surfaceLow);
-        navList.setPadding(Ui.dp(activity, 8), Ui.dp(activity, 8),
-                Ui.dp(activity, 8), Ui.dp(activity, 8));
+        SafeInsets.pad(navList, Ui.dp(activity, 8), Ui.dp(activity, 8),
+                Ui.dp(activity, 8), Ui.dp(activity, 8), SafeInsets.BOTTOM | SafeInsets.SIDES);
         pickerScroll = new ScrollView(activity);
         pickerScroll.setFillViewport(true);
         pickerScroll.addView(navList, new ViewGroup.LayoutParams(
@@ -329,7 +332,10 @@ public final class SettingsLayer extends FrameLayout {
         sectionScroll = new ScrollView(activity);
         sectionBody = Ui.column(activity, 0);
         int hpad = Ui.dp(activity, profile.settingsSectionPaddingDp());
-        sectionBody.setPadding(hpad, Ui.dp(activity, 18), hpad, Ui.dp(activity, 24));
+        // The layer covers the shell's bottom bar too: the last row must
+        // clear the gesture bar by itself.
+        SafeInsets.pad(sectionBody, hpad, Ui.dp(activity, 18), hpad, Ui.dp(activity, 24),
+                SafeInsets.BOTTOM | SafeInsets.SIDES);
         sectionScroll.addView(sectionBody, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         contentFrame.addView(sectionScroll, new FrameLayout.LayoutParams(
@@ -623,7 +629,7 @@ public final class SettingsLayer extends FrameLayout {
                     : org.fola.folamc.ui.dialogs.AddAccountDialog.METHOD_OFFLINE;
             TextView button = ModeSelectView.pillButton(activity, methods[i],
                     theme.secondaryContainer, theme.onSecondaryContainer, 20);
-            button.setTextSize(13);
+            Ui.size(button, 13);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 44));
             lp.topMargin = Ui.dp(activity, i == 0 ? 0 : 8);
@@ -878,7 +884,7 @@ public final class SettingsLayer extends FrameLayout {
                 }));
         final EditText clientId = new EditText(activity);
         clientId.setHint("Custom application ID (leave empty for the built-in one)");
-        clientId.setTextSize(13);
+        Ui.size(clientId, 13);
         clientId.setTextColor(FolaApp.get().theme().onBackground);
         clientId.setHintTextColor(FolaApp.get().theme().onSurfaceFaint);
         clientId.setBackground(Ui.outlinedField(activity,
@@ -979,7 +985,7 @@ public final class SettingsLayer extends FrameLayout {
         final FolaTheme.Spec theme = FolaApp.get().theme();
         TextView button = ModeSelectView.pillButton(activity, label,
                 theme.secondaryContainer, theme.onSecondaryContainer, 20);
-        button.setTextSize(13);
+        Ui.size(button, 13);
         button.setPadding(Ui.dp(activity, 14), Ui.dp(activity, 8),
                 Ui.dp(activity, 14), Ui.dp(activity, 8));
         button.setOnClickListener(click);
@@ -1361,7 +1367,7 @@ public final class SettingsLayer extends FrameLayout {
                 "java", "java_path", "");
         javaPathField = new EditText(activity);
         javaPathField.setHint("Path to the java executable");
-        javaPathField.setTextSize(13);
+        Ui.size(javaPathField, 13);
         javaPathField.setTextColor(theme.onBackground);
         javaPathField.setHintTextColor(theme.onSurfaceFaint);
         javaPathField.setBackground(Ui.outlinedField(activity, theme.surface,
@@ -1501,7 +1507,7 @@ public final class SettingsLayer extends FrameLayout {
 
             EditText field = new EditText(activity);
             field.setHint("Java " + major + " executable path");
-            field.setTextSize(13);
+            Ui.size(field, 13);
             field.setTextColor(theme.onBackground);
             field.setHintTextColor(theme.onSurfaceFaint);
             field.setBackground(Ui.outlinedField(activity, theme.surface,
@@ -2347,7 +2353,7 @@ public final class SettingsLayer extends FrameLayout {
 
     private EditText textField(FolaTheme.Spec theme, String value, String hint) {
         EditText field = new EditText(activity);
-        field.setTextSize(13);
+        Ui.size(field, 13);
         field.setTextColor(theme.onBackground);
         field.setHintTextColor(theme.onSurfaceFaint);
         field.setBackground(Ui.outlinedField(activity, theme.surface, theme.outlineVariant, 14));
@@ -2415,7 +2421,7 @@ public final class SettingsLayer extends FrameLayout {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         engineArgs.setOnFocusChangeListener(focusSave("rust_engine", "jvm_args", engineArgs));
         final EditText env = new EditText(activity);
-        env.setTextSize(13);
+        Ui.size(env, 13);
         env.setTextColor(FolaApp.get().theme().onBackground);
         env.setHintTextColor(FolaApp.get().theme().onSurfaceFaint);
         env.setBackground(Ui.outlinedField(activity, FolaApp.get().theme().surface,

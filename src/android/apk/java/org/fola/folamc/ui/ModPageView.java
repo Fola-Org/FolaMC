@@ -123,6 +123,7 @@ public final class ModPageView extends FrameLayout {
         // The top bar: back + the page title.
         LinearLayout topbar = Ui.row(activity, 0);
         topbar.setBackground(Ui.rounded(activity, theme.background, 0));
+        SafeInsets.pad(topbar, 0, 0, 0, 0, SafeInsets.TOP | SafeInsets.SIDES);
         topbar.addView(Ui.iconButton(activity, R.drawable.ic_arrow_back,
                 theme.onBackground, "Back", new View.OnClickListener() {
                     @Override
@@ -142,7 +143,8 @@ public final class ModPageView extends FrameLayout {
         scroll.setFillViewport(true);
         body = Ui.column(activity, 0);
         int pad = Ui.dp(activity, profile.screenSidePaddingDp(24));
-        body.setPadding(pad, Ui.dp(activity, 4), pad, Ui.dp(activity, 24));
+        SafeInsets.pad(body, pad, Ui.dp(activity, 4), pad, Ui.dp(activity, 24),
+                SafeInsets.BOTTOM | SafeInsets.SIDES);
         scroll.addView(body, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         column.addView(scroll, new LinearLayout.LayoutParams(
@@ -634,7 +636,7 @@ public final class ModPageView extends FrameLayout {
 
         TextView install = ModeSelectView.pillButton(activity, "Install",
                 theme.primary, theme.onPrimary, 18);
-        install.setTextSize(13);
+        Ui.size(install, 13);
         LinearLayout.LayoutParams installLp = new LinearLayout.LayoutParams(
                 Ui.dp(activity, 104), Ui.dp(activity, 44));
         installLp.leftMargin = Ui.dp(activity, 8);

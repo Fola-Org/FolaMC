@@ -148,7 +148,10 @@ public final class InstanceDetailsView extends FrameLayout {
         LinearLayout column = Ui.column(activity, 0);
         int hpad = Ui.dp(activity, profile.pageSidePaddingDp(20));
         int bpad = profile.useNavigationRail() ? 32 : 88;
-        column.setPadding(hpad, Ui.dp(activity, 14), hpad, Ui.dp(activity, bpad));
+        // Under the shell's topbar (which owns the status-bar inset); with
+        // a rail and no bottom bar the content ends at the gesture bar.
+        SafeInsets.pad(column, hpad, Ui.dp(activity, 14), hpad, Ui.dp(activity, bpad),
+                SafeInsets.SIDES | (profile.useNavigationRail() ? SafeInsets.BOTTOM : 0));
 
         // ── header: back, icon, name + meta, status chip ────────────────
         header = Ui.row(activity);
@@ -1222,7 +1225,9 @@ public final class InstanceDetailsView extends FrameLayout {
         LinearLayout column = Ui.column(activity, 0);
         int hpad = Ui.dp(activity, profile.screenSidePaddingDp(20));
         int vpad = Ui.dp(activity, profile.tablet ? 24 : 16);
-        column.setPadding(hpad, vpad, hpad, vpad);
+        // Its own UI over the whole window: every side touches the glass.
+        SafeInsets.pad(column, hpad, vpad, hpad, vpad,
+                SafeInsets.TOP | SafeInsets.BOTTOM | SafeInsets.SIDES);
 
         // The header.
         LinearLayout head = Ui.row(activity);

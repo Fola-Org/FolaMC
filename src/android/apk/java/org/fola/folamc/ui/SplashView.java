@@ -80,6 +80,8 @@ public final class SplashView extends FrameLayout {
         }
         screen.slot("icon", icon);
         View rendered = screen.render(activity);
+        SafeInsets.pad(rendered, 0, 0, 0, 0,
+                SafeInsets.TOP | SafeInsets.BOTTOM | SafeInsets.SIDES);
         addView(rendered, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
@@ -89,6 +91,8 @@ public final class SplashView extends FrameLayout {
         FrameLayout content = new FrameLayout(activity);
         content.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        SafeInsets.pad(content, 0, 0, 0, 0,
+                SafeInsets.TOP | SafeInsets.BOTTOM | SafeInsets.SIDES);
 
         // The icon pops in dead center; the title + subtitle form one
         // column below it so the hand-off reads top-down.

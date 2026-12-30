@@ -94,7 +94,7 @@ public final class PreparingDialog extends Dialog implements Dialogs.Now {
         actions.setVisibility(View.GONE);
         root.addView(actions, actionsLp);
 
-        setContentView(root);
+        setContentView(Dialogs.card(activity, root));
         Dialogs.frame(this, root, activity, 480);
         // Poll as soon as the window is attached (the harness flushes posts).
         root.post(new Runnable() {

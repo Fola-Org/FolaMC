@@ -90,7 +90,7 @@ public final class AddAccountDialog extends Dialog implements Dialogs.Now {
             buildMicrosoft(theme);
         }
 
-        setContentView(root);
+        setContentView(Dialogs.card(activity, root));
         Dialogs.frame(this, root, activity, 480);
     }
 
@@ -365,7 +365,7 @@ public final class AddAccountDialog extends Dialog implements Dialogs.Now {
 
     private EditText field(FolaTheme.Spec theme) {
         EditText field = new EditText(activity);
-        field.setTextSize(14);
+        Ui.size(field, 14);
         field.setTextColor(theme.onBackground);
         field.setHintTextColor(theme.onSurfaceFaint);
         field.setBackground(Ui.outlinedField(activity, theme.surface, theme.outlineVariant, 14));

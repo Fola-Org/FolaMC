@@ -54,7 +54,6 @@ public final class WavyProgress extends Drawable implements Animatable {
     private final Paint track = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint active = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path wave = new Path();
-    private final float density;
 
     /** The harness frame: a fixed mid-travel clock so every render is
      * byte-identical (the live clock only runs on a device). */
@@ -64,8 +63,14 @@ public final class WavyProgress extends Drawable implements Animatable {
     private ValueAnimator animator;
     private boolean running;
 
+    /**
+     * Every length is pinned to the launcher's density (Ui.dp's
+     * scale): the host view is laid out at 1.5 px/dp, and a stroke or
+     * amplitude in the device's own density would not fit inside it.
+     */
+    private final float density = Ui.TARGET_DENSITY;
+
     public WavyProgress(Context context, int primary, int secondaryContainer) {
-        density = context.getResources().getDisplayMetrics().density;
         track.setColor(secondaryContainer);
         track.setStyle(Paint.Style.STROKE);
         track.setStrokeWidth(density * STROKE_DP);

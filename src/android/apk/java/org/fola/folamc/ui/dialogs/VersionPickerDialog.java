@@ -19,6 +19,7 @@ import org.fola.folamc.Launcher;
 import org.fola.folamc.R;
 import org.fola.folamc.ui.FolaApp;
 import org.fola.folamc.ui.FolaTheme;
+import org.fola.folamc.ui.SafeInsets;
 import org.fola.folamc.ui.Ui;
 
 import org.json.JSONArray;
@@ -102,7 +103,7 @@ public final class VersionPickerDialog extends Dialog implements Dialogs.Now {
         // Search + filters.
         search = new EditText(activity);
         search.setHint("Search versions...");
-        search.setTextSize(14);
+        Ui.size(search, 14);
         search.setTextColor(theme.onBackground);
         search.setHintTextColor(theme.onSurfaceFaint);
         search.setBackground(Ui.outlinedField(activity, theme.surface, theme.outlineVariant, 14));
@@ -145,6 +146,9 @@ public final class VersionPickerDialog extends Dialog implements Dialogs.Now {
         list.setDivider(null);
         list.setDividerHeight(Ui.dp(activity, 6));
         list.setAdapter(adapter);
+        // The last rows clear the card's rounded bottom edge.
+        list.setPadding(0, 0, 0, Ui.dp(activity, 16));
+        list.setClipToPadding(false);
         root.addView(list, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -154,10 +158,11 @@ public final class VersionPickerDialog extends Dialog implements Dialogs.Now {
         Dialogs.frame(this, root, activity, 560);
         Window window = getWindow();
         if (window != null) {
-            int max = activity.getResources().getDisplayMetrics().heightPixels
-                    - Ui.dp(activity, 48);
+            // As tall as the window the user can actually see — not the
+            // display's pixel count, which runs under the system bars.
+            int max = SafeInsets.visibleHeightPx(activity) - Ui.dp(activity, 48);
             android.view.WindowManager.LayoutParams lp = window.getAttributes();
-            lp.height = max;
+            lp.height = Math.max(Ui.dp(activity, 240), max);
             window.setAttributes(lp);
         }
     }

@@ -79,7 +79,10 @@ public final class HomeTab extends FrameLayout {
         android.widget.ScrollView scroll = new android.widget.ScrollView(activity);
         content = Ui.column(activity, 0);
         int hpad = Ui.dp(activity, profile.pageSidePaddingDp(24));
-        content.setPadding(hpad, Ui.dp(activity, 20), hpad, Ui.dp(activity, 24));
+        // With a rail (no bottom bar) the last card would sit under the
+        // gesture bar; on a phone the bar already stands above it.
+        SafeInsets.pad(content, hpad, Ui.dp(activity, 20), hpad, Ui.dp(activity, 24),
+                SafeInsets.SIDES | (profile.useNavigationRail() ? SafeInsets.BOTTOM : 0));
         scroll.addView(content, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         addView(scroll, new FrameLayout.LayoutParams(

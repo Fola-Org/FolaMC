@@ -20,14 +20,28 @@ import android.content.res.Resources;
  *
  * The profile is re-derived on every configuration change (rotation,
  * foldables, multi-window), so the UI re-flows live.
+ *
+ * <p>Two scales meet here. The device class (phone / tablet / extended)
+ * is physical and reads the system's smallest width in real dp. The
+ * canvas the launcher actually draws on is not: every dp is pinned to
+ * 1.5 px ({@link Ui#TARGET_DENSITY}), so a window of W pixels holds
+ * W / 1.5 design dp — whatever the device's own density says. The
+ * width and height below are that canvas (the real pixels divided by
+ * the pinned density), so a layout measured in design dp never assumes
+ * more glass than it has: a 320dp mdpi phone is a 213dp canvas, and a
+ * 600dp low-density tablet is laid out on its pixels, not on a wider
+ * 600dp it does not own.
  */
 public final class DeviceProfile {
 
     public static final int BREAKPOINT_TABLET_DP = 600;
     public static final int BREAKPOINT_EXTENDED_DP = 840;
 
+    /** The physical device class, from the system's smallest width (real dp). */
     public final int smallestWidthDp;
+    /** The canvas width in design dp (window pixels / the pinned density). */
     public final int widthDp;
+    /** The canvas height in design dp (window pixels / the pinned density). */
     public final int heightDp;
     public final boolean tablet;
     public final boolean extended;
@@ -45,8 +59,16 @@ public final class DeviceProfile {
             return;
         }
         this.smallestWidthDp = configuration.smallestScreenWidthDp;
-        this.widthDp = configuration.screenWidthDp;
-        this.heightDp = configuration.screenHeightDp;
+        // The canvas, from the pixels the window really has: a screen
+        // 960 px wide owns 640 design dp at 1.5 px/dp whether the system
+        // calls that 600dp (density 1.6) or 960dp (density 1.0).
+        android.util.DisplayMetrics metrics = res.getDisplayMetrics();
+        int widthPx = metrics.widthPixels > 0
+                ? metrics.widthPixels : Math.round(configuration.screenWidthDp * Ui.TARGET_DENSITY);
+        int heightPx = metrics.heightPixels > 0
+                ? metrics.heightPixels : Math.round(configuration.screenHeightDp * Ui.TARGET_DENSITY);
+        this.widthDp = Math.round(widthPx / Ui.TARGET_DENSITY);
+        this.heightDp = Math.round(heightPx / Ui.TARGET_DENSITY);
         this.tablet = smallestWidthDp >= BREAKPOINT_TABLET_DP;
         this.extended = smallestWidthDp >= BREAKPOINT_EXTENDED_DP;
         this.landscape = widthDp > heightDp;
@@ -71,9 +93,15 @@ public final class DeviceProfile {
         return tablet;
     }
 
-    /** True when two content panes fit (settings master-detail, mode select). */
+    /**
+     * True when two content panes fit (settings master-detail, mode
+     * select): a tablet or a landscape window — and only when the canvas
+     * really is 600 design dp wide. A low-density tablet owns fewer
+     * design dp than its real-dp class promises, and two panes on a
+     * 450dp canvas leave the detail pane no wider than a card.
+     */
     public boolean isTwoPane() {
-        return tablet || (landscape && widthDp >= BREAKPOINT_TABLET_DP);
+        return widthDp >= BREAKPOINT_TABLET_DP && (tablet || landscape);
     }
 
     /** The navigation rail width (dp): 88 on tablets, 96 on extended. */

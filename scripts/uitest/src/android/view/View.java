@@ -51,6 +51,10 @@ public class View {
         boolean onLongClick(View v);
     }
 
+    public interface OnApplyWindowInsetsListener {
+        WindowInsets onApplyWindowInsets(View v, WindowInsets insets);
+    }
+
     public static final int VISIBLE = 0;
     public static final int INVISIBLE = 1;
     public static final int GONE = 2;
@@ -103,6 +107,7 @@ public class View {
     OnTouchListener touchListener;
     OnFocusChangeListener focusChangeListener;
     OnLongClickListener longClickListener;
+    OnApplyWindowInsetsListener insetsListener;
     boolean clickable;
 
     ViewGroup.LayoutParams layoutParams = new ViewGroup.LayoutParams(
@@ -313,6 +318,17 @@ public class View {
 
     public void setOnLongClickListener(OnLongClickListener listener) {
         this.longClickListener = listener;
+    }
+
+    public void setOnApplyWindowInsetsListener(OnApplyWindowInsetsListener listener) {
+        this.insetsListener = listener;
+    }
+
+    public void requestApplyInsets() {
+        // The harness window has no bars: a dispatch reports zero insets.
+        if (insetsListener != null) {
+            insetsListener.onApplyWindowInsets(this, new WindowInsets());
+        }
     }
 
     public boolean onTouchEvent(MotionEvent event) {

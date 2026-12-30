@@ -10,7 +10,6 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.fola.folamc.Launcher;
@@ -106,10 +105,7 @@ public final class JavaPickerDialog extends Dialog implements Dialogs.Now {
             }
         });
 
-        ScrollView scroll = new ScrollView(activity);
-        scroll.addView(root, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        setContentView(scroll);
+        setContentView(Dialogs.card(activity, root));
         Dialogs.frame(this, root, activity, 480);
         // The offers answer first; the poll loop only paints afterwards.
         loadSources(false);

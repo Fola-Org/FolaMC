@@ -89,6 +89,8 @@ public final class LoginView extends ScrollView {
                 ViewGroup.LayoutParams.WRAP_CONTENT);
         cardLp.gravity = Gravity.CENTER;
         wrapper.addView(card, cardLp);
+        SafeInsets.pad(wrapper, 0, 0, 0, 0,
+                SafeInsets.TOP | SafeInsets.BOTTOM | SafeInsets.SIDES);
 
         buildWelcomePage();
         buildMsPage();
