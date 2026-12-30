@@ -1,8 +1,79 @@
 # What changed
 
-The update menu is a popup of its own now, waiting bars move the way
-Material 2 meant them to, and the version line reads the way a release is
-named.
+The theme keeps up with quick palette clicks, dialogs change shape instead
+of flicking, the update menu has fixed Patch Notes and Notice buttons, the
+log tells what happened, every CLI flag has a short form, the environment
+variables carry the launcher's name, and the background shapes take the
+theme's colours.
+
+## Theme
+
+- **Quick swatch clicks land on the last colour.** The palette transition
+  used to run one frame chain per click and two chains froze the paint, so
+  the page stayed on an old colour until a restart. One driver now carries
+  the blend, and a click mid-flight retargets it from the colour on screen.
+- **The colour pad applies every point.** A drag builds the palette once
+  per frame instead of once per pointer point, so the theme follows the
+  pointer without lagging behind it.
+- **The background shapes take the theme's colours.** The shapes behind
+  Home and Instances are painted from the palette's own roles, so they match
+  every palette, mode and colour of your own.
+
+## Dialogs
+
+- **Icon editor grows out of the icon.** Customize (or a click on the big
+  icon) opens the editor as a window that grows out of the icon; Cancel,
+  Save and the close icon shrink it back into the icon instead of letting it
+  vanish.
+- **Create instance and Choose a destination are one window.** Pressing
+  Create instance grows the dialog into the destination list; Cancel shrinks
+  it back. Nothing is swapped out and replayed.
+- **The Preparing dialog comes out of the pill.** "Download in background"
+  still sinks the dialog into the top-bar pill; the pill's download icon no
+  longer spins, and clicking the pill grows the dialog out of it with a
+  bounce and it settles in place.
+
+## Update menu
+
+- **Patch Notes and Notice are fixed buttons** in the update popup's action
+  bar, on every page but the download.
+- **Patch Notes shows the version you are running** — the release's
+  `patches.md`, or the copy built into the launcher when it cannot be
+  downloaded. Every version card keeps its own Patch Notes.
+- **Notice shows the repository's NOTICE file** — the third-party components
+  and their licences. A release's text is no longer shown as the notice.
+
+## Create server
+
+- **The card fits the window.** The Create server dialog scrolls when the
+  window is short, so the EULA checkbox and the Create button stay
+  reachable, and the software cards shrink instead of pushing the row wider.
+
+## Logging
+
+- **The log is written to a file:** `logs/launcher.log` in the launcher's
+  data folder, with the date on every line, as well as to the terminal.
+- **It says what happened.** Sign-ins, instances created and deleted, games
+  launched with their process id and exit code, servers saved, Java
+  installed, update checks and downloads are recorded at INFO; detail sits
+  at DEBUG and stays off unless asked for.
+- **`FOLAMC_LOG`** replaces `DAYZ_MC_LOG`; `FOLAMC_HOME` replaces
+  `DAYZ_MC_HOME` and `FOLAMC_TARGETS` replaces `DAYZMC_TARGETS`. The old
+  names still work for now and log a note that they are going away.
+
+## Command line
+
+- **Every flag has a short form and a long name:** `-i --instance`,
+  `--loader-version`, `--quick-play-singleplayer`. The help text is
+  generated from the same table the parser reads, so the two agree.
+- **Renames, old names still accepted:** `--skip-prepare` (was
+  `--no-prepare`), `--skip-instance` (was `--no-instance`),
+  `--offline-player` (was `--offline-name`) and `--offline-profile` for the
+  account command.
+- A wrong option exits with the command's usage line.
+
+## Earlier
+
 
 ## The update popup
 
@@ -12,9 +83,8 @@ named.
 - **Every version has a card** with its version, its track number in
   parentheses, the day it was published, and whether it is the version
   you are running, an update, or an older build.
-- **Patch Notes and Notice** sit on every card. *Patch Notes* downloads
-  the version's `patches.md` (this file) and shows it formatted; *Notice*
-  shows the release page's own notes.
+- **Patch Notes** sits on every card and downloads that version's
+  `patches.md` (this file), formatted.
 - **Back, Refresh and Update** line the top. Update installs the latest
   version; its dropdown can install the version you selected instead.
 - **The updater opens with the file ready.** The popup downloads the
@@ -41,4 +111,4 @@ named.
 
 - FolaMC is distributed under an **All Rights Reserved** license. The
   Horizon engine it launches remains a separate, open-source program
-  under the LGPL; see `NOTICE.md` in the repository.
+  under the LGPL; see `NOTICE` in the repository.
