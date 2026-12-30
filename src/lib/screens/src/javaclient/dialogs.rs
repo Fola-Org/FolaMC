@@ -912,6 +912,20 @@ impl JavaClientView {
         cx.notify();
     }
 
+    /// What each sign-in method says about itself, under its name. One
+    /// sentence each, with single spaces: the window wraps a line of text
+    /// at its spaces, and a run of spaces inside it shows as a hole with
+    /// the next word flung to the far end of the line.
+    pub(super) const ADD_ACCOUNT_MICROSOFT_INTRO: &str = "Sign in with a device code: FolaMC shows a code, you open microsoft.com/link on any device and enter it — the account is added here.";
+    pub(super) const ADD_ACCOUNT_ELYBY_INTRO: &str =
+        "Ely.By is a free Minecraft account service — sign in with your Ely.By username and password.";
+    pub(super) const ADD_ACCOUNT_OFFLINE_INTRO: &str =
+        "Play without signing in each time. Multiplayer servers may not accept an offline profile.";
+    /// Every sign-in method's introduction (the test below reads it).
+    #[cfg(test)]
+    pub(super) const ADD_ACCOUNT_INTROS: [&'static str; 3] =
+        [Self::ADD_ACCOUNT_MICROSOFT_INTRO, Self::ADD_ACCOUNT_ELYBY_INTRO, Self::ADD_ACCOUNT_OFFLINE_INTRO];
+
     pub(super) fn render_add_account_dialog(
         &mut self,
         window: &mut Window,
@@ -945,17 +959,24 @@ impl JavaClientView {
             .child(method_row)
             .child(body);
 
-        MaterialDialog::new("java-add-account-dialog")
+        let dialog = MaterialDialog::new("java-add-account-dialog")
             .size(DialogSize::Medium)
             .width(480.0)
             .headline("Add an account")
             .close_button("Close")
-            .animation(DialogAnimation::SlideUp)
-            .modal(self.dialogs.add_account_open)
             .content(dialog_content(body))
             .on_dismiss(move |_window, cx| {
                 let _ = view.update(cx, |this, cx| this.close_add_account_dialog(cx));
-            })
+            });
+        // The launcher's own dialog layer: the scrim fades in while the
+        // surface rises on the bouncy spring (the kit's modal, mounted
+        // already open, pops in without motion).
+        self.dialog_layer(
+            "java-add-account-dialog",
+            dialog,
+            |this, cx| this.close_add_account_dialog(cx),
+            cx,
+        )
     }
 
     fn render_add_account_microsoft(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -966,9 +987,7 @@ impl JavaClientView {
         let mut body = div().flex().flex_col().gap(rem(10.0)).child(
             m3_type(div(), TypeRole::BodyMedium)
                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                .child(
-                    "Sign in with a device code: FolaMC shows a code, you open                      microsoft.com/link on any device and enter it — the account                      is added here.",
-                ),
+                .child(Self::ADD_ACCOUNT_MICROSOFT_INTRO),
         );
         if busy {
             if let Some(code) = code {
@@ -1036,27 +1055,28 @@ impl JavaClientView {
             .child(
                 m3_type(div(), TypeRole::BodyMedium)
                     .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                    .child(
-                        "Ely.By is a free Minecraft account service — sign in with                          your Ely.By username and password.",
-                    ),
+                    .child(Self::ADD_ACCOUNT_ELYBY_INTRO),
             )
             .child(
                 TextField::new("java-add-ely-user", &user)
                     .label("Username or email")
                     .w_full()
-                    .variant(TextFieldVariant::Outlined),
+                    .variant(TextFieldVariant::Outlined)
+                    .shape(TextFieldShape::Rounded),
             )
             .child(
                 TextField::new("java-add-ely-pass", &pass)
                     .label("Password")
                     .w_full()
-                    .variant(TextFieldVariant::Outlined),
+                    .variant(TextFieldVariant::Outlined)
+                    .shape(TextFieldShape::Rounded),
             )
             .child(
                 TextField::new("java-add-ely-otp", &otp)
                     .label("Two-factor code (optional)")
                     .w_full()
-                    .variant(TextFieldVariant::Outlined),
+                    .variant(TextFieldVariant::Outlined)
+                    .shape(TextFieldShape::Rounded),
             )
             .when_some(status, |el, s| el.child(s));
         if busy {
@@ -1102,15 +1122,14 @@ impl JavaClientView {
             .child(
                 m3_type(div(), TypeRole::BodyMedium)
                     .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                    .child(
-                        "Play without signing in each time. Multiplayer servers may                          not accept an offline profile.",
-                    ),
+                    .child(Self::ADD_ACCOUNT_OFFLINE_INTRO),
             )
             .child(
                 TextField::new("java-add-offline-name", &name)
                     .label("Player name")
                     .w_full()
-                    .variant(TextFieldVariant::Outlined),
+                    .variant(TextFieldVariant::Outlined)
+                    .shape(TextFieldShape::Rounded),
             )
             .when_some(status, |el, s| el.child(s))
             .child(
@@ -3449,5 +3468,22 @@ mod icon_editor_tests {
             1_000.0 + ICON_EDITOR_CLOSE_MS
         ));
         assert!(!editor_content_on_screen(false, None, 5.0));
+    }
+}
+
+#[cfg(test)]
+mod add_account_intro_tests {
+    use super::JavaClientView;
+
+    /// A line of text is wrapped at its spaces: a run of spaces inside an
+    /// introduction shows as a hole, with the next word flung to the end of
+    /// the line. Each introduction is one sentence with single spaces.
+    #[test]
+    fn no_sign_in_introduction_carries_a_run_of_spaces() {
+        for intro in JavaClientView::ADD_ACCOUNT_INTROS {
+            assert!(!intro.contains("  "), "a run of spaces in {intro:?}");
+            assert_eq!(intro.trim(), intro, "padded at an end: {intro:?}");
+            assert!(intro.ends_with('.'), "{intro:?}");
+        }
     }
 }
