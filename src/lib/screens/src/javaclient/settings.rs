@@ -209,9 +209,6 @@ pub fn theme_scheme_of(settings: &LauncherSettings) -> Scheme {
     parse_theme_id(&appearance.theme).scheme(mode, contrast)
 }
 
-/// Advance the live Material paint toward `scheme`, scheduling the follow-up
-/// frames while the palette transition still runs. Called from click events
-/// (the theme doc requires event context, never `Render`).
 /// The UI scale the settings ask for: Compact UI's size when it is on,
 /// the plain launcher when it is off. Read once at startup and after every
 /// change in Settings ▸ Appearance.
@@ -219,10 +216,120 @@ pub fn ui_scale_of(settings: &LauncherSettings) -> f32 {
     scale::compact_scale(settings.appearance.compact_ui, settings.appearance.ui_scale)
 }
 
-pub(crate) fn step_theme(scheme: Scheme, window: &mut Window, cx: &mut App) {
-    let running = theme::advance_component_theme(scheme, ui_scale(), window, cx);
-    if running {
-        window.on_next_frame(move |window, cx| step_theme(scheme, window, cx));
+/// Ask the live Material paint for `scheme`. Nothing advances here: the
+/// target goes into the one driver's latest-target slot and, if no frame
+/// chain is live, one frame is scheduled. Safe from anywhere — a click or
+/// `Render` (`tick_ui_scale`) alike — because only the frame callback
+/// advances, which is also what the kit's doc asks for.
+pub(crate) fn step_theme(scheme: Scheme, window: &mut Window, _cx: &mut App) {
+    THEME_STEPPER.with(|stepper| {
+        stepper
+            .borrow_mut()
+            .request(scheme, || window.on_next_frame(step_theme_frame));
+    });
+}
+
+thread_local! {
+    // The paint it drives is the kit's own thread-local, so the driver lives
+    // on the same thread, like the UI scale does.
+    static THEME_STEPPER: std::cell::RefCell<ThemeStepper<Scheme>> =
+        std::cell::RefCell::new(ThemeStepper::new());
+}
+
+/// The one chain's frame: step the paint toward the latest target and keep
+/// the chain going while the kit reports the transition running. The chain
+/// ends here when it settles — a click arriving after this callback finds no
+/// chain and starts a fresh one.
+fn step_theme_frame(window: &mut Window, cx: &mut App) {
+    let again = THEME_STEPPER.with(|stepper| {
+        stepper
+            .borrow_mut()
+            .tick(|scheme| advance_every_window(scheme, window, cx))
+    });
+    if again {
+        window.on_next_frame(step_theme_frame);
+    }
+}
+
+/// One step of the paint for this window, then the same step for every other
+/// open one: the paint is one for the whole UI thread, but each window
+/// carries its own rem size and its own refresh. (`set_background_color_text`
+/// used to start a chain per window for this; one chain serves them all now.
+/// A repeated target does not retarget the blend, so the extra steps only
+/// sync and refresh.)
+fn advance_every_window(scheme: Scheme, window: &mut Window, cx: &mut App) -> bool {
+    let scale = ui_scale();
+    let mut running = theme::advance_component_theme(scheme, scale, window, cx);
+    let here = window.window_handle();
+    for handle in cx.windows() {
+        if handle != here {
+            running |= handle
+                .update(cx, |_, window, cx| theme::advance_component_theme(scheme, scale, window, cx))
+                .unwrap_or(false);
+        }
+    }
+    running
+}
+
+/// One driver for the launcher's palette transition: the latest palette
+/// asked for, and whether the one frame chain is live.
+///
+/// Before this the old `step_theme` started a frame chain per call, and the
+/// chains never ended. The kit blends a single paint and resets its clock
+/// whenever the target differs from the last one it was given, so two live
+/// chains undid each other every frame — each retarget left the blend at its
+/// start, both kept reporting "running", and the page froze on the colour of
+/// the second click while `settings.json` held the last. Every later click
+/// added another immortal chain, which was the lag.
+///
+/// Generic over the target and the advance, so a test drives it against a
+/// fake kit without a window.
+#[derive(Debug)]
+pub(crate) struct ThemeStepper<T> {
+    /// The latest target; the chain re-reads it every frame, so a mid-flight
+    /// click retargets the blend once, from the colour on screen.
+    target: Option<T>,
+    /// A frame callback of ours is scheduled or running its tick.
+    pending: bool,
+}
+
+impl<T: Copy> ThemeStepper<T> {
+    pub(crate) fn new() -> Self {
+        Self {
+            target: None,
+            pending: false,
+        }
+    }
+
+    /// Remember `target`. The chain starts (one scheduled frame) only when
+    /// none is live; a live chain picks the target up on its next frame.
+    pub(crate) fn request(&mut self, target: T, schedule: impl FnOnce()) {
+        self.target = Some(target);
+        if !self.pending {
+            self.pending = true;
+            schedule();
+        }
+    }
+
+    /// One frame of the chain: advance toward the latest target. Returns
+    /// whether the caller must schedule the next frame — false once the kit
+    /// reports the transition settled.
+    pub(crate) fn tick(&mut self, mut advance: impl FnMut(T) -> bool) -> bool {
+        let Some(target) = self.target else {
+            self.pending = false;
+            return false;
+        };
+        // The chain ends here unless this very tick keeps it alive: a request
+        // landing while `advance` runs finds no chain live and starts its
+        // own, so a click in the frame the chain ends is never lost.
+        self.pending = false;
+        let running = advance(target);
+        if running && !self.pending {
+            self.pending = true;
+            true
+        } else {
+            false
+        }
     }
 }
 
@@ -1240,7 +1347,11 @@ impl JavaClientView {
         }
         let scale = self.settings.ui_scale_motion.sample(now_ms);
         set_ui_scale(scale);
-        theme::advance_component_theme(theme_scheme_of(&self.settings.data), scale, window, cx);
+        // The driver's frame callback applies this scale to the window's rem
+        // size and the Component theme. It used to advance the paint right
+        // here, from `Render`, which the kit forbids; a request only stores
+        // the target and schedules, so this call is safe from a render.
+        step_theme(theme_scheme_of(&self.settings.data), window, cx);
         !self.settings.ui_scale_motion.is_settled()
     }
 
@@ -6791,6 +6902,90 @@ mod tests {
     use crate::scale::sx;
     use gpui_kit_material::color::ColorRole;
 
+    /// The kit's paint as the driver sees it (`Paint::advance` in
+    /// gpui-kit-material): one blend that restarts from the colour on screen
+    /// whenever the target differs from the last one it was given, and four
+    /// frames to arrive.
+    #[derive(Clone, Copy)]
+    struct FakePaint {
+        target: Option<u8>,
+        from: f32,
+        current: f32,
+        clock: f32,
+    }
+
+    impl FakePaint {
+        const A: u8 = 10;
+        const B: u8 = 200;
+
+        fn new() -> Self {
+            Self {
+                target: None,
+                from: 0.0,
+                current: 0.0,
+                clock: 0.0,
+            }
+        }
+
+        fn advance(&mut self, target: u8) -> bool {
+            if self.target != Some(target) {
+                self.from = self.current;
+                self.target = Some(target);
+                self.clock = 0.0;
+            }
+            let t = (self.clock / 4.0).min(1.0);
+            self.current = self.from + (f32::from(target) - self.from) * t;
+            self.clock += 1.0;
+            self.from != f32::from(target) && t < 1.0
+        }
+    }
+
+    #[test]
+    fn two_frame_chains_freeze_the_paint_the_way_every_old_click_did() {
+        let mut paint = FakePaint::new();
+        // Chain A gets under way...
+        assert!(paint.advance(FakePaint::A));
+        // ...then a second click starts chain B. From here on every frame
+        // runs both, and each retarget restarts the blend where it stands.
+        let frozen = paint.current;
+        assert!(paint.advance(FakePaint::B));
+        for _ in 0..200 {
+            assert!(paint.advance(FakePaint::A), "chain A never settles");
+            assert!(paint.advance(FakePaint::B), "chain B never settles");
+        }
+        assert_eq!(paint.current, frozen, "the paint never moves again");
+    }
+
+    #[test]
+    fn the_one_chain_lands_on_the_latest_target_with_one_frame_per_tick() {
+        use super::ThemeStepper;
+        let mut paint = FakePaint::new();
+        let mut driver = ThemeStepper::new();
+        let mut scheduled = 0;
+        driver.request(FakePaint::A, || scheduled += 1);
+        assert_eq!(scheduled, 1, "the first click starts the one chain");
+        assert!(driver.tick(|target| paint.advance(target)));
+        // A click mid-flight only stores its target: the live chain picks it
+        // up on its next frame, so there is never a second chain to fight.
+        driver.request(FakePaint::B, || scheduled += 1);
+        assert_eq!(scheduled, 1, "no second frame chain");
+        let mut ticks = 0;
+        while driver.tick(|target| paint.advance(target)) {
+            ticks += 1;
+            assert!(ticks < 20, "the chain must settle");
+        }
+        assert_eq!(paint.current, f32::from(FakePaint::B), "the paint lands on the latest target");
+        assert_eq!(ticks, 5, "the retarget's frame and four to arrive, one frame per tick");
+        // The chain ended on that last tick, so the next click starts a new one.
+        driver.request(FakePaint::A, || scheduled += 1);
+        assert_eq!(scheduled, 2, "a click after the chain ended starts a fresh chain");
+        assert!(driver.tick(|target| paint.advance(target)));
+        assert_eq!(paint.target, Some(FakePaint::A));
+        // Nothing left to step toward: the chain ends at once.
+        while driver.tick(|target| paint.advance(target)) {}
+        assert_eq!(paint.current, f32::from(FakePaint::A));
+        assert!(!driver.tick(|target| paint.advance(target)), "a settled chain asks for no frame");
+    }
     #[test]
     fn a_point_on_the_colour_pad_reads_as_saturation_and_value() {
         let pad = Bounds {

@@ -53,6 +53,14 @@ fn draw(cx: &mut VisualTestContext) {
     });
 }
 
+/// One frame as the platform delivers it: the next-frame callbacks run (the
+/// theme's one chain steps there), then the window draws. The test platform
+/// never delivers a frame by itself and `draw` goes straight to the window.
+fn frame(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    draw(cx);
+}
+
 fn started(child: std::process::Child) -> Started {
     Started { child, token: "secret-token".into(), intro: vec!["Launching".into()] }
 }
@@ -141,7 +149,7 @@ fn the_build_panel_shows_the_journal_for_a_job_that_builds_nothing(cx: &mut Test
         view.toggle_rust_build(cx);
     });
     for _ in 0..60 {
-        draw(cx);
+        frame(cx);
         std::thread::sleep(Duration::from_millis(16));
     }
     let activity = cx.debug_bounds("rust-job-activity-pane").expect("the journal's pane");
@@ -998,6 +1006,54 @@ fn a_colour_of_your_own_paints_the_palette_from_the_picker(cx: &mut TestAppConte
     });
 }
 
+/// Video 1: swatches clicked in quick succession. The one chain retargets a
+/// blend in flight once, from the colour on screen, and lands on the LAST
+/// swatch clicked. The per-click chains it replaced undid each other every
+/// frame, so the paint froze mid-blend while the setting was saved.
+#[gpui_kit::test]
+fn swatches_clicked_in_quick_succession_land_on_the_last_one(cx: &mut TestAppContext) {
+    let (view, cx) = open_rust(cx);
+    for _ in 0..3 {
+        draw(cx);
+    }
+    view.update(cx, |view, cx| view.open_settings(1, cx));
+    draw(cx);
+    draw(cx);
+    let scheme_of = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| super::settings::theme_scheme_of(&view.settings.data))
+    };
+    let click = |cx: &mut VisualTestContext, swatch: &'static str| {
+        let bounds = cx.debug_bounds(swatch).expect(swatch);
+        cx.simulate_click(bounds.center(), Modifiers::none());
+    };
+
+    // The paint has no palette yet in a test: the first swatch is painted
+    // at once and its chain ends on the same frame.
+    click(cx, "java-set-theme-swatch-0");
+    frame(cx);
+    let first = scheme_of(cx);
+    assert_eq!(gpui_kit_material::theme::scheme(), first);
+
+    // A second swatch starts a blend there; a third lands while it is in
+    // flight — the frame that used to start a second, fighting chain.
+    click(cx, "java-set-theme-swatch-4");
+    frame(cx);
+    cx.executor().advance_clock(Duration::from_millis(30));
+    frame(cx);
+    click(cx, "java-set-theme-swatch-7");
+    let third = scheme_of(cx);
+    assert_eq!(gpui_kit_material::theme::scheme(), first, "the blend has only started");
+
+    // Past the transition: the paint is the third swatch's, and the chain
+    // has ended (a further frame steps nothing).
+    cx.executor().advance_clock(Duration::from_secs(2));
+    for _ in 0..4 {
+        frame(cx);
+    }
+    assert_eq!(gpui_kit_material::theme::scheme(), third, "the paint follows the last click");
+    assert_ne!(gpui_kit_material::theme::scheme(), first);
+}
+
 #[gpui_kit::test]
 fn compact_ui_draws_the_whole_launcher_smaller_on_a_spring(cx: &mut TestAppContext) {
     use crate::scale::ui_scale;
@@ -1031,7 +1087,7 @@ fn compact_ui_draws_the_whole_launcher_smaller_on_a_spring(cx: &mut TestAppConte
     assert!(cx.debug_bounds("java-set-ui-scale-slider").is_some());
     assert!(cx.debug_bounds("java-set-ui-scale-value").is_some());
     for _ in 0..60 {
-        draw(cx);
+        frame(cx);
         std::thread::sleep(Duration::from_millis(16));
     }
     let compact = cx.debug_bounds("java-set-theme-swatch-0").unwrap();
@@ -1052,7 +1108,7 @@ fn compact_ui_draws_the_whole_launcher_smaller_on_a_spring(cx: &mut TestAppConte
         view.set_ui_scale_percent(130, false, cx);
     });
     for _ in 0..60 {
-        draw(cx);
+        frame(cx);
         std::thread::sleep(Duration::from_millis(16));
     }
     assert_eq!(ui_scale(), 1.3);
@@ -1065,7 +1121,7 @@ fn compact_ui_draws_the_whole_launcher_smaller_on_a_spring(cx: &mut TestAppConte
     // Off: back to the plain launcher.
     view.update(cx, |view, cx| view.set_compact_ui(false, cx));
     for _ in 0..60 {
-        draw(cx);
+        frame(cx);
         std::thread::sleep(Duration::from_millis(16));
     }
     assert_eq!(ui_scale(), 1.0);
