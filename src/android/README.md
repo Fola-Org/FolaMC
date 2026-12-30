@@ -7,6 +7,10 @@ The repository's Android side has two parts:
 | `lib/mobile-java/` | the `folamc-mobile` crate: the mobile Java engine + the launcher bridge — it links `launcher-core` (the exact launcher logic the desktop app uses) and serves it over JNI | `libfolamc_mobile.{a,so,rlib}` |
 | `apk/` | the full launcher app: splash → login → engine select → the six tabs (Home, **Instances**, Discover, Skins, Gallery, Servers), settings, dialogs — framework-only (no Gradle, no AndroidX), UI sized by device | the installable `FolaMC-<version>-<abi>.apk` |
 
+The same sources also pack as an Android library for a host app,
+`FolaMC-<version>-<abi>.aar` (`FOLAMC_ANDROID_AAR=1` or `--aar`) — see
+[`AAR.md`](AAR.md).
+
 Picking target `3` in `build.sh` produces the **signed .apk installer**:
 
 ```bash

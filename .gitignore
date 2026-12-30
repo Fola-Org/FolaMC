@@ -13,6 +13,9 @@
 !scripts/ci/test_version_identity.py
 # …and the release-draft check (patches.md staging + asset types).
 !scripts/ci/test_release_draft.py
+# …and the Android AAR check (scripts/android), which build.sh runs on the
+# .aar it packs.
+!scripts/android/verify_aar.py
 
 # OS clutter
 .DS_Store

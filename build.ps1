@@ -829,7 +829,7 @@ function Build-Android {
             Note "android: no Android NDK found — built .a/.rlib only (install one, e.g. 'yay -S android-ndk', to also get the .so)"
         }
     }
-    Note "android: the launcher APK is assembled by github.com/Fola-Org/Astral-ports"
+    Note "android: the launcher APK and the AAR library are assembled by build.sh's Android target (FOLAMC_TARGETS=3; FOLAMC_ANDROID_AAR=1 adds the .aar) — see src/android/AAR.md"
     return $true
 }
 

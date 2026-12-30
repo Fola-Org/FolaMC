@@ -991,7 +991,7 @@ jobs:
           if-no-files-found: error
 
   android:
-    name: Android (APK)
+    name: Android (APK + AAR)
     if: ${{ inputs.android }}
     # The version identity gate ran first: the pair this leg bakes in
     # (FOLAMC_VERSION/FOLAMC_VERID) is validated before any build minute
@@ -1019,7 +1019,7 @@ jobs:
         with:
           workspaces: src/android/lib/mobile-java
 
-      - name: Build (build.sh, target 3 — the signed .apk)
+      - name: Build (build.sh, target 3 — the signed .apk + the .aar library)
         run: bash build.sh
         env:
           FOLAMC_TARGETS: '3'
@@ -1030,12 +1030,22 @@ jobs:
           FOLAMC_VERID: ${{ needs.version_identity.outputs.folamc_verid }}
           FOLAMC_ANDROID_ABIS: ${{ inputs.android_abis }}
           FOLAMC_ANDROID_CLEAN_TARGET: '1'
+          # The same mobile parts as an Android library (.aar) beside the
+          # APK — for a host app that depends on FolaMC (src/android/AAR.md).
+          FOLAMC_ANDROID_AAR: '1'
 
       - name: Upload the .apk
         uses: actions/upload-artifact@v4
         with:
           name: folamc-android-apk
           path: Build/android/*.apk
+          if-no-files-found: error
+
+      - name: Upload the .aar
+        uses: actions/upload-artifact@v4
+        with:
+          name: folamc-android-aar
+          path: Build/android/*.aar
           if-no-files-found: error
 
   # ── Draft release on the channel's repo ────────────────────────────────
@@ -1131,7 +1141,8 @@ jobs:
         # APK names itself after its ABI mix (universal / arm64 / arm32 /
         # x86_64 / x86): arm32 is the 32-bit armv7 asset, arm64 the 64-bit
         # arm asset, and a universal APK ships under its own name for the
-        # human to split if needed.
+        # human to split if needed. The .aar library (the same parts for a
+        # host app) joins the family with its own extension.
         run: |
           set -euo pipefail
           mkdir -p release
@@ -1156,6 +1167,16 @@ jobs:
               *x86_64*)    copy_one "$apk" folamc-android-x86_64.apk ;;
               *x86*)       copy_one "$apk" folamc-android-x86.apk ;;
               *)           copy_one "$apk" folamc-android.apk ;;
+            esac
+          done
+          for aar in dist/folamc-android-aar/*.aar; do
+            case "$(basename "$aar")" in
+              *universal*) copy_one "$aar" folamc-android-universal.aar ;;
+              *arm32*)     copy_one "$aar" folamc-android-armv7.aar ;;
+              *arm64*)     copy_one "$aar" folamc-android-arm.aar ;;
+              *x86_64*)    copy_one "$aar" folamc-android-x86_64.aar ;;
+              *x86*)       copy_one "$aar" folamc-android-x86.aar ;;
+              *)           copy_one "$aar" folamc-android.aar ;;
             esac
           done
           shopt -u nullglob

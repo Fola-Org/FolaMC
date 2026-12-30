@@ -45,6 +45,9 @@
 #              macos-arm64.dmg        (the installer wizard as its own
 #                                      program, not inside the payload)
 #   Build/android/FolaMC-<version>-<abi>.apk   <- installable (org.fola.folamc)
+#   Build/android/FolaMC-<version>-<abi>.aar   <- the same parts as an Android
+#                                      library for a host app (FOLAMC_ANDROID_AAR=1
+#                                      or --aar; see src/android/AAR.md)
 #   Build/android/<abi>/libfolamc_mobile.{a,so,rlib}
 #
 # Arch tags: 'universal' is the universal x86-64 baseline (every
@@ -71,8 +74,10 @@
 # ANDROID_HOME / FOLAMC_ANDROID_SDK is reused). The NDK is needed even
 # for the library flow: launcher-core's crypto (rustls' ring) runs C
 # build scripts when cross-building. FOLAMC_ANDROID_LIB_ONLY=1 keeps
-# the library-only flow for CI (no APK, no javac/aapt2). Windows
-# cross-builds from Linux need mingw-w64 (apt install mingw-w64).
+# the library-only flow for CI (no APK, no javac/aapt2). FOLAMC_ANDROID_AAR=1
+# (or --aar) also packs the APK's parts as an Android library (.aar) for a
+# host app — same sources, same .so, no dexing (the host app does that).
+# Windows cross-builds from Linux need mingw-w64 (apt install mingw-w64).
 #
 # The APK dexing step downloads R8 from Google Maven / the R8 CI bucket
 # (one-time, into Build/.cache/r8/) because build-tools 34.0.0's bundled
@@ -149,6 +154,9 @@ Options:
                                compares (r<N>/b<N> tags). Release and Beta
                                numbers come from the same field.
       --lib-only              Android: build only the Rust library artifacts (no APK)
+      --aar                   Android: also pack the mobile parts as an Android
+                              library (.aar) beside the APK — for a host app
+                              that depends on FolaMC (default: off)
       --no-appimage           Linux: skip the AppImage step
       --clean                 Remove Build output directories before building
       --choose-flags          Interactively choose optional flags (Android ABI, lib-only, …)
@@ -159,6 +167,7 @@ Environment variables (still supported):
   FOLAMC_ARCH_TAG             Same as --arch-tag
   FOLAMC_ANDROID_ABIS         Same as --android-abi
   FOLAMC_ANDROID_LIB_ONLY=1   Same as --lib-only
+  FOLAMC_ANDROID_AAR=1        Same as --aar (pack the .aar beside the .apk)
   FOLAMC_ANDROID_SDK          Reuse an existing SDK (must be writable for installs)
   FOLAMC_ANDROID_NDK          Reuse an existing NDK (e.g. /opt/android-ndk from yay)
   FOLAMC_R8_VERSION           R8 version to download (default: 8.1.56)
@@ -175,6 +184,7 @@ ARCH_TAG_ARG=""
 VERSION_ARG=""
 VERID_ARG=""
 LIB_ONLY_FLAG=0
+AAR_FLAG=0
 NO_APPIMAGE_FLAG=0
 CLEAN_FLAG=0
 CHOOSE_FLAGS=0
@@ -200,6 +210,8 @@ while [[ $# -gt 0 ]]; do
             VERID_ARG="$2"; shift 2 ;;
         --lib-only)
             LIB_ONLY_FLAG=1; shift ;;
+        --aar)
+            AAR_FLAG=1; shift ;;
         --no-appimage)
             NO_APPIMAGE_FLAG=1; shift ;;
         --clean)
@@ -217,6 +229,7 @@ if [ -n "$TARGETS_ARG" ]; then export FOLAMC_TARGETS="$TARGETS_ARG"; fi
 if [ -n "$ANDROID_ABIS_ARG" ]; then export FOLAMC_ANDROID_ABIS="$ANDROID_ABIS_ARG"; fi
 if [ -n "$ARCH_TAG_ARG" ]; then export FOLAMC_ARCH_TAG="$ARCH_TAG_ARG"; fi
 if [ "$LIB_ONLY_FLAG" = 1 ]; then export FOLAMC_ANDROID_LIB_ONLY=1; fi
+if [ "$AAR_FLAG" = 1 ]; then export FOLAMC_ANDROID_AAR=1; fi
 if [ -n "$VERSION_ARG" ]; then export FOLAMC_VERSION="$VERSION_ARG"; fi
 if [ -n "$VERID_ARG" ]; then export FOLAMC_VERID="$VERID_ARG"; fi
 
@@ -270,7 +283,7 @@ fi
 clean_outputs() {
     say "==> clean: removing previous build outputs (keeping caches)"
     rm -rf Build/windows Build/linux Build/macos Build/android \
-           Build/.apk-work Build/.appimage Build/.linux-zip
+           Build/.apk-work Build/.aar-work Build/.appimage Build/.linux-zip
 }
 
 # ---------------------------------------------------------------------------
@@ -1312,6 +1325,86 @@ ensure_r8() {
     return 1
 }
 
+# The version the Android packages carry (the .apk's versionName; the
+# .aar's file name): FOLAMC_VERSION when set (release builds pass their
+# own number in — desktop parity), otherwise the DEFAULT_VERSION constant
+# from src/version.rs — the same single source the launcher core compiles
+# in (crate::version).
+android_version() {
+    local ver="${FOLAMC_VERSION:-}"
+    [ -n "$ver" ] || ver="$(sed -n 's/^pub const DEFAULT_VERSION: &str = "\(.*\)";$/\1/p' "$ROOT/src/version.rs" | head -n1)"
+    [ -n "$ver" ] || ver="0.1.0"
+    printf '%s\n' "$ver"
+}
+
+# The file name of an Android package: Build/android/FolaMC-<version>-<suffix>.<ext>
+#   $1 = extension (apk | aar), $2+ = the rust triples that were built
+# The suffix is 'universal' for several ABIs, the one ABI's label for one.
+# The nightly version carries a slash (dd.mm.yy/count — 23.12.26/1):
+# legal as the manifest's versionName, never in a filename — aapt2's
+# `--out Build/android/FolaMC-23.12.26/1-universal.apk` reads the
+# prefix as a directory and apksigner dies on the missing file (run
+# 51341168550). The installer's name folds the slash to a dash; the
+# manifest keeps the real version the launcher UI shows. A Beta build's
+# version carries the "beta" word (a space) — folded to a dash the same
+# way so the file name never carries a space.
+android_package_name() {
+    local ext="$1"; shift
+    local ver; ver="$(android_version)"
+    local suffix="universal"
+    [ "$#" -eq 1 ] && suffix="$(android_abi_label "$1")"
+    ver="${ver//\//-}"
+    ver="${ver// /-}"
+    printf 'Build/android/FolaMC-%s-%s.%s\n' "$ver" "$suffix" "$ext"
+}
+
+# Stage the apk/ resource tree for aapt2 — the one staging the APK and the
+# AAR share: the value XMLs, the launcher UI's vector icons (res/drawable),
+# the raw files (the preset skins' XML + PNGs) and the launcher icon's two
+# mipmaps from the desktop UI kit.
+#   $1 = the res/ directory to fill (recreated)
+android_stage_res() {
+    local res="$1" apk_src="$ROOT/src/android/apk"
+    rm -rf "$res"
+    mkdir -p "$res/values" "$res/mipmap-xhdpi" "$res/mipmap-xxxhdpi"
+    cp "$apk_src"/res/values/*.xml "$res/values/"
+    if [ -d "$apk_src/res/drawable" ]; then
+        mkdir -p "$res/drawable"
+        cp "$apk_src"/res/drawable/*.xml "$res/drawable/"
+    fi
+    if [ -d "$apk_src/res/raw" ]; then
+        mkdir -p "$res/raw"
+        cp "$apk_src"/res/raw/* "$res/raw/"
+    fi
+    cp "$ROOT/src/lib/ui-kit/src/assets/96/Try2hardx/launcher.png"  "$res/mipmap-xhdpi/launcher.png"
+    cp "$ROOT/src/lib/ui-kit/src/assets/256/Try2hardx/launcher.png" "$res/mipmap-xxxhdpi/launcher.png"
+}
+
+# javac for the Android sources against the platform jar — plain classes,
+# no dexing (the APK dexes them afterwards, the AAR ships them). Release 8
+# with -g:none first, then the fallbacks a JDK may need.
+#   $1 = label for the messages ("android apk" / "android aar")
+#   $2 = platform jar, $3 = classes directory, $4+ = sources
+android_javac() {
+    local tag="$1" pj="$2" classes="$3"; shift 3
+    local compiled=0
+    if javac -source 8 -target 8 -bootclasspath "$pj" -g:none -nowarn \
+        -d "$classes" "$@"; then compiled=1; fi
+    if [ "$compiled" = 0 ]; then
+        if javac -source 8 -target 8 -bootclasspath "$pj" -nowarn \
+            -d "$classes" "$@"; then compiled=1; fi
+    fi
+    if [ "$compiled" = 0 ]; then
+        if javac -source 11 -target 11 -classpath "$pj" -g:none -nowarn \
+            -d "$classes" "$@"; then compiled=1; fi
+    fi
+    if [ "$compiled" = 0 ]; then
+        if javac -source 11 -target 11 -classpath "$pj" -nowarn \
+            -d "$classes" "$@"; then compiled=1; fi
+    fi
+    [ "$compiled" = 1 ] || { note "$tag: javac failed (see the messages above)"; return 1; }
+}
+
 build_android() {
     local abi outdir artifacts=()
 
@@ -1392,6 +1485,10 @@ build_android() {
     done
 
     build_android_apk "${so_abis[@]}" || return 1
+
+    if [ "${FOLAMC_ANDROID_AAR:-0}" = "1" ]; then
+        build_android_aar "${so_abis[@]}" || return 1
+    fi
 }
 
 build_android_apk() {
@@ -1403,30 +1500,11 @@ build_android_apk() {
     pj="$(ls -d "$sdk"/platforms/*/android.jar 2>/dev/null | sort -V | tail -1 || true)"
     [ -n "$bt" ] && [ -n "$pj" ] || { note "android apk: build-tools/platform jar missing — rerun the build"; return 1; }
 
-    # The version the desktop shows: FOLAMC_VERSION when set (release
-    # builds pass their own number in — desktop parity), otherwise the
-    # DEFAULT_VERSION constant from src/version.rs — the same single
-    # source the launcher core compiles in (crate::version). No ENV
-    # needed anywhere.
-    local ver="${FOLAMC_VERSION:-}"
-    [ -n "$ver" ] || ver="$(sed -n 's/^pub const DEFAULT_VERSION: &str = "\(.*\)";$/\1/p' "$ROOT/src/version.rs" | head -n1)"
-    [ -n "$ver" ] || ver="0.1.0"
+    local ver; ver="$(android_version)"
     local vcode; vcode="$(date +%y%m%d 2>/dev/null || echo 1)"
     [ "${#vcode}" -eq 6 ] || vcode=1
 
-    local suffix="universal"
-    [ "${#abis[@]}" -eq 1 ] && suffix="$(android_abi_label "${abis[0]}")"
-    # The nightly version carries a slash (dd.mm.yy/count — 23.12.26/1):
-    # legal as the manifest's versionName, never in a filename — aapt2's
-    # `--out Build/android/FolaMC-23.12.26/1-universal.apk` reads the
-    # prefix as a directory and apksigner dies on the missing file (run
-    # 51341168550). The installer's name folds the slash to a dash; the
-    # manifest keeps the real version the launcher UI shows.
-    local apk_ver="${ver//\//-}"
-    # A Beta build's version carries the "beta" word (a space) — fold it
-    # to a dash so the .apk filename never carries a space.
-    apk_ver="${apk_ver// /-}"
-    local out="Build/android/FolaMC-$apk_ver-$suffix.apk"
+    local out; out="$(android_package_name apk "${abis[@]}")"
 
     local apk_src="$ROOT/src/android/apk"
     # MainActivity imports org.fola.folamc.ui.* (the ported launcher UI).
@@ -1442,22 +1520,8 @@ build_android_apk() {
     local work="Build/.apk-work"
     local abs="$ROOT/$work"
     rm -rf "$work"
-    mkdir -p "$work/gen" "$work/classes" "$work/dex" "$work/jni" \
-             "$work/res/values" "$work/res/mipmap-xhdpi" "$work/res/mipmap-xxxhdpi"
-
-    cp "$apk_src"/res/values/*.xml "$work/res/values/"
-    # The launcher UI tree ships vector icons (res/drawable) and the nine
-    # preset skins (res/raw) — both aapt2 handles directly.
-    if [ -d "$apk_src/res/drawable" ]; then
-        mkdir -p "$work/res/drawable"
-        cp "$apk_src"/res/drawable/*.xml "$work/res/drawable/"
-    fi
-    if [ -d "$apk_src/res/raw" ]; then
-        mkdir -p "$work/res/raw"
-        cp "$apk_src"/res/raw/* "$work/res/raw/"
-    fi
-    cp "$ROOT/src/lib/ui-kit/src/assets/96/Try2hardx/launcher.png"  "$work/res/mipmap-xhdpi/launcher.png"
-    cp "$ROOT/src/lib/ui-kit/src/assets/256/Try2hardx/launcher.png" "$work/res/mipmap-xxxhdpi/launcher.png"
+    mkdir -p "$work/gen" "$work/classes" "$work/dex" "$work/jni"
+    android_stage_res "$work/res"
 
     say "==> android apk: aapt2 compile + link (package org.fola.folamc)"
     "$bt/aapt2" compile --dir "$work/res" -o "$work/res.zip" \
@@ -1475,22 +1539,10 @@ build_android_apk() {
     local -a javasrcs=()
     mapfile -t javasrcs < <(find "$apk_src/java" -name '*.java' | sort)
     javasrcs+=("$work"/gen/org/fola/folamc/R.java)
-    local compiled=0
-    if javac -source 8 -target 8 -bootclasspath "$pj" -g:none -nowarn \
-        -d "$work/classes" "${javasrcs[@]}"; then compiled=1; fi
-    if [ "$compiled" = 0 ]; then
-        if javac -source 8 -target 8 -bootclasspath "$pj" -nowarn \
-            -d "$work/classes" "${javasrcs[@]}"; then compiled=1; fi
-    fi
-    if [ "$compiled" = 0 ]; then
-        if javac -source 11 -target 11 -classpath "$pj" -g:none -nowarn \
-            -d "$work/classes" "${javasrcs[@]}"; then compiled=1; fi
-    fi
-    if [ "$compiled" = 0 ]; then
-        if javac -source 11 -target 11 -classpath "$pj" -nowarn \
-            -d "$work/classes" "${javasrcs[@]}"; then compiled=1; fi
-    fi
-    [ "$compiled" = 1 ] || { note "android apk: javac failed (see the messages above)"; return 1; }
+    local -a javasrcs=()
+    mapfile -t javasrcs < <(find "$apk_src/java" -name '*.java' | sort)
+    javasrcs+=("$work"/gen/org/fola/folamc/R.java)
+    android_javac "android apk" "$pj" "$work/classes" "${javasrcs[@]}" || return 1
     [ -f "$work/classes/org/fola/folamc/MainActivity.class" ] \
         || { note "android apk: javac produced no MainActivity.class"; return 1; }
 
@@ -1608,6 +1660,141 @@ build_android_apk() {
     say "       install with:  adb install -r $out"
 }
 
+# The mobile parts as an Android Archive — the library format a host app
+# depends on with `implementation files('FolaMC-<version>-<abi>.aar')`.
+# The same sources and the same .so as the APK, packed the way AGP packs
+# a library module (see src/android/AAR.md):
+#   AndroidManifest.xml  text; package org.fola.folamc + the uses-sdk floor
+#                        (the host app's manifest merger merges it in)
+#   classes.jar          the Java classes, NOT dexed — the host app dexes
+#   R.txt                aapt2's symbol table: the host app generates its
+#                        own org.fola.folamc.R from it, with the IDs of ITS
+#                        merged resource table
+#   res/                 the resources in SOURCE form — the host's aapt2
+#                        compiles them (a link output is binary XML with
+#                        the values folded into resources.arsc, which no
+#                        AAR can carry)
+#   jni/<abi>/libfolamc_mobile.so   STORED, one per ABI built
+#   proguard.txt, public.txt, META-INF/com/android/build/gradle/aar-metadata.properties
+build_android_aar() {
+    local -a abis=("$@")
+    [ "${#abis[@]}" -gt 0 ] || { note "android aar: no .so artifacts — nothing to package"; return 1; }
+    command -v python3 >/dev/null 2>&1 \
+        || { note "android aar: python3 is required to pack and verify the .aar (install python3, or build without --aar / FOLAMC_ANDROID_AAR)"; return 1; }
+
+    local sdk="${ANDROID_SDK_RESOLVED:?}" bt pj
+    bt="$(ls -1d "$sdk"/build-tools/* 2>/dev/null | sort -V | tail -1 || true)"
+    pj="$(ls -d "$sdk"/platforms/*/android.jar 2>/dev/null | sort -V | tail -1 || true)"
+    [ -n "$bt" ] && [ -n "$pj" ] || { note "android aar: build-tools/platform jar missing — rerun the build"; return 1; }
+
+    local apk_src="$ROOT/src/android/apk"
+    local work="Build/.aar-work"
+    rm -rf "$work"
+    mkdir -p "$work/gen" "$work/classes" "$work/aar/META-INF/com/android/build/gradle"
+    # The staged tree IS the AAR's res/ (source form — see above).
+    android_stage_res "$work/aar/res"
+
+    # The library manifest: the source manifest plus the uses-sdk floor. A
+    # library carries no versionCode/versionName/targetSdk — the host app
+    # sets those.
+    python3 - "$apk_src/AndroidManifest.xml" "$work/aar/AndroidManifest.xml" <<'PYAARMANIFEST' || { note "android aar: could not derive the library manifest"; return 1; }
+import re, sys
+src, dst = sys.argv[1], sys.argv[2]
+with open(src, encoding="utf-8") as f:
+    text = f.read()
+m = re.search(r"<manifest\b[^>]*>", text)
+if not m or 'package="org.fola.folamc"' not in m.group(0):
+    sys.exit("the manifest at %s has no <manifest package=\"org.fola.folamc\"> tag" % src)
+if not re.search(r"<uses-sdk\b", text):
+    text = (text[:m.end()]
+            + "\n\n    <!-- A library: the floor it runs from. The manifest merger of the"
+            + "\n         host app raises its own uses-sdk to it. -->"
+            + "\n    <uses-sdk android:minSdkVersion=\"21\" />"
+            + text[m.end():])
+with open(dst, "w", encoding="utf-8") as f:
+    f.write(text)
+PYAARMANIFEST
+
+    # The link validates the resources against the platform jar and yields
+    # R.java — with non-final ids, so javac keeps field references the R
+    # class of the host app answers at runtime — and R.txt. The link's own
+    # output is not packed (see above).
+    local aapt2="$bt/aapt2"
+    say "==> android aar: aapt2 compile + link (library: R.java with non-final ids, R.txt)"
+    "$aapt2" compile --dir "$work/aar/res" -o "$work/res.zip" \
+        || { note "android aar: aapt2 compile failed"; return 1; }
+    "$aapt2" link -o "$work/lib.ap_" -I "$pj" \
+        --manifest "$work/aar/AndroidManifest.xml" \
+        --min-sdk-version 21 \
+        --java "$work/gen" --non-final-ids \
+        --output-text-symbols "$work/aar/R.txt" "$work/res.zip" \
+        || { note "android aar: aapt2 link failed"; return 1; }
+    [ -s "$work/aar/R.txt" ] && [ -f "$work/gen/org/fola/folamc/R.java" ] \
+        || { note "android aar: aapt2 link wrote no R.txt / R.java"; return 1; }
+
+    local -a javasrcs=()
+    mapfile -t javasrcs < <(find "$apk_src/java" -name '*.java' | sort)
+    javasrcs+=("$work"/gen/org/fola/folamc/R.java)
+    say "==> android aar: javac (release 8, -g:none; fallbacks if needed) — no dex, the host app dexes classes.jar"
+    android_javac "android aar" "$pj" "$work/classes" "${javasrcs[@]}" || return 1
+    [ -f "$work/classes/org/fola/folamc/MainActivity.class" ] \
+        || { note "android aar: javac produced no MainActivity.class"; return 1; }
+    # R was only there to compile against. The host app generates its own
+    # org.fola.folamc.R from R.txt with the IDs of its merged table — ours
+    # would shadow it with the IDs of this standalone link.
+    find "$work/classes/org/fola/folamc" -maxdepth 1 \
+        \( -name 'R.class' -o -name 'R$*.class' \) -delete
+    jar cf "$work/aar/classes.jar" -C "$work/classes" . \
+        || { note "android aar: jar failed"; return 1; }
+
+    local abi dir
+    for abi in "${abis[@]}"; do
+        dir="$(android_abi_dir "$abi")"
+        [ -n "$dir" ] || { note "android aar: unknown ABI dir for $abi"; return 1; }
+        mkdir -p "$work/aar/jni/$dir"
+        cp "Build/android/$abi/libfolamc_mobile.so" "$work/aar/jni/$dir/"
+    done
+
+    cat > "$work/aar/proguard.txt" <<'PROGUARD'
+# The JNI entry points (Java_org_fola_folamc_*) are looked up by name, so
+# every native method keeps its name, and the two classes the native side
+# calls back into are kept whole.
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
+-keep class org.fola.folamc.Launcher { *; }
+-keep class org.fola.folamc.Engine { *; }
+PROGUARD
+    : > "$work/aar/public.txt"
+    cat > "$work/aar/META-INF/com/android/build/gradle/aar-metadata.properties" <<'AARMETA'
+aarFormatVersion=1.0
+aarMetadataVersion=1.0
+minCompileSdk=21
+minCompileSdkExtension=0
+AARMETA
+
+    local out; out="$(android_package_name aar "${abis[@]}")"
+    rm -f "$out"
+    say "==> android aar: packing $out (the .so STORED)"
+    zip_add_to_archive "$ROOT/$out" "$work/aar" deflate \
+        AndroidManifest.xml classes.jar R.txt proguard.txt public.txt META-INF res \
+        || { note "android aar: could not pack the library files"; return 1; }
+    zip_add_to_archive "$ROOT/$out" "$work/aar" store jni \
+        || { note "android aar: could not add the native libraries"; return 1; }
+
+    # The check build.sh runs on every .aar — scripts/android/verify_aar.py
+    # is the same check standalone.
+    local -a abi_dirs=()
+    for abi in "${abis[@]}"; do abi_dirs+=("$(android_abi_dir "$abi")"); done
+    python3 -I "$ROOT/scripts/android/verify_aar.py" "$out" "${abi_dirs[@]}" \
+        || { note "android aar: the packed .aar failed its check (the lines above)"; return 1; }
+
+    rm -rf "$work"
+    say "    -> $out"
+    say "       library org.fola.folamc — a host app depends on it with implementation files('$(basename "$out")')"
+    say "       ABIs: ${abis[*]}  (src/android/AAR.md)"
+}
+
 # ---------------------------------------------------------------------------
 # Run
 # ---------------------------------------------------------------------------
@@ -1702,6 +1889,10 @@ for target in "${TARGETS[@]}"; do
                 say "           (no .apk — the APK stages failed or FOLAMC_ANDROID_LIB_ONLY=1; rerun without it to pack the installer)"
             else
                 say "  android: SKIPPED/FAILED"
+            fi
+            if ls Build/android/FolaMC-*.aar >/dev/null 2>&1; then
+                say "  android library: $(ls Build/android/FolaMC-*.aar | tr '\n' ' ')"
+                say "           a host app depends on it with implementation files('<the .aar>') — src/android/AAR.md"
             fi
             ;;
     esac

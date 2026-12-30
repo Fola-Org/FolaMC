@@ -47,6 +47,7 @@ def draft_steps(doc: dict) -> dict[str, dict]:
 
 STEP_PHRASES = (
     "Check out the patch notes",
+    "Rename the payloads",
     "Stage the patch notes",
     "Create the untagged draft",
 )
@@ -208,11 +209,30 @@ def main(argv: list[str]) -> int:
             ("folamc-linux-universal.zip", "application/octet-stream"),
             ("folamc-mac.dmg", "application/octet-stream"),
             ("folamc-android-arm.apk", "application/octet-stream"),
+            ("folamc-android-arm.aar", "application/octet-stream"),
         ]:
             got = run_asset_type(upload, name)
             if got != expected:
                 problems.append(f"asset_type {name}: expected {expected!r}, got {got!r}")
         check("asset_type: Markdown for patches.md, binary for payloads", problems)
+
+        # ── The rename step: the Android .aar library joins the asset family ─
+        # A downloaded folamc-android-aar artifact (one arm64 .aar) must be
+        # staged as folamc-android-arm.aar, byte for byte.
+        rename = steps.get("Rename the payloads")
+        if rename:
+            with tempfile.TemporaryDirectory() as tmp:
+                checkout = case_checkout(Path(tmp), None)
+                (checkout / "dist" / "folamc-android-aar").mkdir(parents=True)
+                (checkout / "dist" / "folamc-android-aar" / "FolaMC-0.1.1-arm64.aar").write_bytes(b"PK\x05\x06aar")
+                code, log, _ = run_stage(rename, checkout)
+                asset = checkout / "release" / "folamc-android-arm.aar"
+                problems = []
+                if code != 0:
+                    problems.append(f"exit {code}: {log}")
+                if not asset.is_file() or asset.read_bytes() != b"PK\x05\x06aar":
+                    problems.append("release/folamc-android-arm.aar was not staged from the arm64 .aar")
+                check("rename: an arm64 .aar is staged as folamc-android-arm.aar", problems)
 
     print(f"\n{'FAILED' if failures else 'all checks passed'}: {failures} failing group(s)")
     return 1 if failures else 0
