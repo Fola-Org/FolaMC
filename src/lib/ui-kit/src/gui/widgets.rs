@@ -138,11 +138,12 @@ fn version_track_growth(delta: f32) -> f32 {
 ///
 /// - the version line ("v0.1.2 Beta 3") slides in from the left and
 ///   fades up on the fast expressive spring;
-/// - a beat later, the track pill ("(6)") pops in behind it on the
+/// - a beat later, the track pill ("8") pops in behind it on the
 ///   bouncy spring: its padding grows from nothing, so the pill reads
 ///   as scaling up, and the token's overshoot past 1.0 is the jelly.
 ///
-/// `track` arrives already in its display form — "(6)", never "track 6".
+/// `track` arrives as the bare number — "8": the pill is its own
+/// enclosure, so it needs no parentheses (and never "track 6").
 /// `id_prefix` keys the one-shot animations; GPUI drops an element's
 /// animation state once it leaves the tree, so a chip that is rebuilt
 /// (Settings re-opened on its section) plays its entrance again.

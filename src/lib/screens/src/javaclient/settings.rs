@@ -5848,7 +5848,7 @@ impl JavaClientView {
                 .child(folamc_ui_kit::gui::widgets::version_chip(
                     &format!("java-set-update-{SECTION_UPDATE}"),
                     &crate::version::display_version(),
-                    &crate::version::track_label(),
+                    &crate::version::track_number(),
                 )),
         );
         facts = facts.child(info_row(

@@ -108,16 +108,30 @@ pub fn is_beta() -> bool {
 ///
 /// This is the display form only; the updater keeps comparing the bare
 /// [`verid`] number. Every screen that names the running build's track
-/// (the top bar's version chip, Settings ▸ Update, the Beta
-/// confirmations, the CLI) reads this one helper, so the shape cannot
-/// drift between them.
+/// inside a sentence (the Beta confirmations) reads this one helper, so
+/// the shape cannot drift between them; a chip or a card reads
+/// [`track_number`] instead.
+// The display helpers below are read by the screens crate, which compiles
+// this file by path; the binary crate compiles it too and calls none of
+// them, which rustc would otherwise report as dead code here.
+#[allow(dead_code)]
 pub fn track_label() -> String {
     format!("({})", verid())
+}
+
+/// The build's release-track number the way it reads inside a chip, a
+/// pill or a card — the bare number: `8`. A pill is its own enclosure, so
+/// the parentheses [`track_label`] uses in a sentence would only add a
+/// second pair of brackets around the same digits.
+#[allow(dead_code)]
+pub fn track_number() -> String {
+    verid().to_string()
 }
 
 /// The launcher's user-facing version line: the version with its `v`
 /// prefix — `v0.1.2 Beta 3`. The track label is separate
 /// ([`track_label`]) so a screen can place it as its own chip.
+#[allow(dead_code)]
 pub fn display_version() -> String {
     format!("v{}", version())
 }
@@ -246,6 +260,16 @@ mod tests {
             "the track label carries only the number: {label}"
         );
         assert!(!label.to_ascii_lowercase().contains("track"), "got {label}");
+    }
+
+    /// Inside a chip the track is the bare number — the same digits the
+    /// parenthesised label carries, with no brackets and nothing else.
+    #[test]
+    fn track_number_is_the_bare_number() {
+        let number = super::track_number();
+        assert_eq!(number, verid().to_string());
+        assert_eq!(super::track_label(), format!("({number})"));
+        assert!(number.chars().all(|c| c.is_ascii_digit()), "got {number}");
     }
 
     /// The display line is the version behind a `v` — nothing else is

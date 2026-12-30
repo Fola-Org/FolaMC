@@ -5,7 +5,8 @@
 //! 1. **Checking** — "Checking Releases of Release" (or Beta): the
 //!    channel's release page is read under the Material 2 running line.
 //! 2. **List** — every release the channel publishes, newest first, as a
-//!    card on a timeline: its version, its track in parentheses, its
+//!    card on a timeline: its version, its track as a pill with the bare
+//!    number, its
 //!    date, and whether it is the installed build, an update, or the
 //!    latest. The navbar reads Back · Refresh · Update ▾ (one split
 //!    button) — "Update" always installs the newest release; the caret
@@ -1139,10 +1140,20 @@ impl JavaClientView {
                                 .text_color(color(ColorRole::ON_SURFACE))
                                 .child(release.version.clone()),
                         )
+                        // The track as a small tonal pill with the bare
+                        // number — the pill is the enclosure, so there are
+                        // no parentheses around the digits.
                         .child(
-                            m3_type(div(), TypeRole::LabelMedium)
-                                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                                .child(format!("({})", release.verid)),
+                            div()
+                                .px(px(8.0))
+                                .py(px(2.0))
+                                .rounded_full()
+                                .bg(color(ColorRole::SECONDARY_CONTAINER))
+                                .child(
+                                    m3_type(div(), TypeRole::LabelMedium)
+                                        .text_color(color(ColorRole::ON_SECONDARY_CONTAINER))
+                                        .child(release.verid.to_string()),
+                                ),
                         )
                         .child(div().flex_1())
                         .child(

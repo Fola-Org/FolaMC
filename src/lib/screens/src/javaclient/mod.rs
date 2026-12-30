@@ -2137,7 +2137,7 @@ impl JavaClientView {
             .child(folamc_ui_kit::gui::widgets::version_chip(
                 "java-topbar",
                 &crate::version::display_version(),
-                &crate::version::track_label(),
+                &crate::version::track_number(),
             ));
         // QoL 1: a running background download/prepare shows its live status
         // in the empty center of the top bar; a click re-opens its dialog.
