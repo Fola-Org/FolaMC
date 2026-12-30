@@ -723,7 +723,8 @@ pub struct AppearanceSettings {
     /// wallpaper instead.
     #[serde(default)]
     pub background_palettes: bool,
-    /// Where that background comes from: "picture" | "wallpaper".
+    /// Where that background comes from: "picture" | "color" (a colour
+    /// the user picks in Settings ▸ Appearance) | "wallpaper".
     #[serde(default = "default_background_source")]
     pub background_source: String,
     /// The picture the user chose (read for "picture" only).

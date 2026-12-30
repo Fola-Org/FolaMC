@@ -415,6 +415,46 @@ pub fn seed_hex(seed: u32) -> String {
     format!("#{:06x}", seed & 0xff_ffff)
 }
 
+/// A colour from its hue (degrees, 0..360), saturation and value (0..1),
+/// as a seed (`0xrrggbb`) — the colour picker's pad and hue row speak in
+/// these terms.
+pub fn hsv_seed(hue: f32, saturation: f32, value: f32) -> u32 {
+    let hue = ((hue % 360.0) + 360.0) % 360.0;
+    let (s, v) = (saturation.clamp(0.0, 1.0), value.clamp(0.0, 1.0));
+    let (c, x, m) = {
+        let chroma = v * s;
+        let sector = hue / 60.0;
+        let x = chroma * (1.0 - (sector % 2.0 - 1.0).abs());
+        (chroma, x, v - chroma)
+    };
+    let (r, g, b) = match hue as u32 / 60 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let channel = |v: f32| ((v + m) * 255.0).round() as u32;
+    channel(r) << 16 | channel(g) << 8 | channel(b)
+}
+
+/// The hue (degrees, 0..360), saturation and value (0..1) of a seed
+/// colour.
+pub fn seed_hsv(seed: u32) -> (f32, f32, f32) {
+    let channel = |shift: u32| ((seed >> shift) & 0xFF) as f32 / 255.0;
+    let (r, g, b) = (channel(16), channel(8), channel(0));
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let chroma = max - min;
+    let hue = if chroma <= f32::EPSILON {
+        0.0
+    } else {
+        rgb_hue(r, g, b, max, chroma).rem_euclid(360.0)
+    };
+    (hue, if max <= 0.0 { 0.0 } else { chroma / max }, max)
+}
+
 /// Parse `#rrggbb` or `rrggbb`.
 pub fn parse_seed(text: &str) -> Option<u32> {
     let digits = text.trim().trim_start_matches('#');
@@ -482,5 +522,37 @@ mod tests {
         );
         assert_eq!(wallpaper_from_value("'none'"), None);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod hsv_tests {
+    use super::{hsv_seed, seed_hsv};
+
+    /// The picker's corners: a full-value hue, white, black, and a mid
+    /// tone — and the way back.
+    #[test]
+    fn hsv_round_trips_through_a_seed() {
+        assert_eq!(hsv_seed(0.0, 1.0, 1.0), 0xFF0000, "pure red");
+        assert_eq!(hsv_seed(120.0, 1.0, 1.0), 0x00FF00, "pure green");
+        assert_eq!(hsv_seed(240.0, 1.0, 1.0), 0x0000FF, "pure blue");
+        assert_eq!(hsv_seed(0.0, 0.0, 1.0), 0xFFFFFF, "no saturation is white");
+        assert_eq!(hsv_seed(210.0, 0.5, 0.0), 0x000000, "no value is black");
+
+        for (hue, saturation, value) in
+            [(37.0, 0.62, 0.81), (200.0, 0.3, 0.95), (300.0, 0.9, 0.4), (359.0, 1.0, 1.0)]
+        {
+            let seed = hsv_seed(hue, saturation, value);
+            let (back_h, back_s, back_v) = seed_hsv(seed);
+            let hue_gap = (back_h - hue).abs().min(360.0 - (back_h - hue).abs());
+            assert!(hue_gap < 1.5, "hue {hue} came back {back_h} for #{seed:06x}");
+            assert!((back_s - saturation).abs() < 0.02, "saturation {saturation} came back {back_s}");
+            assert!((back_v - value).abs() < 0.01, "value {value} came back {back_v}");
+        }
+        // A grey has no hue; the picker starts it at red.
+        assert_eq!(seed_hsv(0x808080), (0.0, 0.0, 128.0 / 255.0));
+        // Out-of-range input is brought back in.
+        assert_eq!(hsv_seed(360.0, 1.0, 1.0), 0xFF0000);
+        assert_eq!(hsv_seed(-90.0, 1.0, 1.0), 0x8000FF, "-90 is 270: violet");
     }
 }

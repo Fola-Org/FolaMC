@@ -355,6 +355,17 @@ pub(super) struct SettingsState {
     /// found, or not looked for yet). Cached so the render never shells
     /// out to gsettings/xfconf; refreshed by `generate_background_seed`.
     pub wallpaper_path: Option<PathBuf>,
+    /// The colour picker's working colour: hue (degrees), saturation and
+    /// value (0..1). The seed alone cannot carry it — a point on the pad
+    /// must keep its hue, a hue must keep its point.
+    pub color_hsv: (f32, f32, f32),
+    /// The pointer is held on the colour pad.
+    pub color_picking: bool,
+    /// Where the colour pad was last laid out (window coordinates), so a
+    /// pointer position reads as saturation and value.
+    pub color_pad_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
+    /// The picker's hex colour field (created on demand).
+    pub color_hex_input: Option<Entity<InputState>>,
     pub rust_env_input: Option<Entity<InputState>>,
     /// Engine memory + resolution-scale sliders.
     pub rust_mem_slider: Option<Entity<SliderState>>,
@@ -466,6 +477,10 @@ impl SettingsState {
             rust_args_input: None,
             palette_name_input: None,
             wallpaper_path: None,
+            color_hsv: palette::seed_hsv(DEFAULT_BACKGROUND_SEED),
+            color_picking: false,
+            color_pad_bounds: Arc::new(Mutex::new(None)),
+            color_hex_input: None,
             rust_env_input: None,
             rust_mem_slider: None,
             res_scale_slider: None,
@@ -505,6 +520,9 @@ impl SettingsState {
         self.java_test_results = None;
         self.rust_args_input = None;
         self.palette_name_input = None;
+        self.color_hex_input = None;
+        self.color_picking = false;
+        *self.color_pad_bounds.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         self.rust_env_input = None;
         self.rust_mem_slider = None;
         self.res_scale_slider = None;
@@ -516,6 +534,22 @@ impl SettingsState {
 }
 
 // ─── Shared builders ────────────────────────────────────────────────────────
+
+/// Where a pointer sits on the colour pad: across is saturation (0 at the
+/// left edge), down is value (1 at the top edge). A point off the pad reads
+/// as the nearest edge, so a drag that slips stays on the colour.
+fn pad_hsv(position: Point<Pixels>, bounds: Bounds<Pixels>) -> (f32, f32) {
+    let across = |origin: Pixels, extent: Pixels, at: Pixels| -> f32 {
+        if extent <= px(0.0) {
+            return 0.0;
+        }
+        (f32::from(at - origin) / f32::from(extent)).clamp(0.0, 1.0)
+    };
+    (
+        across(bounds.origin.x, bounds.size.width, position.x),
+        1.0 - across(bounds.origin.y, bounds.size.height, position.y),
+    )
+}
 
 /// A labeled Material switch row (M3 "switch list item" anatomy).
 fn switch_row(
@@ -701,13 +735,325 @@ impl JavaClientView {
         }
     }
 
-    /// Pick "picture" or "wallpaper" as the source and regenerate.
-    fn set_background_source(&mut self, source: &str, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.settings.data.appearance.background_source != source {
-            self.settings.data.appearance.background_source = source.to_string();
-            self.save_settings_now(cx);
+    /// Pick "picture", "wallpaper" or "color" as the source. A picture or
+    /// the wallpaper is read at once; a colour is the user's to pick, so
+    /// the palette keeps the colour it has and the picker opens on it.
+    pub(super) fn set_background_source(&mut self, source: &str, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.data.appearance.background_source == source {
+            return;
+        }
+        self.settings.data.appearance.background_source = source.to_string();
+        if source == "color" {
+            // No colour yet (nothing was ever generated): the picker
+            // opens on the launcher's own.
+            if palette::parse_seed(&self.settings.data.appearance.background_seed).is_none() {
+                self.settings.data.appearance.background_seed =
+                    palette::seed_hex(DEFAULT_BACKGROUND_SEED);
+            }
+            self.sync_color_from_seed();
+        }
+        self.save_settings_now(cx);
+        if source != "color" {
             self.generate_background_seed(cx);
         }
+    }
+
+    /// Start the picker from the seed the palette has now (when the picker
+    /// opens, or a colour arrives from anywhere but the picker).
+    fn sync_color_from_seed(&mut self) {
+        let seed = palette::parse_seed(&self.settings.data.appearance.background_seed)
+            .unwrap_or(DEFAULT_BACKGROUND_SEED);
+        self.settings.color_hsv = palette::seed_hsv(seed);
+    }
+
+    /// Paint the palette from a colour of the picker. Every point of a drag
+    /// paints (the theme glides to it); only `commit` — a release, a hue, a
+    /// dice roll — is written to disk.
+    pub(super) fn set_background_color(
+        &mut self,
+        hsv: (f32, f32, f32),
+        commit: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.color_hsv = hsv;
+        let hex = palette::seed_hex(palette::hsv_seed(hsv.0, hsv.1, hsv.2));
+        self.settings.data.appearance.background_seed = hex.clone();
+        step_theme(theme_scheme_of(&self.settings.data), window, cx);
+        // The hex field follows the pointer (its own observer sees the same
+        // colour and stands down).
+        if let Some(input) = self.settings.color_hex_input.clone() {
+            input.update(cx, |state, cx| state.set_value(hex, window, cx));
+        }
+        if commit {
+            self.save_settings_now(cx);
+        }
+    }
+
+    /// The hex field: a whole `#rrggbb` recolours the palette; anything
+    /// shorter is a colour still being typed and waits.
+    pub(super) fn set_background_color_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        let Some(seed) = palette::parse_seed(text) else {
+            return;
+        };
+        if palette::parse_seed(&self.settings.data.appearance.background_seed) == Some(seed) {
+            return;
+        }
+        self.settings.data.appearance.background_seed = palette::seed_hex(seed);
+        self.settings.color_hsv = palette::seed_hsv(seed);
+        let scheme = theme_scheme_of(&self.settings.data);
+        // An observer has no Window; the theme glides in each open one.
+        for handle in cx.windows() {
+            let _ = handle.update(cx, |_, window, cx| step_theme(scheme, window, cx));
+        }
+        self.save_settings_now(cx);
+    }
+
+    /// A press or a drag on the pad: the point under the pointer.
+    pub(super) fn pick_color_at(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(bounds) = *self
+            .settings
+            .color_pad_bounds
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        else {
+            return;
+        };
+        let (saturation, value) = pad_hsv(position, bounds);
+        let hue = self.settings.color_hsv.0;
+        self.set_background_color((hue, saturation, value), false, window, cx);
+    }
+
+    /// The pointer left the pad with the colour still moving: write it.
+    pub(super) fn end_color_pick(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.settings.color_picking) {
+            self.save_settings_now(cx);
+        }
+    }
+
+    /// A hue from the row keeps the pad's point.
+    pub(super) fn set_color_hue(&mut self, hue: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let (_, saturation, value) = self.settings.color_hsv;
+        self.settings.color_picking = false;
+        self.set_background_color((hue, saturation, value), true, window, cx);
+    }
+
+    /// "Surprise me": a full, bright colour from anywhere round the wheel.
+    /// The clock picks it — the launcher has no other dice.
+    fn surprise_color(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ticks = std::time::Instant::now().elapsed().as_nanos() as u64;
+        let mut mixed = ticks ^ 0x9e37_79b9_7f4a_7c15;
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        mixed ^= mixed >> 31;
+        let unit = |shift: u32| ((mixed >> shift) & 0xFFFF) as f32 / 65535.0;
+        let hue = unit(0) * 360.0;
+        let saturation = 0.55 + 0.35 * unit(16);
+        let value = 0.70 + 0.30 * unit(32);
+        self.settings.color_picking = false;
+        self.set_background_color((hue, saturation, value), true, window, cx);
+    }
+
+    /// The colour picker: a saturation/value pad over the chosen hue, a row
+    /// of hues and the hex field. It opens on a spring; the pointer paints
+    /// as it moves, and the hex field takes a colour typed by hand.
+    fn render_color_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let (hue, saturation, value) = self.settings.color_hsv;
+        let picking = self.settings.color_picking;
+        let pad_bounds = self.settings.color_pad_bounds.clone();
+        let pop = folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL;
+
+        // The marker rides the pad at the working colour and swells while
+        // the pointer is held.
+        let marker_anim = gpui_kit::Animation::new(std::time::Duration::from_millis(pop.duration_ms))
+            .with_easing(folamc_ui_kit::xml::motion::easing(pop));
+        let marker = div()
+            .absolute()
+            .left(relative(saturation.clamp(0.0, 1.0)))
+            .top(relative(1.0 - value.clamp(0.0, 1.0)))
+            .size(px(0.0))
+            .child(
+                div()
+                    .id(if picking {
+                        "java-set-color-marker-held"
+                    } else {
+                        "java-set-color-marker"
+                    })
+                    .absolute()
+                    .top(px(-12.0))
+                    .left(px(-12.0))
+                    .rounded_full()
+                    .border_2()
+                    .border_color(gpui_kit::white())
+                    .bg(hex_rgba(palette::hsv_seed(hue, saturation, value), 1.0))
+                    .with_animation(
+                        "java-set-color-marker",
+                        marker_anim,
+                        move |el, delta| {
+                            let size = if picking { 22.0 + 6.0 * delta } else { 28.0 - 6.0 * delta };
+                            el.size(px(size))
+                                .top(px(-size / 2.0))
+                                .left(px(-size / 2.0))
+                        },
+                    ),
+            );
+
+        // The pad: the hue, washed toward white across, toward black down.
+        let pad = div()
+            .id("java-set-color-pad")
+            .debug_selector(|| "java-set-color-pad".into())
+            .relative()
+            .w_full()
+            .h(px(148.0))
+            .flex_shrink_0()
+            .rounded(px(14.0))
+            .overflow_hidden()
+            .border_1()
+            .border_color(color(ColorRole::OUTLINE_VARIANT))
+            .bg(hex_rgba(palette::hsv_seed(hue, 1.0, 1.0), 1.0))
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                    this.settings.color_picking = true;
+                    this.pick_color_at(ev.position, window, cx);
+                    cx.notify();
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_color_pick(cx)),
+            )
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
+                if !this.settings.color_picking {
+                    return;
+                }
+                if ev.dragging() {
+                    this.pick_color_at(ev.position, window, cx);
+                } else {
+                    // Released off the pad: the drag is over.
+                    this.end_color_pick(cx);
+                }
+                cx.notify();
+            }))
+            .child(div().absolute().inset_0().bg(linear_gradient(
+                90.0,
+                linear_color_stop(gpui_kit::white(), 0.0),
+                linear_color_stop(gpui_kit::white().opacity(0.0), 1.0),
+            )))
+            .child(div().absolute().inset_0().bg(linear_gradient(
+                180.0,
+                linear_color_stop(gpui_kit::black().opacity(0.0), 0.0),
+                linear_color_stop(gpui_kit::black(), 1.0),
+            )))
+            .child(marker)
+            .child(canvas(
+                move |bounds, _, _| {
+                    *pad_bounds.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        Some(bounds);
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0());
+
+        // The hue row: every 15°, the nearest one to the working hue
+        // wearing the ring and popping larger.
+        let nearest = ((hue / 15.0).round() as i32 * 15).rem_euclid(360);
+        let mut hues = div().flex().flex_row().items_center().justify_between().w_full();
+        for step in 0..24 {
+            let degrees = (step * 15) as f32;
+            let selected = step * 15 == nearest as usize;
+            hues = hues.child(
+                div()
+                    .id(SharedString::from(format!("java-set-hue-{step}")))
+                    .debug_selector(move || format!("java-set-hue-dot-{step}"))
+                    .cursor_pointer()
+                    .size(px(18.0))
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .justify_center()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.set_color_hue(degrees, window, cx)
+                    }))
+                    .child(
+                        div()
+                            .id(if selected {
+                                SharedString::from(format!("java-set-hue-pop-on-{step}"))
+                            } else {
+                                SharedString::from(format!("java-set-hue-pop-off-{step}"))
+                            })
+                            .rounded_full()
+                            .bg(hex_rgba(palette::hsv_seed(degrees, 1.0, 1.0), 1.0))
+                            .when(selected, |el| {
+                                el.border_2()
+                                    .border_color(color(ColorRole::ON_SURFACE))
+                            })
+                            .with_animation(
+                                "java-set-hue-pop",
+                                gpui_kit::Animation::new(std::time::Duration::from_millis(
+                                    pop.duration_ms,
+                                ))
+                                .with_easing(folamc_ui_kit::xml::motion::easing(pop)),
+                                move |el, delta| {
+                                    let size = if selected {
+                                        14.0 + 6.0 * delta
+                                    } else {
+                                        20.0 - 6.0 * delta
+                                    };
+                                    el.size(px(size.max(0.0)))
+                                },
+                            ),
+                    ),
+            );
+        }
+
+        // The hex field follows the pointer and takes a colour by hand.
+        let hex_input = Self::ensure_settings_input(
+            &mut self.settings.color_hex_input,
+            window,
+            cx,
+            "Hex colour",
+            palette::seed_hex(palette::hsv_seed(hue, saturation, value)),
+            |this, value, cx| this.set_background_color_text(&value, cx),
+        );
+        let hex_row = div().flex().flex_row().items_center().gap(rem(10.0)).child(
+            TextField::new("java-set-color-hex", &hex_input)
+                .label("Hex colour")
+                .w(px(180.0))
+                .variant(TextFieldVariant::Outlined)
+                .shape(TextFieldShape::Rounded),
+        );
+
+        let picker = div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .gap(rem(10.0))
+            .p(rem(10.0))
+            .rounded(px(16.0))
+            .bg(color(ColorRole::SURFACE_CONTAINER))
+            .child(pad)
+            .child(hues)
+            .child(hex_row);
+
+        // The picker unfolds from the source row: its height is clipped,
+        // never re-laid-out, so the page below is pushed as it grows.
+        let unfold = folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL;
+        let unfold_anim =
+            gpui_kit::Animation::new(std::time::Duration::from_millis(unfold.duration_ms))
+                .with_easing(folamc_ui_kit::xml::motion::easing(unfold));
+        div()
+            .id("java-set-color-picker")
+            .debug_selector(|| "java-set-color-picker".into())
+            .overflow_hidden()
+            .max_h(px(0.0))
+            .with_animation("java-set-color-picker-unfold", unfold_anim, |el, delta| {
+                el.max_h(px(480.0 * delta.max(0.0)))
+            })
+            .child(picker)
+            .into_any_element()
     }
 
     /// The file picker for "picture".
@@ -781,6 +1127,7 @@ impl JavaClientView {
                 match seed {
                     Some(seed) => {
                         this.settings.data.appearance.background_seed = palette::seed_hex(seed);
+                        this.sync_color_from_seed();
                         this.settings.status =
                             Some(("Palette generated from the background.".to_string(), false));
                         this.save_settings_now(cx);
@@ -829,6 +1176,7 @@ impl JavaClientView {
         if let Some(p) = self.settings.data.custom_palettes.get(idx).cloned() {
             self.settings.data.appearance.background_palettes = true;
             self.settings.data.appearance.background_seed = p.seed;
+            self.sync_color_from_seed();
             let scheme = theme_scheme_of(&self.settings.data);
             self.save_settings_status(&format!("Palette \u{201c}{}\u{201d} applied.", p.name), cx);
             step_theme(scheme, window, cx);
@@ -2710,18 +3058,20 @@ impl JavaClientView {
 
         // ── Background palettes ──
         let source_view = cx.entity().downgrade();
-        let source_value: SharedString = if background_source == "picture" {
-            "picture".into()
-        } else {
-            "wallpaper".into()
+        let source_value: SharedString = match background_source.as_str() {
+            "picture" => "picture".into(),
+            "color" => "color".into(),
+            _ => "wallpaper".into(),
         };
         let source_row = div().flex().flex_row().items_center().child(
             ConnectedButtonGroup::new("java-set-bg-source", "Take the palette from")
                 .options([
                     ("picture", "A picture"),
+                    ("color", "A colour"),
                     ("wallpaper", "Desktop wallpaper"),
                 ])
                 .icon("picture", button_icon("image"))
+                .icon("color", button_icon("palette"))
                 .icon("wallpaper", button_icon("wallpaper"))
                 .selected(source_value)
                 .disabled(!background_on)
@@ -2749,10 +3099,10 @@ impl JavaClientView {
             }
         };
         // The generated palette's preview: its primary + container, as the
-        // swatches above show theirs.
-        let seed_scheme = gpui_kit_material::color::dynamic::SeedScheme::new(background_seed)
-            .dark(mode == ThemeMode::Dark)
-            .scheme();
+        // swatches above show theirs. It reads the paint as it glides, so a
+        // colour dragged on the pad cross-fades here exactly as it does
+        // across the launcher.
+        let seed_scheme = theme::scheme();
         let seed_primary = hex_rgba(seed_scheme.get(ColorRole::PRIMARY).to_argb() & 0xFF_FFFF, 1.0);
         let seed_container = hex_rgba(
             seed_scheme.get(ColorRole::PRIMARY_CONTAINER).to_argb() & 0xFF_FFFF,
@@ -2760,32 +3110,48 @@ impl JavaClientView {
         );
 
         let mut source_controls = div().flex().flex_col().gap(rem(8.0));
-        if background_source == "picture" {
+        if background_source == "color" {
+            // The user's own colour: the picker takes the picture's place.
+            source_controls = source_controls.child(self.render_color_picker(window, cx));
+        } else {
+            if background_source == "picture" {
+                source_controls = source_controls.child(
+                    div().flex().flex_row().items_center().gap(rem(10.0)).child(
+                        material_button("java-set-bg-choose", ButtonVariant::Outlined)
+                            .icon(button_icon("folder_open"))
+                            .disabled(!background_on)
+                            .child("Choose picture…")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.choose_background_picture(cx)
+                            })),
+                    ),
+                );
+            }
             source_controls = source_controls.child(
-                div().flex().flex_row().items_center().gap(rem(10.0)).child(
-                    material_button("java-set-bg-choose", ButtonVariant::Outlined)
-                        .icon(button_icon("folder_open"))
-                        .disabled(!background_on)
-                        .child("Choose picture…")
-                        .on_click(cx.listener(|this, _, _, cx| this.choose_background_picture(cx))),
-                ),
-            );
-        }
-        source_controls = source_controls
-            .child(
                 m3_type(div(), TypeRole::BodySmall)
                     .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                     .child(picture_label),
-            )
-            .child(
-                div().flex().flex_row().items_center().gap(rem(10.0)).child(
-                    material_button("java-set-bg-regenerate", ButtonVariant::Tonal)
-                        .icon(button_icon("refresh"))
-                        .disabled(!background_on)
-                        .child("Regenerate")
-                        .on_click(cx.listener(|this, _, _, cx| this.generate_background_seed(cx))),
-                ),
             );
+        }
+        // A colour has nothing to regenerate from, so the dice roll a new one.
+        let action_row = if background_source == "color" {
+            div().flex().flex_row().items_center().gap(rem(10.0)).child(
+                material_button("java-set-bg-surprise", ButtonVariant::Tonal)
+                    .icon(button_icon("casino"))
+                    .disabled(!background_on)
+                    .child("Surprise me")
+                    .on_click(cx.listener(|this, _, window, cx| this.surprise_color(window, cx))),
+            )
+        } else {
+            div().flex().flex_row().items_center().gap(rem(10.0)).child(
+                material_button("java-set-bg-regenerate", ButtonVariant::Tonal)
+                    .icon(button_icon("refresh"))
+                    .disabled(!background_on)
+                    .child("Regenerate")
+                    .on_click(cx.listener(|this, _, _, cx| this.generate_background_seed(cx))),
+            )
+        };
+        source_controls = source_controls.child(action_row);
 
         let background_block = div()
             .flex()
@@ -2795,7 +3161,7 @@ impl JavaClientView {
                 cx,
                 "java-set-background-palettes",
                 "Background palettes",
-                "Generate the palette from a picture or the desktop wallpaper. The palette set above is turned off while this is on.",
+                "Generate the palette from a picture, a colour you pick, or the desktop wallpaper. The palette set above is turned off while this is on.",
                 background_on,
                 |this, on, window, cx| {
                     this.set_background_palettes(*on, window, cx);
@@ -2824,10 +3190,10 @@ impl JavaClientView {
                                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                                 .child(format!(
                                     "Generated from {} · {}",
-                                    if background_source == "picture" {
-                                        "the picture"
-                                    } else {
-                                        "the wallpaper"
+                                    match background_source.as_str() {
+                                        "picture" => "the picture",
+                                        "color" => "your colour",
+                                        _ => "the wallpaper",
                                     },
                                     palette::seed_hex(background_seed)
                                 )),
@@ -6260,8 +6626,66 @@ mod tests {
     // NOTE: no `use super::*` here — it would import gpui-kit's custom
     // `test` attribute macro, which then shadows the built-in #[test]
     // (the same note as skin3d.rs).
-    use super::{theme_scheme_of, LauncherSettings};
+    use super::{pad_hsv, theme_scheme_of, LauncherSettings};
+    use gpui_kit::{point, px, Bounds};
     use gpui_kit_material::color::ColorRole;
+
+    #[test]
+    fn a_point_on_the_colour_pad_reads_as_saturation_and_value() {
+        let pad = Bounds {
+            origin: point(px(40.0), px(600.0)),
+            size: gpui_kit::size(px(400.0), px(150.0)),
+        };
+        // The corners: white at the top left, the pure hue at the top
+        // right, black along the bottom.
+        assert_eq!(pad_hsv(point(px(40.0), px(600.0)), pad), (0.0, 1.0));
+        assert_eq!(pad_hsv(point(px(440.0), px(600.0)), pad), (1.0, 1.0));
+        assert_eq!(pad_hsv(point(px(440.0), px(750.0)), pad), (1.0, 0.0));
+        assert_eq!(pad_hsv(point(px(40.0), px(750.0)), pad), (0.0, 0.0));
+        // The middle.
+        let (saturation, value) = pad_hsv(point(px(240.0), px(675.0)), pad);
+        assert!((saturation - 0.5).abs() < 1e-6 && (value - 0.5).abs() < 1e-6);
+
+        // Off the pad: the nearest edge, never a colour off the scale.
+        assert_eq!(pad_hsv(point(px(-50.0), px(900.0)), pad), (0.0, 0.0));
+        assert_eq!(pad_hsv(point(px(900.0), px(10.0)), pad), (1.0, 1.0));
+
+        // A pad not laid out yet (no size) reads as its top-left corner
+        // rather than dividing by zero.
+        let flat = Bounds {
+            origin: point(px(0.0), px(0.0)),
+            size: gpui_kit::size(px(0.0), px(0.0)),
+        };
+        assert_eq!(pad_hsv(point(px(7.0), px(9.0)), flat), (0.0, 1.0));
+    }
+
+    #[test]
+    fn a_picked_colour_is_the_seed_the_palette_comes_from() {
+        let mut settings = LauncherSettings::default();
+        settings.appearance.background_palettes = true;
+        settings.appearance.background_source = "color".into();
+        use crate::launcher::palette;
+        settings.appearance.background_seed =
+            palette::seed_hex(palette::hsv_seed(210.0, 0.7, 0.9));
+        let from_colour = theme_scheme_of(&settings);
+        assert_ne!(
+            from_colour.get(ColorRole::PRIMARY),
+            theme_scheme_of(&LauncherSettings::default()).get(ColorRole::PRIMARY)
+        );
+
+        // The source only says where the seed came from: the same colour
+        // paints the same palette whichever source is chosen.
+        settings.appearance.background_source = "wallpaper".into();
+        assert_eq!(theme_scheme_of(&settings), from_colour);
+
+        // Another colour, another palette.
+        settings.appearance.background_seed =
+            palette::seed_hex(palette::hsv_seed(20.0, 0.8, 0.9));
+        assert_ne!(
+            theme_scheme_of(&settings).get(ColorRole::PRIMARY),
+            from_colour.get(ColorRole::PRIMARY)
+        );
+    }
 
     #[test]
     fn background_palettes_switch_the_scheme_to_the_seed() {

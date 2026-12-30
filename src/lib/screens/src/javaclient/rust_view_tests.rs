@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use gpui_kit::{point, px, size, Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui_kit::{point, px, size, Bounds, Entity, Modifiers, TestAppContext, VisualTestContext};
 
 use super::dialogs::CreatePage;
 use super::modpage::empty_item;
@@ -729,6 +729,126 @@ fn settings_mounts_its_body_one_frame_after_its_shell(cx: &mut TestAppContext) {
         cx.debug_bounds("java-set-theme-swatch-0").is_some(),
         "the body is there on the next frame"
     );
+}
+
+#[gpui_kit::test]
+fn a_colour_of_your_own_paints_the_palette_from_the_picker(cx: &mut TestAppContext) {
+    use crate::launcher::palette;
+    let (view, cx) = open_rust(cx);
+    for _ in 0..3 {
+        draw(cx);
+    }
+    view.update(cx, |view, cx| view.open_settings(1, cx));
+    draw(cx);
+
+    // Choosing "A colour" keeps the colour the palette already has —
+    // there is nothing to read this time; the user picks.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.settings.data.appearance.background_palettes = true;
+            view.settings.data.appearance.background_seed = "#3366cc".into();
+            view.set_background_source("color", window, cx);
+        })
+    });
+    draw(cx);
+    view.read_with(cx, |view, _| {
+        let appearance = &view.settings.data.appearance;
+        assert_eq!(appearance.background_source, "color");
+        assert_eq!(appearance.background_seed, "#3366cc");
+        assert_eq!(view.settings.color_hsv, palette::seed_hsv(0x3366cc));
+    });
+    // Nothing was ever generated: the picker opens on the launcher's own
+    // colour rather than on an empty palette.
+    view.update(cx, |view, _| {
+        view.settings.data.appearance.background_source = "wallpaper".into();
+        view.settings.data.appearance.background_seed = String::new();
+    });
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.set_background_source("color", window, cx))
+    });
+    view.read_with(cx, |view, _| {
+        let seed = palette::parse_seed(&view.settings.data.appearance.background_seed).unwrap();
+        assert_eq!(seed, super::settings::DEFAULT_BACKGROUND_SEED);
+        assert_eq!(view.settings.color_hsv, palette::seed_hsv(seed));
+    });
+
+    // The picker is on the page, closed on its first frame: the spring
+    // then unfolds it, and the pad inside is revealed, never squashed.
+    let first = cx.debug_bounds("java-set-color-picker").expect("the picker");
+    let pad_first = cx.debug_bounds("java-set-color-pad").expect("the pad");
+    assert!(
+        first.size.height < px(24.0),
+        "closed on its first frame: {:?}",
+        first.size
+    );
+    assert!(cx.debug_bounds("java-set-hue-dot-0").is_some());
+    // The spring reads the executor's clock, which a test turns by hand.
+    cx.executor().advance_clock(Duration::from_millis(700));
+    cx.run_until_parked();
+    draw(cx);
+    draw(cx);
+    let open = cx.debug_bounds("java-set-color-picker").expect("the picker");
+    let pad_open = cx.debug_bounds("java-set-color-pad").expect("the pad");
+    assert!(
+        open.size.height > px(200.0),
+        "unfolded once the spring lands: {:?}",
+        open.size
+    );
+    assert_eq!(pad_first.size.height, pad_open.size.height);
+    assert_eq!(pad_open.size.height, px(148.0));
+
+    // A press on the pad's top-right corner is the pure hue at full
+    // brightness: painted at once, the pointer still held.
+    let hue = view.read_with(cx, |view, _| view.settings.color_hsv.0);
+    let pure = palette::seed_hex(palette::hsv_seed(hue, 1.0, 1.0));
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            *view.settings.color_pad_bounds.lock().unwrap() = Some(Bounds {
+                origin: point(px(10.0), px(10.0)),
+                size: size(px(200.0), px(100.0)),
+            });
+            view.settings.color_picking = true;
+            view.pick_color_at(point(px(210.0), px(10.0)), window, cx);
+        })
+    });
+    view.read_with(cx, |view, cx| {
+        assert_eq!(view.settings.data.appearance.background_seed, pure);
+        assert_eq!(view.settings.color_hsv, (hue, 1.0, 1.0));
+        assert!(view.settings.color_picking, "the pointer is still down");
+        let hex = view.settings.color_hex_input.as_ref().expect("the hex field");
+        assert_eq!(hex.read(cx).value(), pure.as_str(), "the hex field follows");
+    });
+    // The release ends the drag.
+    view.update(cx, |view, cx| view.end_color_pick(cx));
+    view.read_with(cx, |view, _| assert!(!view.settings.color_picking));
+
+    // A hue keeps the pad's point; a typed colour moves both; a colour
+    // still being typed changes nothing.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_background_color((120.0, 0.5, 0.75), false, window, cx);
+            view.set_color_hue(300.0, window, cx);
+        })
+    });
+    view.read_with(cx, |view, _| assert_eq!(view.settings.color_hsv, (300.0, 0.5, 0.75)));
+    view.update(cx, |view, cx| {
+        view.set_background_color_text("#00ff00", cx);
+        assert_eq!(view.settings.color_hsv, (120.0, 1.0, 1.0));
+        assert_eq!(view.settings.data.appearance.background_seed, "#00ff00");
+        view.set_background_color_text("#12", cx);
+        view.set_background_color_text("not a colour", cx);
+        assert_eq!(view.settings.data.appearance.background_seed, "#00ff00");
+    });
+
+    // Back to a picture: the picker leaves the page.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.set_background_source("picture", window, cx))
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("java-set-color-pad").is_none());
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.settings.data.appearance.background_source, "picture");
+    });
 }
 
 /// Diagnostic, not a gate: how long opening Settings takes — the click
