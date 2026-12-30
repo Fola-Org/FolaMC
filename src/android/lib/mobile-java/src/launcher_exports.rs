@@ -819,10 +819,10 @@ pub extern "C" fn Java_org_fola_folamc_Launcher_gameStop(
 pub extern "C" fn Java_org_fola_folamc_Launcher_gameSetSurface(
     env: JNIEnv,
     _class: JClass,
-    handle: usize,
+    handle: i64,
 ) -> JString {
     guarded(env, "gameSetSurface", move || {
-        launcher_jni::game_set_surface(handle)
+        launcher_jni::game_set_surface(usize::try_from(handle).unwrap_or(0))
     })
 }
 

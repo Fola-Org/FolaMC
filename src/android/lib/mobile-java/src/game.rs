@@ -462,6 +462,14 @@ pub struct GameSession {
 
 static GAME: Mutex<Option<GameSession>> = Mutex::new(None);
 
+/// Set by `game_stop` while a launch is still preparing: the launching
+/// thread checks it between its steps and gives up before the JVM starts.
+static CANCEL_LAUNCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn launch_cancelled() -> bool {
+    CANCEL_LAUNCH.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// The current session as JSON (the UI's poll): `{"running": bool,
 /// "phase": "launching"|"running"|"exited"|"failed", "rel", "name",
 /// "jre", "log", "renderer_fallback", "message"}`.
@@ -573,6 +581,7 @@ fn game_launch_inner(rel: &str, abi: AndroidAbi, surface: usize) -> Result<()> {
     );
     let profile = launch::load_or_init_profile(&instances, &cfg)?;
 
+    CANCEL_LAUNCH.store(false, std::sync::atomic::Ordering::Release);
     // The session shell exists before anything slow, so the UI can poll
     // from the first moment.
     {
@@ -614,6 +623,9 @@ fn game_launch_thread(rel: &str, abi: AndroidAbi, surface: usize) -> Result<()> 
     // The account: refresh a Microsoft token before online launches, the
     // cached session otherwise (the desktop chain, one call).
     set_phase(|s| s.phase = GamePhase::Launching("Preparing the account…".into()));
+    if launch_cancelled() {
+        bail!("stopped before the game started");
+    }
     let online = launch::internet_online();
     let account = refresh_active_account_blocking().or_else(|refresh_error| {
         active_launch_account(!online).ok_or_else(|| {
@@ -630,6 +642,9 @@ fn game_launch_thread(rel: &str, abi: AndroidAbi, surface: usize) -> Result<()> 
     let content: LaunchContent =
         engine::ensure_launch_content_blocking(&cfg.game_version, abi, None)?;
 
+    if launch_cancelled() {
+        bail!("stopped before the game started");
+    }
     // The desktop's launch self-heal: libraries, asset index, objects.
     set_phase(|s| {
         s.phase = GamePhase::Launching("Checking the game files…".into())
@@ -656,6 +671,9 @@ fn game_launch_thread(rel: &str, abi: AndroidAbi, surface: usize) -> Result<()> 
         s.phase = GamePhase::Launching("Starting the JVM…".into());
     });
 
+    if launch_cancelled() {
+        bail!("stopped before the game started");
+    }
     // The bridge start (and its lifetime) is platform-specific.
     crate::bridge::host_launch(plan, bridge::SurfaceHandle(surface))
 }
@@ -665,11 +683,19 @@ fn game_launch_thread(rel: &str, abi: AndroidAbi, surface: usize) -> Result<()> 
 /// to halt itself; see `bridge.rs` for what that means on each host.
 pub fn game_stop() -> String {
     let guard = GAME.lock().unwrap_or_else(|p| p.into_inner());
-    let running = guard
-        .as_ref()
-        .is_some_and(|s| matches!(s.phase, GamePhase::Running));
+    let state = guard.as_ref().map(|s| match s.phase {
+        GamePhase::Running => 2,
+        GamePhase::Launching(_) => 1,
+        _ => 0,
+    }).unwrap_or(0);
     drop(guard);
-    if !running {
+    if state == 1 {
+        // Still preparing: the launching thread gives up at its next step
+        // (a download in flight finishes first).
+        CANCEL_LAUNCH.store(true, std::sync::atomic::Ordering::Release);
+        return json!({ "ok": true, "note": "stopping" }).to_string();
+    }
+    if state != 2 {
         return json!({ "ok": false, "note": "no game is running" }).to_string();
     }
     match crate::bridge::host_stop() {
