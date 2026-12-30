@@ -922,6 +922,48 @@ pub extern "C" fn Java_org_fola_folamc_Launcher_gameInputState(
     guarded(env, "gameInputState", launcher_jni::game_input_state)
 }
 
+/// `Launcher.rustEngineState()`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_rustEngineState(
+    env: JNIEnv,
+    _class: JClass,
+) -> JString {
+    guarded(env, "rustEngineState", launcher_jni::rust_engine_state)
+}
+
+/// `Launcher.rustEngineInstallStart(version)`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_rustEngineInstallStart(
+    env: JNIEnv,
+    _class: JClass,
+    version: JString,
+) -> JString {
+    let version = unsafe { jstring_to_string(env, version) };
+    guarded(env, "rustEngineInstallStart", move || {
+        launcher_jni::rust_engine_install_start(&version)
+    })
+}
+
+/// `Launcher.rustEngineInstallStatus()`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_rustEngineInstallStatus(
+    env: JNIEnv,
+    _class: JClass,
+) -> JString {
+    guarded(env, "rustEngineInstallStatus", launcher_jni::rust_engine_install_status)
+}
+
+/// `Launcher.rustEngineApk(version)`.
+#[no_mangle]
+pub extern "C" fn Java_org_fola_folamc_Launcher_rustEngineApk(
+    env: JNIEnv,
+    _class: JClass,
+    version: JString,
+) -> JString {
+    let version = unsafe { jstring_to_string(env, version) };
+    guarded(env, "rustEngineApk", move || launcher_jni::rust_engine_apk(&version))
+}
+
 /// `Launcher.engineBundles()` — the Android runtime list for Settings.
 #[no_mangle]
 pub extern "C" fn Java_org_fola_folamc_Launcher_engineBundles(

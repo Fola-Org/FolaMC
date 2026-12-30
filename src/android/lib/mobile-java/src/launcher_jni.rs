@@ -18,7 +18,10 @@
 //! these shims is `src/android/apk/java/org/fola/folamc/Launcher.java` —
 //! keep the class name in sync with the mangled symbols below.
 
+use std::sync::Mutex;
+
 use launcher_core::auth;
+use launcher_core::rust::release;
 use launcher_core::config;
 use launcher_core::data;
 use launcher_core::deps;
@@ -1774,6 +1777,131 @@ pub fn game_input_state() -> String {
         "error": folamc_glbridge::host::shell_last_error(),
     })
     .to_string()
+}
+
+// ---------------------------------------------------------------------------
+// The Rust engine (Horizon) on Android
+// ---------------------------------------------------------------------------
+
+/// The application id of the Android engine build (the dialog's
+/// `ENGINE_PACKAGE`); the build on the engine channel must use it.
+pub const RUST_ENGINE_PACKAGE: &str = "org.fola.horizon";
+
+/// One download in flight or finished, polled by the dialog.
+#[derive(Clone)]
+struct RustInstall {
+    version: String,
+    running: bool,
+    done: u64,
+    total: u64,
+    error: Option<String>,
+}
+
+static RUST_INSTALL: Mutex<Option<RustInstall>> = Mutex::new(None);
+
+/// `Launcher.rustEngineState()` — installed build, newest build on the
+/// channel, and where it comes from.
+pub fn rust_engine_state() -> String {
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let installed_version = release::installed_engines()
+        .ok()
+        .and_then(|engines| engines.first().map(|engine| engine.version.clone()))
+        .unwrap_or_default();
+    let listed = release::list_engine_releases(&cancel);
+    let error = listed.as_ref().err().map(|e| e.to_string()).unwrap_or_default();
+    let latest = listed.unwrap_or_default().into_iter().max_by_key(|r| r.published_at.clone());
+    json!({
+        "installed_version": installed_version,
+        "latest": latest.map(|r| json!({ "version": r.version, "date": r.date, "size": r.size })),
+        "source": release::ANDROID_REPOSITORY,
+        "package": RUST_ENGINE_PACKAGE,
+        "error": error,
+    })
+    .to_string()
+}
+
+/// `Launcher.rustEngineInstallStart(version)` — download, verify and
+/// file the build on a worker thread; the dialog polls the progress.
+pub fn rust_engine_install_start(version: &str) -> String {
+    {
+        let mut guard = RUST_INSTALL.lock().unwrap_or_else(|p| p.into_inner());
+        if guard.as_ref().is_some_and(|s| s.running) {
+            return json!({ "error": "a download is already running" }).to_string();
+        }
+        *guard = Some(RustInstall {
+            version: version.to_string(),
+            running: true,
+            done: 0,
+            total: 0,
+            error: None,
+        });
+    }
+    let wanted = version.to_string();
+    std::thread::Builder::new()
+        .name("folamc-rust-engine".into())
+        .spawn(move || {
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            let result = release::list_engine_releases(&cancel)
+                .and_then(|releases| {
+                    releases
+                        .into_iter()
+                        .find(|r| r.version == wanted)
+                        .ok_or_else(|| anyhow::anyhow!("the channel has no build named {wanted:?}"))
+                })
+                .and_then(|release| {
+                    release::install_engine(
+                        &release,
+                        &|done, total| {
+                            let mut guard = RUST_INSTALL.lock().unwrap_or_else(|p| p.into_inner());
+                            if let Some(snapshot) = guard.as_mut() {
+                                snapshot.done = done;
+                                snapshot.total = total;
+                            }
+                        },
+                        &cancel,
+                    )
+                });
+            let mut guard = RUST_INSTALL.lock().unwrap_or_else(|p| p.into_inner());
+            *guard = Some(RustInstall {
+                version: wanted,
+                running: false,
+                done: guard.as_ref().map(|s| s.done).unwrap_or(0),
+                total: guard.as_ref().map(|s| s.total).unwrap_or(0),
+                error: result.as_ref().err().map(|e| e.to_string()),
+            });
+        })
+        .ok()
+        .map(|_| json!({ "ok": true }).to_string())
+        .unwrap_or_else(|| json!({ "error": "cannot start the download thread" }).to_string())
+}
+
+/// `Launcher.rustEngineInstallStatus()` — the download's polled state.
+pub fn rust_engine_install_status() -> String {
+    let guard = RUST_INSTALL.lock().unwrap_or_else(|p| p.into_inner());
+    match guard.as_ref() {
+        None => json!({ "version": "", "running": false, "done": 0, "total": 0, "error": null }).to_string(),
+        Some(snapshot) => json!({
+            "version": snapshot.version,
+            "running": snapshot.running,
+            "done": snapshot.done,
+            "total": snapshot.total,
+            "error": snapshot.error,
+        })
+        .to_string(),
+    }
+}
+
+/// `Launcher.rustEngineApk(version)` — the verified APK of an installed
+/// build, in the app's private folder.
+pub fn rust_engine_apk(version: &str) -> String {
+    match release::installed_engine(version) {
+        Ok(Some(engine)) => match engine.android_apk() {
+            Some(apk) => json!({ "apk": apk.to_string_lossy() }).to_string(),
+            None => json!({ "error": format!("build {version} is not a whole Android build") }).to_string(),
+        },
+        Ok(None) => json!({ "error": format!("build {version} is not installed") }).to_string(),
+        Err(e) => json!({ "error": e.to_string() }).to_string(),
+    }
 }
 
 /// `Launcher.engineBundles()` — Settings ▸ Java's Android runtime list.

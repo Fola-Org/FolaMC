@@ -324,6 +324,26 @@ public final class Launcher {
     /** {grabbed, window, error} — whether the game holds the mouse, whether the host has a window, and the last EGL diagnostic. */
     public static native String gameInputState();
 
+    // ── the Rust engine (Horizon) on this device ─────────────────────
+    // The Rust edition arrives as a signed, installable Android build:
+    // the engine downloads and verifies it into the app's private
+    // folder; Android's package installer sets it up and Open starts it.
+
+    /**
+     * {installed_version, latest: {version, date, size} | null, source,
+     * package, error} — what is installed and what the channel offers.
+     */
+    public static native String rustEngineState();
+
+    /** Start downloading and verifying build {@code version} (polled with {@link #rustEngineInstallStatus()}). */
+    public static native String rustEngineInstallStart(String version);
+
+    /** {version, running, done, total, error} — the download's progress. */
+    public static native String rustEngineInstallStatus();
+
+    /** {apk} — the verified APK of an installed build, in the private folder. */
+    public static native String rustEngineApk(String version);
+
     /**
      * {bundles:[{id, version, installed, size_mib, needed_for,
      * download_mib}]} — the Android JVM runtimes for Settings ▸ Java.

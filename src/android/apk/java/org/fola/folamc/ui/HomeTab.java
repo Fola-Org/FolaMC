@@ -333,6 +333,60 @@ public final class HomeTab extends FrameLayout {
             status.setLineSpacing(Ui.dp(activity, 2), 1f);
             engineCard.addView(status, Ui.linear(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            // The Rust engine beside the Java one: Horizon as a separate
+            // Android app, downloaded, verified and installed from here.
+            TextView divider = new TextView(activity);
+            divider.setBackgroundColor(theme.surfaceHigh);
+            LinearLayout.LayoutParams dividerLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 1));
+            dividerLp.topMargin = Ui.dp(activity, 10);
+            dividerLp.bottomMargin = Ui.dp(activity, 10);
+            engineCard.addView(divider, dividerLp);
+            LinearLayout rustRow = Ui.row(activity);
+            TextView rustName = Ui.text(activity, "Rust engine · Horizon",
+                    14, theme.onBackground, true);
+            rustRow.addView(rustName, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView manage = Ui.text(activity, "Manage", 13, theme.primary, true);
+            rustRow.addView(manage, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+            engineCard.addView(rustRow, Ui.linear(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            final TextView rustStatus = Ui.text(activity, "Checking this device…",
+                    12, theme.onSurfaceVariant, false);
+            engineCard.addView(rustStatus, Ui.linear(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            View.OnClickListener open = new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    new org.fola.folamc.ui.dialogs.RustEngineDialog(activity).show();
+                    FolaApp.get().call(new FolaApp.LauncherCall<String>() {
+                        @Override
+                        public String run() {
+                            return Launcher.rustEngineState();
+                        }
+                    }, new FolaApp.Ui<String>() {
+                        @Override
+                        public void onUi(String json) {
+                            paintRustStatus(rustStatus, json);
+                        }
+                    });
+                }
+            };
+            manage.setOnClickListener(open);
+            rustName.setOnClickListener(open);
+            FolaApp.get().call(new FolaApp.LauncherCall<String>() {
+                @Override
+                public String run() {
+                    return Launcher.rustEngineState();
+                }
+            }, new FolaApp.Ui<String>() {
+                @Override
+                public void onUi(String json) {
+                    paintRustStatus(rustStatus, json);
+                }
+            });
         } catch (Throwable missing) {
             TextView status = Ui.text(activity,
                     "Native library not loaded \u2014 the APK is missing "
@@ -341,6 +395,24 @@ public final class HomeTab extends FrameLayout {
             status.setLineSpacing(Ui.dp(activity, 2), 1f);
             engineCard.addView(status, Ui.linear(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+    }
+
+    /** The Rust engine line: the installed build, or what the channel offers. */
+    static void paintRustStatus(TextView view, String json) {
+        try {
+            org.json.JSONObject state = new org.json.JSONObject(json);
+            String installed = state.optString("installed_version", "");
+            if (!installed.isEmpty()) {
+                view.setText("Installed: " + installed);
+                return;
+            }
+            org.json.JSONObject latest = state.optJSONObject("latest");
+            view.setText(latest == null
+                    ? "No Android build is published on the engine channel yet."
+                    : "Not installed · " + latest.optString("version", "") + " is available");
+        } catch (Exception e) {
+            view.setText("The engine state could not be read.");
         }
     }
 
