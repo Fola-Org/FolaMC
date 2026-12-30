@@ -790,36 +790,80 @@ impl JavaClientView {
                 None
             };
             let label = software.label();
-            cards = cards.child(
-                MaterialCard::new(
-                    SharedString::from(format!("java-server-sw-{}", software.slug()).leak()),
-                    CardVariant::Filled,
-                )
-                .selected(selected)
-                .rounded(px(16.0))
-                .px(rem(14.0))
-                .py(rem(10.0))
-                .accessibility_label(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(wizard) = this.server_wizard.as_mut() {
-                        wizard.pick_software(software);
-                    }
-                    this.open_menu = None;
-                    cx.notify();
-                }))
-                .child(
-                    div().flex().flex_col().gap(rem(2.0)).child(
-                        m3_type(div(), TypeRole::LabelLarge)
-                            .text_color(color(ColorRole::ON_SURFACE))
-                            .child(label),
-                    ).when_some(state, |col, state| {
+            let slug = software.slug();
+            // The card: a column of the label and its state line. The kit's
+            // selected card draws its check-circle at the top-end corner (24
+            // px, 8 px from the edge), so every card keeps that corner
+            // clear — the end padding holds the check's room whether or not
+            // it shows — and the label never wraps or clips: the card takes
+            // its label's width and never shrinks in the wrapping row.
+            let card = MaterialCard::new(
+                SharedString::from(format!("java-server-sw-{}", software.slug()).leak()),
+                CardVariant::Filled,
+            )
+            .selected(selected)
+            .rounded(px(16.0))
+            .pl(rem(14.0))
+            .pr(px(40.0))
+            .pt(rem(10.0))
+            .pb(rem(10.0))
+            .min_h(px(56.0))
+            .flex_shrink_0()
+            .accessibility_label(label)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(wizard) = this.server_wizard.as_mut() {
+                    wizard.pick_software(software);
+                }
+                this.open_menu = None;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .gap(rem(2.0))
+                    .child(
+                        m3_type(
+                            div()
+                                .whitespace_nowrap()
+                                .debug_selector(move || format!("java-server-sw-label-{slug}")),
+                            TypeRole::LabelLarge,
+                        )
+                        .text_color(color(ColorRole::ON_SURFACE))
+                        .child(label),
+                    )
+                    .when_some(state, |col, state| {
                         col.child(
-                            m3_type(div(), TypeRole::LabelSmall)
+                            m3_type(div().whitespace_nowrap(), TypeRole::LabelSmall)
                                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                                 .child(state),
                         )
                     }),
-                ),
+            );
+            // Motion: a card that becomes the selection gives a small
+            // jelly pop — its padding swells past the resting value on the
+            // bouncy easing and springs back. The wrapper's id carries the
+            // selected state, so the pop replays on every change of it.
+            cards = cards.child(
+                div()
+                    .id(SharedString::from(format!("java-server-sw-pop-{slug}-{selected}").leak()))
+                    .debug_selector(move || format!("java-server-sw-card-{slug}"))
+                    .with_animation(
+                        "java-server-sw-pop",
+                        gpui_kit::Animation::new(std::time::Duration::from_millis(360)).with_easing(
+                            folamc_ui_kit::xml::motion::easing(
+                                folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL,
+                            ),
+                        ),
+                        |el, delta| {
+                            // Only the overshoot moves anything: the card
+                            // rests at 0 and swells while the easing is past 1.
+                            let swell = (delta - 1.0).max(0.0) * 10.0;
+                            el.pt(px(swell)).pb(px(swell))
+                        },
+                    )
+                    .child(card),
             );
         }
 
@@ -906,9 +950,12 @@ impl JavaClientView {
                                 .child(
                                     m3_type(div().flex_1(), TypeRole::BodyLarge)
                                         .text_color(color(ColorRole::ON_SURFACE))
-                                        .child(wizard.loader_version.clone().unwrap_or_else(|| {
-                                            "Modloader version".to_string()
-                                        })),
+                                        // The loader's name with its build, as the
+                                        // instance dialog shows an engine's: "Fabric 0.16.14".
+                                        .child(match &wizard.loader_version {
+                                            Some(build) => format!("{} {build}", wizard.software.label()),
+                                            None => format!("{} version", wizard.software.label()),
+                                        })
                                 )
                                 .child(button_icon("expand_more")),
                         );
@@ -917,7 +964,7 @@ impl JavaClientView {
                     .items(loader_versions.iter().map(|version| {
                         let picked = version.clone();
                         let selected = Some(picked.clone()) == wizard.loader_version;
-                        MaterialMenuItem::new(picked.clone())
+                        MaterialMenuItem::new(format!("{} {picked}", wizard.software.label()))
                             .selected(selected)
                             .leading(button_icon("extension"))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -943,7 +990,7 @@ impl JavaClientView {
                         .child(
                             m3_type(div(), TypeRole::LabelLarge)
                                 .text_color(color(ColorRole::ON_SURFACE))
-                                .child("Modloader version"),
+                                .child(format!("{} version", wizard.software.label())),
                         )
                         .child(lv_popup),
                 )

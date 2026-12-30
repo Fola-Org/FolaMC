@@ -222,6 +222,35 @@ fn the_horizon_control_draws_two_fields_and_the_engine_waits_for_a_game_version(
     });
 }
 
+/// The Create server dialog's software cards. On the selected card the
+/// kit draws its check-circle at the top-end corner; the label stays
+/// inside the card and clear of that corner, on one line.
+#[gpui_kit::test]
+fn a_selected_server_software_card_keeps_its_label_clear_of_its_check(cx: &mut TestAppContext) {
+    let (view, cx) = open_rust(cx);
+    view.update(cx, |view, cx| {
+        // The wizard is painted from the Servers tab.
+        view.selected_nav = 5;
+        view.open_server_wizard(cx);
+    });
+    draw(cx);
+    view.read_with(cx, |view, _| {
+        let wizard = view.server_wizard.as_ref().unwrap();
+        assert!(wizard.software == crate::launcher::server::ServerSoftware::Vanilla);
+    });
+    let label = cx.debug_bounds("java-server-sw-label-vanilla");
+    let card = cx.debug_bounds("java-server-sw-card-vanilla");
+    assert!(label.is_some() && card.is_some(), "label {label:?} card {card:?}");
+    let (label, card) = (label.unwrap(), card.unwrap());
+    // The kit draws the selected card's check-circle in the 32 px nearest
+    // the card's top-end corner (24 px, 8 px from the edge): the label
+    // ends clear of that corner, starts inside the card, and fits its height.
+    let free = f32::from(card.right() - label.right());
+    assert!(free >= 36.0, "only {free} px between the label and the check's corner: {label:?} in {card:?}");
+    assert!(label.left() >= card.left(), "the label starts outside the card: {label:?} in {card:?}");
+    assert!(label.bottom() <= card.bottom(), "the label leaves the card: {label:?} in {card:?}");
+}
+
 #[gpui_kit::test]
 fn the_update_popup_floats_over_the_launcher_and_forgets_what_it_held(cx: &mut TestAppContext) {
     let (view, cx) = open_rust(cx);
