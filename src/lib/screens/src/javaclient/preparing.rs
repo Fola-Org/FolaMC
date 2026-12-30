@@ -2193,6 +2193,24 @@ impl JavaClientView {
         close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.dialog_layer_with(enter_id, surface, close, true, cx)
+    }
+
+    /// [`Self::dialog_layer`], for a surface that an outer motion places:
+    /// the scrim fades in as always, but the surface neither rises nor
+    /// fades of its own accord (`enter` is false) — the caller's motion
+    /// says where it is and how much of it shows. The element and its
+    /// animation id are the same as the entering layer's, so a surface that
+    /// starts placed and is later handed to the entering layer does not
+    /// replay an entrance.
+    pub(super) fn dialog_layer_with(
+        &self,
+        enter_id: &'static str,
+        surface: impl IntoElement,
+        close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        enter: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         // Scrim fade: the fast-effects token, like the kit's overlay fade.
         let fade_token = folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_EFFECTS;
         let fade = gpui_kit::Animation::new(std::time::Duration::from_millis(
@@ -2234,8 +2252,12 @@ impl JavaClientView {
                     .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                     .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_mouse_move(|_, _, cx| cx.stop_propagation())
-                    .with_animation(enter_id, rise, |el, d| {
-                        el.opacity(d.clamp(0.0, 1.0)).mt(px(28.0 * (1.0 - d)))
+                    .with_animation(enter_id, rise, move |el, d| {
+                        if enter {
+                            el.opacity(d.clamp(0.0, 1.0)).mt(px(28.0 * (1.0 - d)))
+                        } else {
+                            el
+                        }
                     })
                     .child(surface),
             )

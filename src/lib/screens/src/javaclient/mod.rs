@@ -1889,9 +1889,7 @@ impl JavaClientView {
             if !job.build_panel.is_settled() {
                 animating = true;
             }
-            if matches!(job.phase, JobPhase::Sinking | JobPhase::Rising)
-                || (job.phase == JobPhase::Open && job.returning)
-            {
+            if matches!(job.phase, JobPhase::Sinking | JobPhase::Rising) {
                 if job.settle(now) {
                     // Landed in the pill: it gulps once.
                     if job.phase == JobPhase::Background {
@@ -3915,7 +3913,7 @@ impl Render for JavaClientView {
         let shows_rust_job =
             !shows_java_jobs && self.rust_job.as_ref().is_some_and(RustJob::dialog_shown);
         let rust_job_dialog = if shows_rust_job {
-            self.render_rust_job_dialog(cx)
+            self.render_rust_job_dialog(window, cx)
         } else {
             div().into_any_element()
         };

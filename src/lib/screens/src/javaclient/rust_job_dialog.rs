@@ -2,7 +2,7 @@
 //! wrong with Retry. While a build-capable job is running, its Status Menu can
 //! sit beside a live Build Status panel with the builder's own output.
 
-use super::rust_job::{step_rows, JobKind, JobPhase, JobProgress, JobStep, Question, RustJob};
+use super::rust_job::{step_rows_at, JobKind, JobPhase, JobProgress, JobStep, Question, RustJob};
 use super::*;
 use gpui_kit::component::scroll::ScrollableElement;
 
@@ -20,7 +20,11 @@ const BUILD_LOG_SHOWN: usize = 100;
 const BUILD_PANEL_HEIGHT: f32 = 520.0;
 
 impl JavaClientView {
-    pub(super) fn render_rust_job_dialog(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_rust_job_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let now_ms = self.now_ms();
         let Some(job) = self.rust_job.as_ref() else {
             return div().into_any_element();
@@ -33,6 +37,9 @@ impl JavaClientView {
         let is_running = job.running;
         let is_cancelling = job.link.is_cancelled();
         let involves_build = job.involves_build();
+        // On its way up out of the pill the popup is revealed through a
+        // window that grows from the pill's bounds (see `rising_surface`).
+        let rising = job.phase == JobPhase::Rising;
         // The panel is asked for (`show_build`) and reveals on its spring:
         // while the spring is between its ends the panel is on its way in
         // or out, so it stays mounted until it has fully left.
@@ -159,7 +166,82 @@ impl JavaClientView {
             )
             .absolute()
             .inset_0());
-        self.dialog_layer("rust-job-dialog", tracked, Self::close_rust_job, cx)
+        let tracked: AnyElement = tracked.into_any_element();
+        // The layer's own entrance stays out of the reveal (the reveal is
+        // the motion).
+        let surface = if rising {
+            self.rising_surface(tracked, window.viewport_size())
+        } else {
+            tracked
+        };
+        self.dialog_layer_with("rust-job-dialog", surface, Self::close_rust_job, !rising, cx)
+    }
+
+    /// The popup on its way out of the pill. The popup is laid out once,
+    /// at its own place and size; what travels is the window it is seen
+    /// through, which grows from the pill's bounds to the popup's on the
+    /// bouncy spring (its corners rounding from the pill's to the
+    /// popup's), carrying the popup's surface colour and edge. The popup's
+    /// content fades in over the last stretch of the travel, so the window
+    /// reads as the pill unfolding into the popup, not as a dialog sliding
+    /// down from the top bar. When the spring settles the window is the
+    /// popup's own bounds and the plain layer takes over without a seam.
+    fn rising_surface(&self, popup: AnyElement, viewport: Size<Pixels>) -> AnyElement {
+        let Some(job) = self.rust_job.as_ref() else {
+            return popup;
+        };
+        let (dialog, pill) = match (
+            self.job_dialog_bounds.lock().ok().and_then(|b| *b),
+            self.job_pill_bounds.lock().ok().and_then(|b| *b),
+        ) {
+            (Some(dialog), Some(pill)) => (dialog, pill),
+            // Never drawn at its own bounds in this session: nothing to
+            // grow towards; the popup is simply there.
+            _ => return popup,
+        };
+        // The spring's raw value: it travels past 0 as it lands (the
+        // bounce), and the window grows a touch past the popup then.
+        let u = job.phase_t.value;
+        let between = |a: f32, b: f32| a + (b - a) * u;
+        let (x, y) = (
+            between(f32::from(dialog.origin.x), f32::from(pill.origin.x)),
+            between(f32::from(dialog.origin.y), f32::from(pill.origin.y)),
+        );
+        let (w, h) = (
+            between(f32::from(dialog.size.width), f32::from(pill.size.width)).max(0.0),
+            between(f32::from(dialog.size.height), f32::from(pill.size.height)).max(0.0),
+        );
+        let radius = between(28.0f32, 18.0f32).max(0.0);
+        let shown = ((1.0 - u) / 0.5).clamp(0.0, 1.0);
+        div()
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .w(px(w))
+            .h(px(h))
+            .rounded(px(radius))
+            .overflow_hidden()
+            .debug_selector(|| "rust-job-reveal".into())
+            .bg(color(ColorRole::SURFACE_CONTAINER_HIGH))
+            .border_1()
+            .border_color(color(ColorRole::OUTLINE_VARIANT))
+            .child(
+                // The popup, placed exactly where the plain layer places it
+                // (centred in the window): the window-sized box is offset
+                // back by the reveal window's own position.
+                div()
+                    .absolute()
+                    .left(px(-x))
+                    .top(px(-y))
+                    .w(viewport.width)
+                    .h(viewport.height)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .opacity(shown)
+                    .child(popup),
+            )
+            .into_any_element()
     }
 
     /// Toggle the right-hand Build Status panel for the active job. The
@@ -181,12 +263,12 @@ impl JavaClientView {
         cx.notify();
     }
 
-    /// The popup's ghost while it travels between the dialog and the top
-    /// bar's pill: a surface that moves, shrinks and rounds from the
-    /// popup's bounds to the pill's on the spatial spring (or back). It
-    /// keeps the popup's colour until the last stretch, then fades into
-    /// the pill; rising, it fades out of the pill and, near the end, into
-    /// the popup that mounts to take over. The scrim fades with it.
+    /// The popup's ghost while it sinks into the top bar's pill: a surface
+    /// that moves, shrinks and rounds from the popup's bounds to the
+    /// pill's on the spatial spring. It keeps the popup's colour until the
+    /// last stretch, then fades into the pill; the scrim fades with it.
+    /// (On the way back up the mounted popup itself travels — see
+    /// `rising_surface`.)
     pub(super) fn render_rust_job_ghost(&self) -> AnyElement {
         let empty = || div().into_any_element();
         let Some(job) = self.rust_job.as_ref().filter(|job| job.ghost_shown()) else {
@@ -207,16 +289,8 @@ impl JavaClientView {
         let h = between(f32::from(dialog.size.height), f32::from(pill.size.height));
         // The popup's 28 px corners become the pill's 18 px.
         let radius = between(28.0f32, 18.0f32);
-        let (opacity, scrim) = match job.phase {
-            // Sinking: solid until the last stretch, then into the pill.
-            JobPhase::Sinking => (1.0 - ((u - 0.65) / 0.35).clamp(0.0, 1.0), 1.0 - u),
-            // Rising: out of the pill, then into the mounting popup.
-            _ => {
-                let out_of_pill = ((1.0 - u) / 0.4).clamp(0.0, 1.0);
-                let into_popup = (u / 0.25).clamp(0.0, 1.0);
-                (out_of_pill * into_popup, out_of_pill)
-            }
-        };
+        // Sinking: solid until the last stretch, then into the pill.
+        let (opacity, scrim) = (1.0 - ((u - 0.65) / 0.35).clamp(0.0, 1.0), 1.0 - u);
         div()
             .absolute()
             .inset_0()
@@ -402,7 +476,10 @@ fn job_title(job: &RustJob) -> String {
 }
 
 fn job_body(job: &RustJob, now_ms: f64) -> Div {
-    let steps = step_rows(job.kind, &job.link.progress(), job.error.as_deref());
+    // The step, its fraction and its message — not the whole progress,
+    // which would copy every build line the job has kept, each frame.
+    let summary = job.link.summary();
+    let steps = step_rows_at(job.kind, summary.step, summary.fraction, &summary.message, job.error.as_deref());
     div()
         .flex()
         .flex_col()

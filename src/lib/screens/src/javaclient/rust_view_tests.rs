@@ -122,6 +122,55 @@ fn a_hidden_job_comes_back_with_its_question(cx: &mut TestAppContext) {
     assert!(!link.is_cancelled());
 }
 
+/// The popup rises out of the pill: after "Continue in background" sank
+/// it, a click on the pill mounts the popup from the first frame and
+/// reveals it through a window that starts no smaller than the pill and
+/// ends as the popup itself.
+#[gpui_kit::test]
+fn a_popup_rises_out_of_the_pill_mounted_from_the_first_frame(cx: &mut TestAppContext) {
+    let (view, cx) = open_rust(cx);
+    view.update(cx, |view, _| view.rust_job = Some(RustJob::new(JobKind::Play, "pack", "Pack", 0.0)));
+    draw(cx);
+    draw(cx);
+    view.update(cx, |view, cx| view.close_rust_job(cx));
+    // The sink plays out.
+    for _ in 0..80 {
+        draw(cx);
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    let (pill, popup) = view.read_with(cx, |view, _| {
+        assert_eq!(view.rust_job.as_ref().unwrap().phase, JobPhase::Background);
+        (
+            *view.job_pill_bounds.lock().unwrap(),
+            *view.job_dialog_bounds.lock().unwrap(),
+        )
+    });
+    let (pill, popup) = (pill.expect("the pill was painted"), popup.expect("the popup was painted"));
+
+    view.update(cx, |view, cx| view.reopen_background(cx));
+    view.read_with(cx, |view, _| {
+        let job = view.rust_job.as_ref().unwrap();
+        assert_eq!(job.phase, JobPhase::Rising);
+        assert!(job.dialog_shown(), "the popup is mounted from the first frame of the rise");
+    });
+    draw(cx);
+    let reveal = cx.debug_bounds("rust-job-reveal").expect("the revealing window is on screen");
+    let grew = f32::from(reveal.size.width) >= f32::from(pill.size.width);
+    let not_yet = f32::from(reveal.size.width) <= f32::from(popup.size.width) + 48.0;
+    assert!(grew && not_yet, "the window {reveal:?} between the pill {pill:?} and the popup {popup:?}");
+
+    for _ in 0..120 {
+        draw(cx);
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    view.read_with(cx, |view, _| {
+        let job = view.rust_job.as_ref().unwrap();
+        assert_eq!(job.phase, JobPhase::Open, "the rise came home");
+        assert!(job.dialog_shown());
+    });
+    assert!(cx.debug_bounds("rust-job-reveal").is_none(), "the plain popup took over");
+}
+
 #[gpui_kit::test]
 fn a_job_in_the_pill_wakes_the_client_only_when_it_moved(cx: &mut TestAppContext) {
     let (view, cx) = open_rust(cx);
