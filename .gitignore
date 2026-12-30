@@ -16,6 +16,7 @@
 # …and the Android AAR check (scripts/android), which build.sh runs on the
 # .aar it packs.
 !scripts/android/verify_aar.py
+!scripts/android/lwjgl_contract.py
 
 # OS clutter
 .DS_Store

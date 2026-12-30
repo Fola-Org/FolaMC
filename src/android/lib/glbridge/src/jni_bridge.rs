@@ -477,7 +477,7 @@ pub unsafe fn register_natives(env: JNIEnv) -> Vec<String> {
 
 /// A static entry: `(name, signature, address)`; [`native_methods`]
 /// turns a table into the `JNINativeMethod` array JNI takes.
-type NativeEntry = (&'static std::ffi::CStr, &'static std::ffi::CStr, usize);
+pub type NativeEntry = (&'static std::ffi::CStr, &'static std::ffi::CStr, usize);
 
 
 fn native_methods(entries: &[NativeEntry]) -> Vec<NativeMethod> {
@@ -493,7 +493,8 @@ fn native_methods(entries: &[NativeEntry]) -> Vec<NativeMethod> {
 
 /// The three classes and every native this host implements, in the
 /// component's own signatures.
-fn native_tables() -> [(&'static std::ffi::CStr, Vec<NativeEntry>); 3] {
+/// The three classes and their natives, for the contract test.
+pub fn native_tables() -> [(&'static std::ffi::CStr, Vec<NativeEntry>); 3] {
     [
     (
         c"org/lwjgl/glfw/GLFW",
