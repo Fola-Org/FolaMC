@@ -57,6 +57,11 @@ pub const RELEASE_REPO: &str = "Fola-Org/FolaAssets";
 /// The repo whose release page IS the Beta channel.
 pub const BETA_REPO: &str = "Fola-Org/FolaAssets-BETA";
 
+/// The repository's `NOTICE` file — the third-party components and their
+/// licences, as plain text. The update popup's Notice reads THIS, never a
+/// release page's own body.
+pub const NOTICE_URL: &str = "https://raw.githubusercontent.com/Fola-Org/FolaMC/main/NOTICE";
+
 /// The repo base the LEGACY repo-relative artifact paths are relative to.
 /// Release assets carry absolute `browser_download_url`s today; the base
 /// stays as the fallback for a caller still holding a repo-relative path
@@ -138,6 +143,37 @@ impl UpdateChannel {
         format!("https://raw.githubusercontent.com/{}/main/", self.repo())
     }
 
+    /// The channel a build belongs to: Beta for a Beta build, Release for
+    /// every other — the line whose `patches.md` the running build's notes
+    /// download from when its release is not in the loaded list.
+    pub fn of_build(beta: bool) -> Self {
+        if beta {
+            Self::Beta
+        } else {
+            Self::Release
+        }
+    }
+
+    /// The tag a channel publishes release number `verid` under — `r7` on
+    /// FolaAssets, `b7` on FolaAssets-BETA: the letter names the channel,
+    /// the NUMBER is the id [`parse_tag_id`] reads back.
+    pub fn release_tag(self, verid: u64) -> String {
+        format!("{}{verid}", if self.is_beta() { 'b' } else { 'r' })
+    }
+
+    /// Where a channel's release `verid` publishes its patch notes
+    /// ([`PATCHES_ASSET`]) when the release itself is not in hand — the
+    /// tag-based asset URL, the same address
+    /// [`UpdateRelease::patches_notes_url`] falls back to for a listed
+    /// release.
+    pub fn patches_notes_url_for(self, verid: u64) -> String {
+        format!(
+            "https://github.com/{}/releases/download/{}/{PATCHES_ASSET}",
+            self.repo(),
+            self.release_tag(verid)
+        )
+    }
+
     /// From a channel name anywhere (update.info's `CHANNEL` leaf) —
     /// anything unknown reads as [`UpdateChannel::Release`].
     pub fn parse(name: &str) -> Self {
@@ -179,8 +215,9 @@ pub struct UpdateRelease {
     /// only). `None` for a release GitHub dates as unknown.
     pub date_added: Option<String>,
     /// The release's notes as written on its GitHub page (the release's
-    /// `body`) — the "Notice" the update popup shows beside the patch
-    /// notes. Empty when none were written.
+    /// `body`) — GitHub's own text, kept for anyone who wants it. It is
+    /// NOT the launcher's Notice, which is the repository's `NOTICE`
+    /// ([`NOTICE_URL`]). Empty when none were written.
     pub body: String,
     /// The release's assets, in file order: `(asset name,
     /// browser_download_url)`. [`artifact_for`] picks THIS platform's
@@ -216,13 +253,6 @@ impl UpdateRelease {
                 self.tag
             ),
         }
-    }
-
-    /// The release's notice — its GitHub notes, trimmed — when it wrote
-    /// any.
-    pub fn notice(&self) -> Option<&str> {
-        let body = self.body.trim();
-        (!body.is_empty()).then_some(body)
     }
 }
 
@@ -327,9 +357,9 @@ fn collect_releases(list: &[Value]) -> UpdateIndex {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        // The release's own notes — the "Notice" the popup shows. The
-        // Build workflow's draft notes are replaced by a human before
-        // publishing, so an untouched draft body is simply what it says.
+        // The release's own notes, kept as GitHub carries them. The
+        // launcher shows none of them as a notice — its Notice is the
+        // repository's NOTICE file (NOTICE_URL).
         let body = entry
             .get("body")
             .and_then(Value::as_str)
@@ -1625,7 +1655,7 @@ mod tests {
     }
 
     #[test]
-    fn releases_keep_their_tag_and_their_notes() {
+    fn releases_keep_their_tag_and_resolve_their_patch_notes() {
         let page = r###"[
           {
             "tag_name": "b6",
@@ -1650,17 +1680,18 @@ mod tests {
         let index = parse_releases(page);
         let b6 = index.find(6).expect("b6");
         assert_eq!(b6.tag, "b6");
-        assert_eq!(b6.notice(), Some("## What changed\n\n- the running line"));
+        // The body rides along as GitHub wrote it — it is never the
+        // launcher's Notice (that is NOTICE_URL).
+        assert_eq!(b6.body, "## What changed\n\n- the running line\n");
         assert_eq!(
             b6.patches_notes_url(UpdateChannel::Beta),
             "https://github.com/Fola-Org/FolaAssets-BETA/releases/download/b6/patches.md"
         );
-        // b5 published neither notes nor a patches.md: its notice is
-        // absent and its patch notes resolve to the tag-based URL, where
-        // GitHub answers 404 — "no patch notes published".
+        // b5 published no patches.md: its patch notes resolve to the
+        // tag-based URL, where GitHub answers 404 — "no patch notes
+        // published".
         let b5 = index.find(5).expect("b5");
         assert_eq!(b5.tag, "b5");
-        assert_eq!(b5.notice(), None);
         assert_eq!(
             b5.patches_notes_url(UpdateChannel::Beta),
             "https://github.com/Fola-Org/FolaAssets-BETA/releases/download/b5/patches.md"
@@ -1668,10 +1699,7 @@ mod tests {
     }
 
     #[test]
-    fn an_untouched_draft_notice_is_just_its_text() {
-        // The workflow's draft body reaches the launcher as written; the
-        // popup shows it verbatim. Only whitespace-only notes read as
-        // "no notice".
+    fn a_release_without_a_patches_md_asset_has_no_asset_url() {
         let release = UpdateRelease {
             verid: 7,
             version: "0.1.2 Beta 4".into(),
@@ -1680,8 +1708,45 @@ mod tests {
             body: "  \n\t".into(),
             artifacts: Vec::new(),
         };
-        assert_eq!(release.notice(), None);
         assert!(release.asset_url(PATCHES_ASSET).is_none());
+    }
+
+    /// A channel's release number names its tag (the letter is the
+    /// channel, the number the id) and so the address its `patches.md`
+    /// is served under — the same address a listed release resolves to.
+    #[test]
+    fn a_channel_s_release_number_names_its_tag_and_its_patches_url() {
+        assert_eq!(UpdateChannel::release_tag(UpdateChannel::Release, 7), "r7");
+        assert_eq!(UpdateChannel::release_tag(UpdateChannel::Beta, 12), "b12");
+        assert_eq!(parse_tag_id("r7"), Some(7));
+        assert_eq!(parse_tag_id("b12"), Some(12));
+        assert_eq!(
+            UpdateChannel::patches_notes_url_for(UpdateChannel::Release, 7),
+            "https://github.com/Fola-Org/FolaAssets/releases/download/r7/patches.md"
+        );
+        assert_eq!(
+            UpdateChannel::patches_notes_url_for(UpdateChannel::Beta, 12),
+            "https://github.com/Fola-Org/FolaAssets-BETA/releases/download/b12/patches.md"
+        );
+        let listed = UpdateRelease {
+            verid: 7,
+            version: "0.1.1".into(),
+            tag: "r7".into(),
+            date_added: None,
+            body: String::new(),
+            artifacts: Vec::new(),
+        };
+        assert_eq!(
+            listed.patches_notes_url(UpdateChannel::Release),
+            UpdateChannel::patches_notes_url_for(UpdateChannel::Release, 7)
+        );
+        // The build's channel follows its Beta flag.
+        assert_eq!(UpdateChannel::of_build(true), UpdateChannel::Beta);
+        assert_eq!(UpdateChannel::of_build(false), UpdateChannel::Release);
+        assert_eq!(
+            NOTICE_URL,
+            "https://raw.githubusercontent.com/Fola-Org/FolaMC/main/NOTICE"
+        );
     }
 
     #[test]

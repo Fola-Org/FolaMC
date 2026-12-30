@@ -1227,8 +1227,9 @@ jobs:
           3. **Leave it a full release — do not tick "Set as a pre-release".**
              The launcher only serves full releases from this repo; a
              pre-release is never offered as an update.
-          4. **Write the release notes** (the release body — the launcher's
-             "Notice" button shows this text on the version's card), then
+          4. **Write the release notes** (the release body — GitHub's own
+             page text; the launcher's "Notice" button does NOT show it, it
+             shows the FolaMC repository's \`NOTICE\` file), then
              click **Publish release** — GitHub creates the Git tag and
              makes the release and its files public in that one click.
 
