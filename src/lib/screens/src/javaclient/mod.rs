@@ -3826,6 +3826,13 @@ impl Render for JavaClientView {
         } else {
             div().into_any_element()
         };
+        // The Settings page's body mounts on the frame after its shell
+        // (see `SettingsState::body_mounted`): the page built above is the
+        // first frame's, so the body is due from the next frame on — which
+        // the page's entrance keeps asking for.
+        if self.settings.motion.open && !self.settings.body_mounted {
+            self.settings.body_mounted = true;
+        }
         // The Update popup (Settings ▸ Update — "Check for updates"): a
         // popup over the launcher, mounted after the Settings page so it
         // paints above the page it was opened from — neither unmounts.

@@ -626,3 +626,110 @@ fn nowhere() -> RootNav {
         open_java_client: Arc::new(|_| {}),
     }
 }
+
+/// The Settings page mounts in two frames: the frame of the click holds
+/// the shell (the top row and the navigation), and the section's body
+/// follows on the next frame, while the page is still invisible at the
+/// start of its slide in.
+#[gpui_kit::test]
+fn settings_mounts_its_body_one_frame_after_its_shell(cx: &mut TestAppContext) {
+    let (view, cx) = open_rust(cx);
+    for _ in 0..3 {
+        draw(cx);
+    }
+    // The click's own update ends with GPUI drawing the window once: that
+    // is the shell's frame, which flags the body for the frame after it.
+    view.update(cx, |view, cx| view.open_settings(1, cx));
+    view.read_with(cx, |view, _| {
+        assert!(view.settings.motion.open && view.settings.body_mounted);
+    });
+    // The click's frame drew the shell; the section's body is not in it.
+    assert!(
+        cx.debug_bounds("java-set-theme-swatch-0").is_none(),
+        "the body waits one frame"
+    );
+    draw(cx);
+    assert!(
+        cx.debug_bounds("java-set-theme-swatch-0").is_some(),
+        "the body is there on the next frame"
+    );
+}
+
+/// Diagnostic, not a gate: how long opening Settings takes — the click
+/// itself and the first frame — printed with `--nocapture`.
+#[gpui_kit::test]
+#[ignore]
+fn timing_opening_settings(cx: &mut TestAppContext) {
+    let (view, cx) = open_rust(cx);
+    for _ in 0..3 {
+        draw(cx);
+    }
+    let idle = Instant::now();
+    for _ in 0..10 {
+        draw(cx);
+    }
+    eprintln!("idle frame: {:.2} ms", idle.elapsed().as_secs_f64() * 100.0 / 10.0);
+    for section in 0..8 {
+        let click = Instant::now();
+        view.update(cx, |view, cx| view.open_settings(section, cx));
+        let after_click = click.elapsed();
+        let first = Instant::now();
+        draw(cx);
+        let first_frame = first.elapsed();
+        let more = Instant::now();
+        for _ in 0..5 {
+            draw(cx);
+        }
+        let steady = more.elapsed().as_secs_f64() * 1000.0 / 5.0;
+        view.update(cx, |view, cx| view.close_settings(cx));
+        for _ in 0..40 {
+            draw(cx);
+        }
+        eprintln!(
+            "section {section}: click {:.2} ms | first frame {:.2} ms | steady {:.2} ms",
+            after_click.as_secs_f64() * 1000.0,
+            first_frame.as_secs_f64() * 1000.0,
+            steady
+        );
+    }
+}
+
+/// Diagnostic, not a gate: the two things the Settings click and the
+/// Appearance frames spend time on.
+#[gpui_kit::test]
+#[ignore]
+fn timing_settings_suspects(cx: &mut TestAppContext) {
+    let _ = open_rust(cx);
+    let t = Instant::now();
+    for _ in 0..10 {
+        let _ = crate::launcher::data::load_settings();
+    }
+    eprintln!("load_settings: {:.2} ms", t.elapsed().as_secs_f64() * 100.0 / 10.0);
+
+    use gpui_kit_material::color::ColorRole;
+    use super::settings::{parse_theme_contrast, parse_theme_mode, THEME_CHOICES};
+    let mode = parse_theme_mode("dark");
+    let contrast = parse_theme_contrast("standard");
+    let t = Instant::now();
+    for _ in 0..10 {
+        for (id, _) in THEME_CHOICES.iter() {
+            let scheme = id.scheme(mode, contrast);
+            std::hint::black_box(scheme.get(ColorRole::PRIMARY));
+        }
+    }
+    eprintln!(
+        "{} swatch schemes: {:.2} ms per frame",
+        THEME_CHOICES.len(),
+        t.elapsed().as_secs_f64() * 100.0 / 10.0
+    );
+    let seed = 0x6750_a4;
+    let t = Instant::now();
+    for _ in 0..10 {
+        let scheme = gpui_kit_material::color::dynamic::SeedScheme::new(seed)
+            .dark(true)
+            .scheme();
+        std::hint::black_box(scheme.get(ColorRole::PRIMARY));
+    }
+    eprintln!("one seed scheme: {:.2} ms", t.elapsed().as_secs_f64() * 1000.0 / 10.0);
+}
+

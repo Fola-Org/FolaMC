@@ -377,6 +377,12 @@ pub(super) struct SettingsState {
     // ── Rust mode ──────────────────────────────────────────────────
     pub rust: rust_engine::RustUi,
     pub horizon: horizon::HorizonUi,
+    /// Whether the open section's body is mounted. The page's shell (its
+    /// top row and navigation) mounts on the frame the gear is clicked;
+    /// the body follows one frame later, while the page is still at the
+    /// start of its slide in and invisible — so the click's own frame,
+    /// which GPUI draws before the click returns, carries half the page.
+    pub body_mounted: bool,
 }
 
 /// Live state of the Settings ▸ Update menu: the channel's release-page
@@ -418,6 +424,7 @@ impl SettingsState {
         Self {
             motion: PageMotion::default(),
             section: SECTION_ACCOUNT,
+            body_mounted: true,
             data,
             storage: None,
             storage_scanning: false,
@@ -597,6 +604,7 @@ impl JavaClientView {
         self.banner_hold = None;
         self.banner_drag = None;
         self.settings.motion.show(now);
+        self.settings.body_mounted = false;
         self.settings.section = nav::available(self.engine, section);
         // Reload from disk so the page always edits the persisted truth.
         self.settings.data = crate::launcher::data::load_settings().unwrap_or_default();
@@ -2032,7 +2040,14 @@ impl JavaClientView {
         let view = cx.entity().downgrade();
         let nav = self.render_settings_nav(view);
         let section = self.settings.section;
-        let content = self.render_settings_section(section, window, cx);
+        // The body mounts one frame after the shell (see `body_mounted`):
+        // the frame the gear click draws holds the top row and the
+        // navigation only.
+        let content = if self.settings.body_mounted {
+            self.render_settings_section(section, window, cx)
+        } else {
+            div().into_any_element()
+        };
 
         let body = div()
             .flex_1()
@@ -2508,12 +2523,20 @@ impl JavaClientView {
         // Palette swatches: each paints its primary + primary container so
         // the picker shows the real feel of the theme under the current
         // mode + contrast.
+        //
+        // A swatch is a plain element, not a kit card: twenty cards cost
+        // several milliseconds of every Appearance frame (each carries a
+        // ripple, a focus ring and an elevation), and the swatch needs
+        // none of that. The selected swatch wears the checked card's
+        // secondary layer and a ring that springs snug around it; the dot
+        // in the middle pops with the same spring.
         let mut swatches = div()
             .flex()
             .flex_row()
             .flex_wrap()
             .gap(rem(8.0))
             .pb(rem(4.0));
+        let swatch_token = folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL;
         for (idx, (theme_id, theme_name)) in THEME_CHOICES.iter().enumerate() {
             let scheme = theme_id.scheme(mode, contrast);
             let primary = hex_rgba(scheme.get(ColorRole::PRIMARY).to_argb() & 0xFF_FFFF, 1.0);
@@ -2521,13 +2544,65 @@ impl JavaClientView {
                 scheme.get(ColorRole::PRIMARY_CONTAINER).to_argb() & 0xFF_FFFF,
                 1.0,
             );
-            let selected = *theme_id == selected_id;
+            let selected = *theme_id == selected_id && !background_on;
             let theme_key = theme_name.to_ascii_lowercase();
-            let swatch = MaterialCard::new(format!("java-set-theme-{idx}"), CardVariant::Filled)
-                .selected(selected && !background_on)
+            let face = div()
+                .size_full()
+                .p(px(4.0))
+                .child(
+                    div()
+                        .size_full()
+                        .rounded(px(11.0))
+                        .bg(container)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(div().size(px(24.0)).rounded_full().bg(primary)),
+                );
+            // The ring and the pop replay whenever this swatch becomes, or
+            // stops being, the selection (the id carries the state).
+            let ring = div()
+                .id(SharedString::from(format!("java-set-theme-ring-{idx}-{selected}")))
+                .absolute()
+                .inset_0()
                 .rounded(px(14.0))
+                .border_2()
+                .border_color(color(ColorRole::SECONDARY))
+                .with_animation(
+                    "java-set-theme-ring",
+                    gpui_kit::Animation::new(std::time::Duration::from_millis(
+                        swatch_token.duration_ms,
+                    ))
+                    .with_easing(folamc_ui_kit::xml::motion::easing(swatch_token)),
+                    // Unclamped: the ring lands snug and springs in a
+                    // touch past it before settling.
+                    |el, delta| el.inset(px(-3.0 * (delta - 1.0).max(0.0))),
+                );
+            let swatch = div()
+                .id(SharedString::from(format!("java-set-theme-{idx}")))
+                .debug_selector(move || format!("java-set-theme-swatch-{idx}"))
+                .cursor_pointer()
                 .size(px(52.0))
-                .accessibility_label(*theme_name)
+                .rounded(px(14.0))
+                .when(selected, |el| {
+                    el.bg(color(ColorRole::SECONDARY).opacity(0.16))
+                })
+                .hover(|el| {
+                    el.bg(color(if selected {
+                        ColorRole::SECONDARY
+                    } else {
+                        ColorRole::ON_SURFACE
+                    })
+                    .opacity(if selected { 0.24 } else { 0.08 }))
+                })
+                .active(|el| {
+                    el.bg(color(if selected {
+                        ColorRole::SECONDARY
+                    } else {
+                        ColorRole::ON_SURFACE
+                    })
+                    .opacity(0.12))
+                })
                 .on_click(cx.listener(move |this, _ev, window, cx| {
                     // The palette set is off while Background palettes is on.
                     if this.settings.data.appearance.background_palettes {
@@ -2538,18 +2613,8 @@ impl JavaClientView {
                     this.save_settings_status("Theme saved.", cx);
                     step_theme(scheme, window, cx);
                 }))
-                .child(
-                    div().size_full().p(px(4.0)).child(
-                        div()
-                            .size_full()
-                            .rounded(px(11.0))
-                            .bg(container)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(div().size(px(24.0)).rounded_full().bg(primary)),
-                    ),
-                );
+                .child(face)
+                .when(selected, |el| el.child(ring));
             swatches = swatches.child(swatch);
         }
 
