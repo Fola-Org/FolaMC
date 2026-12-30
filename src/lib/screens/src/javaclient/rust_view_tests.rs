@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::{point, px, size, Bounds, Entity, Modifiers, TestAppContext, VisualTestContext};
 
 use super::dialogs::CreatePage;
+use super::modpack_groupselect::DestinationPending;
 use super::modpage::empty_item;
 use super::launch::LiveGame;
 use super::rust_job::{JobKind, JobPhase, JobProgress, JobStep, Question, RustJob};
@@ -506,6 +507,78 @@ fn a_project_page_takes_the_window_over_and_gives_it_back(cx: &mut TestAppContex
         draw(cx);
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Create instance and Choose a destination are one window with two
+/// shapes: it grows out of the Create dialog's rect into the picker's — the
+/// Create dialog stays mounted under it — and Cancel shrinks it back; the
+/// picker leaves only once it is home.
+#[gpui_kit::test]
+fn create_instance_and_choose_a_destination_are_one_window_with_two_shapes(cx: &mut TestAppContext) {
+    let (view, cx) = open_rust(cx);
+    view.update(cx, |view, cx| {
+        view.open_create_dialog(cx);
+        view.set_create_page(CreatePage::Custom, cx);
+    });
+    for _ in 0..50 {
+        draw(cx);
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    let create = view.read_with(cx, |view, _| *view.dialogs.create_dialog_bounds.lock().unwrap())
+        .expect("the Create dialog was painted");
+    view.update(cx, |view, cx| {
+        view.dialogs.group_select.pending = Some(DestinationPending {
+            cfg: instances::new_config("Pack", "26.4.1", "nightly-2026-12-25-0342a42", 3),
+            modpack: None,
+        });
+        view.open_destination_dialog(cx);
+    });
+    let near = |a, b| f32::from(a - b).abs() <= 1.0;
+    // Follows the window while it is on screen: its origin must stay on the
+    // line between the Create dialog's rect and the picker's, at the
+    // spring's value. Returns how many mid-flight frames were checked and
+    // the window's last bounds before the plain layer took over.
+    let follow = |cx: &mut VisualTestContext, create: Bounds<gpui_kit::Pixels>| {
+        let (mut checked, mut last) = (0, None);
+        for _ in 0..200 {
+            draw(cx);
+            std::thread::sleep(Duration::from_millis(16));
+            let Some(reveal) = cx.debug_bounds("dialog-reveal") else { break };
+            let (u, rest) = view.read_with(cx, |view, _| {
+                (view.dialogs.group_select.t.value, *view.dialogs.destination_bounds.lock().unwrap())
+            });
+            if (0.1..0.9).contains(&u) {
+                let rest = rest.expect("the picker is laid out while it travels");
+                let at = point(
+                    create.origin.x + (rest.origin.x - create.origin.x) * u,
+                    create.origin.y + (rest.origin.y - create.origin.y) * u,
+                );
+                assert!(near(reveal.origin.x, at.x) && near(reveal.origin.y, at.y), "u {u}: {reveal:?} vs {at:?}");
+                checked += 1;
+            }
+            last = Some(reveal);
+        }
+        (checked, last)
+    };
+    let (checked, last) = follow(cx, create);
+    assert!(checked >= 3, "the growth was followed mid-flight ({checked} frames)");
+    view.read_with(cx, |view, _| {
+        let select = &view.dialogs.group_select;
+        assert!(select.is_open_for(view.engine) && !select.closing && select.t.is_settled());
+    });
+    assert!(cx.debug_bounds("dialog-reveal").is_none(), "the plain picker took over");
+    assert!(cx.debug_bounds("java-create-surface").is_some(), "the Create dialog stays mounted under the picker");
+    let rest = view.read_with(cx, |view, _| *view.dialogs.destination_bounds.lock().unwrap()).expect("the picker's rect");
+    let last = last.expect("the growth was followed");
+    assert!(near(last.origin.x, rest.origin.x) && near(last.size.width, rest.size.width) && near(last.size.height, rest.size.height), "{last:?} vs {rest:?}");
+    // Cancel: the window shrinks back into the Create dialog's rect; the
+    // picker is still mounted while it travels and leaves once it is home.
+    view.update(cx, |view, cx| view.close_destination_dialog(cx));
+    assert!(view.read_with(cx, |view, _| view.dialogs.group_select.is_open_for(view.engine) && view.dialogs.group_select.closing), "still mounted while it shrinks");
+    let (_, last) = follow(cx, create);
+    assert!(!view.read_with(cx, |view, _| view.dialogs.group_select.open), "the picker left once home");
+    let last = last.expect("the shrink was followed");
+    assert!(near(last.origin.x, create.origin.x) && near(last.origin.y, create.origin.y) && near(last.size.width, create.size.width) && near(last.size.height, create.size.height), "{last:?} vs {create:?}");
 }
 
 /// The Update menu is a popup, not a page: the launcher stays on screen

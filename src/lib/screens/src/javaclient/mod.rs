@@ -3784,10 +3784,10 @@ impl Render for JavaClientView {
         // not mounted; when the picker closes, the dialog is right back. The
         // §3.1 destination dialog mounts the same way (it sits on top of
         // the create flow and must not fight it for the modal layer).
-        let create_dialog = if self.dialogs.create_open
-            && !self.dialogs.version_picker_open
-            && !self.dialogs.group_select.is_open_for(self.engine)
-        {
+        // The §3.1 destination dialog is different: it is this same window
+        // in its other shape, so the Create instance dialog stays mounted
+        // under it and fades with the travel (mounted is not visible).
+        let create_dialog = if self.dialogs.create_open && !self.dialogs.version_picker_open {
             self.render_create_dialog(window, cx).into_any_element()
         } else {
             div().into_any_element()
@@ -4019,6 +4019,13 @@ impl Render for JavaClientView {
                 // icon, like its Cancel.
                 if this.dialogs.icon_editor_open {
                     this.close_icon_editor(cx);
+                } else if this.dialogs.group_select.is_open_for(this.engine) {
+                    // Choose a destination is FolaMC's own layer too: Escape
+                    // cancels it, as the kit modal's did — never while the
+                    // instance is being created.
+                    if !this.dialogs.creating {
+                        this.close_destination_dialog(cx);
+                    }
                 } else if gallery_has_escape {
                     this.gallery
                         .update(cx, |gallery, cx| gallery.escape(window, cx));
@@ -4062,8 +4069,8 @@ impl Render for JavaClientView {
             .child(beta_confirm_dialog)
             .child(leave_beta_confirm_dialog)
             .child(add_account_dialog)
-            .child(destination_dialog)
             .child(create_dialog)
+            .child(destination_dialog)
             .child(import_dialog)
             .child(icon_editor_dialog)
             .child(preparing_dialog)

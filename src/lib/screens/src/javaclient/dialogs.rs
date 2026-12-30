@@ -228,6 +228,11 @@ pub(super) struct JavaDialogs {
     /// group — or No group — a new instance is created in, chosen
     /// before completing creation (plan §3.1).
     pub group_select: ModpackGroupSelect,
+    /// Where the Create instance dialog's surface rests: what the Choose a
+    /// destination window grows out of and shrinks back into.
+    pub create_dialog_bounds: RestingBounds,
+    /// Where that picker rests: what its window grows towards.
+    pub destination_bounds: RestingBounds,
 
     /// perf/4: busy flags while instance creation/import runs on the
     /// background executor.
@@ -307,6 +312,8 @@ impl JavaDialogs {
             status: None,
             status_error: false,
             group_select: ModpackGroupSelect::new(),
+            create_dialog_bounds: Arc::default(),
+            destination_bounds: Arc::default(),
             creating: false,
             importing: false,
             preparing: preparing::PreparingState::new(),
@@ -327,6 +334,9 @@ impl JavaDialogs {
         self.page_t.unsettled
             || self.version_panel_t.unsettled
             || !self.icon_editor_t.is_settled()
+            // The Create instance dialog and its destination picker are one
+            // window changing shape: the picker leaves once it has shrunk back.
+            || self.group_select.settle(now_ms)
     }
 
     /// The Icon editor is on screen: open, or shrinking back into the
@@ -1982,7 +1992,22 @@ impl JavaClientView {
                         })),
                 );
         }
-        let surface: AnyElement = dialog.into_any_element();
+        let surface = tracked_surface(
+            dialog,
+            "java-create-surface",
+            Arc::clone(&self.dialogs.create_dialog_bounds),
+        );
+        // Mounted is not visible. While Choose a destination is open or
+        // travelling the two are one window changing shape
+        // (`render_modpack_groupselect`): the window is seen through the
+        // picker's layer, and this surface fades as it grows into the
+        // picker and comes back as it shrinks — so it never sticks out
+        // from behind the travelling window at full strength, and never
+        // unmounts to replay its rise on the way back.
+        let surface: AnyElement = match self.dialogs.group_select.travel_for(self.engine) {
+            Some(u) => div().opacity((1.0 - u).clamp(0.0, 1.0)).child(surface).into_any_element(),
+            None => surface,
+        };
 
         // FolaMC's dialog layer: centered + the scrim fade / surface rise
         // the kit modal never played (mounted already-open). See

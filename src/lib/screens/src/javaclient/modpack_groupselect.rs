@@ -16,7 +16,8 @@
 use crate::scale::sx;
 use gpui_kit::component::input::InputState;
 
-use super::dialogs::{hover_text_button, stagger_in, status_line};
+use super::dialogs::{hover_text_button, stagger_in, status_line, tracked_surface, DIALOG_CORNER};
+use super::preparing::reveal_between;
 use super::*;
 use crate::launcher::java::instances::InstanceConfig;
 
@@ -33,10 +34,18 @@ pub(super) struct DestinationPending {
 /// The Instance Group Select component's state (plan §3.1): the group —
 /// or No group — a new instance is created in, chosen before completing
 /// creation.
-#[derive(Default)]
 pub(super) struct ModpackGroupSelect {
-    /// The dialog is mounted.
+    /// The picker is mounted: open, or on its way back into the Create
+    /// instance dialog (`closing`). It is the same window as that dialog in
+    /// its other shape, so mounted is not the same as visible: the Create
+    /// dialog stays mounted under it and fades with the travel.
     pub open: bool,
+    /// Cancel: the window is shrinking back into the Create instance
+    /// dialog. The picker keeps what it shows until it has arrived.
+    pub closing: bool,
+    /// Where the one window is between its two shapes: 0 at the Create
+    /// instance dialog's rect, 1 at the picker's, on the bouncy spring.
+    pub t: M3Motion,
     /// The fully-configured instance waiting for its destination (the
     /// custom-setup flow or an uploaded modpack).
     pub pending: Option<DestinationPending>,
@@ -53,22 +62,24 @@ pub(super) struct ModpackGroupSelect {
 
 impl ModpackGroupSelect {
     pub(super) fn new() -> Self {
-        Self::default()
+        Self {
+            open: false,
+            closing: false,
+            t: M3Motion::bouncy(0.0, 0.0),
+            pending: None,
+            group: None,
+            new_group: false,
+            new_group_input: None,
+            error: None,
+            rust_pack: None,
+        }
     }
 
-    /// Open, with an instance for `engine`.
+    /// Open, with an instance for `engine` — also while it shrinks back:
+    /// the Create dialog's state stays consistent until the window is home.
     pub(super) fn is_open_for(&self, engine: Engine) -> bool {
         let pending = self.pending.as_ref().map(|p| p.cfg.engine.as_str());
         self.open && engine::from_settings(pending) == engine
-    }
-
-    /// Cancel — the pending creation is dropped and the create dialog
-    /// (still open underneath) comes back.
-    pub(super) fn close(&mut self) {
-        self.open = false;
-        self.pending = None;
-        self.rust_pack = None;
-        self.error = None;
     }
 
     /// The instance the pending creation configures ("the new instance"
@@ -79,6 +90,49 @@ impl ModpackGroupSelect {
             .map(|p| p.cfg.name.clone())
             .unwrap_or_else(|| "the new instance".to_string())
     }
+
+    /// Where the one window is while the picker is open for `engine`: the
+    /// travel's value (0 at the Create dialog's rect, 1 at the picker's).
+    pub(super) fn travel_for(&self, engine: Engine) -> Option<f32> {
+        self.is_open_for(engine).then_some(self.t.value)
+    }
+
+    /// The picker leaves at once — its instance is being created, or the
+    /// Create dialog closed under it. The pending creation is dropped and
+    /// the travel forgotten: the next opening grows out of the Create
+    /// dialog again.
+    pub(super) fn close(&mut self, now_ms: f64) {
+        self.open = false;
+        self.closing = false;
+        self.t = M3Motion::bouncy(0.0, now_ms);
+        self.pending = None;
+        self.rust_pack = None;
+        self.error = None;
+    }
+
+    /// Cancel — the pending creation is dropped and the one window shrinks
+    /// back into the Create instance dialog. The picker stays mounted (and
+    /// keeps what it shows) until the spring has settled there.
+    pub(super) fn shrink(&mut self, now_ms: f64) {
+        if !self.open {
+            return;
+        }
+        self.closing = true;
+        self.error = None;
+        self.t.set_target(0.0, now_ms);
+    }
+
+    /// Advance the travel. `true` while the window is still moving (a
+    /// frame is worth asking for). Once a shrink has settled the picker
+    /// leaves: its pending creation goes with it.
+    pub(super) fn settle(&mut self, now_ms: f64) -> bool {
+        let _ = self.t.sample(now_ms);
+        if self.closing && self.t.is_settled() {
+            self.close(now_ms);
+            return false;
+        }
+        !self.t.is_settled()
+    }
 }
 
 impl JavaClientView {
@@ -87,17 +141,26 @@ impl JavaClientView {
     /// always offered). The pending creation is set by the caller (the
     /// create flow or the pack install) before opening.
     pub(super) fn open_destination_dialog(&mut self, cx: &mut Context<Self>) {
-        self.dialogs.group_select.open = true;
-        self.dialogs.group_select.group = None;
-        self.dialogs.group_select.new_group = false;
-        self.dialogs.group_select.error = None;
+        let now = self.now_ms();
+        let select = &mut self.dialogs.group_select;
+        select.open = true;
+        select.closing = false;
+        select.group = None;
+        select.new_group = false;
+        select.error = None;
+        // The one window grows out of the Create instance dialog on the
+        // bouncy spring — from wherever the travel is: a picker asked for
+        // again while it is still shrinking turns around mid-flight.
+        select.t.set_target(1.0, now);
         cx.notify();
     }
 
-    /// Cancel the group select — the pending creation is dropped and the
-    /// create dialog (still open underneath) comes back.
-    fn close_destination_dialog(&mut self, cx: &mut Context<Self>) {
-        self.dialogs.group_select.close();
+    /// Cancel the group select (Cancel, the scrim, Escape): the pending
+    /// creation is dropped and the one window shrinks back into the Create
+    /// instance dialog, which is still mounted underneath.
+    pub(super) fn close_destination_dialog(&mut self, cx: &mut Context<Self>) {
+        let now = self.now_ms();
+        self.dialogs.group_select.shrink(now);
         cx.notify();
     }
 
@@ -188,7 +251,7 @@ impl JavaClientView {
             group = Some(typed);
         }
         if let Some(pack) = self.dialogs.group_select.rust_pack.take() {
-            self.dialogs.group_select.close();
+            self.dialogs.group_select.close(self.now_ms());
             self.close_create_dialog(cx);
             self.install_rust_pack(pack, group, cx);
             return;
@@ -211,7 +274,7 @@ impl JavaClientView {
                 match result {
                     Ok(rel) => {
                         tracing::info!("Created instance '{}' at instances/{}", name, rel);
-                        this.dialogs.group_select.close();
+                        this.dialogs.group_select.close(this.now_ms());
                         this.close_create_dialog(cx);
                         this.refresh_instances();
                         match modpack {
@@ -372,6 +435,11 @@ impl JavaClientView {
             }
         }
 
+        // The kit caps a modal dialog's surface to the window; this surface
+        // is not a modal any more, so the body takes the Create dialog's
+        // scroll cap: the headline and the actions stay reachable.
+        let vh = f32::from(window.viewport_size().height);
+        let scroll_cap = px((vh - 300.0).max(320.0));
         let mut dialog = MaterialDialog::new("java-modpack-groupselect")
             .size(DialogSize::Medium)
             .width(460.0)
@@ -380,11 +448,12 @@ impl JavaClientView {
             // menu now never grows past the window less its margins.
             .max_width(f32::from(window.bounds().size.width) - 48.0)
             .headline("Choose a destination")
-            .animation(DialogAnimation::SlideUp)
-            .modal(self.dialogs.group_select.open)
             .content(
                 dialog_content(
                     div()
+                        .id("java-dest-body")
+                        .max_h(scroll_cap)
+                        .overflow_y_scroll()
                         .flex()
                         .flex_col()
                         .gap(rem(12.0))
@@ -418,21 +487,7 @@ impl JavaClientView {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.submit_destination(cx);
                     })),
-            )
-            .on_dismiss({
-                let view = view.clone();
-                move |_window, cx| {
-                    let _ = view.update(cx, |this, cx| {
-                        if !this.dialogs.creating {
-                            this.close_destination_dialog(cx);
-                        }
-                    });
-                }
-            })
-            // While "Creating..." is in flight the scrim stays locked: a
-            // stray click outside the dialog must not abort a running
-            // creation (same progress-preservation rule as preparing).
-            .dismiss_on_scrim(!creating);
+            );
         if creating {
             dialog = dialog.action(
                 material_button("java-dest-busy", ButtonVariant::Tonal)
@@ -440,7 +495,59 @@ impl JavaClientView {
                     .child("Creating..."),
             );
         }
-        dialog
+        // The picker's rect is recorded whenever it is laid out: at rest, or
+        // from the first frame of a travel (reveal_between lays its content
+        // out exactly where the plain layer puts it).
+        let picker = tracked_surface(
+            dialog,
+            "destination-surface",
+            Arc::clone(&self.dialogs.destination_bounds),
+        );
+        // This is the Create instance dialog's window in its other shape.
+        // At rest the picker is the plain layer's; while the spring runs it
+        // is seen through the window between the Create dialog's rect and
+        // its own, placed by the spring's raw value (it grows a touch past
+        // the picker as it lands, and a touch inside the Create dialog on
+        // the way back). On the first opening the picker has never been
+        // laid out: that frame is a window the size of the Create dialog
+        // that lays the picker out and records where it rests, and the
+        // travel runs from the next frame.
+        let u = self.dialogs.group_select.t.value;
+        let (create, rest) = (
+            self.dialogs.create_dialog_bounds.lock().ok().and_then(|b| *b),
+            self.dialogs.destination_bounds.lock().ok().and_then(|b| *b),
+        );
+        let resting = !self.dialogs.group_select.closing && self.dialogs.group_select.t.is_settled();
+        let (surface, enter) = match (resting, create) {
+            (true, _) | (_, None) => (picker, true),
+            (false, Some(create)) => (
+                reveal_between(
+                    create,
+                    rest.unwrap_or(create),
+                    u,
+                    window.viewport_size(),
+                    DIALOG_CORNER,
+                    DIALOG_CORNER,
+                    picker,
+                ),
+                false,
+            ),
+        };
+        // One scrim, constant: the Create instance dialog's layer beneath
+        // carries it, this layer only takes the click. A click on it
+        // cancels unless an instance is being created, as Escape does.
+        self.dialog_layer_over(
+            "java-modpack-groupselect",
+            surface,
+            |this, cx| {
+                if !this.dialogs.creating {
+                    this.close_destination_dialog(cx);
+                }
+            },
+            enter,
+            0.0,
+            cx,
+        )
     }
 }
 

@@ -252,7 +252,7 @@ impl JavaClientView {
         state.installed.reset();
         self.discover_items_dirty = true;
         if self.dialogs.group_select.rust_pack.is_some() {
-            self.dialogs.group_select.close();
+            self.dialogs.group_select.close(self.now_ms());
         }
     }
 
