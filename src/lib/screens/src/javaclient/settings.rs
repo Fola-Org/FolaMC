@@ -184,29 +184,58 @@ pub(crate) fn parse_theme_contrast(name: &str) -> Contrast {
 /// wallpaper has been read (a mid violet, close to Material's baseline).
 pub(crate) const DEFAULT_BACKGROUND_SEED: u32 = 0x6750_a4;
 
-/// The kit `Scheme` a settings block paints. Shared by the startup init
-/// (`app.rs`) and the live Appearance controls.
-pub fn theme_scheme_of(settings: &LauncherSettings) -> Scheme {
-    let appearance = &settings.appearance;
-    let mode = parse_theme_mode(&appearance.mode);
-    let contrast = parse_theme_contrast(&appearance.contrast);
-    // "Background palettes": the palette is generated from the saved seed
-    // (the colour the picture or wallpaper was reduced to) with the kit's
-    // Material dynamic colour, in the same mode and contrast as before.
-    if appearance.background_palettes {
-        if let Some(seed) = palette::parse_seed(&appearance.background_seed) {
-            let level = match contrast {
-                Contrast::Medium => 0.5,
-                Contrast::High => 1.0,
-                Contrast::Standard => 0.0,
-            };
-            return gpui_kit_material::color::dynamic::SeedScheme::new(seed)
-                .dark(mode == ThemeMode::Dark)
-                .contrast(level)
-                .scheme();
+/// What the live paint is asked for: everything `theme_scheme_of` reads off
+/// the settings, small enough to store per pointer point without building
+/// anything. `scheme()` is the one build, done once per frame by the theme
+/// driver (`THEME_STEPPER`), however many points arrived in that frame.
+#[derive(Clone, Copy)]
+pub(crate) struct ThemeRequest {
+    theme: ThemeId,
+    mode: ThemeMode,
+    contrast: Contrast,
+    background_palettes: bool,
+    seed: Option<u32>,
+}
+
+impl ThemeRequest {
+    /// The request the settings paint.
+    pub(crate) fn of(settings: &LauncherSettings) -> Self {
+        let appearance = &settings.appearance;
+        Self {
+            theme: parse_theme_id(&appearance.theme),
+            mode: parse_theme_mode(&appearance.mode),
+            contrast: parse_theme_contrast(&appearance.contrast),
+            background_palettes: appearance.background_palettes,
+            seed: palette::parse_seed(&appearance.background_seed),
         }
     }
-    parse_theme_id(&appearance.theme).scheme(mode, contrast)
+
+    /// The kit `Scheme` this request paints. Shared by the startup init
+    /// (`app.rs`) and the live Appearance controls.
+    pub fn scheme(self) -> Scheme {
+        // "Background palettes": the palette is generated from the saved seed
+        // (the colour the picture or wallpaper was reduced to) with the kit's
+        // Material dynamic colour, in the same mode and contrast as before.
+        if self.background_palettes {
+            if let Some(seed) = self.seed {
+                let level = match self.contrast {
+                    Contrast::Medium => 0.5,
+                    Contrast::High => 1.0,
+                    Contrast::Standard => 0.0,
+                };
+                return gpui_kit_material::color::dynamic::SeedScheme::new(seed)
+                    .dark(self.mode == ThemeMode::Dark)
+                    .contrast(level)
+                    .scheme();
+            }
+        }
+        self.theme.scheme(self.mode, self.contrast)
+    }
+}
+
+/// The kit `Scheme` a settings block paints: the request's one build.
+pub fn theme_scheme_of(settings: &LauncherSettings) -> Scheme {
+    ThemeRequest::of(settings).scheme()
 }
 
 /// The UI scale the settings ask for: Compact UI's size when it is on,
@@ -221,18 +250,20 @@ pub fn ui_scale_of(settings: &LauncherSettings) -> f32 {
 /// chain is live, one frame is scheduled. Safe from anywhere — a click or
 /// `Render` (`tick_ui_scale`) alike — because only the frame callback
 /// advances, which is also what the kit's doc asks for.
-pub(crate) fn step_theme(scheme: Scheme, window: &mut Window, _cx: &mut App) {
+pub(crate) fn step_theme(request: ThemeRequest, window: &mut Window, _cx: &mut App) {
     THEME_STEPPER.with(|stepper| {
         stepper
             .borrow_mut()
-            .request(scheme, || window.on_next_frame(step_theme_frame));
+            .request(request, || window.on_next_frame(step_theme_frame));
     });
 }
 
 thread_local! {
     // The paint it drives is the kit's own thread-local, so the driver lives
-    // on the same thread, like the UI scale does.
-    static THEME_STEPPER: std::cell::RefCell<ThemeStepper<Scheme>> =
+    // on the same thread, like the UI scale does. The slot holds a request,
+    // not a scheme: a pointer point only stores one, and the frame below is
+    // the single place a scheme is built — once per frame, for the latest.
+    static THEME_STEPPER: std::cell::RefCell<ThemeStepper<ThemeRequest>> =
         std::cell::RefCell::new(ThemeStepper::new());
 }
 
@@ -244,7 +275,7 @@ fn step_theme_frame(window: &mut Window, cx: &mut App) {
     let again = THEME_STEPPER.with(|stepper| {
         stepper
             .borrow_mut()
-            .tick(|scheme| advance_every_window(scheme, window, cx))
+            .tick(|request| advance_every_window(request.scheme(), window, cx))
     });
     if again {
         window.on_next_frame(step_theme_frame);
@@ -850,9 +881,9 @@ impl JavaClientView {
             self.settings.data.appearance.background_seed =
                 palette::seed_hex(DEFAULT_BACKGROUND_SEED);
         }
-        let scheme = theme_scheme_of(&self.settings.data);
+        let request = ThemeRequest::of(&self.settings.data);
         self.save_settings_now(cx);
-        step_theme(scheme, window, cx);
+        step_theme(request, window, cx);
         if on {
             self.generate_background_seed(cx);
         }
@@ -891,7 +922,9 @@ impl JavaClientView {
 
     /// Paint the palette from a colour of the picker. Every point of a drag
     /// paints (the theme glides to it); only `commit` — a release, a hue, a
-    /// dice roll — is written to disk.
+    /// dice roll — is written to disk. A point builds no scheme: it stores
+    /// its request, and the theme driver's frame builds one for the latest
+    /// point it has, so a drag costs one build per frame, not per point.
     pub(super) fn set_background_color(
         &mut self,
         hsv: (f32, f32, f32),
@@ -902,7 +935,7 @@ impl JavaClientView {
         self.settings.color_hsv = hsv;
         let hex = palette::seed_hex(palette::hsv_seed(hsv.0, hsv.1, hsv.2));
         self.settings.data.appearance.background_seed = hex.clone();
-        step_theme(theme_scheme_of(&self.settings.data), window, cx);
+        step_theme(ThemeRequest::of(&self.settings.data), window, cx);
         // The hex field follows the pointer (its own observer sees the same
         // colour and stands down).
         if let Some(input) = self.settings.color_hex_input.clone() {
@@ -924,10 +957,10 @@ impl JavaClientView {
         }
         self.settings.data.appearance.background_seed = palette::seed_hex(seed);
         self.settings.color_hsv = palette::seed_hsv(seed);
-        let scheme = theme_scheme_of(&self.settings.data);
+        let request = ThemeRequest::of(&self.settings.data);
         // An observer has no Window; the theme glides in each open one.
         for handle in cx.windows() {
-            let _ = handle.update(cx, |_, window, cx| step_theme(scheme, window, cx));
+            let _ = handle.update(cx, |_, window, cx| step_theme(request, window, cx));
         }
         self.save_settings_now(cx);
     }
@@ -1304,9 +1337,9 @@ impl JavaClientView {
             self.settings.data.appearance.background_palettes = true;
             self.settings.data.appearance.background_seed = p.seed;
             self.sync_color_from_seed();
-            let scheme = theme_scheme_of(&self.settings.data);
+            let request = ThemeRequest::of(&self.settings.data);
             self.save_settings_status(&format!("Palette \u{201c}{}\u{201d} applied.", p.name), cx);
-            step_theme(scheme, window, cx);
+            step_theme(request, window, cx);
         }
     }
 
@@ -1351,7 +1384,7 @@ impl JavaClientView {
         // size and the Component theme. It used to advance the paint right
         // here, from `Render`, which the kit forbids; a request only stores
         // the target and schedules, so this call is safe from a render.
-        step_theme(theme_scheme_of(&self.settings.data), window, cx);
+        step_theme(ThemeRequest::of(&self.settings.data), window, cx);
         !self.settings.ui_scale_motion.is_settled()
     }
 
@@ -3226,9 +3259,9 @@ impl JavaClientView {
                         return;
                     }
                     this.settings.data.appearance.theme = theme_key.clone();
-                    let scheme = theme_scheme_of(&this.settings.data);
+                    let request = ThemeRequest::of(&this.settings.data);
                     this.save_settings_status("Theme saved.", cx);
-                    step_theme(scheme, window, cx);
+                    step_theme(request, window, cx);
                 }))
                 .child(face)
                 .when(selected, |el| el.child(ring));
@@ -3259,9 +3292,9 @@ impl JavaClientView {
                 .on_change(move |value, window, cx| {
                     let _ = mode_view.update(cx, |this, cx| {
                         this.settings.data.appearance.mode = value.to_string();
-                        let scheme = theme_scheme_of(&this.settings.data);
+                        let request = ThemeRequest::of(&this.settings.data);
                         this.save_settings_status("Mode saved.", cx);
-                        step_theme(scheme, window, cx);
+                        step_theme(request, window, cx);
                     });
                 }),
         );
@@ -3286,9 +3319,9 @@ impl JavaClientView {
                 .on_change(move |value, window, cx| {
                     let _ = contrast_view.update(cx, |this, cx| {
                         this.settings.data.appearance.contrast = value.to_string();
-                        let scheme = theme_scheme_of(&this.settings.data);
+                        let request = ThemeRequest::of(&this.settings.data);
                         this.save_settings_status("Contrast saved.", cx);
-                        step_theme(scheme, window, cx);
+                        step_theme(request, window, cx);
                     });
                 }),
         );
@@ -6985,6 +7018,47 @@ mod tests {
         while driver.tick(|target| paint.advance(target)) {}
         assert_eq!(paint.current, f32::from(FakePaint::A));
         assert!(!driver.tick(|target| paint.advance(target)), "a settled chain asks for no frame");
+    }
+
+    #[test]
+    fn many_points_in_one_frame_build_the_scheme_once_and_land_on_the_last() {
+        use super::{ThemeRequest, ThemeStepper};
+        let request_of = |seed: &str| {
+            let mut settings = LauncherSettings::default();
+            settings.appearance.background_palettes = true;
+            settings.appearance.background_seed = seed.into();
+            ThemeRequest::of(&settings)
+        };
+        let mut driver = ThemeStepper::new();
+        // Four points of a drag delivered before the frame ran (a release,
+        // a hue or the hex field go through the same call, one at a time).
+        for seed in ["#ff0000", "#00ff00", "#0000ff", "#ffffff"] {
+            driver.request(request_of(seed), || ());
+        }
+        // The fake kit takes four frames to settle; every frame asks for the
+        // scheme once.
+        let mut builds = 0;
+        let mut landed = None;
+        let mut frames = 0;
+        let tick = |driver: &mut ThemeStepper<ThemeRequest>, builds: &mut usize, landed: &mut Option<gpui_kit_material::color::Scheme>, frames: &mut i32| -> bool {
+            driver.tick(|request| {
+                *builds += 1;
+                *landed = Some(request.scheme());
+                *frames += 1;
+                *frames < 4
+            })
+        };
+        assert!(tick(&mut driver, &mut builds, &mut landed, &mut frames));
+        assert_eq!(builds, 1, "four points, one build on their frame");
+        assert_eq!(landed, Some(request_of("#ffffff").scheme()), "the build is the last point's");
+        while tick(&mut driver, &mut builds, &mut landed, &mut frames) {}
+        assert_eq!(builds, 4, "one build per frame, none after the chain settled");
+        assert_eq!(landed, Some(request_of("#ffffff").scheme()), "the paint ends on the last point");
+        // The next frame's point is a build of its own.
+        driver.request(request_of("#ff0000"), || ());
+        assert!(tick(&mut driver, &mut builds, &mut landed, &mut frames));
+        assert_eq!(builds, 5);
+        assert_eq!(landed, Some(request_of("#ff0000").scheme()));
     }
     #[test]
     fn a_point_on_the_colour_pad_reads_as_saturation_and_value() {
