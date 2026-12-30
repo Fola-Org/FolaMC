@@ -29,13 +29,11 @@ impl Checksum {
 /// ```text
 /// folamc/
 /// └── engine/
-///     └── jres/
-///         └── <bundle-id>/
-///             ├── MANIFEST.json      (id, version, abi, sha256)
-///             ├── bin/… lib/…        (OpenJDK-style runtime tree)
-///             └── renderers/
-///                 ├── libgl4es.so
-///                 └── libangle.so
+///     ├── jres/
+///     │   └── <bundle-id>/
+///     │       ├── MANIFEST.json      (id, version, abi, sha256)
+///     │       └── bin/… lib/…        (OpenJDK-style runtime tree)
+///     └── renderers/<abi>/           the translation shims (gl4es, ANGLE)
 /// ```
 #[derive(Clone, Debug)]
 pub struct BundleLayout {
@@ -61,8 +59,14 @@ impl BundleLayout {
         self.root.join("lib").join("server").join("libjvm.so")
     }
 
-    pub fn renderer_library(&self, so_name: &str) -> PathBuf {
-        self.root.join("renderers").join(so_name)
+    /// A translation shim under the engine's shared renderer folder
+    /// (`<data>/engine/renderers/<abi>/<so>`), not inside one bundle.
+    pub fn renderer_library(data_dir: &Path, abi_slot: &str, so_name: &str) -> PathBuf {
+        data_dir
+            .join("engine")
+            .join("renderers")
+            .join(abi_slot)
+            .join(so_name)
     }
 }
 

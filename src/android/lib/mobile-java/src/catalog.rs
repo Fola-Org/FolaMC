@@ -1,6 +1,6 @@
 //! MC version → Java feature level → JRE bundle id mapping.
 //!
-//! Mirrors the PojavLauncher runtime split (jre8 / jre17 / jre21): a single
+//! Mirrors the established mobile runtime split (jre8 / jre17 / jre21): a single
 //! JVM build does not cover all Minecraft versions, so every instance must
 //! resolve to exactly one runtime bundle before launch.
 

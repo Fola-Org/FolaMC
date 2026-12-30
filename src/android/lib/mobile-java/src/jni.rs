@@ -50,7 +50,7 @@ pub fn probe_text() -> String {
     out.push_str("FolaMC mobile Java engine\n");
     out.push_str(&format!("engine: {}\n", engine_version()));
     out.push_str(&format!("device arch: {}\n", std::env::consts::ARCH));
-    out.push_str("phase: P0 — pipeline model (FFI lands P2+)\n\n");
+    out.push_str("phase: in-process JVM host (bridge.rs) + launch pipeline (game.rs)\n\n");
 
     out.push_str("runtime catalog (MC -> JRE bundle):\n");
     for game in PROBE_GAME_VERSIONS {
@@ -178,7 +178,7 @@ mod tests {
             assert!(p.contains(id), "probe must name {id}");
         }
         // Renderers: all three translation libraries.
-        for lib in ["libgl4es.so", "libangle.so", "libzink.so"] {
+        for lib in ["libgl4es_114.so", "libGLESv2_angle.so", "libzink.so"] {
             assert!(p.contains(lib), "probe must name {lib}");
         }
         // JVM defaults: the default heap and the default GC.

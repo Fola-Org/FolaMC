@@ -30,7 +30,7 @@ import java.io.IOException;
  * emulated volume resolves both names to the same folder, where the
  * migration is a natural no-op, and the old folder is never deleted.
  *
- * Access model (the PojavLauncher-proven one):
+ * Access model (the one mobile launchers have proven):
  * - Android 11+ (API 30+): "All files access" —
  *   {@link Environment#isExternalStorageManager()} — granted through the
  *   system screen {@code ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION}.

@@ -1,10 +1,9 @@
 //! The mobile-Java engine's runtime content — the Android JVM bundles,
 //! the LWJGL port and the renderer shims a mobile launch needs.
 //!
-//! Android apps cannot `exec()` downloaded binaries, so (the
-//! PojavLauncher model, from the engine plan of 17.12.26) the only viable
-//! hosting is loading a runtime's `libjvm.so` and creating the JVM
-//! in-process through JNI. This module is the **content pipeline** for
+//! Android apps cannot `exec()` downloaded binaries, so (the engine plan
+//! of 17.12.26) the only viable hosting is loading a runtime's
+//! `libjvm.so` and creating the JVM in-process through JNI. This module is the **content pipeline** for
 //! that model: which artifacts exist, where they are pinned, and how
 //! they land on disk under the launcher's data folder.
 //!
@@ -27,7 +26,7 @@
 //!
 //! | Piece | Source | License |
 //! | --- | --- | --- |
-//! | `jre-8/17/21/25` | `ZalithLauncher/ZalithLauncher2`, `runtimes/<id>/{universal,bin-<arch>}.tar.xz`, pinned by the tree SHA below (the same Android OpenJDK builds PojavLauncher-family launchers ship) | GPL-2.0-with-classpath-exception (OpenJDK) |
+//! | `jre-8/17/21/25` | `ZalithLauncher/ZalithLauncher2`, `runtimes/<id>/{universal,bin-<arch>}.tar.xz`, pinned by the tree SHA below (Android OpenJDK builds for bionic) | GPL-2.0-with-classpath-exception (OpenJDK) |
 //! | LWJGL 3.3.3 jars | the same repository's patched LWJGL component — the GLFW/OpenGL surface is stubbed to the host bridge (`app_runtime/lwjgl/3.3.3`) | BSD-3 (LWJGL) |
 //! | LWJGL bionic natives | `feeldev12/nerion-android-lwjgl-build`, built from `AngelAuraMC/lwjgl3`'s Android CI recipe — glibc SONAMEs (`libpthread.so.0`, `libc.so.6`…) make Maven Central's `natives-linux-arm64` unusable on bionic | BSD-3 (LWJGL) |
 //! | Renderer shims | `ZalithLauncher/ZalithLauncher2` `jniLibs/<abi>` — gl4es 1.1.4 plus the ANGLE EGL/GLES pair | MIT (gl4es) / BSD-3 (ANGLE) |

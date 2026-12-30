@@ -77,7 +77,7 @@ pub struct JvmSpec {
     /// Game arguments (version json `minecraftArguments` or the modern
     /// argument-template expansion, done by the caller).
     pub game_args: Vec<String>,
-    /// Process-environment overrides (`POJAV_RENDERER`, `LIBGL_ES`, …)
+    /// Process-environment overrides (`FOLAMC_RENDERER`, `LIBGL_ES`, …)
     /// the bridge `setenv`s before creating the VM.
     pub env: Vec<(String, String)>,
 }
@@ -88,7 +88,7 @@ impl JvmSpec {
     pub fn bridge_properties(&self) -> Vec<(String, String)> {
         vec![
             ("java.library.path".to_string(), self.natives_dir.clone()),
-            ("org.lwjgl.opengl.libname".to_string(), "libgl4es.so".to_string()),
+            ("org.lwjgl.opengl.libname".to_string(), "libgl4es_114.so".to_string()),
         ]
     }
 }

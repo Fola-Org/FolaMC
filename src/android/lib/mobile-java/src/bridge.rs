@@ -1,10 +1,10 @@
 //! JNI bridge surface — how the JVM is created in-process on Android.
 //!
-//! Android apps cannot `exec()` downloaded binaries, so (like
-//! PojavLauncher) the only viable hosting model is loading the
-//! runtime's `libjvm.so` and creating the JVM through JNI inside our own
-//! native library. [`JniBridge`] stays the abstract contract; the
-//! platform entry points below are what the game pipeline calls:
+//! Android apps cannot `exec()` downloaded binaries, so the only viable
+//! hosting model is loading the runtime's `libjvm.so` and creating the JVM
+//! through JNI inside our own native library. [`JniBridge`] stays the
+//! abstract contract; the platform entry points below are what the game
+//! pipeline calls:
 //!
 //! - [`host_launch`] — arm and run one [`GamePlan`] **on the calling
 //!   thread** (the game thread): redirect the process stdout/stderr to
@@ -24,9 +24,9 @@
 //! a JVM created through JNI has no launcher to return to — when the
 //! game calls `System.exit`, the VM runs its shutdown hooks and exits
 //! the *process*, which on Android is the whole app. The launcher
-//! activity then restarts through Android's normal task stack (the
-//! Pojav-family launchers had exactly this behaviour before their exit
-//! hooks). `host_stop` uses the same `System.exit` path deliberately:
+//! activity then restarts through Android's normal task stack (every
+//! in-process mobile host behaves this way before its exit hooks).
+//! `host_stop` uses the same `System.exit` path deliberately:
 //! there is no external process to kill. A dedicated exit hook —
 //! intercepting the VM's exit before it reaches libc — is the engine's
 //! next bridge phase and will land with the graphics bridge.

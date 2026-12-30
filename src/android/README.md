@@ -138,17 +138,17 @@ and the account exactly like the desktop, then lands on the engine:
    jar under the profile's LWJGL root; the args are the desktop's
    shape with absolute paths; the JVM options carry `os.name=Linux`,
    `os.arch`, `java.home`, the renderer's `libname`, the heap from
-   Settings ▸ Mobile and the renderer env (`POJAV_RENDERER`,
+   Settings ▸ Mobile and the renderer env (`FOLAMC_RENDERER`,
    `LIBGL_ES`, the user's KEY=VALUE lines).
 3. **The host** (`mobile-java/bridge.rs`): stdout/stderr redirect into
    the instance's `logs/engine.log` (what the GameActivity console
    streams), `dlopen` the runtime's `libjvm.so`, `JNI_CreateJavaVM`,
-   `FindClass(main).main(String[])` — in-process, the Pojav model.
+   `FindClass(main).main(String[])` — in-process, the mobile-hosting model.
 
 **What runs today** — the JVM boots, Fabric/Knot initialises mods, the
 game runs its headless startup; the game stops at window creation with
 a clear console error because the **graphics bridge** (the
-`libpojavexec`-style GLFW-natives + EGL surface the patched LWJGL
+the GLFW host natives + EGL surface the patched LWJGL
 expects from its host) is the engine's next phase. The honest exit
 limitation of the in-process model is documented in `bridge.rs`:
 `System.exit` (in-game quit, Stop) ends the app process with the game;

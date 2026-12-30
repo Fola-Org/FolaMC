@@ -20,7 +20,7 @@ The Android app pins its data root to **`/storage/emulated/0/FolaMCData`**
 — deliberately OUTSIDE `Android/data` and outside the app-private
 partition, so users can drop mods, resource packs, shader packs and
 worlds into their instances with any file manager (scoped storage
-forbids that inside `Android/data`). Access is the PojavLauncher-proven
+forbids that inside `Android/data`). Access is the proven
 model: All-files-access (`MANAGE_EXTERNAL_STORAGE`) on Android 11+,
 legacy storage + runtime `WRITE_EXTERNAL_STORAGE` on Android 10 and
 below. A gate screen resolves the grant before `Launcher.init` pins the

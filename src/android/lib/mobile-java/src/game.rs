@@ -85,7 +85,7 @@ const RENDERERS: [RendererMapping; 8] = [
     RendererMapping {
         id: "vulkan_zink",
         libname: None, // Mesa Zink over Vulkan — not shipped yet
-        env: &[("POJAV_ZINK_PREFER_SYSTEM_DRIVER", "0")],
+        env: &[("FOLAMC_ZINK_PREFER_SYSTEM_DRIVER", "0")],
     },
     RendererMapping {
         id: "opengles3_desktopgl_zink_kopper",
@@ -347,7 +347,7 @@ pub fn build_game_plan(
 
     // Env: the renderer family + the user's KEY=VALUE overrides.
     let mut env = renderer.env;
-    env.push(("POJAV_RENDERER".into(), renderer.id.clone()));
+    env.push(("FOLAMC_RENDERER".into(), renderer.id.clone()));
     if rust.version_isolation {
         env.push(("FOLAMC_ISOLATED_GAME_DIR".into(), game_dir.to_string_lossy().to_string()));
     }
@@ -987,9 +987,9 @@ mod tests {
         assert!(!find("--gameDir").starts_with("."));
         assert_eq!(find("--width"), "854");
 
-        // Env: the renderer family + POJAV_RENDERER.
+        // Env: the renderer family + FOLAMC_RENDERER.
         let has = |key: &str| plan.spec.env.iter().any(|(k, _)| k == key);
-        assert!(has("POJAV_RENDERER"));
+        assert!(has("FOLAMC_RENDERER"));
         assert!(has("LIBGL_ES"));
         std::fs::remove_dir_all(&dir).ok();
     }
