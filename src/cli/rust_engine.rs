@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 
+use super::flags;
 use super::output::Printer;
 use super::shared;
 use super::{Action, Command as CliCommand, EngineMode};
@@ -999,7 +1000,7 @@ fn show_instances(json_output: bool) -> Result<()> {
 
 fn install(args: &[String], json_output: bool) -> Result<()> {
     let printer = Printer::new(json_output);
-    let parsed = shared::parse_args(args, &["--name"], &["--no-instance"])?;
+    let parsed = shared::parse_args(args, &flags::RUST_INSTALL)?;
     let Some(tag_arg) = parsed.positionals.first().cloned() else {
         bail!(
             "missing Horizon build tag\n{}",
@@ -1024,7 +1025,7 @@ fn install(args: &[String], json_output: bool) -> Result<()> {
     ));
     let installed = install_release(&release, &printer, json_output)?;
 
-    let instance = if parsed.has(&["--no-instance"]) {
+    let instance = if parsed.has("--skip-instance") {
         None
     } else {
         let game_version = installed.minecraft.clone().unwrap_or_default();
@@ -1034,7 +1035,7 @@ fn install(args: &[String], json_output: bool) -> Result<()> {
             format!("Horizon {game_version}")
         };
         let name = parsed
-            .value(&["--name"])
+            .value("--name")
             .map(str::trim)
             .filter(|name| !name.is_empty())
             .map(str::to_string)
@@ -1091,7 +1092,7 @@ fn install(args: &[String], json_output: bool) -> Result<()> {
                 ));
             }
             None => {
-                printer.line("No instance was created (--no-instance).");
+                printer.line("No instance was created (--skip-instance).");
             }
         }
     }
@@ -1131,29 +1132,15 @@ fn sync_unprepared() -> usize {
 
 fn prepare(args: &[String], json_output: bool) -> Result<()> {
     let printer = Printer::new(json_output);
-    let parsed = shared::parse_args(
-        args,
-        &[
-            "--instance",
-            "--server-jar",
-            "--java-home",
-            "--minecraft-dir",
-            "--version-json",
-            "--client-jar",
-            "--libraries-dir",
-            "--assets-dir",
-            "--root",
-        ],
-        &["--force"],
-    )?;
+    let parsed = shared::parse_args(args, &flags::RUST_PREPARE)?;
     if parsed.positionals.len() > 1 {
         bail!("unexpected argument '{}'", parsed.positionals[1]);
     }
-    if parsed.value(&["--instance"]).is_some() && !parsed.positionals.is_empty() {
+    if parsed.value("--instance").is_some() && !parsed.positionals.is_empty() {
         bail!("unexpected argument '{}'", parsed.positionals[0]);
     }
     let selector = parsed
-        .value(&["--instance"])
+        .value("--instance")
         .map(str::to_string)
         .or_else(|| parsed.positionals.first().cloned());
     let instance = find_instance(selector.as_deref())?;
@@ -1182,7 +1169,7 @@ fn prepare(args: &[String], json_output: bool) -> Result<()> {
         .map(|active| active.folder.clone())
         .unwrap_or_else(|| instance.cfg.build.clone());
 
-    let force = parsed.has(&["--force"]);
+    let force = parsed.has("--force");
     if !force {
         let check = check_resources(&binaries.prepare, &resources)?;
         if check.current {
@@ -1209,7 +1196,7 @@ fn prepare(args: &[String], json_output: bool) -> Result<()> {
     }
 
     // Ensure the server jar and the Minecraft files horizon-prepare pins.
-    let server_jar: PathBuf = match parsed.value(&["--server-jar"]) {
+    let server_jar: PathBuf = match parsed.value("--server-jar") {
         Some(path) => {
             let path = PathBuf::from(path);
             if !path.is_file() {
@@ -1226,7 +1213,7 @@ fn prepare(args: &[String], json_output: bool) -> Result<()> {
         }
     };
 
-    let minecraft_dir = parsed.value(&["--minecraft-dir"]);
+    let minecraft_dir = parsed.value("--minecraft-dir");
     let mut layout_args: Vec<String> = Vec::new();
     if let Some(dir) = minecraft_dir {
         let path = PathBuf::from(dir);
@@ -1244,7 +1231,7 @@ fn prepare(args: &[String], json_output: bool) -> Result<()> {
             "--libraries-dir",
             "--assets-dir",
         ] {
-            if let Some(value) = parsed.value(&[flag]) {
+            if let Some(value) = parsed.value(flag) {
                 layout_args.push(flag.to_string());
                 layout_args.push(value.to_string());
             }
@@ -1253,10 +1240,10 @@ fn prepare(args: &[String], json_output: bool) -> Result<()> {
         // Populate the launcher's shared Mojang cache (client jar,
         // libraries, asset index and objects) unless the caller supplied
         // every piece of a custom layout.
-        let custom = parsed.value(&["--version-json"]).is_some()
-            && parsed.value(&["--client-jar"]).is_some()
-            && parsed.value(&["--libraries-dir"]).is_some()
-            && parsed.value(&["--assets-dir"]).is_some();
+        let custom = parsed.value("--version-json").is_some()
+            && parsed.value("--client-jar").is_some()
+            && parsed.value("--libraries-dir").is_some()
+            && parsed.value("--assets-dir").is_some();
         let shared_prepare = if custom {
             None
         } else {
@@ -1270,7 +1257,7 @@ fn prepare(args: &[String], json_output: bool) -> Result<()> {
             )
         };
         let version_json = parsed
-            .value(&["--version-json"])
+            .value("--version-json")
             .map(str::to_string)
             .unwrap_or_else(|| {
                 config::version_json_path(&version)
@@ -1278,7 +1265,7 @@ fn prepare(args: &[String], json_output: bool) -> Result<()> {
                     .unwrap_or_default()
             });
         let client_jar = parsed
-            .value(&["--client-jar"])
+            .value("--client-jar")
             .map(str::to_string)
             .or_else(|| {
                 shared_prepare
@@ -1287,7 +1274,7 @@ fn prepare(args: &[String], json_output: bool) -> Result<()> {
             })
             .unwrap_or_default();
         let libraries_dir = parsed
-            .value(&["--libraries-dir"])
+            .value("--libraries-dir")
             .map(str::to_string)
             .unwrap_or_else(|| {
                 config::assets_download_dir()
@@ -1295,7 +1282,7 @@ fn prepare(args: &[String], json_output: bool) -> Result<()> {
                     .unwrap_or_default()
             });
         let assets_dir = parsed
-            .value(&["--assets-dir"])
+            .value("--assets-dir")
             .map(str::to_string)
             .unwrap_or_else(|| {
                 config::assets_dir()
@@ -1328,10 +1315,10 @@ fn prepare(args: &[String], json_output: bool) -> Result<()> {
     for arg in &layout_args {
         command.arg(arg);
     }
-    if let Some(home) = parsed.value(&["--java-home"]) {
+    if let Some(home) = parsed.value("--java-home") {
         command.arg("--java-home").arg(home);
     }
-    if let Some(root) = parsed.value(&["--root"]) {
+    if let Some(root) = parsed.value("--root") {
         command.arg("--root").arg(root);
     }
     command
@@ -1547,26 +1534,15 @@ fn exit_meaning(code: i32, crash: Option<&str>) -> String {
 
 fn play(args: &[String], json_output: bool) -> Result<()> {
     let printer = Printer::new(json_output);
-    let parsed = shared::parse_args(
-        args,
-        &[
-            "--instance",
-            "--width",
-            "--height",
-            "--quick-play-singleplayer",
-            "--quick-play-multiplayer",
-            "--player-dir",
-        ],
-        &["--fullscreen", "--developer-single-player"],
-    )?;
+    let parsed = shared::parse_args(args, &flags::RUST_PLAY)?;
     if parsed.positionals.len() > 1 {
         bail!("unexpected argument '{}'", parsed.positionals[1]);
     }
-    if parsed.value(&["--instance"]).is_some() && !parsed.positionals.is_empty() {
+    if parsed.value("--instance").is_some() && !parsed.positionals.is_empty() {
         bail!("unexpected argument '{}'", parsed.positionals[0]);
     }
     let selector = parsed
-        .value(&["--instance"])
+        .value("--instance")
         .map(str::to_string)
         .or_else(|| parsed.positionals.first().cloned());
     let instance = find_instance(selector.as_deref())?;
@@ -1587,7 +1563,7 @@ fn play(args: &[String], json_output: bool) -> Result<()> {
         );
     }
 
-    let developer_single_player = parsed.has(&["--developer-single-player"]);
+    let developer_single_player = parsed.has("--developer-single-player");
     let session_payload = if developer_single_player {
         None
     } else {
@@ -1605,18 +1581,18 @@ fn play(args: &[String], json_output: bool) -> Result<()> {
     } else {
         720
     };
-    let width = match parsed.value(&["--width"]) {
+    let width = match parsed.value("--width") {
         Some(raw) => parse_positive_u32(raw, "--width")?,
         None => default_width,
     };
-    let height = match parsed.value(&["--height"]) {
+    let height = match parsed.value("--height") {
         Some(raw) => parse_positive_u32(raw, "--height")?,
         None => default_height,
     };
-    let fullscreen = parsed.has(&["--fullscreen"]);
-    let player_dir = parsed.value(&["--player-dir"]);
-    let quick_single = parsed.value(&["--quick-play-singleplayer"]);
-    let quick_multi = parsed.value(&["--quick-play-multiplayer"]);
+    let fullscreen = parsed.has("--fullscreen");
+    let player_dir = parsed.value("--player-dir");
+    let quick_single = parsed.value("--quick-play-singleplayer");
+    let quick_multi = parsed.value("--quick-play-multiplayer");
     if let Some(world) = quick_single {
         if world.contains('/') || world.contains('\\') || world == "." || world == ".." {
             bail!("invalid --quick-play-singleplayer world '{world}': expected one folder name");
@@ -1775,7 +1751,7 @@ fn play(args: &[String], json_output: bool) -> Result<()> {
 
 fn update_cmd(args: &[String], json_output: bool) -> Result<()> {
     let printer = Printer::new(json_output);
-    let parsed = shared::parse_args(args, &[], &[])?;
+    let parsed = shared::parse_args(args, &flags::RUST_UPDATE)?;
     if !parsed.positionals.is_empty() {
         bail!("unexpected argument '{}'", parsed.positionals[0]);
     }

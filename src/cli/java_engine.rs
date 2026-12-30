@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 
+use super::flags;
 use super::output::Printer;
 use super::shared;
 use super::{Action, Command, EngineMode};
@@ -265,11 +266,7 @@ fn resolve_loader_version(loader: LoaderKind, game_version: &str) -> Result<Stri
 
 fn install(args: &[String], json_output: bool) -> Result<()> {
     let printer = Printer::new(json_output);
-    let parsed = shared::parse_args(
-        args,
-        &["--loader", "--loader-version", "--name", "--group"],
-        &["--no-prepare"],
-    )?;
+    let parsed = shared::parse_args(args, &flags::JAVA_INSTALL)?;
     let Some(version_arg) = parsed.positionals.first().cloned() else {
         bail!(
             "missing Minecraft version\n{}",
@@ -287,18 +284,18 @@ fn install(args: &[String], json_output: bool) -> Result<()> {
     if version.is_empty() {
         bail!("the Minecraft version cannot be empty");
     }
-    let loader = match parsed.value(&["--loader"]) {
+    let loader = match parsed.value("--loader") {
         Some(raw) => parse_loader(raw).ok_or_else(|| {
             anyhow!("unknown loader '{raw}' (expected vanilla, fabric, forge, neoforge or quilt)")
         })?,
         None => LoaderKind::Vanilla,
     };
-    let loader_version = match parsed.value(&["--loader-version"]) {
+    let loader_version = match parsed.value("--loader-version") {
         Some(value) => value.trim().to_string(),
         None => resolve_loader_version(loader, &version)?,
     };
     let name = parsed
-        .value(&["--name"])
+        .value("--name")
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .map(str::to_string)
@@ -321,7 +318,7 @@ fn install(args: &[String], json_output: bool) -> Result<()> {
             loader.label()
         ));
     }
-    let rel = instances::create_java_instance_in_group(&cfg, parsed.value(&["--group"]))
+    let rel = instances::create_java_instance_in_group(&cfg, parsed.value("--group"))
         .context("creating the Java instance")?;
     let dir = config::java_instances_dir()?.join(&rel);
     let instance = JavaInstance {
@@ -330,7 +327,7 @@ fn install(args: &[String], json_output: bool) -> Result<()> {
         cfg: cfg.clone(),
     };
 
-    let summary = if parsed.has(&["--no-prepare"]) {
+    let summary = if parsed.has("--skip-prepare") {
         None
     } else {
         Some(prepare_instance(&instance, &printer).with_context(|| {
@@ -523,15 +520,15 @@ fn prepare_instance(instance: &JavaInstance, printer: &Printer) -> Result<Prepar
 
 fn prepare(args: &[String], json_output: bool) -> Result<()> {
     let printer = Printer::new(json_output);
-    let parsed = shared::parse_args(args, &["--instance"], &[])?;
+    let parsed = shared::parse_args(args, &flags::JAVA_PREPARE)?;
     if parsed.positionals.len() > 1 {
         bail!("unexpected argument '{}'", parsed.positionals[1]);
     }
-    if parsed.value(&["--instance"]).is_some() && !parsed.positionals.is_empty() {
+    if parsed.value("--instance").is_some() && !parsed.positionals.is_empty() {
         bail!("unexpected argument '{}'", parsed.positionals[0]);
     }
     let selector = parsed
-        .value(&["--instance"])
+        .value("--instance")
         .map(str::to_string)
         .or_else(|| parsed.positionals.first().cloned());
     let targets: Vec<JavaInstance> = match selector.as_deref() {
@@ -620,19 +617,15 @@ fn stream_game_output<R: Read>(reader: R, to_stderr: bool, json_output: bool) {
 
 fn play(args: &[String], json_output: bool) -> Result<()> {
     let printer = Printer::new(json_output);
-    let parsed = shared::parse_args(
-        args,
-        &["--instance", "--offline-name", "--width", "--height"],
-        &["--offline"],
-    )?;
+    let parsed = shared::parse_args(args, &flags::JAVA_PLAY)?;
     if parsed.positionals.len() > 1 {
         bail!("unexpected argument '{}'", parsed.positionals[1]);
     }
-    if parsed.value(&["--instance"]).is_some() && !parsed.positionals.is_empty() {
+    if parsed.value("--instance").is_some() && !parsed.positionals.is_empty() {
         bail!("unexpected argument '{}'", parsed.positionals[0]);
     }
     let selector = parsed
-        .value(&["--instance"])
+        .value("--instance")
         .map(str::to_string)
         .or_else(|| parsed.positionals.first().cloned());
     let instance = find_instance(selector.as_deref())?;
@@ -646,7 +639,7 @@ fn play(args: &[String], json_output: bool) -> Result<()> {
     }
 
     let mut java_settings = data::load_settings().unwrap_or_default().java;
-    if let Some(raw) = parsed.value(&["--width"]) {
+    if let Some(raw) = parsed.value("--width") {
         let width: u32 = raw
             .trim()
             .parse()
@@ -655,7 +648,7 @@ fn play(args: &[String], json_output: bool) -> Result<()> {
             .ok_or_else(|| anyhow!("invalid --width value '{raw}': expected a positive number"))?;
         java_settings.window_width = width;
     }
-    if let Some(raw) = parsed.value(&["--height"]) {
+    if let Some(raw) = parsed.value("--height") {
         let height: u32 = raw
             .trim()
             .parse()
@@ -665,8 +658,8 @@ fn play(args: &[String], json_output: bool) -> Result<()> {
         java_settings.window_height = height;
     }
 
-    let offline_flag = parsed.has(&["--offline"]);
-    let offline_name = parsed.value(&["--offline-name"]).map(str::to_string);
+    let offline_flag = parsed.has("--offline");
+    let offline_name = parsed.value("--offline-player").map(str::to_string);
     let account = if let Some(name) = offline_name {
         offline_account_named_for_launch(&name)?
     } else if offline_flag || !launch::internet_online() {
@@ -676,20 +669,20 @@ fn play(args: &[String], json_output: bool) -> Result<()> {
                 // turn into an offline profile.
                 #[cfg(feature = "offline-login")]
                 bail!(
-                    "you are launching offline while the active account is a Microsoft account; pass --offline-name <player> to create/use an offline profile"
+                    "you are launching offline while the active account is a Microsoft account; pass --offline-player <player> to create/use an offline profile"
                 );
                 #[cfg(not(feature = "offline-login"))]
                 bail!(
-                    "you are launching offline while the active account is a Microsoft account, and offline profiles are not enabled in this build; connect to the internet, or use an offline-login build with --offline-name <player>"
+                    "you are launching offline while the active account is a Microsoft account, and offline profiles are not enabled in this build; connect to the internet, or use an offline-login build with --offline-player <player>"
                 );
             }
             Some(_) => launch::active_launch_account(true).ok_or_else(|| {
                 anyhow!(
-                    "no active account is available for an offline launch; sign in with 'folamc --account sign-in' or pass --offline-name <name>"
+                    "no active account is available for an offline launch; sign in with 'folamc --account sign-in' or pass --offline-player <name>"
                 )
             })?,
             None => bail!(
-                "no active account is available for an offline launch; sign in with 'folamc --account sign-in' or pass --offline-name <name>"
+                "no active account is available for an offline launch; sign in with 'folamc --account sign-in' or pass --offline-player <name>"
             ),
         }
     } else {
@@ -765,13 +758,13 @@ fn play(args: &[String], json_output: bool) -> Result<()> {
 
 fn update_cmd(args: &[String], json_output: bool) -> Result<()> {
     let printer = Printer::new(json_output);
-    let parsed = shared::parse_args(args, &[], &["--beta", "--download", "--install"])?;
+    let parsed = shared::parse_args(args, &flags::JAVA_UPDATE)?;
     if !parsed.positionals.is_empty() {
         bail!("unexpected argument '{}'", parsed.positionals[0]);
     }
     let raw_settings = shared::read_raw_settings()?;
     let mut settings = data::load_settings()?;
-    let use_beta = parsed.has(&["--beta"]) || settings.updater.beta_channel;
+    let use_beta = parsed.has("--beta") || settings.updater.beta_channel;
     let channel = if use_beta {
         UpdateChannel::Beta
     } else {
@@ -824,7 +817,7 @@ fn update_cmd(args: &[String], json_output: bool) -> Result<()> {
     let artifact = update::artifact_for(&release);
     let mut downloaded: Option<PathBuf> = None;
     let mut installed_message: Option<String> = None;
-    if outdated && (parsed.has(&["--download"]) || parsed.has(&["--install"])) {
+    if outdated && (parsed.has("--download") || parsed.has("--install")) {
         let Some(url) = artifact.as_deref() else {
             bail!(
                 "release {} has no installer artifact for this platform",
@@ -836,7 +829,7 @@ fn update_cmd(args: &[String], json_output: bool) -> Result<()> {
         let path = update::download_update_blocking(url, &progress)
             .context("downloading the FolaMC update")?;
         downloaded = Some(path);
-        if parsed.has(&["--install"]) {
+        if parsed.has("--install") {
             let path = downloaded.as_ref().expect("downloaded path");
             printer.status("Running the update installer...");
             installed_message = Some(
@@ -885,7 +878,7 @@ fn update_cmd(args: &[String], json_output: bool) -> Result<()> {
             if let Some(message) = &installed_message {
                 printer.line(message);
             }
-            if !parsed.has(&["--download"]) && !parsed.has(&["--install"]) {
+            if !parsed.has("--download") && !parsed.has("--install") {
                 printer.line("Run with --download to save the installer or --install to run it.");
             }
         }

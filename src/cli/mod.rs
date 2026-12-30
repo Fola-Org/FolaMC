@@ -9,7 +9,11 @@
 //!
 //! With no arguments the graphical launcher starts as before; CLI parsing
 //! runs before tracing or GPUI start, so terminal output stays clean.
+//!
+//! Every command's options are declared once, in [`flags`]; the parser and
+//! the help text both read that table.
 
+mod flags;
 mod help;
 mod java_engine;
 mod output;
@@ -89,7 +93,7 @@ impl Action {
         }
     }
 
-    #[allow(dead_code)]
+    /// The command's name as it is typed.
     pub fn canonical(self) -> &'static str {
         match self {
             Action::ShowInstances => "show-instances",
@@ -301,27 +305,45 @@ fn help_mode_from_tokens(tokens: &[String]) -> Option<EngineMode> {
     None
 }
 
+/// The option table of one command: the one place the parser and the help
+/// text both read a command's options from.
+pub(super) fn spec(mode: EngineMode, action: Action) -> &'static flags::Spec {
+    let per_engine = |java: &'static flags::Spec, rust: &'static flags::Spec| match mode {
+        EngineMode::Java => java,
+        EngineMode::Rust => rust,
+    };
+    match action {
+        Action::ShowInstances => &flags::SHOW_INSTANCES,
+        Action::Install => per_engine(&flags::JAVA_INSTALL, &flags::RUST_INSTALL),
+        Action::Prepare => per_engine(&flags::JAVA_PREPARE, &flags::RUST_PREPARE),
+        Action::Play => per_engine(&flags::JAVA_PLAY, &flags::RUST_PLAY),
+        Action::Update => per_engine(&flags::JAVA_UPDATE, &flags::RUST_UPDATE),
+        Action::Server => &flags::SERVER,
+        Action::Account => &flags::ACCOUNT,
+        Action::Settings => &flags::SETTINGS,
+        Action::Skin => &flags::SKIN,
+        Action::Logs | Action::ShareLog => &flags::LOGS,
+    }
+}
+
 fn command(
     mode: EngineMode,
     action: Action,
     args: Vec<String>,
     json: bool,
 ) -> Result<Parsed, CliError> {
+    // Check the options here, against the same table the handler parses
+    // with, so a bad option reports the usage line (exit code 2) before the
+    // data layout is touched. The arguments reach the handler as typed.
+    let usage = help::usage_line(mode, action);
+    let positionals = spec(mode, action)
+        .parse(&args)
+        .map_err(|message| CliError::new(message, usage.clone(), Some(mode)))?
+        .positionals;
+
     // `install` requires its version/build argument. Validate at parse time
     // so `folamc --java --install` reports the missing value with usage.
     if action == Action::Install {
-        let value_flags: &[&str] = match mode {
-            EngineMode::Java => &["--loader", "--loader-version", "--name", "--group"],
-            EngineMode::Rust => &["--name"],
-        };
-        let bool_flags: &[&str] = match mode {
-            EngineMode::Java => &["--no-prepare"],
-            EngineMode::Rust => &["--no-instance"],
-        };
-        let positionals =
-            shared::positionals(&args, value_flags, bool_flags).map_err(|message| {
-                CliError::new(message, help::usage_line(mode, action), Some(mode))
-            })?;
         if positionals.is_empty() {
             let expected = match mode {
                 EngineMode::Java => {
@@ -331,11 +353,7 @@ fn command(
                     "missing required value for 'install' (expected 'latest' or a Horizon tag such as 'nightly')"
                 }
             };
-            return Err(CliError::new(
-                expected,
-                help::usage_line(mode, action),
-                Some(mode),
-            ));
+            return Err(CliError::new(expected, usage, Some(mode)));
         }
         if positionals.len() > 1 {
             return Err(CliError::new(
@@ -343,7 +361,7 @@ fn command(
                     "unexpected extra argument '{}' for 'install'",
                     positionals[1]
                 ),
-                help::usage_line(mode, action),
+                usage,
                 Some(mode),
             ));
         }
@@ -611,5 +629,55 @@ mod tests {
             );
             assert!(e.usage.contains("install"), "{}", e.usage);
         }
+    }
+
+    #[test]
+    fn options_reach_the_handler_as_typed() {
+        // Short, long and renamed spellings are all accepted and preserved;
+        // the handler's table maps them to the long name.
+        assert_eq!(
+            parse(&["--java", "--install", "latest", "-l", "fabric", "--no-prepare"]),
+            cmd(
+                EngineMode::Java,
+                Action::Install,
+                &["latest", "-l", "fabric", "--no-prepare"]
+            )
+        );
+        assert_eq!(
+            parse(&["executables", "rust", "play", "-w=1280", "--fullscreen"]),
+            cmd(
+                EngineMode::Rust,
+                Action::Play,
+                &["-w=1280", "--fullscreen"]
+            )
+        );
+    }
+
+    #[test]
+    fn an_unknown_option_is_rejected_with_the_usage_line() {
+        let e = err(&["--java", "--play", "--bogus"]);
+        assert!(
+            e.message.starts_with(
+                "unknown option '--bogus' (this command takes: -i/--instance <slug|name>, -o/--offline, "
+            ),
+            "{}",
+            e.message
+        );
+        assert!(e.usage.contains("folamc --java --play"), "{}", e.usage);
+        assert_eq!(e.mode, Some(EngineMode::Java));
+
+        let e = err(&["--rust", "--update", "--beta"]);
+        assert!(e.message.contains("this command takes no options"), "{}", e.message);
+
+        let e = err(&["--java", "--account", "--offline"]);
+        assert!(
+            e.message.contains("option '--offline-profile' requires a value"),
+            "{}",
+            e.message
+        );
+
+        // A bad option exits with code 2 and prints the usage line.
+        let args = ["--java", "--play", "--bogus"].map(String::from);
+        assert_eq!(run_with_args(&args), 2);
     }
 }

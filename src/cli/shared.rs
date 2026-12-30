@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use super::flags::{self, Args, Spec};
 use super::output::Printer;
 use super::EngineMode;
 use crate::launcher::data;
@@ -21,105 +22,11 @@ use crate::launcher::update::UpdateChannel;
 // Argument helpers
 // ---------------------------------------------------------------------------
 
-/// Options parsed from a command's argument list. Supports both
-/// `--flag value` and `--flag=value`; unknown options are errors.
-#[derive(Debug, Default, Clone)]
-pub struct Args {
-    pub positionals: Vec<String>,
-    #[allow(dead_code)]
-    pub values: Vec<(String, String)>,
-    #[allow(dead_code)]
-    pub flags: Vec<String>,
-}
-
-impl Args {
-    pub fn parse(
-        args: &[String],
-        value_flags: &[&str],
-        bool_flags: &[&str],
-    ) -> Result<Self, String> {
-        let mut out = Args::default();
-        let mut i = 0usize;
-        let mut literal = false;
-        while i < args.len() {
-            let arg = &args[i];
-            if literal {
-                out.positionals.push(arg.clone());
-                i += 1;
-                continue;
-            }
-            if arg == "--" {
-                literal = true;
-                i += 1;
-                continue;
-            }
-            if let Some(rest) = arg.strip_prefix("--") {
-                let (name, attached) = match rest.split_once('=') {
-                    Some((name, value)) => (name.to_string(), Some(value.to_string())),
-                    None => (rest.to_string(), None),
-                };
-                let flag = format!("--{name}");
-                let wants_value = value_flags.iter().any(|f| *f == flag);
-                let is_bool = bool_flags.iter().any(|f| *f == flag);
-                if wants_value {
-                    let value = match attached {
-                        Some(value) => value,
-                        None => {
-                            i += 1;
-                            match args.get(i) {
-                                Some(value) => value.clone(),
-                                None => return Err(format!("option '{flag}' requires a value")),
-                            }
-                        }
-                    };
-                    out.values.push((flag, value));
-                } else if is_bool {
-                    if attached.is_some() {
-                        return Err(format!("option '{flag}' does not take a value"));
-                    }
-                    out.flags.push(flag);
-                } else {
-                    return Err(format!("unknown option '{flag}'"));
-                }
-                i += 1;
-                continue;
-            }
-            if arg.starts_with('-') && arg.len() > 1 {
-                return Err(format!("unknown option '{arg}'"));
-            }
-            out.positionals.push(arg.clone());
-            i += 1;
-        }
-        Ok(out)
-    }
-
-    pub fn value(&self, names: &[&str]) -> Option<&str> {
-        self.values
-            .iter()
-            .rev()
-            .find(|(name, _)| names.iter().any(|n| name == n))
-            .map(|(_, value)| value.as_str())
-    }
-
-    pub fn has(&self, names: &[&str]) -> bool {
-        self.flags
-            .iter()
-            .any(|flag| names.iter().any(|n| flag == n))
-    }
-}
-
-pub fn parse_args(args: &[String], value_flags: &[&str], bool_flags: &[&str]) -> Result<Args> {
-    Args::parse(args, value_flags, bool_flags).map_err(|message| anyhow!(message))
-}
-
-/// Positional arguments with value/bool option parsing (used by the parser
-/// to validate `install` arguments).
-pub fn positionals(
-    args: &[String],
-    value_flags: &[&str],
-    bool_flags: &[&str],
-) -> Result<Vec<String>, String> {
-    Args::parse(args, value_flags, bool_flags).map(|parsed| parsed.positionals)
+/// Parse a command's arguments against its option table
+/// (see [`flags`]). An unknown or malformed option is an error whose message
+/// names every option the command takes.
+pub fn parse_args(args: &[String], spec: &'static Spec) -> Result<Args> {
+    spec.parse(args).map_err(|message| anyhow!(message))
 }
 
 fn normalize_token(token: &str) -> String {
@@ -377,7 +284,7 @@ fn flatten_settings(value: &Value) -> Vec<(String, String)> {
 
 pub fn handle_settings(args: &[String], json_output: bool) -> Result<()> {
     let printer = Printer::new(json_output);
-    let parsed = parse_args(args, &[], &[])?;
+    let parsed = parse_args(args, &flags::SETTINGS)?;
     let (typed, raw) = load_settings_with_raw()?;
     let mut merged = settings_with_unknowns(&typed, raw.as_ref())?;
 
@@ -446,11 +353,7 @@ pub fn handle_settings(args: &[String], json_output: bool) -> Result<()> {
 
 pub fn handle_account(args: &[String], json_output: bool) -> Result<()> {
     let printer = Printer::new(json_output);
-    let parsed = parse_args(
-        args,
-        &["--switch", "--offline"],
-        &["--list", "--sign-in", "--sign-out"],
-    )?;
+    let parsed = parse_args(args, &flags::ACCOUNT)?;
 
     #[derive(Debug, PartialEq, Eq)]
     enum AccountAction {
@@ -461,15 +364,15 @@ pub fn handle_account(args: &[String], json_output: bool) -> Result<()> {
         Offline(String),
     }
 
-    let flag_action = if parsed.has(&["--list"]) {
+    let flag_action = if parsed.has("--list") {
         Some(AccountAction::List)
-    } else if parsed.has(&["--sign-in"]) {
+    } else if parsed.has("--sign-in") {
         Some(AccountAction::SignIn)
-    } else if parsed.has(&["--sign-out"]) {
+    } else if parsed.has("--sign-out") {
         Some(AccountAction::SignOut)
-    } else if let Some(name) = parsed.value(&["--switch"]) {
+    } else if let Some(name) = parsed.value("--switch") {
         Some(AccountAction::Switch(name.to_string()))
-    } else if let Some(name) = parsed.value(&["--offline"]) {
+    } else if let Some(name) = parsed.value("--offline-profile") {
         Some(AccountAction::Offline(name.to_string()))
     } else {
         None
@@ -677,13 +580,9 @@ fn offline_profile(name: &str) -> Result<()> {
 
 pub fn handle_skin(args: &[String], json_output: bool) -> Result<()> {
     let printer = Printer::new(json_output);
-    let parsed = parse_args(
-        args,
-        &["--upload", "--cape", "--name"],
-        &["--slim", "--save"],
-    )?;
-    let upload_flag = parsed.value(&["--upload"]);
-    let cape_flag = parsed.value(&["--cape"]);
+    let parsed = parse_args(args, &flags::SKIN)?;
+    let upload_flag = parsed.value("--upload");
+    let cape_flag = parsed.value("--cape");
     if upload_flag.is_some() && cape_flag.is_some() {
         bail!("choose either --upload or --cape, not both");
     }
@@ -749,14 +648,14 @@ pub fn handle_skin(args: &[String], json_output: bool) -> Result<()> {
             let path = PathBuf::from(&path);
             let bytes = std::fs::read(&path)
                 .with_context(|| format!("reading skin file '{}'", path.display()))?;
-            let slim = parsed.has(&["--slim"]);
+            let slim = parsed.has("--slim");
             crate::launcher::skins::upload_skin_blocking(&bytes, slim)
                 .with_context(|| format!("uploading skin '{}'", path.display()))?;
             let cached = crate::launcher::skins::cache_uploaded_skin(&bytes).ok();
-            let saved = if parsed.has(&["--save"]) {
+            let saved = if parsed.has("--save") {
                 let dir = crate::launcher::saved_skins::skins_dir()?;
                 let name = parsed
-                    .value(&["--name"])
+                    .value("--name")
                     .map(str::to_string)
                     .or_else(|| {
                         path.file_stem()
@@ -988,23 +887,23 @@ pub fn handle_logs(
     share: bool,
 ) -> Result<()> {
     let printer = Printer::new(json_output);
-    let parsed = parse_args(args, &["--instance", "--server", "--lines"], &["--crash"])?;
+    let parsed = parse_args(args, &flags::LOGS)?;
     if !parsed.positionals.is_empty() {
         bail!("unexpected argument '{}'", parsed.positionals[0]);
     }
-    let instance_selector = parsed.value(&["--instance"]);
-    let server_selector = parsed.value(&["--server"]);
+    let instance_selector = parsed.value("--instance");
+    let server_selector = parsed.value("--server");
     if instance_selector.is_some() && server_selector.is_some() {
         bail!("choose either --instance or --server, not both");
     }
-    let lines_value = parsed.value(&["--lines"]);
+    let lines_value = parsed.value("--lines");
     let line_limit: Option<usize> = match lines_value {
         Some(raw) => Some(raw.trim().parse::<usize>().map_err(|_| {
             anyhow!("invalid --lines value '{raw}': expected a non-negative number")
         })?),
         None => None,
     };
-    let crash = parsed.has(&["--crash"]);
+    let crash = parsed.has("--crash");
 
     let path = if let Some(server_name) = server_selector {
         server_log_path(server_name, crash)?
@@ -1167,29 +1066,12 @@ fn host_json(host: &ServerHost) -> Value {
 }
 
 fn server_usage(mode: EngineMode) -> String {
-    format!(
-        "Usage: folamc --{} --server [list|create <name>|start <name>|delete <name>]",
-        mode.as_str()
-    )
+    super::help::usage_line(mode, super::Action::Server)
 }
 
 pub fn handle_server(mode: EngineMode, args: &[String], json_output: bool) -> Result<()> {
     let printer = Printer::new(json_output);
-    let parsed = parse_args(
-        args,
-        &[
-            "--software",
-            "--mc-version",
-            "--loader-version",
-            "--motd",
-            "--seed",
-            "--gamemode",
-            "--difficulty",
-            "--join",
-            "--world",
-        ],
-        &["--offline-accounts", "--accept-eula"],
-    )?;
+    let parsed = parse_args(args, &flags::SERVER)?;
     let subcommand = parsed
         .positionals
         .first()
@@ -1237,7 +1119,7 @@ pub fn handle_server(mode: EngineMode, args: &[String], json_output: bool) -> Re
                 bail!("unexpected argument '{}'", parsed.positionals[2]);
             }
             let name = server::validate_host_name(&parsed.positionals[1])?;
-            let software = match parsed.value(&["--software"]) {
+            let software = match parsed.value("--software") {
                 Some(raw) => {
                     let Some(software) = parse_software(raw) else {
                         bail!(
@@ -1261,7 +1143,7 @@ pub fn handle_server(mode: EngineMode, args: &[String], json_output: bool) -> Re
                     EngineMode::Rust => ServerSoftware::Pumpkin,
                 },
             };
-            if !parsed.has(&["--accept-eula"]) {
+            if !parsed.has("--accept-eula") {
                 bail!("you must accept the Minecraft EULA to create a server (pass --accept-eula)");
             }
             let status_channel = UpdateChannel::Release;
@@ -1269,7 +1151,7 @@ pub fn handle_server(mode: EngineMode, args: &[String], json_output: bool) -> Re
             let index = server::catalog::load_index(software, status_channel)
                 .with_context(|| format!("loading the {} server index", software.label()))?;
             let mc_versions = index.mc_versions();
-            let mc_version = match parsed.value(&["--mc-version"]) {
+            let mc_version = match parsed.value("--mc-version") {
                 Some(version) => version.trim().to_string(),
                 None => mc_versions.first().cloned().ok_or_else(|| {
                     anyhow!("the {} index lists no Minecraft versions", software.label())
@@ -1278,7 +1160,7 @@ pub fn handle_server(mode: EngineMode, args: &[String], json_output: bool) -> Re
             if mc_version.is_empty() {
                 bail!("the Minecraft version cannot be empty");
             }
-            let provided_loader = parsed.value(&["--loader-version"]).map(str::to_string);
+            let provided_loader = parsed.value("--loader-version").map(str::to_string);
             if provided_loader.is_some() && !software.takes_loader() {
                 bail!(
                     "--loader-version only applies to modded/hybrid software ({} has no loader)",
@@ -1364,11 +1246,11 @@ pub fn handle_server(mode: EngineMode, args: &[String], json_output: bool) -> Re
                 .map(str::to_string)
                 .or_else(|| (!build.filename.trim().is_empty()).then(|| build.filename.clone()))
                 .unwrap_or_else(|| "server.jar".to_string());
-            let game_mode = match parsed.value(&["--gamemode"]) {
+            let game_mode = match parsed.value("--gamemode") {
                 Some(value) => parse_game_mode(value)?,
                 None => GameMode::default(),
             };
-            let difficulty = match parsed.value(&["--difficulty"]) {
+            let difficulty = match parsed.value("--difficulty") {
                 Some(value) => parse_difficulty(value)?,
                 None => Difficulty::default(),
             };
@@ -1379,11 +1261,11 @@ pub fn handle_server(mode: EngineMode, args: &[String], json_output: bool) -> Re
                     mc_version
                 );
             }
-            let join = match parsed.value(&["--join"]) {
+            let join = match parsed.value("--join") {
                 Some(value) => parse_join(value)?,
                 None => JoinPolicy::default(),
             };
-            let world = match parsed.value(&["--world"]) {
+            let world = match parsed.value("--world") {
                 Some(value) if value.trim().eq_ignore_ascii_case("new") => WorldChoice::New,
                 Some(value) => {
                     let source = value.trim();
@@ -1397,7 +1279,7 @@ pub fn handle_server(mode: EngineMode, args: &[String], json_output: bool) -> Re
                 None => WorldChoice::New,
             };
             let motd = parsed
-                .value(&["--motd"])
+                .value("--motd")
                 .map(str::to_string)
                 .unwrap_or_else(|| format!("A FolaMC {} server", software.label()));
             let draft = ServerHost {
@@ -1407,11 +1289,11 @@ pub fn handle_server(mode: EngineMode, args: &[String], json_output: bool) -> Re
                 loader_version: loader_version.clone(),
                 motd,
                 world,
-                seed: parsed.value(&["--seed"]).unwrap_or_default().to_string(),
+                seed: parsed.value("--seed").unwrap_or_default().to_string(),
                 game_mode,
                 difficulty,
                 join,
-                offline_accounts: parsed.has(&["--offline-accounts"]),
+                offline_accounts: parsed.has("--offline-accounts"),
                 eula_accepted: true,
                 created_unix: SystemTime::now()
                     .duration_since(UNIX_EPOCH)
