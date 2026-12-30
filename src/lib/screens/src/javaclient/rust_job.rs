@@ -360,8 +360,9 @@ pub(super) struct RustJob {
     pub told: bool,
     /// Whether the Build Status panel is asked for beside the Status Menu.
     pub show_build: bool,
-    /// The Build Status panel's reveal: 0 hidden, 1 shown, on the spring —
-    /// the panel pushes in and out instead of appearing.
+    /// The Build Status panel's reveal: 0 hidden, 1 shown, on the bouncy
+    /// spring — the panel pushes in and out instead of appearing, and
+    /// lands past its resting width before it springs back (the bounce).
     pub build_panel: M3Motion,
     /// The link's revision at the last frame: a new one means something
     /// changed and a frame is worth asking for.
@@ -381,7 +382,7 @@ impl RustJob {
             error: None,
             told: false,
             show_build: false,
-            build_panel: M3Motion::spatial(0.0, now_ms),
+            build_panel: M3Motion::bouncy(0.0, now_ms),
             seen_revision: 0,
         }
     }
@@ -589,6 +590,29 @@ mod tests {
         land(&mut job, &mut now, "the rise never came home");
         assert_eq!(job.phase, JobPhase::Open);
         assert!(job.dialog_shown() && !job.ghost_shown());
+    }
+
+    /// The Build Status panel bounces: shown, its reveal travels past its
+    /// resting value and settles back on it; hidden, it dips below zero
+    /// on the way and rests at zero.
+    #[test]
+    fn the_build_panel_bounces_as_it_shows_and_hides() {
+        let mut job = RustJob::new(JobKind::Play, "pack", "Pack", 0.0);
+        job.build_panel.set_target(1.0, 0.0);
+        let mut peak = 0.0f32;
+        for step in 1..=60 {
+            peak = peak.max(job.build_panel.sample(step as f64 * 16.0));
+        }
+        assert!(peak > 1.02, "the panel overshoots its resting width: {peak}");
+        assert!((job.build_panel.value - 1.0).abs() < 0.01, "it rests shown: {}", job.build_panel.value);
+
+        job.build_panel.set_target(0.0, 1_000.0);
+        let mut low = 1.0f32;
+        for step in 1..=60 {
+            low = low.min(job.build_panel.sample(1_000.0 + step as f64 * 16.0));
+        }
+        assert!(low < -0.005, "the panel tucks a touch past closed on its way out: {low}");
+        assert!(job.build_panel.value.abs() < 0.01, "it rests hidden: {}", job.build_panel.value);
     }
 
     #[test]

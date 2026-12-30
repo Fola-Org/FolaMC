@@ -40,10 +40,14 @@ impl JavaClientView {
         // On its way up out of the pill the popup is revealed through a
         // window that grows from the pill's bounds (see `rising_surface`).
         let rising = job.phase == JobPhase::Rising;
-        // The panel is asked for (`show_build`) and reveals on its spring:
-        // while the spring is between its ends the panel is on its way in
-        // or out, so it stays mounted until it has fully left.
-        let build_t = job.build_panel.value.clamp(0.0, 1.0);
+        // The panel is asked for (`show_build`) and reveals on the bouncy
+        // spring: while the spring is between its ends the panel is on its
+        // way in or out, so it stays mounted until it has fully left. The
+        // spring's raw value places the panel — it travels past its resting
+        // width as it lands (the bounce) and a touch past closed on its way
+        // out — and only its fade is held between 0 and 1.
+        let build_t = job.build_panel.value;
+        let build_fade = build_t.clamp(0.0, 1.0);
         let show_build = job.show_build && involves_build;
         let panel_mounted = show_build || build_t > 0.01;
         let view = cx.entity().downgrade();
@@ -132,10 +136,10 @@ impl JavaClientView {
             // same amount), its content slides the last stretch, and it
             // fades up — never a one-frame appear.
             let panel = div()
-                .w(px(SPLIT_PANEL_WIDTH * build_t))
+                .w(px((SPLIT_PANEL_WIDTH * build_t).max(0.0)))
                 .overflow_hidden()
-                .opacity(build_t)
-                .ml(px(18.0 * build_t))
+                .opacity(build_fade)
+                .ml(px((18.0 * build_t).max(0.0)))
                 .child(
                     div()
                         .w(px(SPLIT_PANEL_WIDTH))
