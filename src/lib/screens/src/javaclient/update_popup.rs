@@ -7,10 +7,10 @@
 //! 2. **List** — every release the channel publishes, newest first, as a
 //!    card on a timeline: its version, its track in parentheses, its
 //!    date, and whether it is the installed build, an update, or the
-//!    latest. The navbar reads Back · Refresh · Update ▾ — "Update"
-//!    always installs the newest release; the dropdown beside it offers
-//!    "Update to latest" and "Update to selected version" (a card is
-//!    selected by clicking it).
+//!    latest. The navbar reads Back · Refresh · Update ▾ (one split
+//!    button) — "Update" always installs the newest release; the caret
+//!    offers "Update to latest" and "Update to selected version" (a card
+//!    is selected by clicking it).
 //! 3. **Downloading** — the update is handed to the updater.
 //!
 //! The state lives on [`UpdatePopup`] (pure logic, testable without a
@@ -942,14 +942,11 @@ impl JavaClientView {
             .child("Refresh");
         refresh = refresh.on_click(cx.listener(|this, _, _, cx| this.update_popup_check(cx)));
 
-        // "Update" always installs the newest release the list shows.
-        let mut update = material_button("java-update-install-latest", ButtonVariant::Filled)
-            .icon(button_icon("system_update_alt"))
-            .child("Update")
-            .disabled(!has_releases);
-        update = update.on_click(cx.listener(|this, _, _, cx| this.update_popup_install(None, cx)));
-        // The dropdown beside "Update": the controlled MenuPopup the
-        // Settings menus use, anchored to a caret button.
+        // "Update" always installs the newest release the list shows; the
+        // caret beside it opens the menu with the other choice ("Update to
+        // selected version"). One joined split button, the shape of the
+        // Create instance button: the label segment and the caret segment
+        // share one pill, and the caret turns while the menu is open.
         let latest_selected = selected.is_none();
         let items = vec![
             menu_item(
@@ -967,33 +964,21 @@ impl JavaClientView {
                 |this, _, cx| this.update_popup_install(this.update_popup.selected, cx),
             ),
         ];
-        // The caret turns half a round while the menu is open (the split
-        // button's motion), on the kit's fast spatial spring.
-        let caret_id: ElementId = "java-update-popup-caret".into();
-        let caret_turns = gpui_kit_material::motion::token_value(
-            (caret_id, "caret-turns"),
-            if menu_open { 0.5 } else { 0.0 },
-            gpui_kit_material::motion::MotionToken::FastSpatial,
-            window,
-            cx,
-        );
-        let caret = material_button("java-update-menu-caret", ButtonVariant::Tonal)
-            .icon(button_icon("expand_more").rotate(caret_turns * std::f32::consts::TAU))
-            .disabled(!has_releases);
-        // Wide enough for "Update to selected version" beside its icon and
-        // check: the kit's 200 px default cut the label to "Update to Selected
-        // Ve..".
-        let dropdown = MenuPopup::new(
-            "java-update-popup-menu",
-            caret,
-            MaterialMenu::new("java-update-popup-menu-items")
-                .width(UPDATE_MENU_WIDTH)
-                .items(items),
-        )
-        .open(menu_open)
-        .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-            this.update_popup_toggle_menu(*open, cx);
-        }));
+        let update = SplitButton::new("java-update-split", "Update", "Choose what to update to")
+            .icon(button_icon("system_update_alt"))
+            .menu(
+                MaterialMenu::new("java-update-popup-menu-items")
+                    .width(UPDATE_MENU_WIDTH)
+                    .items(items),
+            )
+            .variant(ButtonVariant::Filled)
+            .button_size(ButtonSize::Medium)
+            .disabled(!has_releases)
+            .open(menu_open)
+            .on_toggle(cx.listener(|this, open: &bool, _, cx| {
+                this.update_popup_toggle_menu(*open, cx);
+            }))
+            .on_click(cx.listener(|this, _, _, cx| this.update_popup_install(None, cx)));
 
         // Back leaves the notes slide-over first, then the popup.
         let mut back = material_button("java-update-back", ButtonVariant::Text)
@@ -1014,8 +999,7 @@ impl JavaClientView {
             .child(back)
             .child(div().flex_1())
             .child(refresh)
-            .child(update)
-            .child(dropdown);
+            .child(update);
 
         let dialog = MaterialDialog::new("java-update-popup")
             .size(DialogSize::Large)

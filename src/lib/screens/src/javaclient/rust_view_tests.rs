@@ -218,6 +218,39 @@ fn the_update_popup_floats_over_the_launcher_and_forgets_what_it_held(cx: &mut T
     });
 }
 
+/// The Update menu's action is one split button: it draws with the menu
+/// closed and open, and the caret's menu follows the toggle.
+#[gpui_kit::test]
+fn the_update_popup_draws_its_split_button_with_the_menu_closed_and_open(cx: &mut TestAppContext) {
+    use crate::launcher::update::UpdateRelease;
+    let (view, cx) = open_rust(cx);
+    view.update(cx, |view, cx| {
+        view.open_update_popup(cx);
+        view.update_popup.releases = vec![
+            UpdateRelease {
+                verid: 99,
+                version: "0.1.2 Beta 9".into(),
+                tag: "b99".into(),
+                date_added: None,
+                body: String::new(),
+                artifacts: Vec::new(),
+            },
+        ];
+        view.update_popup.enter(super::update_popup::Page::List, view.now_ms());
+        cx.notify();
+    });
+    draw(cx);
+    view.read_with(cx, |view, _| assert!(!view.update_popup.menu_open));
+
+    view.update(cx, |view, cx| view.update_popup_toggle_menu(true, cx));
+    draw(cx);
+    view.read_with(cx, |view, _| assert!(view.update_popup.menu_open));
+
+    view.update(cx, |view, cx| view.update_popup_toggle_menu(false, cx));
+    draw(cx);
+    view.read_with(cx, |view, _| assert!(!view.update_popup.menu_open));
+}
+
 #[gpui_kit::test]
 fn a_failed_job_shows_its_error_until_it_is_closed(cx: &mut TestAppContext) {
     let (view, cx) = open_rust(cx);
