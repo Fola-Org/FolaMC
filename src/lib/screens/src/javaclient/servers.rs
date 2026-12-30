@@ -183,7 +183,17 @@ impl ServerWizard {
 }
 
 /// How near its end the console still counts as scrolled to the bottom.
-const CONSOLE_FOLLOW_SLACK: Pixels = px(24.0);
+pub(super) const CONSOLE_FOLLOW_SLACK: Pixels = px(24.0);
+/// How many lines the console lays out: the newest ones.
+const CONSOLE_SHOWN_LINES: usize = 200;
+/// The console's monospace face, the build log's.
+fn console_face() -> &'static str {
+    if cfg!(windows) {
+        "Consolas"
+    } else {
+        "monospace"
+    }
+}
 const MINECRAFT_EULA_URL: &str = "https://aka.ms/MinecraftEULA";
 
 /// The creation worker's messages to the UI.
@@ -1541,6 +1551,7 @@ impl JavaClientView {
         self.server_inputs.command = None;
         self.server_console_scroll = ScrollHandle::new();
         self.server_console_seen = 0;
+        self.server_console_follow = true;
         self.refresh_server_files();
         cx.notify();
     }
@@ -1806,10 +1817,34 @@ impl JavaClientView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let running = self.server_running(name);
-        let lines: Vec<String> = self
+        // Only the newest lines are copied out of the log — not the whole
+        // buffer, every frame — with the index the first of them has had
+        // since the server started, so each line keeps one id (and so one
+        // entrance) for as long as it is on screen.
+        let (first_index, lines): (u64, Vec<String>) = self
             .server_process(name)
-            .and_then(|proc| proc.logs.lock().ok().map(|log| log.lines.iter().cloned().collect()))
+            .and_then(|proc| {
+                proc.logs
+                    .lock()
+                    .ok()
+                    .map(|log| log.tail(CONSOLE_SHOWN_LINES))
+            })
             .unwrap_or_default();
+        // Following the newest output. The view follows while it sits at
+        // the bottom; scrolling up stops the following so the lines can be
+        // read, and scrolling back to the bottom resumes it. Whether this
+        // frame has new lines is decided here, and the scroll to the very
+        // end happens after the frame is laid out (the canvas below the
+        // list): until then the list's real height is not known, and a
+        // scroll asked for here would land one batch of lines short.
+        let scroll = self.server_console_scroll.clone();
+        let at_bottom = scroll.offset().y <= CONSOLE_FOLLOW_SLACK - scroll.max_offset().y;
+        let received = self.server_process(name).map_or(0, |proc| proc.received());
+        let fresh = received != self.server_console_seen;
+        self.server_console_seen = received;
+        self.server_console_follow = at_bottom;
+        let following = self.server_console_follow;
+
         let body: AnyElement = if lines.is_empty() {
             div()
                 .flex_1()
@@ -1823,29 +1858,115 @@ impl JavaClientView {
                 )
                 .into_any_element()
         } else {
+            let line_token = folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_SPATIAL;
             let mut col = div().flex().flex_col().gap(px(2.0)).p(rem(12.0));
-            for line in lines.iter().rev().take(200).rev() {
+            for (i, line) in lines.iter().enumerate() {
+                // `[07:33:55] [SERVER] : message`: the stamp and tag read
+                // muted, the message itself in the console's normal ink.
+                let (meta, text) = line.split_once(" : ").unwrap_or(("", line.as_str()));
                 col = col.child(
-                    m3_type(div(), TypeRole::BodySmall)
-                        .text_color(color(ColorRole::ON_SURFACE))
-                        .child(line.clone()),
+                    div()
+                        .id(SharedString::from(format!(
+                            "java-server-console-line-{}",
+                            first_index + i as u64
+                        )))
+                        .w_full()
+                        .min_w_0()
+                        // A line rises into place once, as it arrives.
+                        .with_animation(
+                            "java-server-console-line-in",
+                            gpui_kit::Animation::new(std::time::Duration::from_millis(
+                                line_token.duration_ms,
+                            ))
+                            .with_easing(folamc_ui_kit::xml::motion::easing(line_token)),
+                            |el, delta| {
+                                let d = delta.clamp(0.0, 1.0);
+                                el.opacity(d).mt(px(-6.0 * (1.0 - d)))
+                            },
+                        )
+                        .child(
+                            m3_type(div(), TypeRole::BodySmall)
+                                .font_family(console_face())
+                                .text_color(color(ColorRole::ON_SURFACE))
+                                .when(!meta.is_empty(), |el| {
+                                    el.child(
+                                        m3_type(div(), TypeRole::BodySmall)
+                                            .font_family(console_face())
+                                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                            .child(format!("{meta} : ")),
+                                    )
+                                })
+                                .child(text.to_string()),
+                        ),
                 );
             }
-            // Follow new lines, unless the user scrolled up to read.
-            let received = self.server_process(name).map_or(0, |proc| proc.received());
-            let scroll = &self.server_console_scroll;
-            let at_bottom = scroll.offset().y <= CONSOLE_FOLLOW_SLACK - scroll.max_offset().y;
-            if received != self.server_console_seen && at_bottom {
-                scroll.scroll_to_bottom();
-            }
-            self.server_console_seen = received;
-            div()
+            let list = div()
                 .id("java-server-console")
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
                 .track_scroll(&self.server_console_scroll)
-                .child(col)
+                .child(col);
+            // After the list is laid out and painted, land a following
+            // view on the new very end, and ask for the frame that shows it.
+            let land = canvas(
+                move |_, _, _| {},
+                move |_, _, window, _| {
+                    if fresh && following {
+                        scroll.scroll_to_bottom();
+                        window.refresh();
+                    }
+                },
+            )
+            .absolute()
+            .inset_0();
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(list)
+                .child(land)
+                // Scrolled up: the way back to the newest output. It drops
+                // in with a bounce; a click follows the output again.
+                .when(!following, |pane| {
+                    let jump_token = folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL;
+                    pane.child(
+                        div()
+                            .absolute()
+                            .right(px(14.0))
+                            .bottom(px(14.0))
+                            .id("java-server-console-jump")
+                            .debug_selector(|| "java-server-console-jump".into())
+                            .with_animation(
+                                "java-server-console-jump-in",
+                                gpui_kit::Animation::new(std::time::Duration::from_millis(
+                                    jump_token.duration_ms,
+                                ))
+                                .with_easing(folamc_ui_kit::xml::motion::easing(jump_token)),
+                                |el, delta| {
+                                    // Unclamped: the spring drops past its
+                                    // place and springs back.
+                                    el.opacity(delta.clamp(0.0, 1.0))
+                                        .mb(px(28.0 * (1.0 - delta)))
+                                },
+                            )
+                            .child(
+                                material_button(
+                                    "java-server-console-jump-button",
+                                    ButtonVariant::Tonal,
+                                )
+                                .icon(button_icon("vertical_align_bottom"))
+                                .child("Latest")
+                                .on_click(cx.listener(|this, _, window, _| {
+                                    this.server_console_follow = true;
+                                    this.server_console_scroll.scroll_to_bottom();
+                                    window.refresh();
+                                })),
+                            ),
+                    )
+                })
                 .into_any_element()
         };
         let command_input = self.server_command_input(window, cx);

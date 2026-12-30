@@ -553,6 +553,9 @@ pub struct JavaClientView {
     server_console_scroll: ScrollHandle,
     /// How many console lines the last drawn frame had.
     server_console_seen: usize,
+    /// The server console follows its newest output while the view sits at
+    /// the bottom; scrolling up stops it, scrolling back down resumes it.
+    server_console_follow: bool,
     /// The Files tab's snapshot of the open host's folder.
     server_files: Vec<servers::HostFile>,
     instance_entries: Vec<instances::InstanceEntry>,
@@ -1108,6 +1111,7 @@ impl JavaClientView {
             server_wizard_run: 0,
             server_console_scroll: ScrollHandle::new(),
             server_console_seen: 0,
+            server_console_follow: true,
             server_files: Vec::new(),
             instance_entries: Vec::new(),
             instances_layout: Default::default(),

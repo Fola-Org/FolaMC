@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use gpui_kit::{px, size, Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{point, px, size, Entity, Modifiers, TestAppContext, VisualTestContext};
 
 use super::dialogs::CreatePage;
 use super::modpage::empty_item;
@@ -516,6 +516,75 @@ fn a_rust_instance_is_renamed_in_the_editor(cx: &mut TestAppContext) {
         let entry = view.instance_entries.iter().find(|e| e.slug == rel).unwrap();
         assert_eq!(entry.cfg.name, "After");
         assert_eq!(entry.cfg.game_version, "26.4.1");
+    });
+}
+
+/// The server console follows its output. As lines arrive the view stays
+/// on the very last one; scrolling up stops the following and offers
+/// "Latest", which brings the view back and resumes following.
+#[gpui_kit::test]
+fn the_console_follows_its_output_until_the_player_scrolls_up(cx: &mut TestAppContext) {
+    use super::server_process::ServerProc;
+    const LINES: usize = 150;
+    let (view, cx) = open_rust(cx);
+    let mut command = std::process::Command::new("sh");
+    command.args([
+        "-c",
+        &format!("for i in $(seq 1 {LINES}); do echo \"line $i\"; done; read line"),
+    ]);
+    let proc = ServerProc::spawn("console-host".into(), command).expect("the stand-in server");
+    view.update(cx, |view, cx| {
+        view.selected_nav = 5;
+        view.server_proc = Some(proc);
+        view.open_server_host("console-host", cx);
+        view.server_host_tab = 1;
+    });
+
+    // Let the lines land, drawing as they do.
+    let give_up = Instant::now() + Duration::from_secs(10);
+    loop {
+        draw(cx);
+        let received = view.read_with(cx, |view, _| {
+            view.server_proc.as_ref().map_or(0, |proc| proc.received())
+        });
+        assert!(received <= LINES);
+        if received == LINES {
+            break;
+        }
+        assert!(Instant::now() < give_up, "only {received} lines arrived");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    view.update(cx, |view, _| {
+        let _ = view.server_proc.as_mut().map(|proc| proc.poll());
+    });
+    for _ in 0..4 {
+        draw(cx);
+    }
+    view.read_with(cx, |view, _| {
+        assert!(view.server_console_follow, "the view follows the output");
+        let scroll = &view.server_console_scroll;
+        let at_end = scroll.offset().y <= super::servers::CONSOLE_FOLLOW_SLACK - scroll.max_offset().y;
+        assert!(at_end, "the view sits on the last line: {:?} of {:?}", scroll.offset(), scroll.max_offset());
+        assert!(scroll.max_offset().y > px(0.0), "the console really overflows: {:?}", scroll.max_offset());
+    });
+
+    // Scrolled up: following stops and "Latest" is offered.
+    view.update(cx, |view, _| {
+        view.server_console_scroll.set_offset(point(px(0.0), px(0.0)));
+    });
+    draw(cx);
+    draw(cx);
+    view.read_with(cx, |view, _| assert!(!view.server_console_follow));
+    let jump = cx.debug_bounds("java-server-console-jump").expect("the way back to the newest output");
+
+    cx.simulate_click(jump.center(), Modifiers::none());
+    for _ in 0..4 {
+        draw(cx);
+    }
+    view.read_with(cx, |view, _| {
+        assert!(view.server_console_follow, "following resumes");
+        let scroll = &view.server_console_scroll;
+        assert!(scroll.offset().y <= super::servers::CONSOLE_FOLLOW_SLACK - scroll.max_offset().y);
     });
 }
 

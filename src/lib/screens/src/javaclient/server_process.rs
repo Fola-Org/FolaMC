@@ -23,6 +23,20 @@ pub(super) struct ServerLog {
     pub received: usize,
 }
 
+impl ServerLog {
+    /// The newest `count` lines and the index the first of them has had
+    /// since the server started (the console keys its lines by it). Only
+    /// those lines are copied — not the whole buffer, every frame.
+    pub(super) fn tail(&self, count: usize) -> (u64, Vec<String>) {
+        let start = self.received.saturating_sub(self.lines.len()) as u64;
+        let skip = self.lines.len().saturating_sub(count);
+        (
+            start + skip as u64,
+            self.lines.iter().skip(skip).cloned().collect(),
+        )
+    }
+}
+
 /// A server process + its console. It stays after the server ended, so
 /// its last lines can still be read.
 pub(super) struct ServerProc {
@@ -126,17 +140,28 @@ fn tail(stream: impl Read + Send + 'static, logs: Arc<Mutex<ServerLog>>) {
     });
 }
 
-/// Drop terminal control sequences (`ESC [ … letter`): the native engines
-/// color their lines even when no terminal reads them.
+/// Drop the colour codes a server writes into its lines, so the console
+/// shows plain text: terminal control sequences (`ESC [ … letter`, which
+/// the native engines write even when no terminal reads them) and
+/// Minecraft's own section-sign codes (`§a`, `§l`, …).
 fn strip_control_sequences(line: &str) -> String {
     let mut plain = String::with_capacity(line.len());
     let mut chars = line.chars().peekable();
     while let Some(c) = chars.next() {
-        if c != '\u{1b}' {
-            plain.push(c);
-        } else if chars.next_if_eq(&'[').is_some() {
+        if c == '\u{1b}' && chars.next_if_eq(&'[').is_some() {
             // The sequence ends with its first character from `@` to `~`.
             chars.by_ref().find(|c| ('@'..='~').contains(c));
+        } else if c == '§' {
+            // A section code is the sign and one letter or digit (§a, §l,
+            // §1); a sign before anything else — punctuation, whitespace,
+            // the line's end — is text, and stays.
+            if chars.peek().is_some_and(|next| next.is_ascii_alphanumeric()) {
+                chars.next();
+            } else {
+                plain.push(c);
+            }
+        } else {
+            plain.push(c);
         }
     }
     plain
@@ -323,6 +348,29 @@ mod tests {
         );
         assert_eq!(strip_control_sequences("[12:00] é [Server]"), "[12:00] é [Server]");
         assert_eq!(strip_control_sequences("cut \u{1b}[3"), "cut ");
+    }
+
+    #[test]
+    fn minecraft_section_codes_are_shown_as_plain_text() {
+        assert_eq!(strip_control_sequences("§aWelcome§r to the §6server"), "Welcome to the server");
+        assert_eq!(strip_control_sequences("§lBold§r: §cRED"), "Bold: RED");
+        assert_eq!(strip_control_sequences("price: 5§, then §"), "price: 5§, then §");
+    }
+
+    #[test]
+    fn the_tail_copies_only_the_newest_lines_with_their_first_index() {
+        let logs = Mutex::new(ServerLog::default());
+        for number in 0..10 {
+            push_line(&logs, &format!("line {number}"));
+        }
+        let log = logs.lock().unwrap();
+        let (first, tail) = log.tail(3);
+        assert_eq!(first, 7, "the newest three start at the seventh line");
+        assert!(tail[0].ends_with("line 7") && tail[2].ends_with("line 9"));
+        // Asking for more than there is gives everything, from the first.
+        let (first, all) = log.tail(500);
+        assert_eq!(first, 0);
+        assert_eq!(all.len(), 10);
     }
 
     #[test]
