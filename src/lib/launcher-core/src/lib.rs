@@ -10,7 +10,8 @@
 //! Android engine (`src/android/lib/mobile-java`) both link it and render
 //! their own front-ends over the same behavior.
 //!
-//! Desktop uses the platform data dir (or `DAYZ_MC_HOME`); a mobile host
+//! Desktop uses the platform data dir (or `FOLAMC_HOME`; the old
+//! `DAYZ_MC_HOME` name still works for one more release); a mobile host
 //! pins its private storage first via [`data::set_base_dir`].
 
 /// Whether this build was compiled with the opt-in `offline-login` feature.

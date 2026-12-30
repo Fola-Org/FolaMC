@@ -11,8 +11,9 @@ All persistent launcher data lives in a single cross-platform folder.
 | macOS | `~/Library/Application Support/folamc/` |
 | Android | `/storage/emulated/0/FolaMCData/` (public shared storage — see below) |
 
-Override with `FOLAMC_HOME=/custom/path` (or the legacy `DAYZ_MC_HOME`,
-both accepted, `FOLAMC_HOME` wins) if needed (for testing).
+Override with `FOLAMC_HOME=/custom/path` if needed (for testing). The
+launcher's old name `DAYZ_MC_HOME` still works for one more release — it
+logs a deprecation line — and `FOLAMC_HOME` wins when both are set.
 
 ## Android: the public `FolaMCData` root
 

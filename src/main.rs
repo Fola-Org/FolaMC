@@ -10,7 +10,8 @@
 //!   `warn,dayz_horizon_m3=info`  — only our launcher's INFO/WARN/ERROR,
 //!   plus any WARN/ERROR from gpui/wgpu/etc. UI/component chatter is dropped.
 //!
-//! Env tags (DAYZ_MC_LOG):
+//! Env tags (FOLAMC_LOG — the launcher's old name DAYZ_MC_LOG still works
+//! for one more release and logs a deprecation line):
 //!   - unset / empty        : quiet (default)
 //!   - verbose | debug      : our crate at debug  ([DETAIL] lines)
 //!   - trace | all          : our crate at trace  ([BACKEND] lines)
@@ -18,7 +19,7 @@
 //!   - gpui                 : gpui + gpui_kit at debug (for animation debugging)
 //!   - any EnvFilter string : passed through verbatim
 //!
-//! RUST_LOG takes priority over DAYZ_MC_LOG if both are set.
+//! RUST_LOG takes priority over FOLAMC_LOG if both are set.
 
 use anyhow::Result;
 use tracing_subscriber::prelude::*;
@@ -77,36 +78,77 @@ where
     }
 }
 
-fn resolve_filter() -> String {
+/// The log tag the launcher was started with. `legacy` is set when it came
+/// from the launcher's old `DAYZ_MC_LOG` name, so the deprecation line is
+/// written once tracing is up (a tag read before the subscriber exists
+/// cannot warn yet).
+struct LogTag {
+    value: String,
+    legacy: bool,
+}
+
+/// Picks the tag from the two names the launcher answers to: `FOLAMC_LOG`
+/// wins; `DAYZ_MC_LOG` is honoured only when the new name is absent or
+/// empty. An empty value counts as unset under either name.
+fn log_tag_from(folamc_log: Option<String>, dayz_mc_log: Option<String>) -> Option<LogTag> {
+    if let Some(value) = folamc_log.filter(|v| !v.is_empty()) {
+        return Some(LogTag {
+            value,
+            legacy: false,
+        });
+    }
+    dayz_mc_log
+        .filter(|v| !v.is_empty())
+        .map(|value| LogTag {
+            value,
+            legacy: true,
+        })
+}
+
+fn log_tag() -> Option<LogTag> {
+    log_tag_from(
+        std::env::var("FOLAMC_LOG").ok(),
+        std::env::var("DAYZ_MC_LOG").ok(),
+    )
+}
+
+/// Composes the filter: `RUST_LOG` first, then the tag, then Settings ▸
+/// Advanced ▸ Verbose launcher logging (Settings writes this into
+/// settings.json; the env tags above still take priority), then the
+/// default. Pure, so the order is unit-tested without an environment.
+fn filter_from(rust_log: Option<String>, tag: &Option<LogTag>, verbose_logging: bool) -> String {
     let default_filter = "warn,dayz_horizon_m3=info";
 
-    let from_tag = match std::env::var("DAYZ_MC_LOG").as_deref() {
-        Ok("verbose") | Ok("debug") | Ok("DETAIL") => {
+    let from_tag = match tag.as_ref().map(|t| t.value.as_str()) {
+        Some("verbose") | Some("debug") | Some("DETAIL") => {
             Some("warn,dayz_horizon_m3=debug".to_string())
         }
-        Ok("trace") | Ok("all") | Ok("BACKEND") => Some("warn,dayz_horizon_m3=trace".to_string()),
-        Ok("everything") => Some("trace".to_string()),
-        Ok("gpui") => Some("warn,gpui=debug,gpui_kit=debug".to_string()),
-        Ok(other) if !other.is_empty() => Some(other.to_string()),
-        _ => None,
+        Some("trace") | Some("all") | Some("BACKEND") => Some("warn,dayz_horizon_m3=trace".to_string()),
+        Some("everything") => Some("trace".to_string()),
+        Some("gpui") => Some("warn,gpui=debug,gpui_kit=debug".to_string()),
+        Some(other) => Some(other.to_string()),
+        None => None,
     };
 
-    // Settings ▸ Advanced ▸ Verbose launcher logging (Settings writes this
-    // into settings.json; the env tags above still take priority).
-    let from_settings = if launcher::data::load_settings()
-        .map(|s| s.advanced.verbose_logging)
-        .unwrap_or(false)
-    {
+    let from_settings = if verbose_logging {
         Some("warn,dayz_horizon_m3=debug".to_string())
     } else {
         None
     };
 
-    std::env::var("RUST_LOG")
-        .ok()
+    rust_log
         .or(from_tag)
         .or(from_settings)
         .unwrap_or_else(|| default_filter.to_string())
+}
+
+fn resolve_filter(tag: &Option<LogTag>) -> String {
+    // Settings ▸ Advanced ▸ Verbose launcher logging.
+    let verbose_logging = launcher::data::load_settings()
+        .map(|s| s.advanced.verbose_logging)
+        .unwrap_or(false);
+
+    filter_from(std::env::var("RUST_LOG").ok(), tag, verbose_logging)
 }
 
 fn main() -> Result<()> {
@@ -117,7 +159,8 @@ fn main() -> Result<()> {
         std::process::exit(code);
     }
 
-    let filter = resolve_filter();
+    let tag = log_tag();
+    let filter = resolve_filter(&tag);
 
     tracing_subscriber::registry()
         .with(
@@ -141,6 +184,14 @@ fn main() -> Result<()> {
         if version::is_beta() { ", Beta build" } else { "" }
     );
     tracing::debug!("Log filter active: {}", filter);
+
+    // The old tag name still works; say so once, now that someone is
+    // listening.
+    if tag.as_ref().is_some_and(|t| t.legacy) {
+        tracing::warn!(
+            "DAYZ_MC_LOG is deprecated — set FOLAMC_LOG instead (the old name keeps working for now)"
+        );
+    }
 
     // Ensure the folamc data folder tree exists before UI starts.
     match launcher::data::ensure_initialized() {
@@ -188,4 +239,65 @@ fn main() -> Result<()> {
     }
 
     app::run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tag(value: &str) -> Option<String> {
+        Some(value.to_string())
+    }
+
+    #[test]
+    fn the_new_log_name_wins_over_the_old_one() {
+        let picked = log_tag_from(tag("trace"), tag("verbose")).expect("a tag");
+        assert_eq!(picked.value, "trace");
+        assert!(!picked.legacy, "FOLAMC_LOG is the current name");
+    }
+
+    #[test]
+    fn the_old_log_name_still_answers_and_says_so() {
+        let picked = log_tag_from(None, tag("verbose")).expect("the old name is honoured");
+        assert_eq!(picked.value, "verbose");
+        assert!(picked.legacy, "DAYZ_MC_LOG is the deprecated name");
+    }
+
+    #[test]
+    fn an_empty_new_name_falls_back_to_the_old_one() {
+        let picked = log_tag_from(tag(""), tag("gpui")).expect("an empty FOLAMC_LOG is unset");
+        assert_eq!(picked.value, "gpui");
+        assert!(picked.legacy);
+    }
+
+    #[test]
+    fn no_log_name_gives_the_default_filter() {
+        assert!(log_tag_from(None, None).is_none());
+        assert!(log_tag_from(tag(""), tag("")).is_none());
+        assert_eq!(filter_from(None, &None, false), "warn,dayz_horizon_m3=info");
+    }
+
+    #[test]
+    fn the_known_tags_map_to_their_filters_under_either_name() {
+        for (value, filter) in [
+            ("verbose", "warn,dayz_horizon_m3=debug"),
+            ("trace", "warn,dayz_horizon_m3=trace"),
+            ("everything", "trace"),
+            ("gpui", "warn,gpui=debug,gpui_kit=debug"),
+        ] {
+            let new = log_tag_from(tag(value), None);
+            let old = log_tag_from(None, tag(value));
+            assert_eq!(filter_from(None, &new, false), filter, "FOLAMC_LOG={value}");
+            assert_eq!(filter_from(None, &old, false), filter, "DAYZ_MC_LOG={value}");
+        }
+    }
+
+    #[test]
+    fn rust_log_then_the_tag_then_the_verbose_setting_then_the_default() {
+        let verbose = log_tag_from(tag("verbose"), None);
+        assert_eq!(filter_from(tag("info"), &verbose, true), "info", "RUST_LOG wins");
+        assert_eq!(filter_from(None, &verbose, true), "warn,dayz_horizon_m3=debug", "the tag wins over the setting");
+        assert_eq!(filter_from(None, &None, true), "warn,dayz_horizon_m3=debug", "the setting beats the default");
+        assert_eq!(filter_from(None, &None, false), "warn,dayz_horizon_m3=info");
+    }
 }

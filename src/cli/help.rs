@@ -148,7 +148,7 @@ Global options
   -V, --version Print the launcher version
 
 Environment
-  FOLAMC_HOME / DAYZ_MC_HOME        Override the launcher data folder
+  FOLAMC_HOME                       Override the launcher data folder (DAYZ_MC_HOME is the old name)
   FOLAMC_HORIZON_BUILD              Folder holding horizon-client and horizon-prepare
   HORIZON_CLIENT / HORIZON_PREPARE  Explicit Horizon binary paths
   FOLAMC_PASTE_URL                  Override the mclo.gs upload endpoint (tests)

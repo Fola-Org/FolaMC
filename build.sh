@@ -282,7 +282,9 @@ pick_targets() {
     if [ -n "${FOLAMC_TARGETS:-}" ]; then
         answer="$FOLAMC_TARGETS"
     elif [ -n "${DAYZMC_TARGETS:-}" ]; then
+        # The launcher's old name; FOLAMC_TARGETS above is the real one.
         answer="$DAYZMC_TARGETS"
+        say "NOTE: DAYZMC_TARGETS is deprecated — set FOLAMC_TARGETS instead."
     elif [ -t 0 ]; then
         say "FolaMC build"
         say ""

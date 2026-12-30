@@ -3629,7 +3629,7 @@ impl JavaClientView {
                 cx,
                 "java-set-verbose-logs",
                 "Verbose launcher logging",
-                "Debug-level launcher logs from the next start (or set DAYZ_MC_LOG=verbose).",
+                "Debug-level launcher logs from the next start (or set FOLAMC_LOG=verbose).",
                 self.settings.data.advanced.verbose_logging,
                 |this, on, _window, cx| {
                     this.settings.data.advanced.verbose_logging = *on;

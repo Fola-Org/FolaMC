@@ -272,7 +272,9 @@ function Pick-Targets {
         $answer = $env:FOLAMC_TARGETS
     }
     elseif ($env:DAYZMC_TARGETS) {
+        # The launcher's old name; FOLAMC_TARGETS above is the real one.
         $answer = $env:DAYZMC_TARGETS
+        Say 'NOTE: DAYZMC_TARGETS is deprecated - set FOLAMC_TARGETS instead.'
     }
     if (-not $answer) {
         Say 'FolaMC build'

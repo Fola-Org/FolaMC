@@ -25,8 +25,8 @@ use std::path::PathBuf;
 // ---------------------------------------------------------------------------
 
 /// Data-dir override pinned by a mobile host (the Android app's private
-/// storage). Desktop never sets this — it uses `DAYZ_MC_HOME` / the
-/// platform data dir.
+/// storage). Desktop never sets this — it uses `FOLAMC_HOME` (the old
+/// `DAYZ_MC_HOME` name still works) / the platform data dir.
 static BASE_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 /// Pins the launcher data folder, creating it if missing. Once set this
@@ -39,21 +39,57 @@ pub fn set_base_dir(dir: PathBuf) {
     }
 }
 
+/// The data folder the environment asks for: the launcher's `FOLAMC_HOME`,
+/// or — for one more release — its old `DAYZ_MC_HOME` name, which still
+/// moves the folder but is flagged so the launcher can say it is going.
+pub(crate) enum HomeOverride {
+    New(PathBuf),
+    Legacy(PathBuf),
+}
+
+/// Picks the override from the two names the launcher answers to:
+/// `FOLAMC_HOME` wins; `DAYZ_MC_HOME` is honoured only when the new name is
+/// absent or empty. An empty value counts as unset under either name.
+pub(crate) fn home_override_from(folamc_home: Option<String>, dayz_mc_home: Option<String>) -> Option<HomeOverride> {
+    if let Some(path) = folamc_home.filter(|v| !v.is_empty()) {
+        return Some(HomeOverride::New(PathBuf::from(path)));
+    }
+    dayz_mc_home
+        .filter(|v| !v.is_empty())
+        .map(|path| HomeOverride::Legacy(PathBuf::from(path)))
+}
+
+/// The environment's data-folder override, with the deprecation line for
+/// the old name written once per process (data paths are resolved many
+/// times a second; the warning must not be).
+fn home_override() -> Option<HomeOverride> {
+    let picked = home_override_from(
+        std::env::var("FOLAMC_HOME").ok(),
+        std::env::var("DAYZ_MC_HOME").ok(),
+    );
+    if matches!(picked, Some(HomeOverride::Legacy(_))) {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| {
+            tracing::warn!(
+                "DAYZ_MC_HOME is deprecated — set FOLAMC_HOME instead (the old name keeps working for now)"
+            )
+        });
+    }
+    picked
+}
+
 /// Returns `.../folamc` base data directory, creating it if missing.
 pub fn data_dir() -> Result<PathBuf> {
     if let Some(p) = BASE_DIR.get() {
         std::fs::create_dir_all(p)?;
         return Ok(p.clone());
     }
-    if let Ok(custom) = std::env::var("FOLAMC_HOME") {
-        let p = PathBuf::from(custom);
-        std::fs::create_dir_all(&p)?;
-        return Ok(p);
-    }
-    if let Ok(custom) = std::env::var("DAYZ_MC_HOME") {
-        let p = PathBuf::from(custom);
-        std::fs::create_dir_all(&p)?;
-        return Ok(p);
+    match home_override() {
+        Some(HomeOverride::New(p)) | Some(HomeOverride::Legacy(p)) => {
+            std::fs::create_dir_all(&p)?;
+            return Ok(p);
+        }
+        None => {}
     }
     let mut p = dirs::data_dir().context("Could not resolve platform data directory")?;
     p.push("folamc");
@@ -1255,5 +1291,35 @@ mod tests {
         );
         assert!(!legacy.exists());
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    // ── The data-folder override: FOLAMC_HOME, with the old name honoured ──
+
+    fn some(value: &str) -> Option<String> {
+        Some(value.to_string())
+    }
+
+    #[test]
+    fn folamc_home_wins_over_the_old_dayz_mc_home() {
+        let picked = home_override_from(some("/new/home"), some("/old/home")).expect("an override");
+        assert!(matches!(picked, HomeOverride::New(ref p) if p == std::path::Path::new("/new/home")));
+    }
+
+    #[test]
+    fn the_old_dayz_mc_home_still_moves_the_folder_but_is_flagged() {
+        let picked = home_override_from(None, some("/old/home")).expect("the old name is honoured");
+        assert!(matches!(picked, HomeOverride::Legacy(ref p) if p == std::path::Path::new("/old/home")));
+    }
+
+    #[test]
+    fn an_empty_new_name_falls_back_to_the_old_one() {
+        let picked = home_override_from(some(""), some("/old/home")).expect("empty FOLAMC_HOME is unset");
+        assert!(matches!(picked, HomeOverride::Legacy(ref p) if p == std::path::Path::new("/old/home")));
+    }
+
+    #[test]
+    fn neither_name_gives_the_platform_data_dir() {
+        assert!(home_override_from(None, None).is_none());
+        assert!(home_override_from(some(""), some("")).is_none());
     }
 }

@@ -1,6 +1,6 @@
 # Startup Flow
 
-DazyMC uses two flags in `launcher.conf` to decide which screen to show at startup.
+FolaMC uses two flags in `launcher.conf` to decide which screen to show at startup.
 
 ## Routing table
 
