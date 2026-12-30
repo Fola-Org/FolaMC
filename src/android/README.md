@@ -68,6 +68,24 @@ skins ship from `src/lib/assets/skins/` through `res/raw/` (no binary
 duplicates in `src/android/`); the Material-style icon set lives in
 `apk/res/drawable/` as aapt2 vector XMLs.
 
+## Checking locally
+
+Two scripts check the Android sources without the full build (no SDK
+bootstrap, no packaging; each prints one `OK` line or the errors):
+
+```bash
+scripts/android/check_java.sh .     # aapt2 + javac of every apk/ source  -> "java OK"
+scripts/android/check_rust.sh .     # cargo check of folamc-mobile for aarch64-linux-android -> "rust OK"
+```
+
+`check_java.sh` finds `javac` through `JAVA_HOME` and `aapt2` /
+`android.jar` through `ANDROID_HOME` (or `ANDROID_SDK_ROOT` /
+`FOLAMC_ANDROID_SDK`); `AAPT2` and `ANDROID_JAR` override the two.
+`check_rust.sh` takes the NDK from `FOLAMC_ANDROID_NDK` /
+`ANDROID_NDK_HOME` (else the system NDKs `build.sh` knows), wires the
+NDK's clang in exactly as `build.sh` does, and runs the pure-Rust bridge
+crate's tests once `lib/glbridge/` exists.
+
 ## The launcher app (P1)
 
 The app is the Android re-housing of the desktop launcher — **the launcher
