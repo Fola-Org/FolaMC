@@ -7,13 +7,21 @@
 //! (no allocation per frame beyond the paint closure capture), and every
 //! paint is a cached-path `paint_path` call.
 
-use gpui_kit::*;
+use super::*;
+use crate::scale::sx;
 use gpui_kit_material::shapes::{ShapeFrame, ShapeKind};
 
 /// How many decorative shapes live on the page.
 const SHAPE_COUNT: usize = 11;
-/// Tonal Microsoft-purple family the shapes draw from.
-const PALETTE: [u32; 5] = [0x7A5AF8, 0xCFC6FF, 0x5B5FC7, 0xB69CFF, 0x9F7AFF];
+/// The theme roles the shapes cycle through, so the field follows every
+/// palette, mode and custom colour.
+const ROLES: [ColorRole; 5] = [
+    ColorRole::PRIMARY,
+    ColorRole::PRIMARY_CONTAINER,
+    ColorRole::SECONDARY_CONTAINER,
+    ColorRole::TERTIARY_CONTAINER,
+    ColorRole::SECONDARY,
+];
 
 /// One decorative shape and its lifecycle.
 struct BgShape {
@@ -33,7 +41,7 @@ struct BgShape {
     phase: f32,
     /// Phase units per second.
     phase_speed: f32,
-    color: u32,
+    role: ColorRole,
     /// Peak alpha (kept low so content stays readable).
     alpha: f32,
 }
@@ -102,7 +110,7 @@ impl HomeBackground {
                     drift_y: (rng.next_f32() - 0.5) * 0.010,
                     phase: rng.next_f32(),
                     phase_speed: 0.05 + rng.next_f32() * 0.06,
-                    color: PALETTE[i % PALETTE.len()],
+                    role: ROLES[i % ROLES.len()],
                     alpha,
                 }
             })
@@ -145,7 +153,7 @@ impl HomeBackground {
     /// The paint layer: absolute, inset 0, behind the page content.
     pub fn render(&self) -> impl IntoElement {
         // Snapshot of the current field, painted once per frame.
-        let field: Vec<(ShapeKind, f32, f32, f32, f32, u32, f32)> = self
+        let field: Vec<(ShapeKind, f32, f32, f32, f32, ColorRole, f32)> = self
             .shapes
             .iter()
             .map(|s| {
@@ -153,9 +161,9 @@ impl HomeBackground {
                     s.kind,
                     s.x,
                     s.y,
-                    s.size,
+                    f32::from(sx(s.size)),
                     s.rotation_degrees,
-                    s.color,
+                    s.role,
                     s.alpha_now(),
                 )
             })
@@ -167,7 +175,7 @@ impl HomeBackground {
                 move |bounds, _, window, _| {
                     let w = f32::from(bounds.size.width);
                     let h = f32::from(bounds.size.height);
-                    for (kind, fx, fy, size, rot, color, alpha) in &field {
+                    for (kind, fx, fy, size, rot, role, alpha) in &field {
                         if *alpha < 0.004 {
                             continue;
                         }
@@ -179,13 +187,29 @@ impl HomeBackground {
                             ..ShapeFrame::still(*kind)
                         };
                         if let Some(path) = frame.path(center, *size) {
-                            let a = (alpha.clamp(0.0, 1.0) * 255.0) as u32;
-                            window.paint_path(path, rgba(((*color as u32) << 8) | a));
+                            window.paint_path(path, color(*role).opacity(alpha.clamp(0.0, 1.0)));
                         }
                     }
                 },
             )
             .size_full(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HomeBackground, ROLES, SHAPE_COUNT};
+
+    #[test]
+    fn every_shape_takes_a_role_from_the_table_and_the_cycle_covers_them_all() {
+        let background = HomeBackground::new(7, 0.0);
+        assert_eq!(background.shapes.len(), SHAPE_COUNT);
+        for shape in &background.shapes {
+            assert!(ROLES.contains(&shape.role), "{:?}", shape.role);
+        }
+        for role in ROLES {
+            assert!(background.shapes.iter().any(|shape| shape.role == role), "{role:?}");
+        }
     }
 }
