@@ -37,4 +37,17 @@ public abstract class Context {
         // The harness has no platform services; callers guard with null.
         return null;
     }
+
+    public android.content.pm.PackageManager getPackageManager() {
+        return new android.content.pm.PackageManager();
+    }
+
+    public Intent registerReceiver(android.content.BroadcastReceiver receiver,
+            android.content.IntentFilter filter) {
+        // (the harness delivers no broadcasts)
+        return null;
+    }
+
+    public void unregisterReceiver(android.content.BroadcastReceiver receiver) {
+    }
 }

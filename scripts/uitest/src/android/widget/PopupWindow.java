@@ -26,5 +26,18 @@ public class PopupWindow {
     }
 
     public void dismiss() {
+        if (onDismissListener != null) {
+            onDismissListener.onDismiss();
+        }
+    }
+
+    public interface OnDismissListener {
+        void onDismiss();
+    }
+
+    private OnDismissListener onDismissListener;
+
+    public void setOnDismissListener(OnDismissListener listener) {
+        this.onDismissListener = listener;
     }
 }

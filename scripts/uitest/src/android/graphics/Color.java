@@ -11,8 +11,11 @@ public final class Color {
 
     public static int parseColor(String value) {
         if (value.startsWith("#")) {
+            // Android's rule: #RRGGBB is opaque, #AARRGGBB carries its
+            // own alpha (the digit count EXCLUDES the '#').
+            int digits = value.length() - 1;
             return (int) Long.parseLong(value.substring(1), 16)
-                    | (value.length() <= 6 ? 0xFF000000 : 0);
+                    | (digits <= 6 ? 0xFF000000 : 0);
         }
         return BLACK;
     }

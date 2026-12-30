@@ -530,7 +530,11 @@ public final class CreateInstanceDialog extends Dialog implements Dialogs.Now {
         editor.show();
     }
 
-    private void showCustomPage() {
+    /**
+     * Open straight onto the Custom page (the create split button's
+     * "Custom setup" entry — the desktop's set_create_page(Custom)).
+     */
+    public void showCustomPage() {
         choosePage.setVisibility(View.GONE);
         customPage.setVisibility(View.VISIBLE);
     }

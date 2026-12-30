@@ -36,6 +36,13 @@ public class Canvas {
                 RenderingHints.VALUE_STROKE_PURE);
     }
 
+    /** Harness shim: a canvas that draws INTO a Bitmap (ShapeDeco's
+     *  opaque stamp pass). The bitmap caches its backing image, so the
+     *  edits land in the same image later draws read. */
+    public Canvas(Bitmap bitmap) {
+        this(bitmap.toImage());
+    }
+
     public int getWidth() {
         return surface.getWidth();
     }
@@ -127,7 +134,28 @@ public class Canvas {
     }
 
     public void drawBitmap(Bitmap bitmap, float l, float t, Paint paint) {
-        g.drawImage(bitmap.toImage(), Math.round(l), Math.round(t), null);
+        drawBitmap(bitmap, null,
+                new RectF(l, t, l + bitmap.getWidth(), t + bitmap.getHeight()), paint);
+    }
+
+    /** The scaled draw: src rect (null = whole bitmap) into dst, with the
+     *  paint's alpha as one flat pass over the whole image. */
+    public void drawBitmap(Bitmap bitmap, Rect src, RectF dst, Paint paint) {
+        int alpha = paint == null ? 255 : (paint.getColor() >>> 24);
+        java.awt.Composite old = g.getComposite();
+        if (alpha < 255) {
+            g.setComposite(java.awt.AlphaComposite.getInstance(
+                    java.awt.AlphaComposite.SRC_OVER, alpha / 255f));
+        }
+        java.awt.image.BufferedImage image = bitmap.toImage();
+        if (src != null) {
+            image = image.getSubimage(src.left, src.top,
+                    src.right - src.left, src.bottom - src.top);
+        }
+        g.drawImage(image, Math.round(dst.left), Math.round(dst.top),
+                Math.round(dst.right) - Math.round(dst.left),
+                Math.round(dst.bottom) - Math.round(dst.top), null);
+        g.setComposite(old);
     }
 
     public boolean clipRect(float l, float t, float r, float b) {

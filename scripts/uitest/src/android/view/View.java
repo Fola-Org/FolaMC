@@ -55,6 +55,11 @@ public class View {
         WindowInsets onApplyWindowInsets(View v, WindowInsets insets);
     }
 
+    public interface OnLayoutChangeListener {
+        void onLayoutChange(View v, int left, int top, int right, int bottom,
+                int oldLeft, int oldTop, int oldRight, int oldBottom);
+    }
+
     public static final int VISIBLE = 0;
     public static final int INVISIBLE = 1;
     public static final int GONE = 2;
@@ -322,6 +327,15 @@ public class View {
 
     public void setOnApplyWindowInsetsListener(OnApplyWindowInsetsListener listener) {
         this.insetsListener = listener;
+    }
+
+    public void addOnLayoutChangeListener(OnLayoutChangeListener listener) {
+        // (the harness layout pass does not report changes; nothing fires)
+    }
+
+    /** Harness shim: accepted for the device's draw-flag semantics; the
+     *  harness always draws every view's onDraw. */
+    public void setWillNotDraw(boolean willNotDraw) {
     }
 
     public void requestApplyInsets() {

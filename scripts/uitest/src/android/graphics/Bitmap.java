@@ -3,9 +3,20 @@ package android.graphics;
 /** Harness shim: Bitmap backed by an int ARGB buffer. */
 public class Bitmap {
 
+    /** Harness shim: the config enum (only the 8888 the app uses). */
+    public static final class Config {
+        public static final Config ARGB_8888 = new Config();
+
+        private Config() {
+        }
+    }
+
     private final int width;
     private final int height;
     private final int[] pixels;
+    /** Render-side cache: once created, edits through a Canvas land here
+     *  and later draws read the same image (ShapeDeco's stamp pass). */
+    private java.awt.image.BufferedImage cachedImage;
 
     public Bitmap(int width, int height) {
         this.width = width;
@@ -14,6 +25,10 @@ public class Bitmap {
     }
 
     public static Bitmap createBitmap(int width, int height) {
+        return new Bitmap(width, height);
+    }
+
+    public static Bitmap createBitmap(int width, int height, Config config) {
         return new Bitmap(width, height);
     }
 
@@ -43,6 +58,7 @@ public class Bitmap {
             System.arraycopy(in, offset + row * stride,
                     pixels, (y + row) * width + x, w);
         }
+        cachedImage = null;
     }
 
     public int[] buffer() {
@@ -51,6 +67,7 @@ public class Bitmap {
 
     public void eraseColor(int color) {
         java.util.Arrays.fill(pixels, color);
+        cachedImage = null;
     }
 
     public static android.graphics.Bitmap fromImage(java.awt.image.BufferedImage image) {
@@ -61,9 +78,11 @@ public class Bitmap {
     }
 
     public java.awt.image.BufferedImage toImage() {
-        java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(
-                width, height, java.awt.image.BufferedImage.TYPE_INT_ARGB);
-        image.setRGB(0, 0, width, height, pixels, 0, width);
-        return image;
+        if (cachedImage == null) {
+            cachedImage = new java.awt.image.BufferedImage(
+                    width, height, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            cachedImage.setRGB(0, 0, width, height, pixels, 0, width);
+        }
+        return cachedImage;
     }
 }

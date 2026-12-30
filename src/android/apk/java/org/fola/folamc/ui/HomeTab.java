@@ -10,7 +10,6 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import org.fola.folamc.Engine;
 import org.fola.folamc.Launcher;
 import org.fola.folamc.R;
 import org.json.JSONArray;
@@ -18,9 +17,8 @@ import org.json.JSONObject;
 
 /**
  * The Home tab — the desktop's hero (welcome badge, the Create-instance
- * split button), the mobile-engine card (the P0 probe lives on as a
- * status line), the "Your instances" card row, and the import footer,
- * all over the animated 11-shape background.
+ * split button with its dropdown), the "Your instances" card row, and
+ * the import footer, all over the animated 11-shape background.
  */
 public final class HomeTab extends FrameLayout {
 
@@ -30,11 +28,11 @@ public final class HomeTab extends FrameLayout {
     private LinearLayout content;
     private LinearLayout instancesRow;
     private TextView instancesCount;
-    private LinearLayout engineCard;
     private LinearLayout javaWarning;
     private boolean built;
     private JSONArray lastTiles;
     private boolean javaWarningShown;
+    private android.widget.PopupWindow createMenu;
 
     public HomeTab(Activity activity, MainView shell) {
         this(activity, shell, DeviceProfile.of(activity.getResources()));
@@ -134,52 +132,70 @@ public final class HomeTab extends FrameLayout {
         content.addView(hero, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // The hero action: the Create-instance split button + menu.
-        TextView create = ModeSelectView.pillButton(activity, "Create instance",
-                theme.primary, theme.onPrimary, 26);
-        LinearLayout.LayoutParams createLp = new LinearLayout.LayoutParams(
-                Ui.fitWidthPx(activity, 220, 24), Ui.dp(activity, 52));
-        createLp.gravity = Gravity.CENTER_HORIZONTAL;
-        createLp.topMargin = Ui.dp(activity, 16);
-        content.addView(create, createLp);
-        create.setOnClickListener(new View.OnClickListener() {
+        // The hero action — the desktop's split button: the Create pill
+        // with a connected dropdown segment that carries the three create
+        // options (Custom setup / Upload modpack / Import instance),
+        // instead of loose duplicate links under the button.
+        LinearLayout createSplit = Ui.row(activity, 0);
+        createSplit.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout mainSegment = Ui.row(activity, 0);
+        mainSegment.setGravity(Gravity.CENTER);
+        android.widget.ImageView addIcon = new android.widget.ImageView(activity);
+        addIcon.setImageResource(R.drawable.ic_add);
+        addIcon.setColorFilter(theme.onPrimary);
+        mainSegment.addView(addIcon, new LinearLayout.LayoutParams(
+                Ui.dp(activity, 20), Ui.dp(activity, 20)));
+        TextView createLabel = Ui.text(activity, "Create instance",
+                15, theme.onPrimary, true);
+        LinearLayout.LayoutParams createLabelLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        createLabelLp.leftMargin = Ui.dp(activity, 8);
+        mainSegment.addView(createLabel, createLabelLp);
+        int segPad = Ui.dp(activity, 20);
+        mainSegment.setPadding(segPad, 0, Ui.dp(activity, 16), 0);
+        mainSegment.setBackground(Ui.roundedCorners(activity, theme.primary,
+                Ui.R_ROW, 0, 0, Ui.R_ROW));
+        Motion.press(mainSegment);
+        mainSegment.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 shell.openCreateDialog();
             }
         });
+        createSplit.addView(mainSegment, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 52)));
 
-        LinearLayout createRow = Ui.row(activity);
-        createRow.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rowLp.topMargin = Ui.dp(activity, 4);
-        createRow.addView(link("Custom setup", new View.OnClickListener() {
+        // The seam between the two segments (the desktop's divider).
+        View seam = new View(activity);
+        seam.setBackgroundColor(0x33FFFFFF);
+        createSplit.addView(seam, new LinearLayout.LayoutParams(
+                Ui.dp(activity, 1), ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout arrowSegment = new LinearLayout(activity);
+        arrowSegment.setGravity(Gravity.CENTER);
+        android.widget.ImageView arrowIcon = new android.widget.ImageView(activity);
+        arrowIcon.setImageResource(R.drawable.ic_expand_more);
+        arrowIcon.setColorFilter(theme.onPrimary);
+        arrowSegment.addView(arrowIcon, new LinearLayout.LayoutParams(
+                Ui.dp(activity, 20), Ui.dp(activity, 20)));
+        arrowSegment.setBackground(Ui.roundedCorners(activity, theme.primary,
+                0, Ui.R_ROW, Ui.R_ROW, 0));
+        Motion.press(arrowSegment);
+        arrowSegment.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                shell.openCreateDialog();
+                showCreateMenu(arrowSegment);
             }
-        }));
-        TextView dot = Ui.text(activity, "  \u00B7  ", 12, theme.onSurfaceFaint, false);
-        createRow.addView(dot);
-        createRow.addView(link("Import instance", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                shell.openCreateDialog();
-            }
-        }));
-        content.addView(createRow, rowLp);
+        });
+        createSplit.addView(arrowSegment, new LinearLayout.LayoutParams(
+                Ui.dp(activity, 44), Ui.dp(activity, 52)));
 
-        // ── the mobile engine card (the P0 probe, reborn) ───────────────
-        engineCard = Ui.column(activity, 0);
-        engineCard.setBackground(Ui.rounded(activity, theme.surface, 16));
-        int pad = Ui.dp(activity, 14);
-        engineCard.setPadding(pad, pad, pad, pad);
-        LinearLayout.LayoutParams engineLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        engineLp.topMargin = Ui.dp(activity, 20);
-        content.addView(engineCard, engineLp);
-        fillEngineCard();
+        LinearLayout.LayoutParams splitLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 52));
+        splitLp.gravity = Gravity.CENTER_HORIZONTAL;
+        splitLp.topMargin = Ui.dp(activity, 16);
+        content.addView(createSplit, splitLp);
 
         // ── Your instances ────────────────────────────────────────────
         LinearLayout header = Ui.row(activity);
@@ -283,7 +299,7 @@ public final class HomeTab extends FrameLayout {
         importButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                shell.openCreateDialog();
+                shell.pickLauncherFolder();
             }
         });
         content.addView(footer, Ui.linear(
@@ -295,128 +311,86 @@ public final class HomeTab extends FrameLayout {
         built = true;
     }
 
-    /** A small tonal text link (the split-button menu entries on phones). */
-    private TextView link(String label, View.OnClickListener click) {
-        TextView view = Ui.text(activity, label, 12, FolaApp.get().theme().primary, true);
-        view.setPadding(0, Ui.dp(activity, 8), 0, Ui.dp(activity, 8));
-        view.setOnClickListener(click);
-        return view;
-    }
-
-    private void fillEngineCard() {
+    /**
+     * The split button's dropdown — the desktop's create menu: Custom
+     * setup (the dialog's Custom page), Upload modpack, and Import
+     * instance (the launcher import), each with its desktop icon.
+     */
+    private void showCreateMenu(View anchor) {
+        if (createMenu != null) {
+            createMenu.dismiss();
+            createMenu = null;
+            return;
+        }
         final FolaTheme.Spec theme = FolaApp.get().theme();
-        engineCard.removeAllViews();
-        try {
-            String version = Engine.nativeVersion();
-            String probe = Engine.nativeProbe();
-            String firstLine = probe.split("\n")[0].trim();
+        final String[] labels = {"Custom setup", "Upload modpack", "Import instance"};
+        final int[] icons = {
+                R.drawable.ic_tune, R.drawable.ic_upload_file, R.drawable.ic_inventory_2};
+        LinearLayout menu = Ui.column(activity, 0);
+        menu.setBackground(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
+        int pad = Ui.dp(activity, 8);
+        menu.setPadding(pad, pad, pad, pad);
+        for (int i = 0; i < labels.length; i++) {
+            final int index = i;
             LinearLayout row = Ui.row(activity);
-            android.widget.ImageView icon = new android.widget.ImageView(activity);
-            icon.setImageResource(R.drawable.ic_deployed_code);
-            icon.setColorFilter(theme.onSecondaryContainer);
-            LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(
-                    Ui.dp(activity, 20), Ui.dp(activity, 20));
-            iconLp.rightMargin = Ui.dp(activity, 10);
-            row.addView(icon, iconLp);
-            TextView name = Ui.text(activity, "FolaMC Mobile Java Engine",
-                    14, theme.onBackground, true);
-            row.addView(name, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            engineCard.addView(row, Ui.linear(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            // Keep the version on its own line and the probe line under it:
-            // joined with a separator they wrapped to a short second line
-            // ("mobile Java engine") that read as a stray fragment.
-            TextView status = Ui.text(activity,
-                    version + "\n" + firstLine,
-                    12, theme.onSurfaceVariant, false);
-            status.setLineSpacing(Ui.dp(activity, 2), 1f);
-            engineCard.addView(status, Ui.linear(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            // The Rust engine beside the Java one: Horizon as a separate
-            // Android app, downloaded, verified and installed from here.
-            TextView divider = new TextView(activity);
-            divider.setBackgroundColor(theme.surfaceHigh);
-            LinearLayout.LayoutParams dividerLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 1));
-            dividerLp.topMargin = Ui.dp(activity, 10);
-            dividerLp.bottomMargin = Ui.dp(activity, 10);
-            engineCard.addView(divider, dividerLp);
-            LinearLayout rustRow = Ui.row(activity);
-            TextView rustName = Ui.text(activity, "Rust engine · Horizon",
-                    14, theme.onBackground, true);
-            rustRow.addView(rustName, new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            TextView manage = Ui.text(activity, "Manage", 13, theme.primary, true);
-            rustRow.addView(manage, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT));
-            engineCard.addView(rustRow, Ui.linear(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            final TextView rustStatus = Ui.text(activity, "Checking this device…",
-                    12, theme.onSurfaceVariant, false);
-            engineCard.addView(rustStatus, Ui.linear(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            View.OnClickListener open = new View.OnClickListener() {
+            row.setPadding(pad, pad, pad, pad);
+            row.setBackground(Ui.ripple(activity, theme.surfaceHigh, Ui.R_ROW));
+            row.addView(Ui.icon(activity, icons[i], theme.onSurfaceVariant, 20));
+            TextView label = Ui.text(activity, labels[index], 14, theme.onBackground, true);
+            Ui.ellipsis(label);
+            LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            labelLp.leftMargin = Ui.dp(activity, 12);
+            row.addView(label, labelLp);
+            row.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    new org.fola.folamc.ui.dialogs.RustEngineDialog(activity).show();
-                    FolaApp.get().call(new FolaApp.LauncherCall<String>() {
-                        @Override
-                        public String run() {
-                            return Launcher.rustEngineState();
-                        }
-                    }, new FolaApp.Ui<String>() {
-                        @Override
-                        public void onUi(String json) {
-                            paintRustStatus(rustStatus, json);
-                        }
-                    });
-                }
-            };
-            manage.setOnClickListener(open);
-            rustName.setOnClickListener(open);
-            FolaApp.get().call(new FolaApp.LauncherCall<String>() {
-                @Override
-                public String run() {
-                    return Launcher.rustEngineState();
-                }
-            }, new FolaApp.Ui<String>() {
-                @Override
-                public void onUi(String json) {
-                    paintRustStatus(rustStatus, json);
+                    hideCreateMenu();
+                    if (index == 0) {
+                        shell.openCreateDialog(true);
+                    } else if (index == 1) {
+                        shell.pickModpackFile();
+                    } else {
+                        shell.pickLauncherFolder();
+                    }
                 }
             });
-        } catch (Throwable missing) {
-            TextView status = Ui.text(activity,
-                    "Native library not loaded \u2014 the APK is missing "
-                            + "libfolamc_mobile.so for this device's ABI.",
-                    12, theme.error, false);
-            status.setLineSpacing(Ui.dp(activity, 2), 1f);
-            engineCard.addView(status, Ui.linear(
+            menu.addView(row, Ui.linear(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
+        int width = Ui.dp(activity, profile.menuWidthDp(220));
+        android.widget.PopupWindow popup = new android.widget.PopupWindow(menu, width,
+                ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        popup.setBackgroundDrawable(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
+        popup.setOnDismissListener(new android.widget.PopupWindow.OnDismissListener() {
+            @Override
+            public void onDismiss() {
+                createMenu = null;
+            }
+        });
+        popup.setOutsideTouchable(true);
+        int[] pos = new int[2];
+        anchor.getLocationInWindow(pos);
+        popup.showAtLocation(this, Gravity.NO_GRAVITY,
+                Ui.clampPopupX(anchor, width, Ui.dp(activity, 8)),
+                pos[1] + anchor.getHeight() + Ui.dp(activity, 8));
+        if (!Motion.seen) {
+            Motion.springIn(menu);
+        }
+        createMenu = popup;
     }
 
-    /** The Rust engine line: the installed build, or what the channel offers. */
-    static void paintRustStatus(TextView view, String json) {
-        try {
-            org.json.JSONObject state = new org.json.JSONObject(json);
-            String installed = state.optString("installed_version", "");
-            if (!installed.isEmpty()) {
-                view.setText("Installed: " + installed);
-                return;
-            }
-            org.json.JSONObject latest = state.optJSONObject("latest");
-            view.setText(latest == null
-                    ? "No Android build is published on the engine channel yet."
-                    : "Not installed · " + latest.optString("version", "") + " is available");
-        } catch (Exception e) {
-            view.setText("The engine state could not be read.");
+    private void hideCreateMenu() {
+        if (createMenu != null) {
+            createMenu.dismiss();
+            createMenu = null;
         }
     }
 
-    /** Refresh the instance row + engine card (called on tab select). */
+
+
+
+    /** Refresh the instance row + Java warning (called on tab select). */
     public void reload() {
         if (!built) {
             return;

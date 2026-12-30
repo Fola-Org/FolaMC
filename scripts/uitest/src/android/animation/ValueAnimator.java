@@ -24,6 +24,18 @@ public final class ValueAnimator extends Animator {
         return animator;
     }
 
+    public static ValueAnimator ofInt(int... values) {
+        ValueAnimator animator = new ValueAnimator();
+        if (values != null && values.length > 0) {
+            animator.from = values[0];
+            animator.to = values[values.length - 1];
+            animator.intAnimated = true;
+        }
+        return animator;
+    }
+
+    private boolean intAnimated;
+
     public void setInterpolator(Object interpolator) {
         this.interpolator = interpolator;
     }
@@ -47,7 +59,7 @@ public final class ValueAnimator extends Animator {
 
     @Override
     public void start() {
-        animatedValue = to;
+        animatedValue = intAnimated ? Integer.valueOf((int) to) : Float.valueOf(to);
         if (updateListener != null) {
             updateListener.onAnimationUpdate(this);
         }

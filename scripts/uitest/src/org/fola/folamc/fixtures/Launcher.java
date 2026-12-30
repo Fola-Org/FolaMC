@@ -546,4 +546,30 @@ public final class Launcher {
                 + "\"warnings\":[]}}";
     }
 
+    // ── the Rust engine (Horizon) on this device ─────────────────────
+
+    public static String rustEngineState() {
+        return "{\"installed_version\":\"0.1.0\","
+                + "\"latest\":{\"version\":\"0.1.1\",\"date\":\"2026-12-28\",\"size\":\"38 MB\"},"
+                + "\"source\":\"FolaMC\",\"package\":\"org.fola.horizon\","
+                + "\"latest_url\":\"folamc://rust-engine/0.1.1\"}";
+    }
+
+    public static String rustEngineInstallStart(String version) {
+        return "{\"ok\":true,\"version\":\"" + version + "\"}";
+    }
+
+    public static String rustEngineInstallStatus() {
+        return "{\"version\":\"0.1.1\",\"running\":false,\"done\":38,\"total\":38,"
+                + "\"fraction\":1.0,\"error\":\"\"}";
+    }
+
+    public static String rustEngineApk(String version) {
+        return "{\"apk\":\"\"}";
+    }
+
+    public static String gameInputState() {
+        return "{\"captured\":false}";
+    }
+
 }

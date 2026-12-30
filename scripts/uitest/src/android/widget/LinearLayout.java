@@ -217,6 +217,16 @@ public class LinearLayout extends ViewGroup {
                     }
                 }
             }
+            // A weighted child can GROW at its final width (a wrapped text
+            // re-flowing to another line) — the cross extent must follow
+            // the re-measured sizes, or the container clips its own row.
+            crossMax = 0;
+            for (Sized s : sized) {
+                LayoutParams lp = (LayoutParams) s.child.getLayoutParams();
+                crossMax = Math.max(crossMax, orientation == VERTICAL
+                        ? s.child.getMeasuredWidth() + lp.leftMargin + lp.rightMargin
+                        : s.child.getMeasuredHeight() + lp.topMargin + lp.bottomMargin);
+            }
         }
 
         int mainSize;
@@ -260,6 +270,22 @@ public class LinearLayout extends ViewGroup {
         setMeasuredDimension(measuredW, measuredH);
     }
 
+    /** The children's total extent on the main axis (margins included). */
+    private int mainExtent(boolean vertical) {
+        int total = 0;
+        for (int i = 0; i < getChildCount(); i++) {
+            View child = getChildAt(i);
+            if (child.getVisibility() == GONE) {
+                continue;
+            }
+            LayoutParams lp = normalize(child.getLayoutParams());
+            total += vertical
+                    ? child.getMeasuredHeight() + lp.topMargin + lp.bottomMargin
+                    : child.getMeasuredWidth() + lp.leftMargin + lp.rightMargin;
+        }
+        return total;
+    }
+
     private static int resolve(int dimen, int available) {
         if (dimen > 0) {
             return MeasureSpec.makeMeasureSpec(dimen, MeasureSpec.EXACTLY);
@@ -281,7 +307,15 @@ public class LinearLayout extends ViewGroup {
         int innerW = Math.max(0, w - hpad);
         int innerH = Math.max(0, h - vpad);
 
+        // Android centers the whole child GROUP on the main axis when the
+        // container's own gravity says so (the declarative screens' centered
+        // columns): the flow cursor starts at the leftover space's middle.
         int cursor = orientation == VERTICAL ? getPaddingTop() : getPaddingLeft();
+        if ((gravity & Gravity.CENTER_VERTICAL) != 0 && orientation == VERTICAL) {
+            cursor += Math.max(0, (innerH - mainExtent(true)) / 2);
+        } else if ((gravity & Gravity.CENTER_HORIZONTAL) != 0 && orientation == HORIZONTAL) {
+            cursor += Math.max(0, (innerW - mainExtent(false)) / 2);
+        }
         for (int i = 0; i < getChildCount(); i++) {
             View child = getChildAt(i);
             if (child.getVisibility() == GONE) {

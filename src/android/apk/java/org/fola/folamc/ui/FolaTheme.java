@@ -267,6 +267,20 @@ public final class FolaTheme {
         return fallback;
     }
 
+    /**
+     * Linear blend of two colors (the desktop's lerp_rgba): 0 = a, 1 = b.
+     * Used for the tonal page washes the desktop paints behind cards.
+     */
+    public static int blend(int a, int b, float t) {
+        float k = Math.max(0f, Math.min(1f, t));
+        int aa = (a >> 24) & 0xFF, ar = (a >> 16) & 0xFF, ag = (a >> 8) & 0xFF, ab = a & 0xFF;
+        int ba = (b >> 24) & 0xFF, br = (b >> 16) & 0xFF, bg = (b >> 8) & 0xFF, bb = b & 0xFF;
+        return (Math.round(aa + (ba - aa) * k) << 24)
+                | (Math.round(ar + (br - ar) * k) << 16)
+                | (Math.round(ag + (bg - ag) * k) << 8)
+                | Math.round(ab + (bb - ab) * k);
+    }
+
     private FolaTheme() {
     }
 }

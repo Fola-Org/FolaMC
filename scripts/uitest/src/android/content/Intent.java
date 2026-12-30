@@ -10,6 +10,7 @@ public class Intent {
     public static final String ACTION_CREATE_DOCUMENT = "android.intent.action.CREATE_DOCUMENT";
     public static final String EXTRA_TITLE = "android.intent.extra.TITLE";
     public static final String EXTRA_MIME_TYPES = "android.intent.extra.MIME_TYPES";
+    public static final String EXTRA_INTENT = "android.intent.extra.INTENT";
 
     public Intent() {
     }
@@ -42,6 +43,14 @@ public class Intent {
         return this;
     }
 
+    public Intent putExtra(String name, int value) {
+        return this;
+    }
+
+    public int getIntExtra(String name, int defaultValue) {
+        return defaultValue;
+    }
+
     public String getStringExtra(String name) {
         return stringKey != null && stringKey.equals(name) ? stringExtra : null;
     }
@@ -63,6 +72,15 @@ public class Intent {
     }
 
     public ClipData getClipData() {
+        return null;
+    }
+
+    public Intent setPackage(String packageName) {
+        return this;
+    }
+
+    @SuppressWarnings("unchecked")
+    public <T extends android.os.Parcelable> T getParcelableExtra(String name) {
         return null;
     }
 }

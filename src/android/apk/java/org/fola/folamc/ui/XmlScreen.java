@@ -570,14 +570,20 @@ public final class XmlScreen {
     public View render(Activity activity) {
         FolaTheme.Spec theme = FolaApp.get().theme();
         FrameLayout root = new FrameLayout(activity);
+        // The desktop paints a background ONLY when the screen declares
+        // one — a screen rendered into a host card (the login welcome
+        // page) must stay transparent so the card's surface shows
+        // through instead of a page-colored panel seam.
         int background = colorRole(theme, doc.background);
         if (background != 0) {
             root.setBackgroundColor(background);
-        } else if (theme.background != 0) {
-            root.setBackgroundColor(theme.background);
         }
         LinearLayout column = Ui.column(activity, 0);
         if ("center".equals(doc.align)) {
+            // The desktop's align=center is items_center + justify_center
+            // on a size_full root: the column FILLS the root so the
+            // centered children center on the screen, not its top-left
+            // corner.
             column.setGravity(Gravity.CENTER);
         } else if ("stretch".equals(doc.align)) {
             column.setGravity(Gravity.FILL_HORIZONTAL | Gravity.TOP);
@@ -591,9 +597,10 @@ public final class XmlScreen {
                 anyGrow = true;
             }
         }
+        boolean fill = anyGrow || "center".equals(doc.align);
         root.addView(column, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                anyGrow ? ViewGroup.LayoutParams.MATCH_PARENT
+                fill ? ViewGroup.LayoutParams.MATCH_PARENT
                         : ViewGroup.LayoutParams.WRAP_CONTENT));
         return root;
     }
@@ -745,6 +752,16 @@ public final class XmlScreen {
             if (laidOut > 0 && gapPx > 0) {
                 applyGap(childLp, row, gapPx);
             }
+            // A centered column centers its text children's GLYPHS too:
+            // a column child stretches full width (the flex default), and
+            // the desktop's items=center centers the hugging text block —
+            // without this the stretched TextView left-aligns the glyph.
+            if (!row && childView instanceof TextView
+                    && (container.getGravity() & Gravity.CENTER_HORIZONTAL) != 0) {
+                TextView childText = (TextView) childView;
+                childText.setGravity(Gravity.CENTER_HORIZONTAL
+                        | (childText.getGravity() & Gravity.VERTICAL_GRAVITY_MASK));
+            }
             container.addView(childView, childLp);
             laidOut++;
         }
@@ -755,6 +772,10 @@ public final class XmlScreen {
                     ViewGroup.LayoutParams.WRAP_CONTENT);
             if (laidOut > 0 && gapPx > 0) {
                 applyGap(textLp, row, gapPx);
+            }
+            if (!row && (container.getGravity() & Gravity.CENTER_HORIZONTAL) != 0) {
+                text.setGravity(Gravity.CENTER_HORIZONTAL
+                        | (text.getGravity() & Gravity.VERTICAL_GRAVITY_MASK));
             }
             container.addView(text, textLp);
             laidOut++;

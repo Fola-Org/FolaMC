@@ -1095,6 +1095,19 @@ public final class MainView extends FrameLayout {
         dialog.show();
     }
 
+    /**
+     * The create split button's "Custom setup" entry: the same dialog
+     * opened straight onto its Custom page (the desktop's
+     * open_create_dialog + set_create_page(Custom)).
+     */
+    public void openCreateDialog(boolean customPage) {
+        CreateInstanceDialog dialog = new CreateInstanceDialog(activity, this);
+        dialog.show();
+        if (customPage) {
+            dialog.showCustomPage();
+        }
+    }
+
     public void openAddAccount(String method) {
         AddAccountDialog dialog = new AddAccountDialog(activity, this, method);
         dialog.show();

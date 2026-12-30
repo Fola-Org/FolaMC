@@ -26,8 +26,12 @@ python3 "$UITEST/gen_r.py"
 # 1. shim + fixtures + harness R
 find "$UITEST/src" -name '*.java' ! -name 'Render.java' > "$WORK/shim-sources.txt"
 # 2. the app sources, minus the native bridge (fixtures answer instead)
+#    and the game shell (GameActivity/GameInput live on the native engine;
+#    the GameActivity fixture supplies the class token the details view
+#    builds its launch intent against)
 find "$ROOT/src/android/apk/java" -name '*.java' \
-    ! -name 'Launcher.java' ! -name 'Engine.java' > "$WORK/app-sources.txt"
+    ! -name 'Launcher.java' ! -name 'Engine.java' \
+    ! -name 'GameActivity.java' ! -name 'GameInput.java' > "$WORK/app-sources.txt"
 
 cat "$WORK/shim-sources.txt" "$WORK/app-sources.txt" > "$WORK/all-sources.txt"
 echo "$UITEST/src/Render.java" >> "$WORK/all-sources.txt"

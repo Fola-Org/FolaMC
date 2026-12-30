@@ -97,6 +97,37 @@ public class FrameLayout extends ViewGroup {
                     + marginVertical((MarginLayoutParams) lp));
         }
 
+        // Android's forceUniformHeight: a MATCH_PARENT-height child of a
+        // wrap-content frame re-measures against the frame's resolved
+        // height (the tallest wrap child), so backdrop views fill the
+        // frame instead of collapsing to zero (the login card's deco).
+        if (hMode != MeasureSpec.EXACTLY) {
+            int resolvedInner = Math.max(0, maxH);
+            for (int i = 0; i < getChildCount(); i++) {
+                View child = getChildAt(i);
+                if (child.getVisibility() == GONE) {
+                    continue;
+                }
+                ViewGroup.LayoutParams lp = child.getLayoutParams();
+                if (lp.height != MATCH_PARENT) {
+                    continue;
+                }
+                ViewGroup.LayoutParams raw = child.getLayoutParams();
+                int wSpec2;
+                if (lp.width > 0) {
+                    wSpec2 = MeasureSpec.makeMeasureSpec(lp.width, MeasureSpec.EXACTLY);
+                } else if (lp.width == MATCH_PARENT) {
+                    wSpec2 = wMode == MeasureSpec.UNSPECIFIED
+                            ? MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+                            : MeasureSpec.makeMeasureSpec(innerW, MeasureSpec.EXACTLY);
+                } else {
+                    wSpec2 = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+                }
+                child.measure(wSpec2,
+                        MeasureSpec.makeMeasureSpec(resolvedInner, MeasureSpec.EXACTLY));
+            }
+        }
+
         setMeasuredDimension(
                 wMode == MeasureSpec.EXACTLY ? wSize : maxW + hpad,
                 hMode == MeasureSpec.EXACTLY ? hSize : maxH + vpad);

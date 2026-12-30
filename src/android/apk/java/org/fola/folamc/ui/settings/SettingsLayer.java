@@ -2485,6 +2485,45 @@ public final class SettingsLayer extends FrameLayout {
         String current = FolaApp.optString(FolaApp.get().settings(),
                 "rust_engine", "renderer", "opengles2");
         LinearLayout block = block("Graphic engine", null);
+
+        // The Rust engine on this device: Horizon arrives as a signed,
+        // installable Android build — its card (download, verify, install,
+        // open) opens from here (the desktop keeps the engine under
+        // Settings too; the old Home status card is gone).
+        LinearLayout rustRow = Ui.row(activity, 0);
+        rustRow.setPadding(0, Ui.dp(activity, 10), 0, Ui.dp(activity, 10));
+        android.widget.ImageView rustIcon = new android.widget.ImageView(activity);
+        rustIcon.setImageResource(R.drawable.ic_rocket_launch);
+        rustIcon.setColorFilter(FolaApp.get().theme().onSurfaceVariant);
+        LinearLayout.LayoutParams rustIconLp = new LinearLayout.LayoutParams(
+                Ui.dp(activity, 20), Ui.dp(activity, 20));
+        rustIconLp.rightMargin = Ui.dp(activity, 10);
+        rustRow.addView(rustIcon, rustIconLp);
+        LinearLayout rustTexts = Ui.column(activity, 0);
+        rustTexts.addView(Ui.text(activity, "Rust engine · Horizon", 14,
+                FolaApp.get().theme().onBackground, true));
+        TextView rustDesc = Ui.text(activity,
+                "Download, install and open the Rust engine app on this device.",
+                12, FolaApp.get().theme().onSurfaceVariant, false);
+        rustDesc.setLineSpacing(Ui.dp(activity, 2), 1f);
+        rustTexts.addView(rustDesc);
+        rustRow.addView(rustTexts, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView manage = Ui.text(activity, "Manage", 13,
+                FolaApp.get().theme().primary, true);
+        manage.setPadding(Ui.dp(activity, 8), Ui.dp(activity, 8),
+                Ui.dp(activity, 8), Ui.dp(activity, 8));
+        rustRow.addView(manage, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        rustRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                new org.fola.folamc.ui.dialogs.RustEngineDialog(activity).show();
+            }
+        });
+        block.addView(rustRow, Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         for (int i = 0; i < RENDERERS.length; i++) {
             final String id = RENDERERS[i][0];
             String name = RENDERERS[i][1];

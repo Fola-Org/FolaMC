@@ -1,13 +1,17 @@
 package org.fola.folamc.ui;
 
 import android.app.Activity;
+import android.content.Context;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -43,7 +47,6 @@ public final class LoginView extends ScrollView {
     private LinearLayout card;
     private LinearLayout welcomePage;
     private LinearLayout msPage;
-    private TextView continueAs;
     private TextView msCode;
     private TextView msStatus;
 
@@ -70,7 +73,11 @@ public final class LoginView extends ScrollView {
         FolaApp.discordScreen("login", "");
 
         setFillViewport(true);
-        setBackgroundColor(theme.background);
+        // The desktop's tonal wash: the page is a 50/50 blend of SURFACE
+        // and SURFACE_CONTAINER_LOW, so the card visibly floats above it
+        // instead of sinking into a same-black page (the "black box"
+        // fix the desktop login carries).
+        setBackgroundColor(FolaTheme.blend(theme.background, theme.surfaceLow, 0.5f));
         setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -78,9 +85,15 @@ public final class LoginView extends ScrollView {
         wrapper.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        card = Ui.column(activity, theme.surface);
-        card.setBackground(Ui.rounded(activity, theme.surface, 24));
-        int pad = Ui.dp(activity, 24);
+        card = Ui.column(activity, 0);
+        // The desktop card: SURFACE_CONTAINER_HIGH fill, a 1px
+        // OUTLINE_VARIANT border and a 24px radius, so the silhouette
+        // stays readable on every theme.
+        android.graphics.drawable.GradientDrawable cardBg =
+                Ui.rounded(activity, theme.surfaceHigh, 24);
+        cardBg.setStroke(Ui.dp(activity, 1), theme.outlineVariant);
+        card.setBackground(cardBg);
+        int pad = Ui.dp(activity, profile.useNavigationRail() ? 32 : 24);
         card.setPadding(pad, pad, pad, pad);
 
         FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
@@ -94,14 +107,23 @@ public final class LoginView extends ScrollView {
 
         buildWelcomePage();
         buildMsPage();
-        card.addView(welcomePage);
+        // The desktop paints M3 Expressive shapes in Microsoft purple
+        // BEHIND the card's content (low alpha, non-interactive). The
+        // pages ride a frame over the same canvas so the deco shows
+        // through on both.
+        FrameLayout cardContent = new FrameLayout(activity);
+        cardContent.addView(new ShapeDeco(activity), new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        cardContent.addView(welcomePage, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         msPage.setVisibility(View.GONE);
-        card.addView(msPage);
+        cardContent.addView(msPage, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        card.addView(cardContent, Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         addView(wrapper, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        refreshIdentity();
 
         // The card rises into place (the splash hands off to it).
         Motion.riseIn(card, 120);
@@ -154,17 +176,11 @@ public final class LoginView extends ScrollView {
                     logoSize, logoSize);
             logo.setLayoutParams(logoLp);
 
-            TextView signIn = ModeSelectView.pillButton(activity, "Sign in with Microsoft",
-                    FolaTheme.MS_PURPLE_CTA, Color.WHITE, Ui.R_ROW);
-            signIn.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    showMsPage();
-                }
-            });
+            View signIn = msSignInButton();
 
             TextView notNow = ModeSelectView.pillButton(activity, "Not now",
-                    Color.TRANSPARENT, theme.primary, 0);
+                    Color.TRANSPARENT, FolaTheme.MS_PURPLE_LIGHT, 0);
+            Ui.size(notNow, 14);
             notNow.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -182,23 +198,43 @@ public final class LoginView extends ScrollView {
         } else {
             buildWelcomePageFallback();
         }
+    }
 
-        // Continue-as appears when a session already exists (data from the
-        // shared account store; the same gating the desktop applies). It
-        // rides under the declarative content with its own breathing room.
-        continueAs = ModeSelectView.pillButton(activity, "Continue",
-                theme.surfaceHighest, theme.onBackground, Ui.R_ROW);
-        continueAs.setVisibility(View.GONE);
-        continueAs.setOnClickListener(new View.OnClickListener() {
+    /**
+     * The desktop's MS pill: a 52-high fully-rounded filled button in
+     * Microsoft purple with the four-square mark and the label side by
+     * side (the desktop's m3_pill content row, gap 10).
+     */
+    private View msSignInButton() {
+        LinearLayout button = Ui.row(activity, 0);
+        button.setGravity(Gravity.CENTER);
+
+        ImageView mark = new ImageView(activity);
+        mark.setImageResource(R.drawable.ic_microsoft);
+        mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        button.addView(mark, new LinearLayout.LayoutParams(
+                Ui.dp(activity, 17), Ui.dp(activity, 17)));
+
+        TextView label = Ui.text(activity, "Sign in with Microsoft",
+                15, Color.WHITE, true);
+        LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        labelLp.leftMargin = Ui.dp(activity, 10);
+        button.addView(label, labelLp);
+
+        button.setBackground(Ui.ripple(activity, FolaTheme.MS_PURPLE_CTA, 26));
+        Motion.press(button);
+        // The desktop pill is 52 high and stretches the actions column's
+        // width; the slot honors a view that brings its own params.
+        button.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 52)));
+        button.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                listener.onSignInFinished();
+                showMsPage();
             }
         });
-        LinearLayout.LayoutParams continueLp = Ui.linear(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 52));
-        Ui.margins(continueLp, activity, 0, 16, 0, 0);
-        welcomePage.addView(continueAs, continueLp);
+        return button;
     }
 
     /** The hand-built welcome page (the XML fallback). */
@@ -241,7 +277,8 @@ public final class LoginView extends ScrollView {
         welcomePage.addView(signIn, signInLp);
 
         TextView notNow = ModeSelectView.pillButton(activity, "Not now",
-                Color.TRANSPARENT, theme.primary, 0);
+                Color.TRANSPARENT, FolaTheme.MS_PURPLE_LIGHT, 0);
+        Ui.size(notNow, 14);
         notNow.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -252,30 +289,6 @@ public final class LoginView extends ScrollView {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         Ui.margins(notNowLp, activity, 0, 4, 0, 0);
         welcomePage.addView(notNow, notNowLp);
-    }
-
-    private void refreshIdentity() {
-        FolaApp app = FolaApp.get();
-        app.loadAccounts(new FolaApp.Ui<Boolean>() {
-            @Override
-            public void onUi(Boolean ok) {
-                JSONObject accounts = FolaApp.get().accounts();
-                String username = accounts.optString("username", "");
-                // A JSON null serializes to the literal string "null" on
-                // some org.json builds — that is no session, it must not
-                // read as "Continue as null".
-                if (username == null || username.trim().isEmpty()
-                        || "null".equalsIgnoreCase(username.trim())) {
-                    return;
-                }
-                TextView target = continueAs;
-                if (target == null) {
-                    return;
-                }
-                target.setText("Continue as " + username);
-                target.setVisibility(View.VISIBLE);
-            }
-        });
     }
 
     // ----------------------------------------------------------------
@@ -448,5 +461,99 @@ public final class LoginView extends ScrollView {
     protected void onDetachedFromWindow() {
         stopPolling();
         super.onDetachedFromWindow();
+    }
+
+    /**
+     * The desktop's login_shape_deco: a 12-sided M3 Expressive cookie in
+     * the card's top-right corner and a four-leaf clover in the
+     * bottom-left, both Microsoft purple at the desktop's low alphas
+     * (0x7A5AF8 at 16%, 0xCFC6FF at 12%), painted behind the content and
+     * never interactive. Each shape is stamped OPAQUE into its own little
+     * bitmap (a union of circles, so translucent overlaps never seam) and
+     * then drawn once with the alpha — one flat tint per shape.
+     */
+    private static final class ShapeDeco extends View {
+
+        private final android.graphics.Bitmap cookie;
+        private final android.graphics.Bitmap clover;
+
+        ShapeDeco(Context context) {
+            super(context);
+            // A plain View skips onDraw by default; this one paints.
+            setWillNotDraw(false);
+            setClickable(false);
+            setFocusable(false);
+            cookie = stamp(12, 0.35f, 0.14f, 1.0f, 0xFF7A5AF8);
+            clover = stamp(4, 0.25f, 0.163f, 0.55f, 0xFFCFC6FF);
+        }
+
+        /**
+         * One opaque union-of-circles badge: {@code n} lobes of radius
+         * {@code lobe} (relative to the full square) with centers on a
+         * ring of radius {@code ring}, over a center circle of radius
+         * {@code ring * centerFill}, stamped in {@code color} inside a
+         * 160 px square. The stamp is opaque so overlapping circles never
+         * seam; the caller draws it translucent in one flat pass.
+         */
+        private android.graphics.Bitmap stamp(int n, float ring, float lobe,
+                float centerFill, int color) {
+            int size = 160;
+            android.graphics.Bitmap bitmap = android.graphics.Bitmap.createBitmap(
+                    size, size, android.graphics.Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(bitmap);
+            Paint opaque = new Paint(Paint.ANTI_ALIAS_FLAG);
+            opaque.setColor(color);
+            float c = size / 2f;
+            float ringPx = c * ring * 2f;
+            float lobePx = c * lobe * 2f;
+            canvas.drawCircle(c, c, ringPx * centerFill, opaque);
+            for (int i = 0; i < n; i++) {
+                // A clover's four leaves sit on the diagonals.
+                double angle = (Math.PI * 2 * i) / n - (n == 4 ? Math.PI / 4 : 0);
+                canvas.drawCircle(
+                        c + (float) Math.cos(angle) * ringPx,
+                        c + (float) Math.sin(angle) * ringPx,
+                        lobePx, opaque);
+            }
+            return bitmap;
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) {
+                return;
+            }
+            // Cookie, top-right: 92 dp wide, 46 dp in from the right edge
+            // and 40 dp down from the top, turned 18° (the desktop's
+            // frame at rest).
+            int cookieSize = Ui.dp(getContext(), 92);
+            Paint cookiePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            cookiePaint.setAlpha(41); // 16%
+            canvas.save();
+            canvas.rotate(18f, w - Ui.dp(getContext(), 46), Ui.dp(getContext(), 40 + 46));
+            canvas.drawBitmap(cookie, null, new android.graphics.RectF(
+                    w - Ui.dp(getContext(), 46) - cookieSize / 2f,
+                    Ui.dp(getContext(), 40 + 46) - cookieSize / 2f,
+                    w - Ui.dp(getContext(), 46) + cookieSize / 2f,
+                    Ui.dp(getContext(), 40 + 46) + cookieSize / 2f), cookiePaint);
+            canvas.restore();
+
+            // Clover, bottom-left: 72 dp wide, 34 dp in from the left
+            // edge and 30 dp up from the bottom, turned -12°.
+            int cloverSize = Ui.dp(getContext(), 72);
+            Paint cloverPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            cloverPaint.setAlpha(31); // 12%
+            canvas.save();
+            canvas.rotate(-12f, Ui.dp(getContext(), 34), h - Ui.dp(getContext(), 30 + 36));
+            canvas.drawBitmap(clover, null, new android.graphics.RectF(
+                    Ui.dp(getContext(), 34) - cloverSize / 2f,
+                    h - Ui.dp(getContext(), 30 + 36) - cloverSize / 2f,
+                    Ui.dp(getContext(), 34) + cloverSize / 2f,
+                    h - Ui.dp(getContext(), 30 + 36) + cloverSize / 2f), cloverPaint);
+            canvas.restore();
+        }
     }
 }
