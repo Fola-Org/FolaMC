@@ -1,6 +1,7 @@
 //! What the Rust mode content screens share: their state, the loaded index,
 //! downloads with a progress dialog, and the yes/no dialog.
 
+use crate::scale::sx;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::rust_details::InstalledList;
@@ -350,7 +351,7 @@ pub(super) fn scrolling(id: &'static str, room: Pixels, content: impl IntoElemen
     div()
         .id(id)
         .w_full()
-        .max_h(room.max(px(160.0)))
+        .max_h(room.max(sx(160.0)))
         .overflow_y_scroll()
         .child(dialog_content(content))
         .into_any_element()
@@ -381,7 +382,7 @@ pub(super) fn message_box(icon: &str, text: impl Into<SharedString>, is_error: b
         .items_center()
         .gap(rem(8.0))
         .p(rem(12.0))
-        .rounded(px(18.0))
+        .rounded(sx(18.0))
         .bg(color(back))
         .child(role_icon(icon, 18.0, front))
         .child(
@@ -418,7 +419,7 @@ pub(super) fn content_row(
             div()
                 .w_full()
                 .px(sp(SP_4))
-                .py(px(8.0))
+                .py(sx(8.0))
                 .flex()
                 .flex_row()
                 .items_center()
@@ -426,7 +427,7 @@ pub(super) fn content_row(
                 .child(
                     div()
                         .size(rem(34.0))
-                        .rounded(px(12.0))
+                        .rounded(sx(12.0))
                         .bg(color(ColorRole::SECONDARY_CONTAINER))
                         .flex()
                         .items_center()

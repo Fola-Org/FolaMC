@@ -9,6 +9,7 @@
 //! dismissal. Every control is a kit component (`MaterialCard`, `FilterChip`,
 //! `TextField`, `IconButton`, `MaterialButton`).
 
+use crate::scale::sx;
 use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
 use gpui_kit::component::input::InputState;
 use gpui_kit::PathPromptOptions;
@@ -487,7 +488,7 @@ fn render_icon_preview(
 pub(super) fn hover_text_button(button: impl IntoElement) -> impl IntoElement {
     div()
         .id(ElementId::Name(SharedString::from("hoverable-text-btn")))
-        .rounded(px(20.0))
+        .rounded(sx(20.0))
         .hover(|d| d.bg(color(ColorRole::ON_SURFACE).opacity(0.08)))
         .child(button)
 }
@@ -530,7 +531,7 @@ fn option_card(
 ) -> AnyElement {
     let action = Rc::new(action);
     MaterialCard::new(id, CardVariant::Filled)
-        .rounded(px(20.0))
+        .rounded(sx(20.0))
         .h_full()
         .accessibility_label(title)
         .on_click(move |_, window, cx| {
@@ -546,7 +547,7 @@ fn option_card(
                 .child(
                     div()
                         .size(rem(42.0))
-                        .rounded(px(15.0))
+                        .rounded(sx(15.0))
                         .bg(color(ColorRole::SECONDARY_CONTAINER))
                         .flex()
                         .items_center()
@@ -994,13 +995,13 @@ impl JavaClientView {
                 body = body.child(
                     div()
                         .w_full()
-                        .rounded(px(16.0))
+                        .rounded(sx(16.0))
                         .bg(color(ColorRole::SECONDARY_CONTAINER))
                         .p(rem(12.0))
                         .flex()
                         .flex_col()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(sx(8.0))
                         .child(
                             m3_type(div(), TypeRole::BodySmall)
                                 .text_color(color(ColorRole::ON_SECONDARY_CONTAINER))
@@ -1970,7 +1971,7 @@ impl JavaClientView {
             if results.is_empty() {
                 container = container.child(
                     MaterialCard::new("java-search-empty", CardVariant::Filled)
-                        .rounded(px(18.0))
+                        .rounded(sx(18.0))
                         .w_full()
                         .child(
                             div()
@@ -1989,7 +1990,7 @@ impl JavaClientView {
                                     div()
                                         .flex()
                                         .flex_col()
-                                        .gap(px(2.0))
+                                        .gap(sx(2.0))
                                         .child(
                                             m3_type(div(), TypeRole::TitleSmall)
                                                 .text_color(color(ColorRole::ON_SURFACE))
@@ -2024,7 +2025,7 @@ impl JavaClientView {
                         .and_then(|url| self.icon_path_for(url))
                     {
                         img(path)
-                            .size(px(42.0))
+                            .size(sx(42.0))
                             .object_fit(ObjectFit::Cover)
                             .into_any_element()
                     } else {
@@ -2062,15 +2063,15 @@ impl JavaClientView {
                             .w_full()
                             // The lists spec's baseline leading padding.
                             .px(sp(SP_4))
-                            .py(px(8.0))
+                            .py(sx(8.0))
                             .flex()
                             .flex_row()
                             .items_center()
                             .gap(sp(SP_4))
                             .child(
                                 div()
-                                    .size(px(42.0))
-                                    .rounded(px(12.0))
+                                    .size(sx(42.0))
+                                    .rounded(sx(12.0))
                                     .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
                                     .overflow_hidden()
                                     .flex()
@@ -2084,13 +2085,13 @@ impl JavaClientView {
                                     .min_w_0()
                                     .flex()
                                     .flex_col()
-                                    .gap(px(2.0))
+                                    .gap(sx(2.0))
                                     .child(
                                         div()
                                             .flex()
                                             .flex_row()
                                             .items_center()
-                                            .gap(px(6.0))
+                                            .gap(sx(6.0))
                                             .child(
                                                 m3_type(div(), TypeRole::TitleSmall)
                                                     .text_color(color(ColorRole::ON_SURFACE))
@@ -2099,8 +2100,8 @@ impl JavaClientView {
                                             )
                                                 .child(
                                                     div()
-                                                        .px(px(8.0))
-                                                        .py(px(3.0))
+                                                        .px(sx(8.0))
+                                                        .py(sx(3.0))
                                                         .rounded_full()
                                                     .bg(color(match item.source {
                                                         CatalogSource::Modrinth => {
@@ -2735,7 +2736,7 @@ impl JavaClientView {
             let view_bg = cx.entity().downgrade();
             let mut swatch = div()
                 .size_full()
-                .rounded(px(12.0))
+                .rounded(sx(12.0))
                 .bg(hex_rgba(*swatch_hex, 1.0))
                 .flex()
                 .items_center()
@@ -2743,7 +2744,7 @@ impl JavaClientView {
             if selected {
                 swatch = swatch.child(
                     div()
-                        .size(px(22.0))
+                        .size(sx(22.0))
                         .rounded_full()
                         .bg(hex_rgba(0x211A2E, 0.72))
                         .flex()
@@ -2753,9 +2754,9 @@ impl JavaClientView {
                 );
             }
             let card = MaterialCard::new(format!("java-editor-bg-{i}"), CardVariant::Filled)
-                .rounded(px(14.0))
-                .w(px(44.0))
-                .h(px(44.0))
+                .rounded(sx(14.0))
+                .w(sx(44.0))
+                .h(sx(44.0))
                 .selected(selected)
                 .accessibility_label(format!("Background color {}", i + 1))
                 .on_click(move |_, _, cx| {
@@ -2766,7 +2767,7 @@ impl JavaClientView {
                         cx.notify();
                     });
                 })
-                .child(div().size_full().p(px(3.0)).child(swatch));
+                .child(div().size_full().p(sx(3.0)).child(swatch));
             bg_grid = bg_grid.child(stagger_in(
                 ElementId::NamedInteger("java-editor-bg-enter".into(), i as u64),
                 140 + 18 * i as u64,
@@ -2813,7 +2814,7 @@ impl JavaClientView {
             let view_sym = cx.entity().downgrade();
             let mut tile = div()
                 .size_full()
-                .rounded(px(12.0))
+                .rounded(sx(12.0))
                 .bg(if selected {
                     color(ColorRole::SECONDARY_CONTAINER)
                 } else {
@@ -2835,9 +2836,9 @@ impl JavaClientView {
                 tile = tile.child(
                     div()
                         .absolute()
-                        .top(px(2.0))
-                        .right(px(2.0))
-                        .size(px(13.0))
+                        .top(sx(2.0))
+                        .right(sx(2.0))
+                        .size(sx(13.0))
                         .rounded_full()
                         .bg(color(ColorRole::PRIMARY))
                         .flex()
@@ -2847,9 +2848,9 @@ impl JavaClientView {
                 );
             }
             let card = MaterialCard::new(format!("java-editor-symbol-{i}"), CardVariant::Filled)
-                .rounded(px(14.0))
-                .w(px(44.0))
-                .h(px(44.0))
+                .rounded(sx(14.0))
+                .w(sx(44.0))
+                .h(sx(44.0))
                 .accessibility_label(*sym_name)
                 .on_click(move |_, _, cx| {
                     let _ = view_sym.update(cx, |this, cx| {
@@ -2858,7 +2859,7 @@ impl JavaClientView {
                         cx.notify();
                     });
                 })
-                .child(div().size_full().p(px(3.0)).child(tile));
+                .child(div().size_full().p(sx(3.0)).child(tile));
             symbol_grid = symbol_grid.child(stagger_in(
                 ElementId::NamedInteger("java-editor-symbol-enter".into(), i as u64),
                 360 + 12 * i.min(20) as u64,
@@ -2875,7 +2876,7 @@ impl JavaClientView {
             .pb(rem(8.0))
             .child(
                 div()
-                    .w(px(160.0))
+                    .w(sx(160.0))
                     .flex_shrink_0()
                     .flex()
                     .flex_col()
@@ -3316,7 +3317,7 @@ impl JavaClientView {
             .child(
                 div()
                     .w_full()
-                    .h(px(72.0))
+                    .h(sx(72.0))
                     .flex()
                     .flex_row()
                     .items_center()

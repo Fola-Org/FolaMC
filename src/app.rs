@@ -28,7 +28,11 @@ pub fn run() -> Result<()> {
             // (Settings ▸ Appearance can retarget it live afterwards).
             let stored = data::load_settings().unwrap_or_default();
             let scheme = folamc_screens::theme_scheme_of(&stored);
-            theme::init_component_theme(scheme, 1.0, cx);
+            // Compact UI: the scale goes in before the first frame, so the
+            // launcher opens at the size it was saved at.
+            let ui_scale = folamc_screens::ui_scale_of(&stored);
+            folamc_screens::scale::set_ui_scale(ui_scale);
+            theme::init_component_theme(scheme, ui_scale, cx);
 
             // Discord Rich Presence: apply the persisted switch + application
             // ID, then publish the first screen (RootView keeps it in sync

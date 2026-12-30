@@ -2,6 +2,7 @@
 //! index, resource and data packs from Modrinth and CurseForge as in Java
 //! mode.
 
+use crate::scale::sx;
 use super::rust_content::{message_box, COMING_SOON};
 use super::*;
 use crate::launcher::rust::index::{HorizonItem, Provider, SearchQuery, SortBy};
@@ -246,7 +247,7 @@ impl JavaClientView {
         };
         let mut content = empty_state(icon, &title, &text);
         if state.provider.is_available() && !is_filtered {
-            content = content.child(div().h(px(10.0))).child(
+            content = content.child(div().h(sx(10.0))).child(
                 material_button("java-discover-rust-retry", ButtonVariant::Tonal)
                     .button_size(ButtonSize::Medium)
                     .icon(button_icon("refresh"))
@@ -263,7 +264,7 @@ impl JavaClientView {
             .opacity(opacity)
             .child(
                 MaterialCard::new("java-discover-empty", CardVariant::Filled)
-                    .rounded(px(28.0))
+                    .rounded(sx(28.0))
                     .child(div().p(rem(28.0)).child(content)),
             )
             .into_any_element()

@@ -11,6 +11,7 @@
 //! config, resource packs, shader packs, worlds, screenshots), then
 //! Export opens the native save dialog for the path and the name.
 
+use crate::scale::sx;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
@@ -323,7 +324,7 @@ impl JavaClientView {
                     .items_center()
                     .gap(rem(8.0))
                     .p(rem(12.0))
-                    .rounded(px(18.0))
+                    .rounded(sx(18.0))
                     .bg(color(ColorRole::ERROR_CONTAINER))
                     .child(role_icon("error", 18.0, ColorRole::ON_ERROR_CONTAINER))
                     .child(
@@ -581,7 +582,7 @@ impl JavaClientView {
                         .items_center()
                         .gap(rem(8.0))
                         .p(rem(12.0))
-                        .rounded(px(18.0))
+                        .rounded(sx(18.0))
                         .bg(color(ColorRole::ERROR_CONTAINER))
                         .child(role_icon("error", 18.0, ColorRole::ON_ERROR_CONTAINER))
                         .child(

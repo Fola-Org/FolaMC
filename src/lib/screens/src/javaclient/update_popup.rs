@@ -17,6 +17,7 @@
 //! The state lives on [`UpdatePopup`] (pure logic, testable without a
 //! window); the rendering on `JavaClientView`, like every other screen.
 
+use crate::scale::sx;
 use super::preparing::m3_linear_indicator;
 use super::*;
 
@@ -996,7 +997,7 @@ impl JavaClientView {
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(6.0))
+            .gap(sx(6.0))
             .child(back)
             .child(div().flex_1())
             .child(refresh)
@@ -1068,8 +1069,8 @@ impl JavaClientView {
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(px(14.0))
-                .py(px(28.0))
+                .gap(sx(14.0))
+                .py(sx(28.0))
                 .child(role_icon("cloud_sync", 36.0, ColorRole::PRIMARY))
                 .child(
                     m3_type(div(), TypeRole::TitleMedium)
@@ -1081,7 +1082,7 @@ impl JavaClientView {
                         .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                         .child(format!("Reading github.com/{} …", channel.repo())),
                 )
-                .child(div().w(px(320.0)).child(m3_linear_indicator(0.0, now)))
+                .child(div().w(sx(320.0)).child(m3_linear_indicator(0.0, now)))
                 .when_some(error, |el, error| {
                     el.child(
                         m3_type(div(), TypeRole::BodySmall)
@@ -1108,7 +1109,7 @@ impl JavaClientView {
         let refreshing = self.update_popup.refresh_spin.running();
         let refresh_error = self.update_popup.error.clone();
         let room = popup_room(window);
-        let mut list = div().flex().flex_col().gap(px(10.0)).w_full().pb(px(4.0));
+        let mut list = div().flex().flex_col().gap(sx(10.0)).w_full().pb(sx(4.0));
         for (step, release) in releases.into_iter().enumerate() {
             let verid = release.verid;
             let status = self.update_popup.status(release);
@@ -1121,11 +1122,11 @@ impl JavaClientView {
             // top-end corner (MDC Android's checked card) — no hand-drawn
             // fill or border.
             let body = div()
-                .px(px(16.0))
-                .py(px(12.0))
+                .px(sx(16.0))
+                .py(sx(12.0))
                 .flex()
                 .flex_col()
-                .gap(px(6.0))
+                .gap(sx(6.0))
                 .child(
                     // The row keeps the top-end corner clear for the
                     // check-circle (24 px at 8 px from the edge).
@@ -1133,8 +1134,8 @@ impl JavaClientView {
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap(px(10.0))
-                        .pr(px(20.0))
+                        .gap(sx(10.0))
+                        .pr(sx(20.0))
                         .child(
                             m3_type(div(), TypeRole::TitleMedium)
                                 .text_color(color(ColorRole::ON_SURFACE))
@@ -1145,8 +1146,8 @@ impl JavaClientView {
                         // no parentheses around the digits.
                         .child(
                             div()
-                                .px(px(8.0))
-                                .py(px(2.0))
+                                .px(sx(8.0))
+                                .py(sx(2.0))
                                 .rounded_full()
                                 .bg(color(ColorRole::SECONDARY_CONTAINER))
                                 .child(
@@ -1168,7 +1169,7 @@ impl JavaClientView {
                         .flex_row()
                         .flex_wrap()
                         .items_center()
-                        .gap(px(6.0))
+                        .gap(sx(6.0))
                         .when(is_latest, |el| {
                             el.child(status_chip_text("Latest", ColorRole::PRIMARY))
                         })
@@ -1193,8 +1194,8 @@ impl JavaClientView {
                         div()
                             .id(("java-update-notice", verid))
                             .cursor_pointer()
-                            .rounded(px(12.0))
-                            .p(px(12.0))
+                            .rounded(sx(12.0))
+                            .p(sx(12.0))
                             .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
                             .hover(|el| el.bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST).opacity(0.85)))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -1215,7 +1216,7 @@ impl JavaClientView {
                         .flex_row()
                         .items_center()
                         .justify_end()
-                        .mt(px(2.0))
+                        .mt(sx(2.0))
                         .child(
                             material_button(
                                 ("java-update-notes-patches", verid),
@@ -1231,7 +1232,7 @@ impl JavaClientView {
                         ),
                 );
             let card = MaterialCard::new(("java-update-card", verid), CardVariant::Filled)
-            .rounded(px(16.0))
+            .rounded(sx(16.0))
             .selected(is_selected)
             .w_full()
             .accessibility_label(format!("FolaMC {} ({verid})", release.version))
@@ -1241,13 +1242,13 @@ impl JavaClientView {
             .child(body);
             list = list.child(card_enter(verid, generation, step, card));
         }
-        let content = div().flex().flex_col().gap(px(10.0)).w_full()
+        let content = div().flex().flex_col().gap(sx(10.0)).w_full()
             .child(m3_type(div(), TypeRole::BodySmall).text_color(color(ColorRole::ON_SURFACE_VARIANT)).child(format!(
                 "Every release on the {} channel. Click a card to select it; Update always installs the latest.",
                 self.update_popup.channel.label()
             )))
             .when(refreshing, |el| {
-                el.child(div().w(px(320.0)).child(m3_linear_indicator(0.0, now)))
+                el.child(div().w(sx(320.0)).child(m3_linear_indicator(0.0, now)))
             })
             .when_some(refresh_error, |el, error| {
                 el.child(
@@ -1303,15 +1304,15 @@ impl JavaClientView {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(14.0))
-                    .py(px(28.0))
+                    .gap(sx(14.0))
+                    .py(sx(28.0))
                     .child(role_icon("download", 36.0, ColorRole::PRIMARY))
                     .child(
                         m3_type(div(), TypeRole::TitleMedium)
                             .text_color(color(ColorRole::ON_SURFACE))
                             .child(format!("Downloading {name}")),
                     )
-                    .child(div().w(px(360.0)).child(m3_linear_indicator(
+                    .child(div().w(sx(360.0)).child(m3_linear_indicator(
                         self.update_popup.download.fraction().unwrap_or(0.0),
                         now,
                     )))
@@ -1330,8 +1331,8 @@ impl JavaClientView {
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(px(14.0))
-                .py(px(28.0))
+                .gap(sx(14.0))
+                .py(sx(28.0))
                 .child(role_icon("check_circle", 36.0, ColorRole::PRIMARY))
                 .child(
                     m3_type(div(), TypeRole::TitleMedium)
@@ -1347,8 +1348,8 @@ impl JavaClientView {
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(px(14.0))
-                .py(px(28.0))
+                .gap(sx(14.0))
+                .py(sx(28.0))
                 .child(role_icon("error", 36.0, ColorRole::ERROR))
                 .child(
                     m3_type(div(), TypeRole::TitleMedium)
@@ -1366,7 +1367,7 @@ impl JavaClientView {
                         .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                         .child("Press Back, then Refresh to try again."),
                 ),
-            DownloadState::Idle => div().flex().flex_col().items_center().py(px(28.0)).child(
+            DownloadState::Idle => div().flex().flex_col().items_center().py(sx(28.0)).child(
                 m3_type(div(), TypeRole::BodyMedium)
                     .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                     .child("Preparing the download…"),
@@ -1391,23 +1392,23 @@ impl JavaClientView {
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(px(12.0))
-                .py(px(36.0))
+                .gap(sx(12.0))
+                .py(sx(36.0))
                 .child(role_icon("description", 32.0, ColorRole::PRIMARY))
                 .child(
                     m3_type(div(), TypeRole::BodyMedium)
                         .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                         .child("Downloading patches.md…"),
                 )
-                .child(div().w(px(280.0)).child(m3_linear_indicator(0.0, now)))
+                .child(div().w(sx(280.0)).child(m3_linear_indicator(0.0, now)))
                 .into_any_element()
         } else if let Some(error) = notes.error.clone() {
             div()
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(px(12.0))
-                .py(px(36.0))
+                .gap(sx(12.0))
+                .py(sx(36.0))
                 .child(role_icon("error", 32.0, ColorRole::ERROR))
                 .child(
                     m3_type(div(), TypeRole::BodyMedium)
@@ -1428,8 +1429,8 @@ impl JavaClientView {
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(px(12.0))
-                .py(px(36.0))
+                .gap(sx(12.0))
+                .py(sx(36.0))
                 .child(role_icon(
                     "description",
                     32.0,
@@ -1548,7 +1549,7 @@ pub(super) fn render_update_button(
     let glyph_turns = if ready == UpdateReady::Available { 1.0 } else { 0.0 };
     let badge = div()
         .id(SharedString::from(format!("{id}-glyph-{ready:?}")))
-        .size(px(40.0))
+        .size(sx(40.0))
         .rounded_full()
         .bg(color(ColorRole::PRIMARY).opacity(0.14))
         .flex()
@@ -1564,11 +1565,11 @@ pub(super) fn render_update_button(
             )
         });
     material_button(id, ButtonVariant::Filled)
-        .rounded(px(28.0))
-        .h(px(56.0))
-        .pl(px(8.0))
-        .pr(px(24.0))
-        .gap(px(12.0))
+        .rounded(sx(28.0))
+        .h(sx(56.0))
+        .pl(sx(8.0))
+        .pr(sx(24.0))
+        .gap(sx(12.0))
         .child(badge)
         .child(
             m3_type(div(), TypeRole::TitleMedium)
@@ -1582,8 +1583,8 @@ pub(super) fn render_update_button(
 /// A small status chip for a card.
 fn status_chip_text(label: &str, tone: ColorRole) -> Div {
     div()
-        .px(px(8.0))
-        .py(px(2.0))
+        .px(sx(8.0))
+        .py(sx(2.0))
         .rounded_full()
         .bg(color(tone).opacity(0.16))
         .child(

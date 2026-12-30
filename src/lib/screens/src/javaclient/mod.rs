@@ -68,6 +68,7 @@ use modpage::{ModPage, UpdateCheck};
 use rust_content::RustContent;
 use page::PageMotion;
 use rust_job::{JobPhase, RustJob};
+use folamc_ui_kit::scale::sx;
 use settings::SettingsState;
 use skin3d::SkinTexture;
 use skins::SkinState;
@@ -704,7 +705,7 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
 
     let icon = if let Some(path) = row.icon_path.clone() {
         img(path)
-            .size(px(64.0))
+            .size(sx(64.0))
             .object_fit(ObjectFit::Cover)
             .into_any_element()
     } else {
@@ -727,8 +728,8 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
     };
 
     let icon_box = div()
-        .size(px(64.0))
-        .rounded(px(16.0))
+        .size(sx(64.0))
+        .rounded(sx(16.0))
         .bg(accent_bg)
         .overflow_hidden()
         .flex()
@@ -745,7 +746,7 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
         .items_baseline()
         .gap(rem(8.0))
         .min_w_0()
-        .h(px(24.0))
+        .h(sx(24.0))
         .overflow_hidden()
         .child(
             m3_type(div(), TypeRole::TitleMedium)
@@ -759,7 +760,7 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
             m3_type(div(), TypeRole::BodySmall)
                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                 .flex_shrink_0()
-                .max_w(px(140.0))
+                .max_w(sx(140.0))
                 .truncate()
                 .child(row.author_label.clone()),
         );
@@ -774,10 +775,10 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
         .flex_col()
         .items_end()
         .justify_center()
-        .gap(px(10.0))
+        .gap(sx(10.0))
         // Fixed width so Install buttons and the source label align across
         // all cards regardless of text width.
-        .w(px(140.0))
+        .w(sx(140.0))
         .flex_shrink_0()
         .child(
             // perf/2: short stable element ids instead of long format!
@@ -805,7 +806,7 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
         .child(
             m3_type(div(), TypeRole::LabelSmall)
                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                .max_w(px(140.0))
+                .max_w(sx(140.0))
                 .truncate()
                 .child(format!("{} · {}", row.source_label, row.kind.label())),
         );
@@ -817,7 +818,7 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(3.0))
+            .gap(sx(3.0))
             .child(role_icon(icon_name, 14.0, ColorRole::ON_SURFACE_VARIANT))
             .child(
                 m3_type(div(), TypeRole::LabelSmall)
@@ -837,14 +838,14 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
             div()
                 .flex()
                 .flex_row()
-                .gap(px(6.0))
+                .gap(sx(6.0))
                 .overflow_hidden()
                 .min_w_0()
                 .flex_grow(1.0)
                 .children(row.tags.iter().map(|cat| {
                     div()
-                        .px(px(8.0))
-                        .py(px(2.0))
+                        .px(sx(8.0))
+                        .py(sx(2.0))
                         .rounded_full()
                         .flex_shrink_0()
                         .bg(color(ColorRole::SECONDARY_CONTAINER))
@@ -856,8 +857,8 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
                 }))
                 .child(
                     div()
-                        .px(px(8.0))
-                        .py(px(2.0))
+                        .px(sx(8.0))
+                        .py(sx(2.0))
                         .rounded_full()
                         .flex_shrink_0()
                         .bg(color(ColorRole::TERTIARY_CONTAINER))
@@ -885,7 +886,7 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
         // rectangle per row (tokens::R_LIST).
         .rounded(radius(R_LIST))
         .w_full()
-        .h(px(150.0))
+        .h(sx(150.0))
         .accessibility_label(row.title.clone())
         // The logo palette: a translucent accent wash sits between the
         // card surface and the content (first child paints lowest).
@@ -910,7 +911,7 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
                         .h_full()
                         .flex()
                         .flex_col()
-                        .gap(px(5.0))
+                        .gap(sx(5.0))
                         // Strict vertical grid: title at a fixed 24px line,
                         // description on a fixed 2-line block, then a flex
                         // spacer so the meta line is pinned to the exact
@@ -921,13 +922,13 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
                             m3_type(div(), TypeRole::BodyMedium)
                                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                                 .line_clamp(2)
-                                .h(px(40.0))
+                                .h(sx(40.0))
                                 .child(row.description.clone()),
                         )
                         .child(div().flex_1())
                         .child(
                             div()
-                                .h(px(24.0))
+                                .h(sx(24.0))
                                 .flex()
                                 .flex_row()
                                 .items_center()
@@ -2384,7 +2385,7 @@ impl JavaClientView {
             .child(
                 div()
                     .relative()
-                    .size(px(94.0))
+                    .size(sx(94.0))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -2392,8 +2393,8 @@ impl JavaClientView {
                     .child(
                         div()
                             .absolute()
-                            .size(px(90.0))
-                            .rounded(px(30.0))
+                            .size(sx(90.0))
+                            .rounded(sx(30.0))
                             .bg(color(ColorRole::PRIMARY_CONTAINER)),
                     )
                     .child(role_icon(
@@ -2404,9 +2405,9 @@ impl JavaClientView {
                     .child(
                         div()
                             .absolute()
-                            .right(px(0.0))
-                            .bottom(px(0.0))
-                            .size(px(32.0))
+                            .right(sx(0.0))
+                            .bottom(sx(0.0))
+                            .size(sx(32.0))
                             .rounded_full()
                             .bg(color(ColorRole::TERTIARY_CONTAINER))
                             .flex()
@@ -2498,12 +2499,12 @@ impl JavaClientView {
                     })
                     .child(
                         MaterialCard::new("java-jdk-warning", CardVariant::Filled)
-                            .rounded(px(16.0))
-                            .w(px(560.0))
+                            .rounded(sx(16.0))
+                            .w(sx(560.0))
                             .child(
                                 div()
                                     .px(rem(12.0))
-                                    .py(px(8.0))
+                                    .py(sx(8.0))
                                     .flex()
                                     .flex_row()
                                     .items_center()
@@ -2574,8 +2575,8 @@ impl JavaClientView {
                 let _ = card_raw;
                 let card =
                     MaterialCard::new(format!("java-home-instance-{idx}"), CardVariant::Filled)
-                        .rounded(px(16.0))
-                        .w(px(196.0))
+                        .rounded(sx(16.0))
+                        .w(sx(196.0))
                         .flex_shrink_0()
                         .mt(px(card_slide))
                         .opacity(card_opacity)
@@ -2595,14 +2596,14 @@ impl JavaClientView {
                                         .child(
                                             div()
                                                 .size(rem(36.0))
-                                                .rounded(px(13.0))
+                                                .rounded(sx(13.0))
                                                 .bg(hex_rgba(bg, 1.0))
                                                 .flex()
                                                 .items_center()
                                                 .justify_center()
                                                 .child(
                                                     MaterialIcon::from(symbol(symbol_name))
-                                                        .size(px(19.0))
+                                                        .size(sx(19.0))
                                                         .color(Hsla::from(hex_rgba(0xFFFFFF, 1.0))),
                                                 ),
                                         )
@@ -2779,7 +2780,7 @@ impl JavaClientView {
                                 format!("java-discover-skeleton-{i}"),
                                 CardVariant::Filled,
                             )
-                            .rounded(px(22.0))
+                            .rounded(sx(22.0))
                             .w_full()
                             .child(
                                 div()
@@ -2790,8 +2791,8 @@ impl JavaClientView {
                                     .gap(rem(14.0))
                                     .child(
                                         div()
-                                            .size(px(64.0))
-                                            .rounded(px(16.0))
+                                            .size(sx(64.0))
+                                            .rounded(sx(16.0))
                                             .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST)),
                                     )
                                     .child(
@@ -2801,29 +2802,29 @@ impl JavaClientView {
                                             .flex_col()
                                             .gap(rem(8.0))
                                             .child(
-                                                div().w(px(210.0)).h(px(15.0)).rounded_full().bg(
+                                                div().w(sx(210.0)).h(sx(15.0)).rounded_full().bg(
                                                     color(ColorRole::SURFACE_CONTAINER_HIGHEST),
                                                 ),
                                             )
                                             .child(
                                                 div()
-                                                    .w(px(320.0))
-                                                    .h(px(10.0))
+                                                    .w(sx(320.0))
+                                                    .h(sx(10.0))
                                                     .rounded_full()
                                                     .bg(color(ColorRole::SURFACE_CONTAINER_HIGH)),
                                             )
                                             .child(
                                                 div()
-                                                    .w(px(160.0))
-                                                    .h(px(10.0))
+                                                    .w(sx(160.0))
+                                                    .h(sx(10.0))
                                                     .rounded_full()
                                                     .bg(color(ColorRole::SURFACE_CONTAINER_HIGH)),
                                             ),
                                     )
                                     .child(
                                         div()
-                                            .w(px(84.0))
-                                            .h(px(34.0))
+                                            .w(sx(84.0))
+                                            .h(sx(34.0))
                                             .rounded_full()
                                             .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST)),
                                     ),
@@ -2944,13 +2945,13 @@ impl JavaClientView {
                 .opacity(p)
                 .child(
                     MaterialCard::new("java-discover-empty", CardVariant::Filled)
-                        .rounded(px(28.0))
+                        .rounded(sx(28.0))
                         .child(
                             div().p(rem(28.0)).child(
                                 // One shared empty-state anatomy (the GUI lib's):
                                 // icon + title + supporting body, then the retry.
                                 empty_state(icon_name, &title, &subtitle)
-                                    .child(div().h(px(10.0)))
+                                    .child(div().h(sx(10.0)))
                                     .child(retry_btn),
                             ),
                         ),
@@ -2987,7 +2988,7 @@ impl JavaClientView {
                                 // height: card 150 + 4px gap (tokens::
                                 // LIST_ROW_GAP), the same separated-
                                 // container look as every other list.
-                                .h(px(154.0))
+                                .h(sx(154.0))
                                 .child(catalog_card(&row, index, view.clone()))
                                 .into_any_element()
                         })
@@ -3071,7 +3072,7 @@ impl JavaClientView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(2.0))
+                    .gap(sx(2.0))
                     .child(
                         m3_type(div(), TypeRole::HeadlineSmall)
                             .text_color(color(ColorRole::ON_SURFACE))
@@ -3102,7 +3103,7 @@ impl JavaClientView {
                     // shifts when loading starts/stops.
                     .child(
                         div()
-                            .size(px(16.0))
+                            .size(sx(16.0))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -3382,7 +3383,7 @@ impl JavaClientView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(2.0))
+                    .gap(sx(2.0))
                     .child(
                         m3_type(div(), TypeRole::HeadlineSmall)
                             .text_color(color(ColorRole::ON_SURFACE))
@@ -3423,12 +3424,12 @@ impl JavaClientView {
                                 format!("java-placeholder-{now}"),
                                 CardVariant::Filled,
                             )
-                            .rounded(px(28.0))
+                            .rounded(sx(28.0))
                             .child(
                                 div().p(rem(28.0)).child(
                                     div()
-                                        .size(px(64.0))
-                                        .rounded(px(22.0))
+                                        .size(sx(64.0))
+                                        .rounded(sx(22.0))
                                         .bg(color(ColorRole::SECONDARY_CONTAINER))
                                         .flex()
                                         .items_center()
@@ -3460,11 +3461,11 @@ impl JavaClientView {
         let now = self.now_ms();
         let mut stack = div()
             .absolute()
-            .top(px(12.0))
-            .left(px(12.0))
+            .top(sx(12.0))
+            .left(sx(12.0))
             .flex()
             .flex_col()
-            .gap(px(8.0));
+            .gap(sx(8.0));
             // The layer is sized by its cards — it never covers the app
             // below, so clicks pass through everywhere except the toasts.
 
@@ -3512,7 +3513,7 @@ impl JavaClientView {
                     // animation (AnimationElement takes no static styles).
                     .ml(px(dx))
                     .opacity(opacity * fade)
-                    .w(px(360.0))
+                    .w(sx(360.0))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
@@ -3533,21 +3534,21 @@ impl JavaClientView {
                             })
                             .child(
                         MaterialCard::new(SharedString::from(format!("java-noti-{id}")), CardVariant::Filled)
-                            .rounded(px(16.0))
+                            .rounded(sx(16.0))
                             .w_full()
                             .shadow_lg()
                             .child(
                                 div()
                                     .w_full()
                                     .px(rem(12.0))
-                                    .py(px(8.0))
+                                    .py(sx(8.0))
                                     .flex()
                                     .flex_row()
                                     .items_center()
                                     .gap(rem(8.0))
                                     .child(
                                         div()
-                                            .size(px(24.0))
+                                            .size(sx(24.0))
                                             .rounded_full()
                                             .bg(color(role_bg))
                                             .flex()
@@ -3595,7 +3596,7 @@ impl Render for JavaClientView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now_ms = self.now_ms();
 
-        let animating = self.tick_motions(now_ms);
+        let animating = self.tick_motions(now_ms) | self.tick_ui_scale(now_ms, window, cx);
         // What this frame shows of the console on screen; the slow clock
         // compares the next line against it. A game running behind another
         // tab, or with a quiet console, costs no frames at all.

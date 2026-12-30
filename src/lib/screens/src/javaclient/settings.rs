@@ -16,6 +16,7 @@
 //! Appearance applies the Material scheme live via
 //! `theme::advance_component_theme` and is re-read at startup (`app.rs`).
 
+use crate::scale::sx;
 use super::preparing::{m3_circular_download, m3_linear_indicator, provider_label};
 use super::*;
 use crate::launcher::config;
@@ -28,6 +29,7 @@ use gpui_kit::base::slider::{SliderEvent, SliderState};
 use gpui_kit::PathPromptOptions;
 use gpui_kit_material::color::Scheme;
 use gpui_kit_material::theme;
+use folamc_ui_kit::scale::{self, set_ui_scale, ui_scale};
 use std::path::Path;
 
 mod horizon;
@@ -210,8 +212,15 @@ pub fn theme_scheme_of(settings: &LauncherSettings) -> Scheme {
 /// Advance the live Material paint toward `scheme`, scheduling the follow-up
 /// frames while the palette transition still runs. Called from click events
 /// (the theme doc requires event context, never `Render`).
+/// The UI scale the settings ask for: Compact UI's size when it is on,
+/// the plain launcher when it is off. Read once at startup and after every
+/// change in Settings ▸ Appearance.
+pub fn ui_scale_of(settings: &LauncherSettings) -> f32 {
+    scale::compact_scale(settings.appearance.compact_ui, settings.appearance.ui_scale)
+}
+
 pub(crate) fn step_theme(scheme: Scheme, window: &mut Window, cx: &mut App) {
-    let running = theme::advance_component_theme(scheme, 1.0, window, cx);
+    let running = theme::advance_component_theme(scheme, ui_scale(), window, cx);
     if running {
         window.on_next_frame(move |window, cx| step_theme(scheme, window, cx));
     }
@@ -370,6 +379,10 @@ pub(super) struct SettingsState {
     /// Engine memory + resolution-scale sliders.
     pub rust_mem_slider: Option<Entity<SliderState>>,
     pub res_scale_slider: Option<Entity<SliderState>>,
+    /// The "Size" slider of Compact UI (created on demand).
+    pub ui_scale_slider: Option<Entity<SliderState>>,
+    /// The UI scale as it travels between two sizes (a spring).
+    pub ui_scale_motion: M3Motion,
 
     // ── Update (Settings ▸ Update, pictures 7-8) ────────────────────
     pub update: UpdateUi,
@@ -484,6 +497,8 @@ impl SettingsState {
             rust_env_input: None,
             rust_mem_slider: None,
             res_scale_slider: None,
+            ui_scale_slider: None,
+            ui_scale_motion: M3Motion::spatial(ui_scale(), 0.0),
             update: UpdateUi::default(),
             beta_confirm_open: false,
             leave_beta_confirm_open: false,
@@ -526,6 +541,7 @@ impl SettingsState {
         self.rust_env_input = None;
         self.rust_mem_slider = None;
         self.res_scale_slider = None;
+        self.ui_scale_slider = None;
         self.beta_confirm_open = false;
         self.leave_beta_confirm_open = false;
         self.rust.close_dialog();
@@ -540,7 +556,7 @@ impl SettingsState {
 /// as the nearest edge, so a drag that slips stays on the colour.
 fn pad_hsv(position: Point<Pixels>, bounds: Bounds<Pixels>) -> (f32, f32) {
     let across = |origin: Pixels, extent: Pixels, at: Pixels| -> f32 {
-        if extent <= px(0.0) {
+        if extent <= sx(0.0) {
             return 0.0;
         }
         (f32::from(at - origin) / f32::from(extent)).clamp(0.0, 1.0)
@@ -600,8 +616,8 @@ fn java_checkbox_row(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(2.0))
-                .pt(px(9.0))
+                .gap(sx(2.0))
+                .pt(sx(9.0))
                 .child(
                     m3_type(div(), TypeRole::BodyMedium)
                         .text_color(color(ColorRole::ON_SURFACE))
@@ -871,7 +887,7 @@ impl JavaClientView {
             .absolute()
             .left(relative(saturation.clamp(0.0, 1.0)))
             .top(relative(1.0 - value.clamp(0.0, 1.0)))
-            .size(px(0.0))
+            .size(sx(0.0))
             .child(
                 div()
                     .id(if picking {
@@ -904,9 +920,9 @@ impl JavaClientView {
             .debug_selector(|| "java-set-color-pad".into())
             .relative()
             .w_full()
-            .h(px(148.0))
+            .h(sx(148.0))
             .flex_shrink_0()
-            .rounded(px(14.0))
+            .rounded(sx(14.0))
             .overflow_hidden()
             .border_1()
             .border_color(color(ColorRole::OUTLINE_VARIANT))
@@ -969,7 +985,7 @@ impl JavaClientView {
                     .id(SharedString::from(format!("java-set-hue-{step}")))
                     .debug_selector(move || format!("java-set-hue-dot-{step}"))
                     .cursor_pointer()
-                    .size(px(18.0))
+                    .size(sx(18.0))
                     .flex()
                     .flex_shrink_0()
                     .items_center()
@@ -1021,7 +1037,7 @@ impl JavaClientView {
         let hex_row = div().flex().flex_row().items_center().gap(rem(10.0)).child(
             TextField::new("java-set-color-hex", &hex_input)
                 .label("Hex colour")
-                .w(px(180.0))
+                .w(sx(180.0))
                 .variant(TextFieldVariant::Outlined)
                 .shape(TextFieldShape::Rounded),
         );
@@ -1032,7 +1048,7 @@ impl JavaClientView {
             .flex_shrink_0()
             .gap(rem(10.0))
             .p(rem(10.0))
-            .rounded(px(16.0))
+            .rounded(sx(16.0))
             .bg(color(ColorRole::SURFACE_CONTAINER))
             .child(pad)
             .child(hues)
@@ -1048,7 +1064,7 @@ impl JavaClientView {
             .id("java-set-color-picker")
             .debug_selector(|| "java-set-color-picker".into())
             .overflow_hidden()
-            .max_h(px(0.0))
+            .max_h(sx(0.0))
             .with_animation("java-set-color-picker-unfold", unfold_anim, |el, delta| {
                 el.max_h(px(480.0 * delta.max(0.0)))
             })
@@ -1131,7 +1147,11 @@ impl JavaClientView {
                         this.settings.status =
                             Some(("Palette generated from the background.".to_string(), false));
                         this.save_settings_now(cx);
-                        theme::init_component_theme(theme_scheme_of(&this.settings.data), 1.0, cx);
+                        theme::init_component_theme(
+                            theme_scheme_of(&this.settings.data),
+                            ui_scale(),
+                            cx,
+                        );
                     }
                     None => {
                         this.settings.status = Some((
@@ -1181,6 +1201,144 @@ impl JavaClientView {
             self.save_settings_status(&format!("Palette \u{201c}{}\u{201d} applied.", p.name), cx);
             step_theme(scheme, window, cx);
         }
+    }
+
+    /// Compact UI on or off: the launcher springs to the saved size, or
+    /// back to its plain one.
+    pub(super) fn set_compact_ui(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.settings.data.appearance.compact_ui = on;
+        self.save_settings_now(cx);
+        self.animate_ui_scale(ui_scale_of(&self.settings.data), cx);
+    }
+
+    /// Compact UI's size, in percent. `live` is the slider mid-drag — the
+    /// launcher follows the pointer and nothing is written until release.
+    pub(super) fn set_ui_scale_percent(&mut self, percent: u32, live: bool, cx: &mut Context<Self>) {
+        let percent = percent.clamp(scale::COMPACT_MIN_PERCENT, scale::COMPACT_MAX_PERCENT);
+        if self.settings.data.appearance.ui_scale != percent || live {
+            self.settings.data.appearance.ui_scale = percent;
+            if !live {
+                self.save_settings_now(cx);
+            }
+            self.animate_ui_scale(ui_scale_of(&self.settings.data), cx);
+        }
+    }
+
+    /// Send the UI scale to `target` on a spring: the frame loop carries
+    /// it to the window's rem size as it travels.
+    fn animate_ui_scale(&mut self, target: f32, cx: &mut Context<Self>) {
+        self.settings.ui_scale_motion.set_target(target, self.now_ms());
+        cx.notify();
+    }
+
+    /// The UI scale's spring. While it travels, the window's rem size and
+    /// the Material theme's text size follow it, so the whole launcher
+    /// grows or shrinks with it, frame by frame.
+    pub(super) fn tick_ui_scale(&mut self, now_ms: f64, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.settings.ui_scale_motion.is_settled() {
+            return false;
+        }
+        let scale = self.settings.ui_scale_motion.sample(now_ms);
+        set_ui_scale(scale);
+        theme::advance_component_theme(theme_scheme_of(&self.settings.data), scale, window, cx);
+        !self.settings.ui_scale_motion.is_settled()
+    }
+
+    /// The "Size" slider: it follows the pointer live and saves on release.
+    fn ensure_ui_scale_slider(&mut self, cx: &mut Context<Self>) -> Entity<SliderState> {
+        if self.settings.ui_scale_slider.is_none() {
+            let entity = cx.new(|_| {
+                SliderState::new()
+                    .min(scale::COMPACT_MIN_PERCENT as f32)
+                    .max(scale::COMPACT_MAX_PERCENT as f32)
+                    .step(5.0)
+                    .default_value(
+                        self.settings.data.appearance.ui_scale.clamp(
+                            scale::COMPACT_MIN_PERCENT,
+                            scale::COMPACT_MAX_PERCENT,
+                        ) as f32,
+                    )
+            });
+            cx.subscribe(&entity, move |this, _, event: &SliderEvent, cx| {
+                let percent = match event {
+                    SliderEvent::Change(v) | SliderEvent::Release(v) => v.end().round() as u32,
+                };
+                let release = matches!(event, SliderEvent::Release(_));
+                this.set_ui_scale_percent(percent, !release, cx);
+            })
+            .detach();
+            self.settings.ui_scale_slider = Some(entity);
+        }
+        self.settings.ui_scale_slider.clone().unwrap()
+    }
+
+    /// Settings ▸ Appearance ▸ Compact UI: the switch, and the size it is
+    /// drawn at while it is on.
+    fn render_compact_ui(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let compact = self.settings.data.appearance.compact_ui;
+        let percent = self.settings.data.appearance.ui_scale;
+        let slider = self.ensure_ui_scale_slider(cx);
+        let token = folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL;
+        let enter = gpui_kit::Animation::new(std::time::Duration::from_millis(token.duration_ms))
+            .with_easing(folamc_ui_kit::xml::motion::easing(token));
+        let size_row = div()
+            .flex()
+            .flex_col()
+            .gap(rem(6.0))
+            .mt(rem(10.0))
+            .child(
+                div().flex().flex_row().items_center().child(
+                    m3_type(div(), TypeRole::LabelLarge)
+                        .text_color(color(ColorRole::ON_SURFACE))
+                        .child("Size"),
+                )
+                .child(div().flex_1())
+                .debug_selector(|| "java-set-ui-scale-value".into())
+                .child(
+                    div().id("java-set-ui-scale-value").child(
+                        m3_type(div(), TypeRole::LabelLarge)
+                            .text_color(color(ColorRole::PRIMARY))
+                            // The id carries the size, so the number pops
+                            // afresh with every step of the slider.
+                            .with_animation(
+                                SharedString::from(format!("java-set-ui-scale-pop-{percent}")),
+                                gpui_kit::Animation::new(std::time::Duration::from_millis(
+                                    token.duration_ms,
+                                ))
+                                .with_easing(folamc_ui_kit::xml::motion::easing(token)),
+                                |el, delta| el.opacity(delta.clamp(0.0, 1.0)),
+                            )
+                            .child(format!("{percent}%")),
+                    ),
+                ),
+            )
+            .child(
+                div()
+                    .id("java-set-ui-scale-slider")
+                    .debug_selector(|| "java-set-ui-scale-slider".into())
+                    .with_animation("java-set-ui-size-enter", enter, |el, delta| {
+                        let t = delta.clamp(0.0, 1.0);
+                        el.opacity(t).mt(rem(10.0 * (1.0 - t)))
+                    })
+                    .child(MaterialSlider::new(&slider, "Size")),
+            );
+        div()
+            .flex()
+            .flex_col()
+            .id("java-set-compact-block")
+            .debug_selector(|| "java-set-compact-block".into())
+            .child(
+                switch_row(
+                    cx,
+                    "java-set-compact-ui",
+                    "Compact UI",
+                    "Draw the whole launcher smaller — text, controls and everything they sit in — so more fits on the screen.",
+                    compact,
+                    |this, on, _window, cx| this.set_compact_ui(*on, cx),
+                ),
+            )
+            .when(compact, |col| col.child(size_row))
+            .into_any_element()
     }
 
     fn remove_custom_palette(&mut self, idx: usize, cx: &mut Context<Self>) {
@@ -2345,7 +2503,7 @@ impl JavaClientView {
 
         let top = div()
             .w_full()
-            .h(px(72.0))
+            .h(sx(72.0))
             .flex_shrink_0()
             .flex()
             .flex_row()
@@ -2374,7 +2532,7 @@ impl JavaClientView {
                         } else {
                             ColorRole::ON_SURFACE_VARIANT
                         }))
-                        .max_w(px(420.0))
+                        .max_w(sx(420.0))
                         .truncate()
                         .child(msg),
                 )
@@ -2415,7 +2573,7 @@ impl JavaClientView {
         // The smooth-scroll pane (gliding wheel) replaces the old raw
         // overflow scroll container; same styles, same children.
         let mut nav = smooth_scroll_list("java-settings-nav")
-            .w(px(300.0))
+            .w(sx(300.0))
             .flex_shrink_0()
             .h_full()
             .flex()
@@ -2682,8 +2840,8 @@ impl JavaClientView {
                         .clone()
                         .map(|frame| {
                             img(ImageSource::Render(frame))
-                                .size(px(30.0))
-                                .rounded(px(8.0))
+                                .size(sx(30.0))
+                                .rounded(sx(8.0))
                                 .into_any_element()
                         })
                         .unwrap_or_else(|| avatar_initial(name, kind).into_any_element())
@@ -2896,16 +3054,16 @@ impl JavaClientView {
             let theme_key = theme_name.to_ascii_lowercase();
             let face = div()
                 .size_full()
-                .p(px(4.0))
+                .p(sx(4.0))
                 .child(
                     div()
                         .size_full()
-                        .rounded(px(11.0))
+                        .rounded(sx(11.0))
                         .bg(container)
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(div().size(px(24.0)).rounded_full().bg(primary)),
+                        .child(div().size(sx(24.0)).rounded_full().bg(primary)),
                 );
             // The ring and the pop replay whenever this swatch becomes, or
             // stops being, the selection (the id carries the state).
@@ -2913,7 +3071,7 @@ impl JavaClientView {
                 .id(SharedString::from(format!("java-set-theme-ring-{idx}-{selected}")))
                 .absolute()
                 .inset_0()
-                .rounded(px(14.0))
+                .rounded(sx(14.0))
                 .border_2()
                 .border_color(color(ColorRole::SECONDARY))
                 .with_animation(
@@ -2930,8 +3088,8 @@ impl JavaClientView {
                 .id(SharedString::from(format!("java-set-theme-{idx}")))
                 .debug_selector(move || format!("java-set-theme-swatch-{idx}"))
                 .cursor_pointer()
-                .size(px(52.0))
-                .rounded(px(14.0))
+                .size(sx(52.0))
+                .rounded(sx(14.0))
                 .when(selected, |el| {
                     el.bg(color(ColorRole::SECONDARY).opacity(0.16))
                 })
@@ -3175,15 +3333,15 @@ impl JavaClientView {
                             // The live preview of the generated palette.
                             div()
                                 .id("java-set-bg-preview")
-                                .size(px(52.0))
-                                .rounded(px(14.0))
+                                .size(sx(52.0))
+                                .rounded(sx(14.0))
                                 .bg(seed_container)
                                 .border_1()
                                 .border_color(color(ColorRole::OUTLINE_VARIANT))
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(div().size(px(24.0)).rounded_full().bg(seed_primary)),
+                                .child(div().size(sx(24.0)).rounded_full().bg(seed_primary)),
                         )
                         .child(
                             m3_type(div(), TypeRole::BodySmall)
@@ -3219,22 +3377,22 @@ impl JavaClientView {
             saved_row = saved_row.child(
                 MaterialCard::new(format!("java-set-palette-{idx}"), CardVariant::Filled)
                     .selected(is_current)
-                    .rounded(px(14.0))
-                    .size(px(52.0))
+                    .rounded(sx(14.0))
+                    .size(sx(52.0))
                     .accessibility_label(saved.name.clone())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.apply_custom_palette(idx, window, cx)
                     }))
                     .child(
-                        div().size_full().p(px(4.0)).child(
+                        div().size_full().p(sx(4.0)).child(
                             div()
                                 .size_full()
-                                .rounded(px(11.0))
+                                .rounded(sx(11.0))
                                 .bg(container)
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(div().size(px(24.0)).rounded_full().bg(primary)),
+                                .child(div().size(sx(24.0)).rounded_full().bg(primary)),
                         ),
                     ),
             );
@@ -3308,7 +3466,7 @@ impl JavaClientView {
                     // outlined rounded shape, so this one matches too.
                     TextField::new("java-set-palette-name", &palette_name_input)
                         .label("Name this palette")
-                        .w(px(260.0))
+                        .w(sx(260.0))
                         .variant(TextFieldVariant::Outlined)
                         .shape(TextFieldShape::Rounded),
                 )
@@ -3337,6 +3495,8 @@ impl JavaClientView {
             .child(background_block)
             .child(MaterialDivider::new("java-set-appearance-divider-2"))
             .child(saved_block)
+            .child(MaterialDivider::new("java-set-appearance-divider-3"))
+            .child(self.render_compact_ui(cx))
             .child(
                 m3_type(div(), TypeRole::BodySmall)
                     .text_color(color(ColorRole::ON_SURFACE_VARIANT))
@@ -3566,7 +3726,7 @@ impl JavaClientView {
                     ("Shared assets (jars, indexes, objects)", r.assets),
                     ("Catalog cache (JSON + icons)", r.catalog),
                 ];
-                let mut col = div().flex().flex_col().gap(px(8.0));
+                let mut col = div().flex().flex_col().gap(sx(8.0));
                 for (label, bytes) in rows {
                     col = col.child(info_row(label, human_bytes(bytes)));
                 }
@@ -3658,7 +3818,7 @@ impl JavaClientView {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(8.0))
+                .gap(sx(8.0))
                 .child(info_row("Launcher data", data_path)),
         );
 
@@ -3726,7 +3886,7 @@ impl JavaClientView {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(4.0))
+                    .gap(sx(4.0))
                     .py(rem(10.0))
                     .child(role_icon("coffee", 32.0, ColorRole::OUTLINE))
                     .child(
@@ -3874,7 +4034,7 @@ impl JavaClientView {
                                     CardVariant::Elevated,
                                 )
                                 .rounded(radius(R_CARD))
-                                .w(px(360.0))
+                                .w(sx(360.0))
                                 .child(
                                     div()
                                         .w_full()
@@ -4092,7 +4252,7 @@ impl JavaClientView {
                 .items_end()
                 .gap(rem(8.0))
                 .child(
-                    div().w(px(64.0)).pb(px(10.0)).child(
+                    div().w(sx(64.0)).pb(sx(10.0)).child(
                         m3_type(div(), TypeRole::LabelLarge)
                             .text_color(color(ColorRole::ON_SURFACE))
                             .child(format!("Java {major}")),
@@ -4196,7 +4356,7 @@ impl JavaClientView {
                 .w_full()
                 .flex()
                 .flex_col()
-                .gap(px(4.0))
+                .gap(sx(4.0))
                 .p(rem(10.0))
                 .rounded(radius(R_LIST))
                 .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST));
@@ -4543,7 +4703,7 @@ impl JavaClientView {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(4.0))
+                    .gap(sx(4.0))
                     .py(rem(10.0))
                     .child(role_icon("coffee", 32.0, ColorRole::OUTLINE))
                     .child(
@@ -4999,7 +5159,7 @@ impl JavaClientView {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(8.0))
+                .gap(sx(8.0))
                 .child(info_row("Jar folder", jar_root)),
         );
 
@@ -5067,7 +5227,7 @@ impl JavaClientView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(6.0))
+                    .gap(sx(6.0))
                     .when(!memory_auto, |el| {
                         el.child(
                             div()
@@ -5214,7 +5374,7 @@ impl JavaClientView {
                             .flex_1()
                             .flex()
                             .flex_col()
-                            .gap(px(6.0))
+                            .gap(sx(6.0))
                             .child(
                                 m3_type(div(), TypeRole::LabelLarge)
                                     .text_color(color(ColorRole::ON_SURFACE))
@@ -5232,7 +5392,7 @@ impl JavaClientView {
                             .flex_1()
                             .flex()
                             .flex_col()
-                            .gap(px(6.0))
+                            .gap(sx(6.0))
                             .child(
                                 m3_type(div(), TypeRole::LabelLarge)
                                     .text_color(color(ColorRole::ON_SURFACE))
@@ -6563,7 +6723,7 @@ impl JavaClientView {
         let info_col = div()
             .flex()
             .flex_col()
-            .gap(px(8.0))
+            .gap(sx(8.0))
             .child(info_row("Launcher version", format!("v{version}")))
             .child(info_row("Operating system", os.to_string()))
             .child(info_row("Java runtime", java_state.to_string()))
@@ -6582,7 +6742,7 @@ impl JavaClientView {
         let errors_block: AnyElement = if self.fetch_errors.is_empty() {
             div().into_any_element()
         } else {
-            let mut list = div().flex().flex_col().gap(px(6.0));
+            let mut list = div().flex().flex_col().gap(sx(6.0));
             for (idx, err) in self.fetch_errors.iter().take(6).enumerate() {
                 list = list.child(
                     m3_type(div(), TypeRole::BodySmall)
@@ -6592,7 +6752,7 @@ impl JavaClientView {
             }
             div()
                 .w_full()
-                .rounded(px(20.0))
+                .rounded(sx(20.0))
                 .p(rem(16.0))
                 .bg(color(ColorRole::ERROR_CONTAINER))
                 .child(
@@ -6628,35 +6788,36 @@ mod tests {
     // (the same note as skin3d.rs).
     use super::{pad_hsv, theme_scheme_of, LauncherSettings};
     use gpui_kit::{point, px, Bounds};
+    use crate::scale::sx;
     use gpui_kit_material::color::ColorRole;
 
     #[test]
     fn a_point_on_the_colour_pad_reads_as_saturation_and_value() {
         let pad = Bounds {
-            origin: point(px(40.0), px(600.0)),
-            size: gpui_kit::size(px(400.0), px(150.0)),
+            origin: point(sx(40.0), sx(600.0)),
+            size: gpui_kit::size(sx(400.0), sx(150.0)),
         };
         // The corners: white at the top left, the pure hue at the top
         // right, black along the bottom.
-        assert_eq!(pad_hsv(point(px(40.0), px(600.0)), pad), (0.0, 1.0));
-        assert_eq!(pad_hsv(point(px(440.0), px(600.0)), pad), (1.0, 1.0));
-        assert_eq!(pad_hsv(point(px(440.0), px(750.0)), pad), (1.0, 0.0));
-        assert_eq!(pad_hsv(point(px(40.0), px(750.0)), pad), (0.0, 0.0));
+        assert_eq!(pad_hsv(point(sx(40.0), sx(600.0)), pad), (0.0, 1.0));
+        assert_eq!(pad_hsv(point(sx(440.0), sx(600.0)), pad), (1.0, 1.0));
+        assert_eq!(pad_hsv(point(sx(440.0), sx(750.0)), pad), (1.0, 0.0));
+        assert_eq!(pad_hsv(point(sx(40.0), sx(750.0)), pad), (0.0, 0.0));
         // The middle.
-        let (saturation, value) = pad_hsv(point(px(240.0), px(675.0)), pad);
+        let (saturation, value) = pad_hsv(point(sx(240.0), sx(675.0)), pad);
         assert!((saturation - 0.5).abs() < 1e-6 && (value - 0.5).abs() < 1e-6);
 
         // Off the pad: the nearest edge, never a colour off the scale.
-        assert_eq!(pad_hsv(point(px(-50.0), px(900.0)), pad), (0.0, 0.0));
-        assert_eq!(pad_hsv(point(px(900.0), px(10.0)), pad), (1.0, 1.0));
+        assert_eq!(pad_hsv(point(px(-50.0), sx(900.0)), pad), (0.0, 0.0));
+        assert_eq!(pad_hsv(point(sx(900.0), sx(10.0)), pad), (1.0, 1.0));
 
         // A pad not laid out yet (no size) reads as its top-left corner
         // rather than dividing by zero.
         let flat = Bounds {
-            origin: point(px(0.0), px(0.0)),
-            size: gpui_kit::size(px(0.0), px(0.0)),
+            origin: point(sx(0.0), sx(0.0)),
+            size: gpui_kit::size(sx(0.0), sx(0.0)),
         };
-        assert_eq!(pad_hsv(point(px(7.0), px(9.0)), flat), (0.0, 1.0));
+        assert_eq!(pad_hsv(point(sx(7.0), sx(9.0)), flat), (0.0, 1.0));
     }
 
     #[test]

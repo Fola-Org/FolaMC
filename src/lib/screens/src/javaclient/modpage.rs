@@ -10,6 +10,7 @@
 //! file never lists Vanilla instances, or 1.20 ones), and the chosen
 //! instance downloads the file straight into its `minecraft/mods`.
 
+use crate::scale::sx;
 use std::rc::Rc;
 
 use super::*;
@@ -439,14 +440,14 @@ impl JavaClientView {
             .and_then(|url| self.icon_path_for(url));
         let icon: AnyElement = if let Some(path) = icon_path {
             img(path)
-                .size(px(72.0))
-                .rounded(px(20.0))
+                .size(sx(72.0))
+                .rounded(sx(20.0))
                 .object_fit(ObjectFit::Cover)
                 .into_any_element()
         } else {
             div()
-                .size(px(72.0))
-                .rounded(px(20.0))
+                .size(sx(72.0))
+                .rounded(sx(20.0))
                 .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
                 .flex()
                 .items_center()
@@ -473,7 +474,7 @@ impl JavaClientView {
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(3.0))
+                .gap(sx(3.0))
                 .child(role_icon(icon_name, 14.0, ColorRole::ON_SURFACE_VARIANT))
                 .child(
                     m3_type(div(), TypeRole::LabelSmall)
@@ -688,7 +689,7 @@ impl JavaClientView {
                     .items_center()
                     .gap(rem(8.0))
                     .p(rem(12.0))
-                    .rounded(px(18.0))
+                    .rounded(sx(18.0))
                     .bg(color(ColorRole::ERROR_CONTAINER))
                     .child(role_icon("cloud_off", 18.0, ColorRole::ON_ERROR_CONTAINER))
                     .child(
@@ -801,7 +802,7 @@ impl JavaClientView {
                             div()
                                 .w_full()
                                 .px(sp(SP_4))
-                                .py(px(8.0))
+                                .py(sx(8.0))
                                 .flex()
                                 .flex_row()
                                 .items_center()
@@ -809,7 +810,7 @@ impl JavaClientView {
                                 .child(
                                     div()
                                         .size(rem(34.0))
-                                        .rounded(px(12.0))
+                                        .rounded(sx(12.0))
                                         .bg(color(ColorRole::SECONDARY_CONTAINER))
                                         .flex()
                                         .items_center()
@@ -939,7 +940,7 @@ impl JavaClientView {
         let at = self.mod_page.motion.at(now);
         let top = div()
             .w_full()
-            .h(px(72.0))
+            .h(sx(72.0))
             .flex_shrink_0()
             .flex()
             .flex_row()
@@ -979,7 +980,7 @@ impl JavaClientView {
             .child(
                 div()
                     .w_full()
-                    .max_w(px(720.0))
+                    .max_w(sx(720.0))
                     .mx_auto()
                     .flex()
                     .flex_col()
@@ -1229,7 +1230,7 @@ impl JavaClientView {
                         div()
                             .w_full()
                             .px(sp(SP_4))
-                            .py(px(8.0))
+                            .py(sx(8.0))
                             .flex()
                             .flex_row()
                             .items_center()
@@ -1237,7 +1238,7 @@ impl JavaClientView {
                             .child(
                                 div()
                                     .size(rem(34.0))
-                                    .rounded(px(12.0))
+                                    .rounded(sx(12.0))
                                     .bg(color(if update.updated {
                                         ColorRole::PRIMARY_CONTAINER
                                     } else {
@@ -1324,7 +1325,7 @@ impl JavaClientView {
                     .items_center()
                     .gap(rem(8.0))
                     .p(rem(12.0))
-                    .rounded(px(18.0))
+                    .rounded(sx(18.0))
                     .bg(color(ColorRole::ERROR_CONTAINER))
                     .child(role_icon("error", 18.0, ColorRole::ON_ERROR_CONTAINER))
                     .child(

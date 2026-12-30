@@ -20,6 +20,7 @@
 //! - [`m3_list_row`]    — the M3 lists-spec row: its own rounded container
 //! - [`m3_list`]        — the M3 lists-spec column: own-container rows + 4px gaps
 
+use crate::scale::sx;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use gpui_kit_material::prelude::*;
@@ -48,7 +49,7 @@ pub fn icon_badge(icon_name: &str, container: ColorRole, on_container: ColorRole
     // below the title line (picture 5).
     div()
         .size(rem(36.0))
-        .rounded(px(13.0))
+        .rounded(sx(13.0))
         .bg(color(container))
         .flex()
         .items_center()
@@ -70,7 +71,7 @@ pub fn avatar_initial(name: &str, kind: &str) -> Div {
         )
     };
     div()
-        .size(px(30.0))
+        .size(sx(30.0))
         .rounded_full()
         .bg(color(container))
         .flex()
@@ -95,13 +96,13 @@ pub fn status_chip(dot_hex: u32, label: &str) -> Div {
         .flex_row()
         .items_center()
         .gap(sp(SP_1))
-        .px(px(10.0))
-        .py(px(4.0))
+        .px(sx(10.0))
+        .py(sx(4.0))
         .rounded_full()
         .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
         .child(
             div()
-                .size(px(8.0))
+                .size(sx(8.0))
                 .rounded_full()
                 .bg(hex_rgba(dot_hex, 1.0)),
         )
@@ -168,7 +169,7 @@ pub fn version_chip(id_prefix: &str, version: &str, track: &str) -> Stateful<Div
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(6.0))
+        .gap(sx(6.0))
         .child(
             div()
                 .id(SharedString::from(format!("{id_prefix}-version-line")))
@@ -271,7 +272,7 @@ pub fn section_header(title: &str, subtitle: &str) -> Div {
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(2.0))
+        .gap(sx(2.0))
         .child(
             m3_type(div(), TypeRole::HeadlineSmall)
                 .text_color(color(ColorRole::ON_SURFACE))
@@ -301,7 +302,7 @@ pub fn info_row(label: &str, value: String) -> Div {
         .child(
             m3_type(div(), TypeRole::LabelLarge)
                 .text_color(color(ColorRole::ON_SURFACE))
-                .max_w(px(420.0))
+                .max_w(sx(420.0))
                 .truncate()
                 .child(value),
         )
@@ -360,7 +361,7 @@ pub fn tab_card(child: impl IntoElement) -> Div {
         .w_full()
         .min_h(px(TAB_CARD_MIN_HEIGHT))
         .flex_shrink_0()
-        .rounded(px(20.0))
+        .rounded(sx(20.0))
         .bg(color(ColorRole::SURFACE_CONTAINER_LOW))
         .p(px(TAB_CARD_PADDING))
         .flex()

@@ -4,6 +4,7 @@
 //! spatial spring. Logos sit centered on bright M3 primary circles inside
 //! a relative/absolute stack (not flex row). Tonal M3 dark-red/dark-blue.
 
+use crate::scale::sx;
 use gpui_kit::base::{spring, Spring};
 use gpui_kit::*;
 use gpui_kit_material::shapes::{ShapeFrame, ShapeKind};
@@ -301,9 +302,9 @@ impl Render for ModeSelectView {
             .child(
                 div()
                     .absolute()
-                    .top(px(22.0))
-                    .left(px(26.0))
-                    .right(px(26.0))
+                    .top(sx(22.0))
+                    .left(sx(26.0))
+                    .right(sx(26.0))
                     .flex()
                     .flex_row()
                     .items_center()
@@ -313,7 +314,7 @@ impl Render for ModeSelectView {
                             .flex()
                             .flex_row()
                             .items_center()
-                            .gap(px(12.0))
+                            .gap(sx(12.0))
                             .child(floating_shape(
                                 ShapeKind::Sunny,
                                 20.0,
@@ -324,15 +325,15 @@ impl Render for ModeSelectView {
                             ))
                             .child(
                                 div()
-                                    .px(px(18.0))
-                                    .py(px(9.0))
+                                    .px(sx(18.0))
+                                    .py(sx(9.0))
                                     .rounded_full()
                                     .bg(rgba_hex(0x1A1B20, 0.94))
                                     .border_1()
                                     .border_color(rgba_hex(0xFFFFFF, 0.08))
                                     .child(
                                         div()
-                                            .text_size(px(13.0))
+                                            .text_size(sx(13.0))
                                             .text_color(rgba_hex(0xE6E0E9, 1.0))
                                             .child("FolaMC · Select Engine"),
                                     ),
@@ -340,15 +341,15 @@ impl Render for ModeSelectView {
                     )
                     .child(
                         div()
-                            .px(px(14.0))
-                            .py(px(8.0))
+                            .px(sx(14.0))
+                            .py(sx(8.0))
                             .rounded_full()
                             .bg(rgba_hex(0x1A1B20, 0.94))
                             .border_1()
                             .border_color(rgba_hex(0xFFFFFF, 0.08))
                             .child(
                                 div()
-                                    .text_size(px(12.0))
+                                    .text_size(sx(12.0))
                                     .text_color(rgba_hex(0xCAC4D0, 0.95))
                                     .child("Choose your runtime"),
                             ),
@@ -359,33 +360,33 @@ impl Render for ModeSelectView {
                 div()
                     .absolute()
                     .inset_0()
-                    .pt(px(58.0))
+                    .pt(sx(58.0))
                     .flex()
                     .flex_row()
                     .items_center()
                     .justify_center()
-                    .gap(px(36.0))
+                    .gap(sx(36.0))
                     // ================= RUST CARD =================
                     .child(
                         div()
-                            .w(px(400.0))
-                            .h(px(520.0))
+                            .w(sx(400.0))
+                            .h(sx(520.0))
                             .mt(px(-slide_in - 14.0 * rust_lift))
                             .opacity(p)
-                            .rounded(px(32.0))
+                            .rounded(sx(32.0))
                             .bg(rust_card_bg)
                             .flex()
                             .flex_col()
                             .items_center()
                             .justify_center()
-                            .gap(px(14.0))
-                            .p(px(28.0))
+                            .gap(sx(14.0))
+                            .p(sx(28.0))
                             // Hero stack: shape behind, logo circle centered on top
                             .child(
                                 div()
                                     .relative()
-                                    .w(px(210.0))
-                                    .h(px(210.0))
+                                    .w(sx(210.0))
+                                    .h(sx(210.0))
                                     // Shape layer
                                     .child(
                                         div()
@@ -413,8 +414,8 @@ impl Render for ModeSelectView {
                                             .justify_center()
                                             .child(
                                                 div()
-                                                    .w(px(116.0))
-                                                    .h(px(116.0))
+                                                    .w(sx(116.0))
+                                                    .h(sx(116.0))
                                                     .rounded_full()
                                                     .bg(rust_logo_bg)
                                                     .border_2()
@@ -428,19 +429,19 @@ impl Render for ModeSelectView {
                             )
                             .child(
                                 div()
-                                    .text_size(px(27.0))
+                                    .text_size(sx(27.0))
                                     .text_color(rust_title)
                                     .child("Rust Engine"),
                             )
                             .child(
                                 div()
-                                    .text_size(px(13.0))
+                                    .text_size(sx(13.0))
                                     .text_color(rust_body)
                                     .text_center()
                                     .child("High-performance native Rust runtime. Instant startup, low memory footprint, Vulkan/wgpu rendering."),
                             )
                             .child(
-                                div().mt(px(8.0)).child(m3_pill(
+                                div().mt(sx(8.0)).child(m3_pill(
                                     "mode-btn-rust",
                                     &mut self.rust_btn_pill,
                                     |v: &mut ModeSelectView| &mut v.rust_btn_pill,
@@ -452,7 +453,7 @@ impl Render for ModeSelectView {
                                     52.0,
                                     now_ms,
                                     div()
-                                        .text_size(px(14.5))
+                                        .text_size(sx(14.5))
                                         .text_color(m3_rgba_hex(0x690005, 1.0))
                                         .child("Choose Rust"),
                                     |this, _window, cx| {
@@ -473,23 +474,23 @@ impl Render for ModeSelectView {
                     // ================= JAVA CARD =================
                     .child(
                         div()
-                            .w(px(400.0))
-                            .h(px(520.0))
+                            .w(sx(400.0))
+                            .h(sx(520.0))
                             .mt(px(-slide_in - 14.0 * java_lift))
                             .opacity(p)
-                            .rounded(px(32.0))
+                            .rounded(sx(32.0))
                             .bg(java_card_bg)
                             .flex()
                             .flex_col()
                             .items_center()
                             .justify_center()
-                            .gap(px(14.0))
-                            .p(px(28.0))
+                            .gap(sx(14.0))
+                            .p(sx(28.0))
                             .child(
                                 div()
                                     .relative()
-                                    .w(px(210.0))
-                                    .h(px(210.0))
+                                    .w(sx(210.0))
+                                    .h(sx(210.0))
                                     .child(
                                         div()
                                             .absolute()
@@ -515,8 +516,8 @@ impl Render for ModeSelectView {
                                             .justify_center()
                                             .child(
                                                 div()
-                                                    .w(px(116.0))
-                                                    .h(px(116.0))
+                                                    .w(sx(116.0))
+                                                    .h(sx(116.0))
                                                     .rounded_full()
                                                     .bg(java_logo_bg)
                                                     .border_2()
@@ -530,19 +531,19 @@ impl Render for ModeSelectView {
                             )
                             .child(
                                 div()
-                                    .text_size(px(27.0))
+                                    .text_size(sx(27.0))
                                     .text_color(java_title)
                                     .child("Java Engine"),
                             )
                             .child(
                                 div()
-                                    .text_size(px(13.0))
+                                    .text_size(sx(13.0))
                                     .text_color(java_body)
                                     .text_center()
                                     .child("Official Minecraft: Java Edition runtime. Full compatibility with vanilla, Fabric, Forge, and mods."),
                             )
                             .child(
-                                div().mt(px(8.0)).child(m3_pill(
+                                div().mt(sx(8.0)).child(m3_pill(
                                     "mode-btn-java",
                                     &mut self.java_btn_pill,
                                     |v: &mut ModeSelectView| &mut v.java_btn_pill,
@@ -554,7 +555,7 @@ impl Render for ModeSelectView {
                                     52.0,
                                     now_ms,
                                     div()
-                                        .text_size(px(14.5))
+                                        .text_size(sx(14.5))
                                         .text_color(m3_rgba_hex(0x002A78, 1.0))
                                         .child("Choose Java"),
                                     |this, _window, cx| {

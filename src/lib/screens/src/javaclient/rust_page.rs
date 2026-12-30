@@ -1,6 +1,7 @@
 //! The content page of a Horizon project, and where packs from Modrinth and
 //! CurseForge go in Rust mode.
 
+use crate::scale::sx;
 use super::rust_content::{
     body_text, content_row, message_box, scrolling, section_label, NATIVE_MOD_WARNING,
 };
@@ -306,13 +307,13 @@ impl JavaClientView {
         let icon_path = project.icon.as_deref().and_then(|url| self.icon_path_for(url));
         let icon = match icon_path {
             Some(path) => img(path)
-                .size(px(72.0))
-                .rounded(px(20.0))
+                .size(sx(72.0))
+                .rounded(sx(20.0))
                 .object_fit(ObjectFit::Cover)
                 .into_any_element(),
             None => div()
-                .size(px(72.0))
-                .rounded(px(20.0))
+                .size(sx(72.0))
+                .rounded(sx(20.0))
                 .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
                 .flex()
                 .items_center()

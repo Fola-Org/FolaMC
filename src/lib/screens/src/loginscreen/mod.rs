@@ -11,6 +11,7 @@
 //! - deep ink    `0x2B1C7B`   (was `0x002A78` navy)
 //! - outline     `0x8379A8` / `0xC5BFE3` (was blue-gray pair)
 
+use crate::scale::sx;
 use gpui_kit::base::{spring, Spring};
 use gpui_kit::*;
 use gpui_kit_material::prelude::*;
@@ -68,8 +69,8 @@ pub(crate) fn login_shape_deco() -> impl IntoElement {
             |bounds, _, window, _| {
                 // Top-right cookie.
                 let mut center = bounds.center();
-                center.x = center.x + bounds.size.width * 0.5 - px(46.0);
-                center.y = center.y - bounds.size.height * 0.5 + px(40.0);
+                center.x = center.x + bounds.size.width * 0.5 - sx(46.0);
+                center.y = center.y - bounds.size.height * 0.5 + sx(40.0);
                 let frame = ShapeFrame {
                     rotation_degrees: 18.0,
                     ..ShapeFrame::still(ShapeKind::Cookie12Sided)
@@ -79,8 +80,8 @@ pub(crate) fn login_shape_deco() -> impl IntoElement {
                 }
                 // Bottom-left clover.
                 let mut center = bounds.center();
-                center.x = center.x - bounds.size.width * 0.5 + px(34.0);
-                center.y = center.y + bounds.size.height * 0.5 - px(30.0);
+                center.x = center.x - bounds.size.width * 0.5 + sx(34.0);
+                center.y = center.y + bounds.size.height * 0.5 - sx(30.0);
                 let frame = ShapeFrame {
                     rotation_degrees: -12.0,
                     ..ShapeFrame::still(ShapeKind::Clover4Leaf)
@@ -219,8 +220,8 @@ impl LoginView {
                 .flex_row()
                 .items_center()
                 .justify_center()
-                .gap(px(10.0))
-                .text_size(px(15.0))
+                .gap(sx(10.0))
+                .text_size(sx(15.0))
                 .text_color(rgba_hex(0xFFFFFF, 1.0))
                 .child(ms_logo(17.0))
                 .child("Sign in with Microsoft"),
@@ -239,7 +240,7 @@ impl LoginView {
             44.0,
             now_ms,
             div()
-                .text_size(px(14.0))
+                .text_size(sx(14.0))
                 .text_color(rgba_hex(0xCFC6FF, 1.0))
                 .child("Not now"),
             |this, _window, cx| {
@@ -359,7 +360,7 @@ impl Render for LoginView {
         let page_wash = lerp_rgba(page_bg, page_bg_low, 0.5);
 
         let mut card = div()
-            .w(px(560.0))
+            .w(sx(560.0))
             .h(px(card_h))
             .relative()
             .overflow_hidden()
@@ -384,7 +385,7 @@ impl Render for LoginView {
                     div()
                         .absolute()
                         .inset_0()
-                        .p(px(32.0))
+                        .p(sx(32.0))
                         .opacity((1.0 - p).max(0.0))
                         .mt(px(old_slide))
                         .child(old_content),
@@ -393,14 +394,14 @@ impl Render for LoginView {
                     div()
                         .absolute()
                         .inset_0()
-                        .p(px(32.0))
+                        .p(sx(32.0))
                         .opacity(p)
                         .mt(px(new_slide))
                         .child(new_content),
                 );
         } else {
             let current = self.render_screen_content(self.screen, now_ms, window, cx);
-            card = card.child(div().absolute().inset_0().p(px(32.0)).child(current));
+            card = card.child(div().absolute().inset_0().p(sx(32.0)).child(current));
         }
 
         div()

@@ -4,6 +4,7 @@
 //!
 //! Layout: `( ⌄ )  2px  ( + Create an instance )`
 
+use crate::scale::sx;
 use gpui_kit::*;
 use gpui_kit_material::prelude::{material_button, ButtonVariant};
 
@@ -53,7 +54,7 @@ pub fn split_pill<T: 'static>(
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(2.0))
+        .gap(sx(2.0))
         .child(drop_btn)
         .child(main_btn)
         .into_any_element()

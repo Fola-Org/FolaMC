@@ -2,6 +2,7 @@
 //! wrong with Retry. While a build-capable job is running, its Status Menu can
 //! sit beside a live Build Status panel with the builder's own output.
 
+use crate::scale::sx;
 use super::rust_job::{step_rows_at, ActivityKind, JobKind, JobPhase, JobProgress, JobStep, Question, RustJob};
 use super::*;
 use gpui_kit::component::scroll::ScrollableElement;
@@ -358,7 +359,7 @@ impl JavaClientView {
         }
         self.rust_activity_seen = journal.len();
 
-        let mut activity = div().flex().flex_col().gap(px(4.0));
+        let mut activity = div().flex().flex_col().gap(sx(4.0));
         if journal.is_empty() {
             activity = activity.child(
                 m3_type(div(), TypeRole::BodySmall)
@@ -376,9 +377,9 @@ impl JavaClientView {
                 ActivityKind::Error => (ColorRole::ERROR, FontWeight::MEDIUM, "! "),
             };
             let indent = if matches!(entry.kind, ActivityKind::Detail | ActivityKind::Answered) {
-                px(12.0)
+                sx(12.0)
             } else {
-                px(0.0)
+                sx(0.0)
             };
             activity = activity.child(
                 div()
@@ -386,7 +387,7 @@ impl JavaClientView {
                     .flex()
                     .flex_row()
                     .items_baseline()
-                    .gap(px(8.0))
+                    .gap(sx(8.0))
                     .child(
                         m3_type(div(), TypeRole::LabelSmall)
                             .text_color(color(ColorRole::ON_SURFACE_VARIANT))
@@ -401,7 +402,7 @@ impl JavaClientView {
             );
         }
 
-        let mut log = div().flex().flex_col().gap(px(2.0));
+        let mut log = div().flex().flex_col().gap(sx(2.0));
         if lines.is_empty() {
             log = log.child(
                 m3_type(div(), TypeRole::BodySmall)
@@ -432,9 +433,9 @@ impl JavaClientView {
                 .id(id)
                 .debug_selector(move || format!("{id}-pane"))
                 .flex_1()
-                .min_h(px(150.0))
+                .min_h(sx(150.0))
                 .w_full()
-                .rounded(px(18.0))
+                .rounded(sx(18.0))
                 .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
                 .p(rem(12.0))
                 .overflow_y_scroll()
@@ -445,7 +446,7 @@ impl JavaClientView {
         MaterialCard::new("rust-job-build-status", CardVariant::Filled)
             .w(px(SPLIT_PANEL_WIDTH))
             .h(px(BUILD_PANEL_HEIGHT))
-            .rounded(px(28.0))
+            .rounded(sx(28.0))
             .child(
                 div()
                     .size_full()
@@ -474,7 +475,7 @@ impl JavaClientView {
                             .gap(rem(8.0))
                             .child(
                                 div()
-                                    .size(px(8.0))
+                                    .size(sx(8.0))
                                     .rounded_full()
                                     .bg(color(status_role))
                                     .flex_shrink_0(),
@@ -601,10 +602,10 @@ fn question_body(question: &Question) -> Div {
             body.child(
                 div()
                     .id("rust-job-question-items")
-                    .max_h(px(220.0))
+                    .max_h(sx(220.0))
                     .overflow_y_scrollbar()
                     .p(rem(12.0))
-                    .rounded(px(18.0))
+                    .rounded(sx(18.0))
                     .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
                     .flex()
                     .flex_col()

@@ -1,6 +1,7 @@
 //! The Skin Creation popup: names a picked PNG, previews it in 3D, picks
 //! the arm model and saves it as one of the user's skins.
 
+use crate::scale::sx;
 use gpui_kit::component::input::InputState;
 use gpui_kit::PathPromptOptions;
 
@@ -219,8 +220,8 @@ impl JavaClientView {
             .child(
                 div()
                     .w_full()
-                    .h(px(236.0))
-                    .rounded(px(28.0))
+                    .h(sx(236.0))
+                    .rounded(sx(28.0))
                     .bg(color(ColorRole::SURFACE_CONTAINER_LOW))
                     .flex()
                     .items_center()
@@ -228,8 +229,8 @@ impl JavaClientView {
                     .overflow_hidden()
                     .child(
                         img(ImageSource::Render(frame))
-                            .w(px(114.0))
-                            .h(px(228.0)),
+                            .w(sx(114.0))
+                            .h(sx(228.0)),
                     ),
             )
             .child(section("Type"))

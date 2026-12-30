@@ -735,6 +735,17 @@ pub struct AppearanceSettings {
     /// a saved palette is a plain string.
     #[serde(default)]
     pub background_seed: String,
+    /// "Compact UI": the whole launcher — text, controls and the boxes they
+    /// sit in — is drawn at [`Self::ui_scale`] percent of its size.
+    #[serde(default)]
+    pub compact_ui: bool,
+    /// That size, in percent (25..=200). Only read while `compact_ui` is on.
+    #[serde(default = "default_ui_scale")]
+    pub ui_scale: u32,
+}
+
+fn default_ui_scale() -> u32 {
+    75
 }
 
 fn default_background_source() -> String {
@@ -756,6 +767,8 @@ impl Default for AppearanceSettings {
             background_palettes: false,
             background_source: default_background_source(),
             background_picture: String::new(),
+            compact_ui: false,
+            ui_scale: default_ui_scale(),
             background_seed: String::new(),
         }
     }
@@ -1124,6 +1137,8 @@ mod tests {
         assert_eq!(settings.appearance.background_source, "wallpaper");
         assert!(settings.appearance.background_seed.is_empty());
         assert!(settings.custom_palettes.is_empty());
+        assert!(!settings.appearance.compact_ui);
+        assert_eq!(settings.appearance.ui_scale, 75, "Compact UI starts at 75%");
 
         // And the new fields survive a save/load round trip.
         let mut settings = settings;
@@ -1134,12 +1149,16 @@ mod tests {
             name: "Dusk".into(),
             seed: "#1a2b3c".into(),
         });
+        settings.appearance.compact_ui = true;
+        settings.appearance.ui_scale = 140;
         let json = serde_json::to_string(&settings).unwrap();
         let back: LauncherSettings = serde_json::from_str(&json).unwrap();
         assert!(back.appearance.background_palettes);
         assert_eq!(back.appearance.background_source, "picture");
         assert_eq!(back.appearance.background_seed, "#1a2b3c");
         assert_eq!(back.custom_palettes.len(), 1);
+        assert!(back.appearance.compact_ui);
+        assert_eq!(back.appearance.ui_scale, 140);
         assert_eq!(back.custom_palettes[0].name, "Dusk");
     }
 

@@ -8,6 +8,7 @@
 //! stagger entrance. The wizard is a `MaterialDialog` with the same shell
 //! as Create instance.
 
+use crate::scale::sx;
 use gpui_kit::component::input::{InputEvent, InputState};
 
 use super::*;
@@ -338,9 +339,9 @@ impl JavaClientView {
                         .flex_col()
                         .items_center()
                         .gap(rem(12.0))
-                        .px(px(56.0))
-                        .py(px(48.0))
-                        .rounded(px(32.0))
+                        .px(sx(56.0))
+                        .py(sx(48.0))
+                        .rounded(sx(32.0))
                         .bg(color(ColorRole::SURFACE_CONTAINER_HIGH))
                         .with_animation(
                             "java-servers-empty-enter",
@@ -365,7 +366,7 @@ impl JavaClientView {
                             m3_type(div(), TypeRole::BodyMedium)
                                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                                 .text_align(gpui_kit::TextAlign::Center)
-                                .max_w(px(420.0))
+                                .max_w(sx(420.0))
                                 .child(
                                     "Pick the software, name the server, and FolaMC writes the \
                                      host folder — the engine jar is downloaded once and shared.",
@@ -429,12 +430,12 @@ impl JavaClientView {
         };
         div()
             .id(format!("java-server-card-{}", host.name))
-            .w(px(304.0))
+            .w(sx(304.0))
             .flex()
             .flex_col()
             .gap(rem(8.0))
-            .p(px(20.0))
-            .rounded(px(24.0))
+            .p(sx(20.0))
+            .rounded(sx(24.0))
             .bg(color(ColorRole::SURFACE_CONTAINER_HIGH))
             .border_1()
             .border_color(color(ColorRole::OUTLINE_VARIANT))
@@ -457,7 +458,7 @@ impl JavaClientView {
                     )
                     .child(
                         div()
-                            .size(px(10.0))
+                            .size(sx(10.0))
                             .rounded_full()
                             .bg(color(status_role)),
                     ),
@@ -472,7 +473,7 @@ impl JavaClientView {
                         div()
                             .px(rem(8.0))
                             .py(rem(2.0))
-                            .rounded(px(8.0))
+                            .rounded(sx(8.0))
                             .bg(color(ColorRole::SECONDARY_CONTAINER))
                             .child(
                                 m3_type(div(), TypeRole::LabelSmall)
@@ -484,7 +485,7 @@ impl JavaClientView {
                         div()
                             .px(rem(8.0))
                             .py(rem(2.0))
-                            .rounded(px(8.0))
+                            .rounded(sx(8.0))
                             .bg(color(ColorRole::SECONDARY_CONTAINER))
                             .child(
                                 m3_type(div(), TypeRole::LabelSmall)
@@ -812,12 +813,12 @@ impl JavaClientView {
                 CardVariant::Filled,
             )
             .selected(selected)
-            .rounded(px(16.0))
+            .rounded(sx(16.0))
             .pl(rem(14.0))
-            .pr(px(40.0))
+            .pr(sx(40.0))
             .pt(rem(10.0))
             .pb(rem(10.0))
-            .min_h(px(56.0))
+            .min_h(sx(56.0))
             .flex_shrink_0()
             .accessibility_label(label)
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -1786,7 +1787,7 @@ impl JavaClientView {
                     .justify_between()
                     .px(rem(16.0))
                     .py(rem(10.0))
-                    .rounded(px(16.0))
+                    .rounded(sx(16.0))
                     .bg(color(ColorRole::SURFACE_CONTAINER))
                     .child(
                         m3_type(div(), TypeRole::BodyMedium)
@@ -1859,7 +1860,7 @@ impl JavaClientView {
                 .into_any_element()
         } else {
             let line_token = folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_SPATIAL;
-            let mut col = div().flex().flex_col().gap(px(2.0)).p(rem(12.0));
+            let mut col = div().flex().flex_col().gap(sx(2.0)).p(rem(12.0));
             for (i, line) in lines.iter().enumerate() {
                 // `[07:33:55] [SERVER] : message`: the stamp and tag read
                 // muted, the message itself in the console's normal ink.
@@ -1935,8 +1936,8 @@ impl JavaClientView {
                     pane.child(
                         div()
                             .absolute()
-                            .right(px(14.0))
-                            .bottom(px(14.0))
+                            .right(sx(14.0))
+                            .bottom(sx(14.0))
                             .id("java-server-console-jump")
                             .debug_selector(|| "java-server-console-jump".into())
                             .with_animation(
@@ -1981,7 +1982,7 @@ impl JavaClientView {
                 div()
                     .flex_1()
                     .min_h_0()
-                    .rounded(px(16.0))
+                    .rounded(sx(16.0))
                     .bg(color(ColorRole::SURFACE_CONTAINER))
                     .flex()
                     .flex_col()
@@ -2063,7 +2064,7 @@ impl JavaClientView {
                     .gap(rem(10.0))
                     .px(rem(12.0))
                     .py(rem(8.0))
-                    .rounded(px(12.0))
+                    .rounded(sx(12.0))
                     .child(role_icon(
                         if file.is_dir { "folder" } else { "description" },
                         18.0,
@@ -2290,12 +2291,12 @@ impl JavaClientView {
             .child(
                 div()
                     .id("java-server-creating-card")
-                    .w(px(460.0))
+                    .w(sx(460.0))
                     .flex()
                     .flex_col()
                     .gap(rem(12.0))
-                    .p(px(28.0))
-                    .rounded(px(28.0))
+                    .p(sx(28.0))
+                    .rounded(sx(28.0))
                     .bg(color(ColorRole::SURFACE_CONTAINER_HIGH))
                     .shadow_lg()
                     .child(

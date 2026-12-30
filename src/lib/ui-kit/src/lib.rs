@@ -16,6 +16,7 @@
 
 pub mod assets;
 pub mod gui;
+pub mod scale;
 pub mod javasidemenu;
 pub mod m3pill;
 pub mod splitpill;

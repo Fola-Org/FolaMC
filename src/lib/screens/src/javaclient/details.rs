@@ -24,6 +24,7 @@
 //! All listings are cached in [`OpenInstance`] and re-scanned on open,
 //! tab switch, import and delete — never during every render frame.
 
+use crate::scale::sx;
 use std::path::{Path, PathBuf};
 
 use super::launch::CONSOLE_VISIBLE;
@@ -850,14 +851,14 @@ impl JavaClientView {
             .child(
                 div()
                     .size(rem(44.0))
-                    .rounded(px(16.0))
+                    .rounded(sx(16.0))
                     .bg(hex_rgba(bg, 1.0))
                     .flex()
                     .items_center()
                     .justify_center()
                     .child(
                         MaterialIcon::from(symbol(symbol_name))
-                            .size(px(22.0))
+                            .size(sx(22.0))
                             .color(Hsla::from(hex_rgba(0xFFFFFF, 1.0))),
                     ),
             )
@@ -1299,7 +1300,7 @@ impl JavaClientView {
             .w_full()
             .flex_1()
             .min_h_0()
-            .rounded(px(16.0))
+            .rounded(sx(16.0))
             .bg(color(ColorRole::SURFACE_CONTAINER))
             .p(rem(16.0))
             .overflow_y_scroll()
@@ -1415,7 +1416,7 @@ impl JavaClientView {
                         .w_full()
                         .flex_1()
                         .min_h_0()
-                        .rounded(px(16.0))
+                        .rounded(sx(16.0))
                         .bg(color(ColorRole::SURFACE_CONTAINER))
                         .p(rem(14.0))
                         .overflow_y_scroll()
@@ -1479,7 +1480,7 @@ impl JavaClientView {
                     .w_full()
                     .flex_1()
                     .min_h_0()
-                    .rounded(px(16.0))
+                    .rounded(sx(16.0))
                     .bg(color(ColorRole::SURFACE_CONTAINER))
                     .p(rem(14.0))
                     .overflow_y_scroll()
@@ -1567,7 +1568,7 @@ impl JavaClientView {
                         .w_full()
                         // The lists spec's baseline paddings.
                         .px(sp(SP_4))
-                        .py(px(8.0))
+                        .py(sx(8.0))
                         .flex()
                         .flex_row()
                         .items_center()
@@ -1575,7 +1576,7 @@ impl JavaClientView {
                         .child(
                             div()
                                 .size(rem(34.0))
-                                .rounded(px(12.0))
+                                .rounded(sx(12.0))
                                 .bg(color(ColorRole::SECONDARY_CONTAINER))
                                 .flex()
                                 .items_center()

@@ -6,6 +6,7 @@
 //! thumbnails, decoded only for the pictures on screen and kept in memory up
 //! to [`MAX_THUMBS`].
 
+use crate::scale::sx;
 use super::gallery_files::{
     decode_for_viewer, decode_still, load_gallery, reveal_in_file_manager, Decoded, GalleryFolder,
     Picture,
@@ -260,12 +261,12 @@ impl Gallery {
         let mut icon = div()
             .w_full()
             .h(px(FOLDER_TILE - 24.0))
-            .p(px(10.0))
-            .rounded(px(28.0))
+            .p(sx(10.0))
+            .rounded(sx(28.0))
             .bg(color(ColorRole::SECONDARY_CONTAINER))
             .flex()
             .flex_col()
-            .gap(px(8.0));
+            .gap(sx(8.0));
         for _ in 0..FOLDER_PREVIEWS / 2 {
             icon = icon.child(
                 div()
@@ -273,13 +274,13 @@ impl Gallery {
                     .min_h_0()
                     .flex()
                     .flex_row()
-                    .gap(px(8.0))
+                    .gap(sx(8.0))
                     .children(previews.by_ref().take(2).map(|preview| {
                         div()
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .rounded(px(14.0))
+                            .rounded(sx(14.0))
                             .overflow_hidden()
                             .child(preview)
                     })),
@@ -296,7 +297,7 @@ impl Gallery {
             SharedString::from(format!("java-gallery-folder-{rel}")),
             CardVariant::Filled,
         )
-        .rounded(px(32.0))
+        .rounded(sx(32.0))
         .w(px(FOLDER_TILE))
         .flex_none()
         .accessibility_label(format!("{}, {supporting}", folder.name))
@@ -307,14 +308,14 @@ impl Gallery {
         .child(
             div()
                 .debug_selector(move || selector)
-                .p(px(12.0))
+                .p(sx(12.0))
                 .flex()
                 .flex_col()
-                .gap(px(2.0))
+                .gap(sx(2.0))
                 .child(icon)
                 .child(
                     m3_type(div(), TypeRole::TitleSmall)
-                        .pt(px(8.0))
+                        .pt(sx(8.0))
                         .text_color(color(ColorRole::ON_SURFACE))
                         .truncate()
                         .child(folder.name.clone()),
@@ -331,7 +332,7 @@ impl Gallery {
 
     fn render_folders(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let folders = self.folders.clone().unwrap_or_default();
-        let mut tiles = div().flex().flex_row().flex_wrap().gap(px(16.0));
+        let mut tiles = div().flex().flex_row().flex_wrap().gap(sx(16.0));
         for folder in &folders {
             tiles = tiles.child(self.render_folder_tile(folder, cx));
         }
@@ -402,8 +403,8 @@ impl Gallery {
             .min_h_0()
             .w_full()
             .mb(rem(20.0))
-            .p(px(16.0))
-            .rounded(px(28.0))
+            .p(sx(16.0))
+            .rounded(sx(28.0))
             .bg(color(ColorRole::SURFACE_CONTAINER_HIGH))
             .flex()
             .flex_col()
@@ -440,7 +441,7 @@ impl Gallery {
                     SharedString::from(format!("java-gallery-{}", picture.path.display())),
                     CardVariant::Filled,
                 )
-                .rounded(px(16.0))
+                .rounded(sx(16.0))
                 .flex_1()
                 .min_w_0()
                 .accessibility_label(name)
@@ -495,7 +496,7 @@ impl Gallery {
                         img(ImageSource::Render(decoded.image))
                             .id("java-gallery-viewer-image")
                             .size_full()
-                            .rounded(px(8.0)),
+                            .rounded(sx(8.0)),
                     )
             }
             None => m3_type(div(), TypeRole::BodyLarge)
@@ -513,7 +514,7 @@ impl Gallery {
             .flex_none()
             .flex()
             .flex_row()
-            .gap(px(8.0))
+            .gap(sx(8.0))
             .child(
                 IconButton::new(
                     "java-gallery-viewer-reveal",
@@ -533,12 +534,12 @@ impl Gallery {
             .top_0()
             .left_0()
             .right_0()
-            .p(px(16.0))
+            .p(sx(16.0))
             .flex()
             .flex_row()
             .items_center()
             .justify_between()
-            .gap(px(16.0))
+            .gap(sx(16.0))
             .child(
                 m3_type(div(), TypeRole::TitleSmall)
                     .min_w_0()
@@ -605,7 +606,7 @@ impl Render for Gallery {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(2.0))
+                    .gap(sx(2.0))
                     .child(
                         m3_type(div(), TypeRole::HeadlineSmall)
                             .text_color(color(ColorRole::ON_SURFACE))
@@ -696,8 +697,9 @@ mod tests {
     // built-in #[test], so everything is imported by name.
     use super::super::gallery_files::{GalleryFolder, Picture};
     use super::{fit_picture, picture_columns, Gallery, MAX_DECODES, MAX_THUMBS};
+    use crate::scale::sx;
     use gpui_kit::{
-        div, point, px, size, AppContext as _, Context, Entity, FocusHandle,
+        div, point, size, AppContext as _, Context, Entity, FocusHandle,
         InteractiveElement as _, IntoElement, KeyDownEvent, Modifiers, ParentElement as _, Render,
         Styled as _, TestAppContext, VisualTestContext, Window,
     };
@@ -782,7 +784,7 @@ mod tests {
                 focus: cx.focus_handle(),
             }
         });
-        cx.simulate_resize(size(px(1100.0), px(720.0)));
+        cx.simulate_resize(size(sx(1100.0), sx(720.0)));
         let gallery = host.read_with(cx, |host, _| host.gallery.clone());
         gallery.update(cx, |gallery, cx| gallery.tab_opened(cx));
         settle(cx);
@@ -821,15 +823,15 @@ mod tests {
             assert!(viewer.decoded.is_some());
         });
         let layer = cx.debug_bounds("gallery-viewer").unwrap();
-        assert_eq!(layer.size, size(px(1100.0), px(720.0)));
+        assert_eq!(layer.size, size(sx(1100.0), sx(720.0)));
         let picture = cx.debug_bounds("gallery-viewer-picture").unwrap();
         assert_eq!(picture.center(), layer.center());
         let actions = cx.debug_bounds("gallery-viewer-actions").unwrap();
-        assert!(actions.right() > px(1050.0) && actions.top() < px(40.0));
+        assert!(actions.right() > sx(1050.0) && actions.top() < sx(40.0));
 
         click(cx, "gallery-viewer-picture");
         assert!(gallery.read_with(cx, |gallery, _| gallery.viewer_open()));
-        cx.simulate_click(point(px(20.0), px(600.0)), Modifiers::none());
+        cx.simulate_click(point(sx(20.0), sx(600.0)), Modifiers::none());
         settle(cx);
         assert!(!gallery.read_with(cx, |gallery, _| gallery.viewer_open()));
         assert!(gallery.read_with(cx, |gallery, _| gallery.open_rel.is_some()));
@@ -860,7 +862,7 @@ mod tests {
         click(cx, "gallery-picture-0.png");
         let actions = cx.debug_bounds("gallery-viewer-actions").unwrap();
         cx.simulate_click(
-            point(actions.right() - px(20.0), actions.center().y),
+            point(actions.right() - sx(20.0), actions.center().y),
             Modifiers::none(),
         );
         assert!(!gallery.read_with(cx, |gallery, _| gallery.viewer_open()));

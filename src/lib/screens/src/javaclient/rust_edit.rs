@@ -1,6 +1,7 @@
 //! "Edit instance" for a Rust instance: its icon, its name and the Horizon
 //! version it plays. The dialog itself is the Java one.
 
+use crate::scale::sx;
 use gpui_kit::component::input::InputState;
 
 use super::*;
@@ -122,14 +123,14 @@ impl JavaClientView {
             .unwrap_or(0x7A5AF8);
         div()
             .size(rem(44.0))
-            .rounded(px(16.0))
+            .rounded(sx(16.0))
             .bg(hex_rgba(bg, 1.0))
             .flex()
             .items_center()
             .justify_center()
             .child(
                 MaterialIcon::from(symbol(symbol_name.as_deref().unwrap_or("deployed_code")))
-                    .size(px(22.0))
+                    .size(sx(22.0))
                     .color(rgba(0x211A2EFF)),
             )
             .into_any_element()

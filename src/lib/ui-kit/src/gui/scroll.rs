@@ -31,6 +31,7 @@
 //! glide re-anchors on the next wheel notch (external moves cancel an
 //! in-flight glide).
 
+use crate::scale::sx;
 use std::{cell::RefCell, rc::Rc, time::Instant};
 
 use gpui_kit::base::{Scrollbar, ScrollbarAxis, ScrollbarHandle, ScrollbarMode, ScrollbarStyles};
@@ -335,24 +336,24 @@ fn m3_scrollbar_styles(styles: ScrollbarStyles) -> ScrollbarStyles {
         .thumb(|thumb| {
             thumb
                 .bg(idle)
-                .width(px(6.0))
-                .inset(px(3.0))
-                .radius(px(3.0))
-                .min_length(px(48.0))
+                .width(sx(6.0))
+                .inset(sx(3.0))
+                .radius(sx(3.0))
+                .min_length(sx(48.0))
         })
         .thumb_hover(|thumb| {
             thumb
                 .bg(hovered)
-                .width(px(8.0))
-                .inset(px(2.0))
-                .radius(px(4.0))
+                .width(sx(8.0))
+                .inset(sx(2.0))
+                .radius(sx(4.0))
         })
         .thumb_active(|thumb| {
             thumb
                 .bg(grabbed)
-                .width(px(8.0))
-                .inset(px(2.0))
-                .radius(px(4.0))
+                .width(sx(8.0))
+                .inset(sx(2.0))
+                .radius(sx(4.0))
         })
 }
 
@@ -590,6 +591,7 @@ mod tests {
     // NOTE: no `use super::*` — the kit's test macro would shadow the
     // built-in #[test] when imported wholesale (see skin3d.rs).
     use super::smooth_scroll_list;
+    use crate::scale::sx;
     use gpui_kit::base::TestSupportExt as _;
     use gpui_kit::test::{TestEventExt, TestWindowExt};
     use gpui_kit::InputEvent as _;
@@ -620,7 +622,7 @@ mod tests {
                 .children((0..self.rows).map(|i| {
                     div()
                         .id(SharedString::from(format!("row-{i}")))
-                        .h(px(40.0))
+                        .h(sx(40.0))
                         .w_full()
                         .flex_none()
                         // Register the row for the harness's queries.
@@ -633,7 +635,7 @@ mod tests {
     fn open_tall_list(cx: &mut TestAppContext, rows: usize) -> (AnyWindowHandle, Entity<TallList>) {
         let bounds = Bounds {
             origin: Point::default(),
-            size: size(px(400.0), px(300.0)),
+            size: size(sx(400.0), sx(300.0)),
         };
         cx.update(|cx| {
             gpui_kit::init(cx);
@@ -717,7 +719,7 @@ mod tests {
         let _ = cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             let start = window.find("row-0").bounds().origin.y;
-            assert_eq!(start, px(0.0), "the list starts unscrolled");
+            assert_eq!(start, sx(0.0), "the list starts unscrolled");
 
             // One wheel notch down — Lines, like every platform's mouse
             // wheel (down = negative y in GPUI's convention).
@@ -728,7 +730,7 @@ mod tests {
             // would already equal the whole 3-line jump on this frame.)
             let first = first_row_top(window, cx);
             assert!(
-                first < px(0.0),
+                first < sx(0.0),
                 "the wheel moved the list (top={first:?})"
             );
 
@@ -835,14 +837,14 @@ mod tests {
 
             // The slider strip hugs the pane's right edge; the rows are
             // full-width, so a row's right edge IS the strip's outer edge.
-            let right = window.find("row-2").bounds().right() - px(6.0);
+            let right = window.find("row-2").bounds().right() - sx(6.0);
             // The pane top: row 2 sits 80px into the (unscrolled) list.
-            let top = window.find("row-2").bounds().origin.y - px(80.0);
+            let top = window.find("row-2").bounds().origin.y - sx(80.0);
             // At rest the thumb rides the top of the track (48px long).
-            let thumb = point(right, top + px(20.0));
+            let thumb = point(right, top + sx(20.0));
 
             // Grab the thumb and drag it down the track.
-            window.drag(thumb, point(right, top + px(120.0)), cx);
+            window.drag(thumb, point(right, top + sx(120.0)), cx);
             let scrolled = window.find("row-0").bounds().origin.y;
             assert!(
                 scrolled < px(-50.0),
@@ -850,7 +852,7 @@ mod tests {
             );
 
             // Drag it back up: the list returns toward the top.
-            window.drag(point(right, top + px(120.0)), thumb, cx);
+            window.drag(point(right, top + sx(120.0)), thumb, cx);
             let back = window.find("row-0").bounds().origin.y;
             assert!(
                 back > scrolled,
@@ -884,7 +886,7 @@ mod tests {
                         .map(|i| {
                             div()
                                 .id(SharedString::from(format!("vrow-{i}")))
-                                .h(px(40.0))
+                                .h(sx(40.0))
                                 .w_full()
                                 .flex_none()
                                 .test_support()
@@ -896,7 +898,7 @@ mod tests {
 
         let bounds = Bounds {
             origin: Point::default(),
-            size: size(px(400.0), px(300.0)),
+            size: size(sx(400.0), sx(300.0)),
         };
         let window: AnyWindowHandle = cx.update(|cx| {
             gpui_kit::init(cx);
@@ -923,7 +925,7 @@ mod tests {
             // glide (uniform lists only paint the visible range — row 0
             // would scroll out of the window and stop registering).
             let start = window.find("vrow-2").bounds().origin.y;
-            assert_eq!(start, px(80.0));
+            assert_eq!(start, sx(80.0));
 
             let position = window.find("vrow-2").bounds().center();
             window.pointer_move(position, None, cx);

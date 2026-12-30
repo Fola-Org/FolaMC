@@ -3,6 +3,7 @@
 //! Default skins are drawn as small blocky avatars (no external assets needed)
 //! and saved skins can be picked from a local PNG through the portal picker.
 
+use crate::scale::sx;
 use gpui_kit::component::input::InputState;
 use std::path::PathBuf;
 
@@ -448,9 +449,9 @@ fn saved_skin_card(
     let delete_view = view.clone();
     MaterialCard::new(format!("java-saved-skin-{index}"), CardVariant::Filled)
         .selected(selected)
-        .rounded(px(20.0))
-        .w(px(156.0))
-        .h(px(126.0))
+        .rounded(sx(20.0))
+        .w(sx(156.0))
+        .h(sx(126.0))
         .accessibility_label(skin.name.clone())
         .on_click(move |_, _, cx| {
             let _ = view.update(cx, |this, cx| this.wear_saved_skin(index, cx));
@@ -467,8 +468,8 @@ fn saved_skin_card(
                 .gap(rem(6.0))
                 .child(
                     div()
-                        .size(px(48.0))
-                        .rounded(px(12.0))
+                        .size(sx(48.0))
+                        .rounded(sx(12.0))
                         .bg(color(ColorRole::SURFACE_CONTAINER_HIGH))
                         .overflow_hidden()
                         .flex()
@@ -490,12 +491,12 @@ fn saved_skin_card(
                 .child(
                     m3_type(div(), TypeRole::LabelLarge)
                         .text_color(color(ColorRole::ON_SURFACE))
-                        .max_w(px(120.0))
+                        .max_w(sx(120.0))
                         .truncate()
                         .child(skin.name),
                 )
                 .child(
-                    div().absolute().top(px(4.0)).right(px(4.0)).child(
+                    div().absolute().top(sx(4.0)).right(sx(4.0)).child(
                         IconButton::new(
                             format!("java-saved-skin-delete-{index}"),
                             button_icon("close"),
@@ -739,12 +740,12 @@ impl JavaClientView {
 
         let avatar_el: AnyElement = match avatar {
             Some(frame) => img(ImageSource::Render(frame))
-                .size(px(56.0))
-                .rounded(px(12.0))
+                .size(sx(56.0))
+                .rounded(sx(12.0))
                 .into_any_element(),
             None => div()
-                .size(px(56.0))
-                .rounded(px(12.0))
+                .size(sx(56.0))
+                .rounded(sx(12.0))
                 .bg(color(ColorRole::SURFACE_CONTAINER_HIGH))
                 .flex()
                 .items_center()
@@ -781,15 +782,15 @@ impl JavaClientView {
 
         let figure_el: AnyElement = match figure {
             Some(frame) => img(ImageSource::Render(frame))
-                .w(px(48.0))
-                .h(px(96.0))
+                .w(sx(48.0))
+                .h(sx(96.0))
                 .into_any_element(),
             None => div().into_any_element(),
         };
 
         MaterialCard::new("java-skin-account", CardVariant::Filled)
             .selected(selected)
-            .rounded(px(22.0))
+            .rounded(sx(22.0))
             .w_full()
             .accessibility_label("Your skin")
             .on_click(move |_, _, cx| {
@@ -862,8 +863,8 @@ impl JavaClientView {
                 // player fills it (the old 144x288 left the model floating
                 // small in the middle of the stage instead of centered in
                 // a well-framed portrait).
-                .w(px(176.0))
-                .h(px(352.0))
+                .w(sx(176.0))
+                .h(sx(352.0))
                 .into_any_element(),
             None => div()
                 .flex()
@@ -890,7 +891,7 @@ impl JavaClientView {
         };
 
         let preview_panel = div()
-            .w(px(360.0))
+            .w(sx(360.0))
             .h_full()
             .flex_shrink_0()
             .flex()
@@ -911,9 +912,9 @@ impl JavaClientView {
                         // 3D stage: drag to rotate, scroll to zoom.
                         div()
                             .id("java-skin-3d-stage")
-                            .w(px(260.0))
-                            .h(px(360.0))
-                            .rounded(px(36.0))
+                            .w(sx(260.0))
+                            .h(sx(360.0))
+                            .rounded(sx(36.0))
                             .bg(color(ColorRole::SURFACE_CONTAINER_LOW))
                             .flex()
                             .items_center()
@@ -969,7 +970,7 @@ impl JavaClientView {
                                 }
                             }))
                             .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
-                                let dy = f32::from(ev.delta.pixel_delta(px(20.0)).y);
+                                let dy = f32::from(ev.delta.pixel_delta(sx(20.0)).y);
                                 if dy.abs() > f32::EPSILON {
                                     let zoom = (this.skin_state.preview_zoom + dy.signum() * -0.08)
                                         .clamp(0.6, 1.8);
@@ -1103,9 +1104,9 @@ impl JavaClientView {
         // Add-skin drop card.
         saved_row = saved_row.child(
             MaterialCard::new("java-skin-add", CardVariant::Filled)
-                .rounded(px(20.0))
-                .w(px(156.0))
-                .h(px(126.0))
+                .rounded(sx(20.0))
+                .w(sx(156.0))
+                .h(sx(126.0))
                 .accessibility_label("Add skin")
                 .on_click(cx.listener(|this, _, _, cx| this.pick_skin_file(cx)))
                 .child(
@@ -1118,7 +1119,7 @@ impl JavaClientView {
                         .gap(rem(4.0))
                         .child(
                             div()
-                                .size(px(38.0))
+                                .size(sx(38.0))
                                 .rounded_full()
                                 .bg(color(ColorRole::SECONDARY_CONTAINER))
                                 .flex()
@@ -1181,8 +1182,8 @@ impl JavaClientView {
             // state) — no flat blocky figures.
             let avatar_el: AnyElement = match self.skin_state.preset_frame(i) {
                 Some(frame) => img(ImageSource::Render(frame))
-                    .w(px(48.0))
-                    .h(px(96.0))
+                    .w(sx(48.0))
+                    .h(sx(96.0))
                     .into_any_element(),
                 None => div()
                     .flex()
@@ -1193,9 +1194,9 @@ impl JavaClientView {
             };
             let card = MaterialCard::new(format!("java-skin-preset-{i}"), CardVariant::Filled)
                 .selected(selected)
-                .rounded(px(22.0))
-                .w(px(176.0))
-                .h(px(196.0))
+                .rounded(sx(22.0))
+                .w(sx(176.0))
+                .h(sx(196.0))
                 .accessibility_label(preset.name)
                 .on_click(move |_, _, cx| {
                     let _ = view_card.update(cx, |this, cx| {
@@ -1256,7 +1257,7 @@ impl JavaClientView {
 
         // Bottom demo-account banner.
         let banner = MaterialCard::new("java-skin-banner", CardVariant::Filled)
-            .rounded(px(22.0))
+            .rounded(sx(22.0))
             .w_full()
             .child(
                 div()
@@ -1268,7 +1269,7 @@ impl JavaClientView {
                     .gap(rem(12.0))
                     .child(
                         div()
-                            .size(px(36.0))
+                            .size(sx(36.0))
                             .rounded_full()
                             .bg(color(ColorRole::TERTIARY_CONTAINER))
                             .flex()

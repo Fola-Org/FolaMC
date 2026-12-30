@@ -14,7 +14,8 @@ pub mod loginscreen;
 pub mod modeselect;
 
 /// Settings helpers the shell uses at startup (theme scheme resolution).
-pub use javaclient::settings::theme_scheme_of;
+pub use javaclient::settings::{theme_scheme_of, ui_scale_of};
+pub use folamc_ui_kit::scale;
 
 /// Whether this build was compiled with the opt-in `offline-login` feature.
 pub const fn is_offline_login_enabled() -> bool {

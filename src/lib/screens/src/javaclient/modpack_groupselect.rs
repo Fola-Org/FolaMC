@@ -13,6 +13,7 @@
 //! off exactly like the old direct path — the custom flow runs the
 //! prepare steps; the modpack flow reports the install.
 
+use crate::scale::sx;
 use gpui_kit::component::input::InputState;
 
 use super::dialogs::{hover_text_button, stagger_in, status_line};
@@ -474,7 +475,7 @@ fn destination_row_body(
         .child(
             div()
                 .size(rem(34.0))
-                .rounded(px(12.0))
+                .rounded(sx(12.0))
                 .bg(color(ColorRole::SECONDARY_CONTAINER))
                 .flex()
                 .items_center()

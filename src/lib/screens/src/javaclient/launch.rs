@@ -13,6 +13,7 @@
 //! 3. **Start** the client jar with the instance folder as its home and
 //!    switch to the Console tab — the game's output streams there live.
 
+use crate::scale::sx;
 use gpui_kit::component::input::InputState;
 use gpui_kit::PathPromptOptions;
 use std::io::{BufRead, BufReader};
@@ -835,7 +836,7 @@ impl JavaClientView {
                     .gap(rem(10.0))
                     .child(
                         div()
-                            .size(px(22.0))
+                            .size(sx(22.0))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -941,7 +942,7 @@ impl JavaClientView {
                 div()
                     .mt(rem(6.0))
                     .p(rem(12.0))
-                    .rounded(px(18.0))
+                    .rounded(sx(18.0))
                     .bg(color(ColorRole::SURFACE_CONTAINER_HIGH))
                     .flex()
                     .flex_col()
@@ -1000,7 +1001,7 @@ impl JavaClientView {
                     .items_center()
                     .gap(rem(8.0))
                     .p(rem(12.0))
-                    .rounded(px(18.0))
+                    .rounded(sx(18.0))
                     .bg(color(ColorRole::ERROR_CONTAINER))
                     .child(role_icon("error", 18.0, ColorRole::ON_ERROR_CONTAINER))
                     .child(
@@ -1346,14 +1347,14 @@ impl JavaClientView {
                 bg,
             } => div()
                 .size(rem(44.0))
-                .rounded(px(16.0))
+                .rounded(sx(16.0))
                 .bg(hex_rgba(bg, 1.0))
                 .flex()
                 .items_center()
                 .justify_center()
                 .child(
                     MaterialIcon::from(symbol(symbol_name))
-                        .size(px(22.0))
+                        .size(sx(22.0))
                         .color(Hsla::from(hex_rgba(0xFFFFFF, 1.0))),
                 )
                 .into_any_element(),
@@ -1362,13 +1363,13 @@ impl JavaClientView {
                 if path.is_file() {
                     img(path)
                         .size(rem(44.0))
-                        .rounded(px(16.0))
+                        .rounded(sx(16.0))
                         .object_fit(ObjectFit::Cover)
                         .into_any_element()
                 } else {
                     div()
                         .size(rem(44.0))
-                        .rounded(px(16.0))
+                        .rounded(sx(16.0))
                         .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
                         .flex()
                         .items_center()
@@ -1393,7 +1394,7 @@ impl JavaClientView {
                 div()
                     .id(SharedString::from(format!("java-profile-icon-{id}")))
                     .size(rem(40.0))
-                    .rounded(px(14.0))
+                    .rounded(sx(14.0))
                     .bg(hex_rgba(bg, 1.0))
                     .when(selected, |el| {
                         el.border_2().border_color(color(ColorRole::PRIMARY))
@@ -1403,7 +1404,7 @@ impl JavaClientView {
                     .justify_center()
                     .child(
                         MaterialIcon::from(symbol(symbol_name))
-                            .size(px(20.0))
+                            .size(sx(20.0))
                             .color(Hsla::from(hex_rgba(0xFFFFFF, 1.0))),
                     )
                     .on_mouse_down(MouseButton::Left, {
@@ -1754,7 +1755,7 @@ impl JavaClientView {
                         .items_center()
                         .gap(rem(8.0))
                         .p(rem(12.0))
-                        .rounded(px(18.0))
+                        .rounded(sx(18.0))
                         .bg(color(ColorRole::ERROR_CONTAINER))
                         .child(role_icon("error", 18.0, ColorRole::ON_ERROR_CONTAINER))
                         .child(

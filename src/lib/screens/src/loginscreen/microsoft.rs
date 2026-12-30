@@ -1,5 +1,6 @@
 //! Microsoft OAuth Device Code Login — content only, no card wrapper.
 
+use crate::scale::sx;
 use gpui_kit::component::{notification::NotificationType, WindowExt};
 use gpui_kit::*;
 use gpui_kit_material::prelude::*;
@@ -149,17 +150,17 @@ impl Render for MicrosoftLogin {
             .relative()
             .flex()
             .flex_col()
-            .gap(px(16.0))
+            .gap(sx(16.0))
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(px(10.0))
+                    .gap(sx(10.0))
                     .child(super::ms_logo(21.0))
                     .child(
                         div()
-                            .text_size(px(14.0))
+                            .text_size(sx(14.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgba_hex(0xCFC6FF, 1.0))
                             .child("Microsoft account"),
@@ -167,20 +168,20 @@ impl Render for MicrosoftLogin {
             )
             .child(
                 div()
-                    .text_size(px(28.0))
+                    .text_size(sx(28.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(color(ColorRole::ON_SURFACE))
                     .child("Sign in to play"),
             )
             .child(
                 div()
-                    .text_size(px(14.0))
+                    .text_size(sx(14.0))
                     .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                     .child("FolaMC needs a Microsoft account that owns Minecraft: Java Edition, like other launchers."),
             )
             .child(
                 div()
-                    .text_size(px(14.0))
+                    .text_size(sx(14.0))
                     .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                     .child("No Minecraft install needed: FolaMC downloads it from Mojang for your account."),
             )
@@ -189,27 +190,27 @@ impl Render for MicrosoftLogin {
                     .w_full()
                     .mt(px(8.0 + code_slide))
                     .bg(rgba_hex(0x5B5FC7, 0.16))
-                    .rounded(px(16.0))
-                    .p(px(18.0))
+                    .rounded(sx(16.0))
+                    .p(sx(18.0))
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(px(16.0))
+                    .gap(sx(16.0))
                     .child(
                         div()
                             .flex_1()
                             .flex()
                             .flex_col()
-                            .gap(px(10.0))
+                            .gap(sx(10.0))
                             .child(
                                 div()
-                                    .text_size(px(12.0))
+                                    .text_size(sx(12.0))
                                     .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                                     .child("Open microsoft.com/link in your browser and enter this code:"),
                             )
                             .child(
                                 div()
-                                    .text_size(px(28.0))
+                                    .text_size(sx(28.0))
                                     .text_color(rgba_hex(0xCFC6FF, 1.0))
                                     .child(code.clone()),
                             ),
@@ -231,7 +232,7 @@ impl Render for MicrosoftLogin {
             )
             .child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(sx(12.0))
                     .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                     .child("Open this link in a private window to pick another account."),
             )
@@ -240,7 +241,7 @@ impl Render for MicrosoftLogin {
                     .w_full()
                     .flex()
                     .flex_row()
-                    .gap(px(12.0))
+                    .gap(sx(12.0))
                     .child(div().flex_1().child(div().w_full().child(
                         material_button("copy-link", ButtonVariant::Outlined)
                             .child("Copy link")
@@ -267,8 +268,8 @@ impl Render for MicrosoftLogin {
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(px(16.0))
-                    .mt(px(8.0))
+                    .gap(sx(16.0))
+                    .mt(sx(8.0))
                     .child(
                         material_button("open-link", ButtonVariant::Filled)
                             .child("Open link")
@@ -290,7 +291,7 @@ impl Render for MicrosoftLogin {
             )
             .child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(sx(12.0))
                     .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                     .child(self.status_msg.clone()),
             )

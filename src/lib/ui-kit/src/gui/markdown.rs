@@ -15,6 +15,7 @@
 //! image is fetched. Anything the parser does not recognise is shown as
 //! written, never dropped.
 
+use crate::scale::sx;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use gpui_kit_material::prelude::*;
@@ -260,7 +261,7 @@ fn bracket_link(s: &str) -> Option<(String, String, usize)> {
 
 /// Paint a Markdown document as a column of Material-typed blocks.
 pub fn render_markdown(md: &str) -> AnyElement {
-    let mut column = div().flex().flex_col().gap(px(10.0)).w_full();
+    let mut column = div().flex().flex_col().gap(sx(10.0)).w_full();
     for block in parse_markdown(md) {
         column = column.child(render_block(block));
     }
@@ -278,7 +279,7 @@ fn render_block(block: Block) -> AnyElement {
             };
             m3_type(div(), role)
                 .text_color(color(ColorRole::ON_SURFACE))
-                .mt(px(4.0))
+                .mt(sx(4.0))
                 .child(render_spans(spans, role, ColorRole::ON_SURFACE))
                 .into_any_element()
         }
@@ -287,8 +288,8 @@ fn render_block(block: Block) -> AnyElement {
             .flex()
             .flex_row()
             .items_start()
-            .gap(px(8.0))
-            .pl(px(6.0))
+            .gap(sx(8.0))
+            .pl(sx(6.0))
             .child(
                 m3_type(div(), TypeRole::BodyMedium)
                     .text_color(color(ColorRole::PRIMARY))
@@ -304,8 +305,8 @@ fn render_block(block: Block) -> AnyElement {
             .flex()
             .flex_row()
             .items_start()
-            .gap(px(8.0))
-            .pl(px(6.0))
+            .gap(sx(8.0))
+            .pl(sx(6.0))
             .child(
                 m3_type(div(), TypeRole::BodyMedium)
                     .text_color(color(ColorRole::PRIMARY))
@@ -321,10 +322,10 @@ fn render_block(block: Block) -> AnyElement {
             .flex()
             .flex_row()
             .items_stretch()
-            .gap(px(10.0))
+            .gap(sx(10.0))
             .child(
                 div()
-                    .w(px(3.0))
+                    .w(sx(3.0))
                     .rounded_full()
                     .bg(color(ColorRole::PRIMARY).opacity(0.6)),
             )
@@ -336,23 +337,23 @@ fn render_block(block: Block) -> AnyElement {
             .into_any_element(),
         Block::Code(lines) => div()
             .w_full()
-            .rounded(px(12.0))
+            .rounded(sx(12.0))
             .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
-            .px(px(12.0))
-            .py(px(10.0))
+            .px(sx(12.0))
+            .py(sx(10.0))
             .flex()
             .flex_col()
-            .gap(px(2.0))
+            .gap(sx(2.0))
             .children(lines.into_iter().map(|line| {
                 m3_type(div(), TypeRole::LabelMedium)
                     .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                    .when(line.is_empty(), |el| el.h(px(16.0)))
+                    .when(line.is_empty(), |el| el.h(sx(16.0)))
                     .child(line)
             }))
             .into_any_element(),
         Block::Rule => div()
             .w_full()
-            .h(px(1.0))
+            .h(sx(1.0))
             .bg(color(ColorRole::ON_SURFACE_VARIANT).opacity(0.25))
             .into_any_element(),
     }
@@ -368,7 +369,7 @@ fn body(spans: Vec<Span>, tone: ColorRole) -> AnyElement {
 /// A paragraph line as a wrapping row of spans — each span wraps as a
 /// unit, like a word.
 fn render_spans(spans: Vec<Span>, role: TypeRole, tone: ColorRole) -> Div {
-    let mut row = div().flex().flex_wrap().items_center().gap(px(2.0));
+    let mut row = div().flex().flex_wrap().items_center().gap(sx(2.0));
     for span in spans {
         row = row.child(match span {
             Span::Text(text) => m3_type(div(), role).text_color(color(tone)).child(text),
@@ -381,9 +382,9 @@ fn render_spans(spans: Vec<Span>, role: TypeRole, tone: ColorRole) -> Div {
                 .italic()
                 .child(text),
             Span::Code(text) => div()
-                .px(px(5.0))
-                .py(px(1.0))
-                .rounded(px(4.0))
+                .px(sx(5.0))
+                .py(sx(1.0))
+                .rounded(sx(4.0))
                 .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
                 .child(
                     m3_type(div(), TypeRole::LabelMedium)

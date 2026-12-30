@@ -1,5 +1,6 @@
 //! The Rust screens drawn without a window: no account, no connection.
 
+use crate::scale::sx;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -35,7 +36,7 @@ fn open_rust(cx: &mut TestAppContext) -> (Entity<JavaClientView>, &mut VisualTes
     });
     cx.update(gpui_kit::init);
     let (view, cx) = cx.add_window_view(|_, cx| JavaClientView::new(nowhere(), cx));
-    cx.simulate_resize(size(px(1100.0), px(720.0)));
+    cx.simulate_resize(size(sx(1100.0), sx(720.0)));
     view.update(cx, |view, _| {
         assert!(view.engine == Engine::Rust);
         // As if the list were on its way: nothing is fetched here.
@@ -641,12 +642,12 @@ fn the_console_follows_its_output_until_the_player_scrolls_up(cx: &mut TestAppCo
         let scroll = &view.server_console_scroll;
         let at_end = scroll.offset().y <= super::servers::CONSOLE_FOLLOW_SLACK - scroll.max_offset().y;
         assert!(at_end, "the view sits on the last line: {:?} of {:?}", scroll.offset(), scroll.max_offset());
-        assert!(scroll.max_offset().y > px(0.0), "the console really overflows: {:?}", scroll.max_offset());
+        assert!(scroll.max_offset().y > sx(0.0), "the console really overflows: {:?}", scroll.max_offset());
     });
 
     // Scrolled up: following stops and "Latest" is offered.
     view.update(cx, |view, _| {
-        view.server_console_scroll.set_offset(point(px(0.0), px(0.0)));
+        view.server_console_scroll.set_offset(point(sx(0.0), sx(0.0)));
     });
     draw(cx);
     draw(cx);
@@ -777,7 +778,7 @@ fn a_colour_of_your_own_paints_the_palette_from_the_picker(cx: &mut TestAppConte
     let first = cx.debug_bounds("java-set-color-picker").expect("the picker");
     let pad_first = cx.debug_bounds("java-set-color-pad").expect("the pad");
     assert!(
-        first.size.height < px(24.0),
+        first.size.height < sx(24.0),
         "closed on its first frame: {:?}",
         first.size
     );
@@ -790,12 +791,12 @@ fn a_colour_of_your_own_paints_the_palette_from_the_picker(cx: &mut TestAppConte
     let open = cx.debug_bounds("java-set-color-picker").expect("the picker");
     let pad_open = cx.debug_bounds("java-set-color-pad").expect("the pad");
     assert!(
-        open.size.height > px(200.0),
+        open.size.height > sx(200.0),
         "unfolded once the spring lands: {:?}",
         open.size
     );
     assert_eq!(pad_first.size.height, pad_open.size.height);
-    assert_eq!(pad_open.size.height, px(148.0));
+    assert_eq!(pad_open.size.height, sx(148.0));
 
     // A press on the pad's top-right corner is the pure hue at full
     // brightness: painted at once, the pointer still held.
@@ -804,11 +805,11 @@ fn a_colour_of_your_own_paints_the_palette_from_the_picker(cx: &mut TestAppConte
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             *view.settings.color_pad_bounds.lock().unwrap() = Some(Bounds {
-                origin: point(px(10.0), px(10.0)),
-                size: size(px(200.0), px(100.0)),
+                origin: point(sx(10.0), sx(10.0)),
+                size: size(sx(200.0), sx(100.0)),
             });
             view.settings.color_picking = true;
-            view.pick_color_at(point(px(210.0), px(10.0)), window, cx);
+            view.pick_color_at(point(sx(210.0), sx(10.0)), window, cx);
         })
     });
     view.read_with(cx, |view, cx| {
@@ -849,6 +850,85 @@ fn a_colour_of_your_own_paints_the_palette_from_the_picker(cx: &mut TestAppConte
     view.read_with(cx, |view, _| {
         assert_eq!(view.settings.data.appearance.background_source, "picture");
     });
+}
+
+#[gpui_kit::test]
+fn compact_ui_draws_the_whole_launcher_smaller_on_a_spring(cx: &mut TestAppContext) {
+    use crate::scale::ui_scale;
+    let (view, cx) = open_rust(cx);
+    for _ in 0..3 {
+        draw(cx);
+    }
+    view.update(cx, |view, cx| view.open_settings(1, cx));
+    draw(cx);
+    draw(cx);
+    // The plain launcher: a theme swatch is 52 design pixels, and there is
+    // no size slider while Compact UI is off.
+    let plain = cx.debug_bounds("java-set-theme-swatch-0").expect("the swatches");
+    assert_eq!(plain.size, size(px(52.0), px(52.0)));
+    assert_eq!(ui_scale(), 1.0);
+    assert!(cx.debug_bounds("java-set-ui-scale-slider").is_none());
+
+    // On: the launcher springs to its saved size, 75% — still nearly
+    // full size on the first frame, settled some frames later.
+    view.update(cx, |view, cx| {
+        assert!(!view.settings.data.appearance.compact_ui);
+        view.set_compact_ui(true, cx);
+        assert!(view.settings.data.appearance.compact_ui);
+    });
+    let first = cx.debug_bounds("java-set-theme-swatch-0").unwrap();
+    assert!(
+        first.size.width > px(45.0) && first.size.width <= px(52.0),
+        "the spring has only started: {:?}",
+        first.size
+    );
+    assert!(cx.debug_bounds("java-set-ui-scale-slider").is_some());
+    assert!(cx.debug_bounds("java-set-ui-scale-value").is_some());
+    for _ in 0..60 {
+        draw(cx);
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    let compact = cx.debug_bounds("java-set-theme-swatch-0").unwrap();
+    assert_eq!(compact.size.width, px(39.0), "52 design pixels at 75%");
+    assert_eq!(compact.size.height, px(39.0));
+    assert_eq!(ui_scale(), 0.75);
+    // The rem follows too, so every Material control shrinks with it.
+    cx.update(|window, _| assert_eq!(window.rem_size(), px(10.5)));
+
+    // The size slider keeps to its range and saves on release only.
+    view.update(cx, |view, cx| {
+        view.set_ui_scale_percent(500, false, cx);
+        assert_eq!(view.settings.data.appearance.ui_scale, 200);
+        view.set_ui_scale_percent(0, false, cx);
+        assert_eq!(view.settings.data.appearance.ui_scale, 25);
+        view.set_ui_scale_percent(130, true, cx);
+        assert_eq!(view.settings.data.appearance.ui_scale, 130, "live: the target moves");
+        view.set_ui_scale_percent(130, false, cx);
+    });
+    for _ in 0..60 {
+        draw(cx);
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    assert_eq!(ui_scale(), 1.3);
+    let larger = cx.debug_bounds("java-set-theme-swatch-0").unwrap().size.width;
+    assert!(
+        (f32::from(larger) - 67.6).abs() < 0.5,
+        "52 design pixels at 130%: {larger:?}"
+    );
+
+    // Off: back to the plain launcher.
+    view.update(cx, |view, cx| view.set_compact_ui(false, cx));
+    for _ in 0..60 {
+        draw(cx);
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    assert_eq!(ui_scale(), 1.0);
+    assert_eq!(
+        cx.debug_bounds("java-set-theme-swatch-0").unwrap().size.width,
+        px(52.0)
+    );
+    cx.update(|window, _| assert_eq!(window.rem_size(), px(14.0)));
+    assert!(cx.debug_bounds("java-set-ui-scale-slider").is_none());
 }
 
 /// Diagnostic, not a gate: how long opening Settings takes — the click

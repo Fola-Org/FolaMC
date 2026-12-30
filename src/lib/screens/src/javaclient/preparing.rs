@@ -17,6 +17,7 @@
 //! bar with an eased fill for finished fractions, an indeterminate
 //! shimmer before the first byte lands, and the kit's SlideUp entrance.
 
+use crate::scale::sx;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -1028,7 +1029,7 @@ impl JavaClientView {
                 .pl(rem(14.0))
                 .pr(rem(10.0))
                 .py(rem(10.0))
-                .rounded(px(14.0))
+                .rounded(sx(14.0))
                 .bg(color(if hover {
                     ColorRole::SECONDARY_CONTAINER
                 } else {
@@ -1117,7 +1118,7 @@ impl JavaClientView {
                 let measure_name = group.clone();
                 let inner = div()
                     .w_full()
-                    .min_h(px(96.0))
+                    .min_h(sx(96.0))
                     .flex()
                     .flex_row()
                     .flex_wrap()
@@ -1214,7 +1215,7 @@ impl JavaClientView {
                     .flex_col()
                     .gap(rem(8.0))
                     .relative()
-                    .rounded(px(14.0))
+                    .rounded(sx(14.0))
                     .when(hover_groupless, |s| {
                         s.bg(color(ColorRole::SECONDARY_CONTAINER))
                     })
@@ -1252,7 +1253,7 @@ impl JavaClientView {
                     .child(
                         div()
                             .w_full()
-                            .min_h(px(96.0))
+                            .min_h(sx(96.0))
                             .flex()
                             .flex_row()
                             .flex_wrap()
@@ -1348,13 +1349,13 @@ impl JavaClientView {
                     SharedString::from(format!("java-tile-{rel}").leak()),
                     CardVariant::Filled,
                 )
-                .rounded(px(16.0))
+                .rounded(sx(16.0))
                 // The tile grows to fill its row (wrapping under the 196dp
                 // minimum when the window is narrow) — the Instances tab
                 // spans the full window width instead of stopping at one
                 // fixed-width column of tiles.
                 .flex_1()
-                .min_w(px(196.0))
+                .min_w(sx(196.0))
                 .when(dragging, |c| c.opacity(0.55))
                 .child(
                     div()
@@ -1372,14 +1373,14 @@ impl JavaClientView {
                                 .child(
                                     div()
                                         .size(rem(36.0))
-                                        .rounded(px(13.0))
+                                        .rounded(sx(13.0))
                                         .bg(hex_rgba(bg, 1.0))
                                         .flex()
                                         .items_center()
                                         .justify_center()
                                         .child(
                                             MaterialIcon::from(symbol(symbol_name))
-                                                .size(px(19.0))
+                                                .size(sx(19.0))
                                                 .color(Hsla::from(hex_rgba(0xFFFFFF, 1.0))),
                                         ),
                                 )
@@ -2163,7 +2164,7 @@ impl JavaClientView {
                     .child(context_menu_enter(
                         enter_id,
                         div()
-                            .rounded(px(16.0))
+                            .rounded(sx(16.0))
                             .bg(color(ColorRole::SURFACE_CONTAINER))
                             .shadow_xl()
                             .child(menu),
@@ -2449,7 +2450,7 @@ impl JavaClientView {
             body = body.child(
                 div()
                     .w_full()
-                    .rounded(px(12.0))
+                    .rounded(sx(12.0))
                     .bg(color(ColorRole::ERROR_CONTAINER))
                     .p(rem(10.0))
                     .child(
@@ -2562,7 +2563,7 @@ pub(super) fn render_steps(steps: &[PreparingStep], now_ms: f64) -> Div {
                     .gap(rem(12.0))
                     .child(
                         div()
-                            .size(px(22.0))
+                            .size(sx(22.0))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -2837,7 +2838,7 @@ impl JavaClientView {
             .flex()
             .flex_col()
             .gap(rem(20.0))
-            .p(px(28.0))
+            .p(sx(28.0))
             .child(
                 m3_type(div(), TypeRole::BodyMedium)
                     .text_color(color(ColorRole::ON_SURFACE_VARIANT))
@@ -3045,14 +3046,14 @@ impl JavaClientView {
             let banner = div()
                 .id(SharedString::from(format!("java-banner-{group}").leak()))
                 .w_full()
-                .h(px(56.0))
+                .h(sx(56.0))
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap(rem(10.0))
                 .pl(rem(14.0))
                 .pr(rem(8.0))
-                .rounded(px(16.0))
+                .rounded(sx(16.0))
                 .bg(color(if is_dragging {
                     ColorRole::SECONDARY_CONTAINER
                 } else {
@@ -3438,14 +3439,14 @@ impl JavaClientView {
                     .absolute()
                     .left(px(x - 120.0))
                     .top(px(y - 28.0))
-                    .w(px(240.0))
+                    .w(sx(240.0))
                     .h(px(BANNER_ROW_H))
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap(rem(10.0))
                     .pl(rem(14.0))
-                    .rounded(px(16.0))
+                    .rounded(sx(16.0))
                     .bg(color(ColorRole::SECONDARY_CONTAINER))
                     .border_1()
                     .border_color(color(ColorRole::PRIMARY))
@@ -3514,8 +3515,8 @@ impl JavaClientView {
             ),
         };
         let card = div()
-            .w(px(196.0))
-            .rounded(px(16.0))
+            .w(sx(196.0))
+            .rounded(sx(16.0))
             .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
             .border_1()
             .border_color(color(ColorRole::PRIMARY))
@@ -3536,14 +3537,14 @@ impl JavaClientView {
                             .child(
                                 div()
                                     .size(rem(36.0))
-                                    .rounded(px(13.0))
+                                    .rounded(sx(13.0))
                                     .bg(hex_rgba(bg, 1.0))
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .child(
                                         MaterialIcon::from(symbol(&symbol_name))
-                                            .size(px(19.0))
+                                            .size(sx(19.0))
                                             .color(Hsla::from(hex_rgba(0xFFFFFF, 1.0))),
                                     ),
                             )

@@ -5,6 +5,7 @@
 //! live title and fraction, keeps the frame loop alive through the existing
 //! tick loops, and re-opens the full progress dialog when clicked.
 
+use crate::scale::sx;
 use super::*;
 use super::preparing::{PreparingStep, StepStatus};
 use super::rust_job::{JobKind, JobSummary, step_rows_at};
@@ -136,11 +137,11 @@ pub(super) fn render_background_pill(
         })
         .flex()
         .flex_col()
-        .gap(px(5.0))
-        .w(px(204.0))
+        .gap(sx(5.0))
+        .w(sx(204.0))
         .px(rem(12.0))
-        .py(px(7.0))
-        .rounded(px(18.0))
+        .py(sx(7.0))
+        .rounded(sx(18.0))
         .bg(container)
         .hover(|el| el.bg(container.opacity(0.88)))
         // Where the pill is: the popup's ghost lands exactly here.
@@ -159,7 +160,7 @@ pub(super) fn render_background_pill(
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(sx(8.0))
                 .child(
                     role_icon("download", 16.0, ColorRole::ON_SECONDARY_CONTAINER)
                         .rotate(gulp * std::f32::consts::PI),
@@ -173,7 +174,7 @@ pub(super) fn render_background_pill(
         .child(
             div()
                 .w_full()
-                .h(px(3.0))
+                .h(sx(3.0))
                 .rounded_full()
                 .bg(color(ColorRole::ON_SECONDARY_CONTAINER).opacity(0.22))
                 .child(
