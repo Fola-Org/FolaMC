@@ -79,40 +79,21 @@ impl JavaClientView {
     }
 }
 
-/// How long the pill's "gulp" lasts after the popup landed in it: its
-/// colour warms and its glyph turns half a round, then both settle.
-pub(super) const PILL_GULP_MS: f64 = 520.0;
-
-/// The gulp's amount at `elapsed` ms: a smooth rise and fall, 0 outside.
-pub(super) fn pill_gulp(elapsed_ms: f64) -> f32 {
-    if !(0.0..PILL_GULP_MS).contains(&elapsed_ms) {
-        return 0.0;
-    }
-    let t = (elapsed_ms / PILL_GULP_MS) as f32;
-    (t * std::f32::consts::PI).sin()
-}
-
 /// A compact Material 3 tonal pill with a slim progress track, centered in
 /// the top bar between the brand and the account/control cluster. Its bounds
 /// are recorded at paint time: the job popup's ghost travels to them when
 /// "Continue in background" sinks the popup into this pill.
 pub(super) fn render_background_pill(
     status: &BackgroundStatus,
-    gulp: f32,
     now_ms: f64,
     pill_bounds: &Arc<Mutex<Option<Bounds<Pixels>>>>,
     cx: &mut Context<JavaClientView>,
 ) -> impl IntoElement {
     const TRACK_W: f32 = 180.0;
-    // The gulp warms the container toward the primary one for a moment.
-    let (calm, warm) = (color(ColorRole::SECONDARY_CONTAINER), color(ColorRole::PRIMARY_CONTAINER));
-    let mix = |a: f32, b: f32| a + (b - a) * gulp;
-    let container = Rgba {
-        r: mix(calm.r, warm.r),
-        g: mix(calm.g, warm.g),
-        b: mix(calm.b, warm.b),
-        a: calm.a,
-    };
+    // The pill keeps one colour. When the popup landed in it the container
+    // used to warm and the glyph to turn half a round; the owner wants the
+    // glyph still, so the gulp is gone altogether.
+    let container = color(ColorRole::SECONDARY_CONTAINER);
     let recording = Arc::clone(pill_bounds);
     let fraction = status.fraction.clamp(0.0, 1.0);
     let pct = (fraction * 100.0).floor() as u32;
@@ -162,8 +143,8 @@ pub(super) fn render_background_pill(
                 .items_center()
                 .gap(sx(8.0))
                 .child(
-                    role_icon("download", 16.0, ColorRole::ON_SECONDARY_CONTAINER)
-                        .rotate(gulp * std::f32::consts::PI),
+                    // Still: the glyph does not turn when the popup lands.
+                    role_icon("download", 16.0, ColorRole::ON_SECONDARY_CONTAINER),
                 )
                 .child(
                     m3_type(div().flex_1().min_w_0().truncate(), TypeRole::LabelMedium)
@@ -213,21 +194,4 @@ fn preparing_fraction(steps: &[PreparingStep]) -> f32 {
         })
         .sum();
     (sum / steps.len() as f32).clamp(0.0, 1.0)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{pill_gulp, PILL_GULP_MS};
-
-    /// The gulp is a single smooth bump: nothing outside its window, its
-    /// peak in the middle, lower on either side.
-    #[test]
-    fn the_pill_gulps_once_and_settles() {
-        assert_eq!(pill_gulp(-1.0), 0.0);
-        assert_eq!(pill_gulp(PILL_GULP_MS + 1.0), 0.0);
-        let peak = pill_gulp(PILL_GULP_MS / 2.0);
-        assert!((peak - 1.0).abs() < 1e-6, "{peak}");
-        assert!(pill_gulp(PILL_GULP_MS * 0.25) < peak);
-        assert!(pill_gulp(PILL_GULP_MS * 0.75) < peak);
-    }
 }

@@ -161,9 +161,17 @@ impl JavaClientView {
             dialog.into_any_element()
         };
         // The wrapper is exactly the surface's size, so the canvas inside
-        // records the popup's bounds for the sinking ghost.
+        // records the popup's bounds at its own place: the sinking ghost
+        // starts from them, and the rising window grows towards them. It
+        // records whenever the popup itself is mounted — open, or rising,
+        // where the popup sits exactly where the plain layer puts it (see
+        // `reveal_between`) — and never while the ghost travels. So the
+        // window grows towards the popup as it is now, even when its
+        // content changed while it sat in the pill (a question, the Build
+        // Status panel), and the hand-over has no jump.
         let tracked = div()
             .relative()
+            .debug_selector(|| "rust-job-surface".into())
             .child(surface)
             .child(canvas(
                 move |bounds, _, _| {
@@ -268,8 +276,9 @@ impl JavaClientView {
         let y = between(f32::from(dialog.origin.y), f32::from(pill.origin.y));
         let w = between(f32::from(dialog.size.width), f32::from(pill.size.width));
         let h = between(f32::from(dialog.size.height), f32::from(pill.size.height));
-        // The popup's 28 px corners become the pill's 18 px.
-        let radius = between(28.0f32, 18.0f32);
+        // The popup's 28 px corners become the pill's (18 px at the UI's
+        // scale).
+        let radius = between(28.0f32, f32::from(sx(18.0)));
         // Sinking: solid until the last stretch, then into the pill.
         let (opacity, scrim) = (1.0 - ((u - 0.65) / 0.35).clamp(0.0, 1.0), 1.0 - u);
         div()
@@ -288,6 +297,7 @@ impl JavaClientView {
                     .top(px(y))
                     .w(px(w))
                     .h(px(h))
+                    .debug_selector(|| "rust-job-ghost".into())
                     .rounded(px(radius))
                     .bg(color(ColorRole::SURFACE_CONTAINER_HIGH))
                     .border_1()

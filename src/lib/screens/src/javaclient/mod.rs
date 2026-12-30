@@ -639,8 +639,6 @@ pub struct JavaClientView {
     job_dialog_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
     /// The top-bar pill's bounds, recorded at paint: the ghost lands here.
     job_pill_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
-    /// When the popup last landed in the pill — its gulp counts from here.
-    pill_gulp_ms: Option<f64>,
     /// What the last frame showed of the console on screen: the line
     /// count it drew. The slow clock compares the console's count against
     /// it and wakes the client for a frame when a line arrived.
@@ -1174,7 +1172,6 @@ impl JavaClientView {
             instances_bg: home_bg::HomeBackground::new(0x5EED_BEEF & 0xFFFF, now),
             job_dialog_bounds: Arc::default(),
             job_pill_bounds: Arc::default(),
-            pill_gulp_ms: None,
             console_seen: None,
             // The Home hero + footer land bouncy (M3E expressive damping
             // 0.65): a visible overshoot, not just a settle.
@@ -1897,19 +1894,7 @@ impl JavaClientView {
                 animating = true;
             }
             if matches!(job.phase, JobPhase::Sinking | JobPhase::Rising) {
-                if job.settle(now) {
-                    // Landed in the pill: it gulps once.
-                    if job.phase == JobPhase::Background {
-                        self.pill_gulp_ms = Some(now);
-                    }
-                }
-                animating = true;
-            }
-        }
-        if let Some(since) = self.pill_gulp_ms {
-            if now_ms - since > background_progress::PILL_GULP_MS {
-                self.pill_gulp_ms = None;
-            } else {
+                job.settle(now);
                 animating = true;
             }
         }
@@ -2151,11 +2136,9 @@ impl JavaClientView {
         // QoL 1: a running background download/prepare shows its live status
         // in the empty center of the top bar; a click re-opens its dialog.
         let now_ms = self.now_ms();
-        let gulp_ms = self.pill_gulp_ms;
-        let gulp = gulp_ms.map_or(0.0, |since| background_progress::pill_gulp(now_ms - since));
         let pill = self
             .background_status()
-            .map(|status| background_progress::render_background_pill(&status, gulp, now_ms, &self.job_pill_bounds, cx));
+            .map(|status| background_progress::render_background_pill(&status, now_ms, &self.job_pill_bounds, cx));
         let title_content = div()
             .flex()
             .flex_row()
