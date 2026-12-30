@@ -1,0 +1,18 @@
+[package]
+name = "folamc-glbridge"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+license = "LicenseRef-Proprietary"
+description = "FolaMC GL bridge: the EGL window host and the GLFW-compatible event surface the mobile Java engine's LWJGL component expects"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+# Zero dependencies on purpose: the bridge loads libEGL and libandroid at
+# run time through dlopen, so the same source compiles and is unit-tested
+# on a desktop host and links into the Android engine library unchanged.
+[dependencies]
+
+[workspace]
