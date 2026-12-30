@@ -4,6 +4,7 @@
 
 use crate::scale::sx;
 use super::rust_job::{step_rows_at, ActivityKind, JobKind, JobPhase, JobProgress, JobStep, Question, RustJob};
+use super::preparing::{reveal_between, stops_presses};
 use super::*;
 use gpui_kit::component::scroll::ScrollableElement;
 
@@ -195,7 +196,7 @@ impl JavaClientView {
     /// popup's own bounds and the plain layer takes over without a seam.
     fn rising_surface(&self, popup: AnyElement, viewport: Size<Pixels>) -> AnyElement {
         let Some(job) = self.rust_job.as_ref() else {
-            return popup;
+            return stops_presses(div()).child(popup).into_any_element();
         };
         let (dialog, pill) = match (
             self.job_dialog_bounds.lock().ok().and_then(|b| *b),
@@ -203,52 +204,24 @@ impl JavaClientView {
         ) {
             (Some(dialog), Some(pill)) => (dialog, pill),
             // Never drawn at its own bounds in this session: nothing to
-            // grow towards; the popup is simply there.
-            _ => return popup,
+            // grow towards; the popup is simply there (a plain surface, so
+            // it stops its own presses).
+            _ => return stops_presses(div()).child(popup).into_any_element(),
         };
-        // The spring's raw value: it travels past 0 as it lands (the
-        // bounce), and the window grows a touch past the popup then.
-        let u = job.phase_t.value;
-        let between = |a: f32, b: f32| a + (b - a) * u;
-        let (x, y) = (
-            between(f32::from(dialog.origin.x), f32::from(pill.origin.x)),
-            between(f32::from(dialog.origin.y), f32::from(pill.origin.y)),
-        );
-        let (w, h) = (
-            between(f32::from(dialog.size.width), f32::from(pill.size.width)).max(0.0),
-            between(f32::from(dialog.size.height), f32::from(pill.size.height)).max(0.0),
-        );
-        let radius = between(28.0f32, 18.0f32).max(0.0);
-        let shown = ((1.0 - u) / 0.5).clamp(0.0, 1.0);
-        div()
-            .absolute()
-            .left(px(x))
-            .top(px(y))
-            .w(px(w))
-            .h(px(h))
-            .rounded(px(radius))
-            .overflow_hidden()
-            .debug_selector(|| "rust-job-reveal".into())
-            .bg(color(ColorRole::SURFACE_CONTAINER_HIGH))
-            .border_1()
-            .border_color(color(ColorRole::OUTLINE_VARIANT))
-            .child(
-                // The popup, placed exactly where the plain layer places it
-                // (centred in the window): the window-sized box is offset
-                // back by the reveal window's own position.
-                div()
-                    .absolute()
-                    .left(px(-x))
-                    .top(px(-y))
-                    .w(viewport.width)
-                    .h(viewport.height)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .opacity(shown)
-                    .child(popup),
-            )
-            .into_any_element()
+        // The spring's raw value, turned into the travel (0 at the pill, 1
+        // at the popup): it goes past 1 as it lands (the bounce), and the
+        // window grows a touch past the popup then. The pill's corner is
+        // scaled with the UI; the kit dialog's is a fixed 28 px.
+        let u = 1.0 - job.phase_t.value;
+        reveal_between(
+            pill,
+            dialog,
+            u,
+            viewport,
+            f32::from(sx(18.0)),
+            28.0,
+            stops_presses(div()).child(popup).into_any_element(),
+        )
     }
 
     /// Toggle the right-hand Build Status panel for the active job. The

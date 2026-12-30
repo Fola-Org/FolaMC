@@ -2232,6 +2232,17 @@ impl JavaClientView {
                 MouseButton::Left,
                 cx.listener(move |this, _: &MouseDownEvent, _, cx| close(this, cx)),
             );
+        // While a travel runs (`enter` is false) the surface wrapper spans
+        // the window: an absolute child places itself against its parent,
+        // and a wrapper whose only child was the absolute reveal laid out as
+        // a 0×0 box in the centre of the window — so the pill's dialog landed
+        // at the window's centre plus its offset, and jumped to its place
+        // when the plain layer took over. A wrapper that spans the window
+        // must not swallow the scrim's clicks, so it stops nothing itself:
+        // the surface stops the press where it is (`reveal_between` does,
+        // and so must any other surface given here). A plain surface is
+        // centred in it exactly as the entering layer centres it.
+        let spans_window = !enter;
         div()
             .absolute()
             .size_full()
@@ -2249,10 +2260,11 @@ impl JavaClientView {
             .child(scrim)
             .child(
                 div()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_move(|_, _, cx| cx.stop_propagation())
+                    .when(spans_window, |el| el.absolute().inset_0())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(!spans_window, stops_presses)
                     .with_animation(enter_id, rise, move |el, d| {
                         if enter {
                             el.opacity(d.clamp(0.0, 1.0)).mt(px(28.0 * (1.0 - d)))
@@ -2264,6 +2276,87 @@ impl JavaClientView {
             )
             .into_any_element()
     }
+}
+
+/// A dialog surface's press handling: a press inside the dialog never
+/// reaches the scrim behind it (the context-menu layer's fix). Only the
+/// box that is exactly the surface's size may carry it — a box that spans
+/// the window would close the dialog on every click.
+pub(crate) fn stops_presses(el: Div) -> Div {
+    el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_move(|_, _, cx| cx.stop_propagation())
+}
+
+/// One morph primitive for every dialog travel: the window that shows
+/// `content` where the travel has got to between two rectangles. `u` is
+/// the travel: 0 at `from`, 1 at `to`. Give it raw — the bouncy spring
+/// goes past 1 (or below 0), and the window grows past `to` and settles
+/// back: that is the bounce.
+///
+/// The window is an absolute box whose left, top, width, height and corner
+/// are each `a + (b - a) · u`, clipped, carrying the popup's surface
+/// colour and edge, so it reads as the smaller rect unfolding into the
+/// content. `content` is laid out once, at its final size, centred in a
+/// window-sized box that is offset back by the window's own place (so it
+/// sits exactly where the plain layer puts it and never moves or re-lays
+/// out while the window grows); its opacity follows `u`: nothing until the
+/// travel is half done, all of it at `to`.
+///
+/// The caller must mount the result in a box that spans the window — the
+/// window places itself against its parent — and must not wrap it in any
+/// other box: [`JavaClientView::dialog_layer_with`] with `enter = false`
+/// is that box. The window stops presses on itself.
+pub(crate) fn reveal_between(
+    from: Bounds<Pixels>,
+    to: Bounds<Pixels>,
+    u: f32,
+    viewport: Size<Pixels>,
+    radius_from: f32,
+    radius_to: f32,
+    content: AnyElement,
+) -> AnyElement {
+    let between = |a: f32, b: f32| a + (b - a) * u;
+    let (x, y) = (
+        between(f32::from(from.origin.x), f32::from(to.origin.x)),
+        between(f32::from(from.origin.y), f32::from(to.origin.y)),
+    );
+    let (w, h) = (
+        between(f32::from(from.size.width), f32::from(to.size.width)).max(0.0),
+        between(f32::from(from.size.height), f32::from(to.size.height)).max(0.0),
+    );
+    let radius = between(radius_from, radius_to).max(0.0);
+    let shown = (u / 0.5).clamp(0.0, 1.0);
+    stops_presses(div())
+        .absolute()
+        .left(px(x))
+        .top(px(y))
+        .w(px(w))
+        .h(px(h))
+        .rounded(px(radius))
+        .overflow_hidden()
+        .debug_selector(|| "dialog-reveal".into())
+        .bg(color(ColorRole::SURFACE_CONTAINER_HIGH))
+        .border_1()
+        .border_color(color(ColorRole::OUTLINE_VARIANT))
+        .child(
+            // The content, placed exactly where the plain layer places it
+            // (centred in the window): the window-sized box is offset back
+            // by the reveal window's own position.
+            div()
+                .absolute()
+                .left(px(-x))
+                .top(px(-y))
+                .w(viewport.width)
+                .h(viewport.height)
+                .flex()
+                .items_center()
+                .justify_center()
+                .opacity(shown)
+                .child(content),
+        )
+        .into_any_element()
 }
 
 pub(super) fn menu_enter(id: impl Into<ElementId>, child: impl IntoElement) -> AnyElement {

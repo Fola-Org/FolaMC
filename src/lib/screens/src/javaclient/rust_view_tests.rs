@@ -182,21 +182,40 @@ fn a_popup_rises_out_of_the_pill_mounted_from_the_first_frame(cx: &mut TestAppCo
         assert!(job.dialog_shown(), "the popup is mounted from the first frame of the rise");
     });
     draw(cx);
-    let reveal = cx.debug_bounds("rust-job-reveal").expect("the revealing window is on screen");
+    let reveal = cx.debug_bounds("dialog-reveal").expect("the revealing window is on screen");
     let grew = f32::from(reveal.size.width) >= f32::from(pill.size.width);
     let not_yet = f32::from(reveal.size.width) <= f32::from(popup.size.width) + 48.0;
     assert!(grew && not_yet, "the window {reveal:?} between the pill {pill:?} and the popup {popup:?}");
-
+    // The window is where the travel says, in window coordinates: on the
+    // line from the pill's origin to the popup's, at the spring's value.
+    // (It used to land at the window's centre plus that offset.)
+    let mut checked = 0;
     for _ in 0..120 {
         draw(cx);
         std::thread::sleep(Duration::from_millis(16));
+        let u = view.read_with(cx, |view, _| 1.0 - view.rust_job.as_ref().unwrap().phase_t.value);
+        if !(0.1..0.9).contains(&u) {
+            continue;
+        }
+        let Some(reveal) = cx.debug_bounds("dialog-reveal") else {
+            continue;
+        };
+        let expected = point(
+            pill.origin.x + (popup.origin.x - pill.origin.x) * u,
+            pill.origin.y + (popup.origin.y - pill.origin.y) * u,
+        );
+        let (dx, dy) = (f32::from(reveal.origin.x - expected.x).abs(), f32::from(reveal.origin.y - expected.y).abs());
+        let off = dx.max(dy);
+        assert!(off <= 1.0, "u {u}: the window {reveal:?} is {off} px off its place {expected:?}");
+        checked += 1;
     }
+    assert!(checked >= 3, "the rise was followed mid-flight ({checked} frames)");
     view.read_with(cx, |view, _| {
         let job = view.rust_job.as_ref().unwrap();
         assert_eq!(job.phase, JobPhase::Open, "the rise came home");
         assert!(job.dialog_shown());
     });
-    assert!(cx.debug_bounds("rust-job-reveal").is_none(), "the plain popup took over");
+    assert!(cx.debug_bounds("dialog-reveal").is_none(), "the plain popup took over");
 }
 
 #[gpui_kit::test]
