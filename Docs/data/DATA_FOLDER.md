@@ -117,6 +117,31 @@ native builds and the builder. Its clean-up only removes prepared files that
 no instance or installed engine needs, and native builds for engine versions
 that no instance plays.
 
+### Android: the engine is an app in the launcher's private storage
+
+Android runs no program that was downloaded, so on Android the Horizon
+engine is not `horizon-client` and `horizon-prepare` but an app the launcher
+installs, and a build is the app's APK. Android also refuses to install an
+app from public shared storage (or from any folder another app can write
+to), so the engine is never kept under `FolaMCData`: it lives in the
+launcher's own storage, outside the tree above.
+
+```
+<private home>/engine/horizon/
+└── <engine version>/                 e.g. nightly-2026-12-25-0342a42
+    ├── horizon-android-arm64.apk       The engine app, checked against the signed SHA256SUMS
+    └── research-lock.json              The Minecraft version the build plays
+```
+
+`<private home>` is `FOLAMC_PRIVATE_HOME` (the Android app sets it to its
+`getFilesDir()`); without it the data folder is used, which is what the
+tests do. The builds are listed from `Fola-Org/horizon-android` (Horizon's
+own repository everywhere else) under the same nightly names, and are
+checked the same way (`SHA256SUMS` signed for the channel and for the
+version); `FOLAMC_HORIZON_EXTRA_KEY` can name one more release key for a
+build Fola-Org signs with its own key. Settings ▸ Rust engine shows and
+removes these builds like the desktop's.
+
 ## `launcher.conf`
 
 INI-style flat file that controls startup routing.

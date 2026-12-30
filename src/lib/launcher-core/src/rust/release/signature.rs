@@ -16,6 +16,11 @@ fn verifying_key(key: &str) -> Option<VerifyingKey> {
     VerifyingKey::from_bytes(&bytes).ok()
 }
 
+/// Is `text` a release key, in the format of [`RELEASE_KEYS`]?
+pub(crate) fn is_key(text: &str) -> bool {
+    verifying_key(text).is_some()
+}
+
 /// Is `sums` signed for `tag`? `signatures` holds one base64 signature per
 /// line; one line by one of `keys` is enough.
 pub(crate) fn is_signed(sums: &[u8], signatures: &[u8], tag: &str, keys: &[String]) -> bool {

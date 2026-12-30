@@ -4,6 +4,11 @@
 //! tag `nightly`, the last week's under `nightly-<date>`. FolaMC names a build
 //! `nightly-<date>-<commit>`, so the name stays the same when the tag moves on.
 //! Every call here blocks: use a background executor.
+//!
+//! Android runs no program that was downloaded, so there the engine is an app
+//! the launcher installs: a build is its APK, listed from
+//! [`ANDROID_REPOSITORY`] under the same names and signatures, and kept in the
+//! launcher's own storage (see [`Engine::android_apk`]).
 
 pub(crate) mod fetch;
 pub(crate) mod signature;
@@ -20,6 +25,20 @@ use fetch::{check_cancelled, Checksum};
 
 const GITHUB_API: &str = "https://api.github.com";
 const REPOSITORY: &str = "horizon-rust/horizon";
+/// Where FolaMC publishes Horizon's Android builds until Horizon publishes
+/// its own: the same nightlies, titles and signatures, with the engine app's
+/// APK in place of the archive.
+pub const ANDROID_REPOSITORY: &str = "Fola-Org/horizon-android";
+/// One more release key, in the format of [`signature::RELEASE_KEYS`], named
+/// by the environment. It exists so that a Fola-Org-published Android build
+/// can be signed with a Fola-Org key until Horizon publishes Android builds
+/// itself.
+const EXTRA_KEY: &str = "FOLAMC_HORIZON_EXTRA_KEY";
+/// The engine app's APK: the build Android installs.
+const ANDROID_APK: &str = "horizon-android-arm64.apk";
+/// Is this the Android build of the launcher? Its engine is an installed app
+/// and not a set of programs.
+const IS_ANDROID: bool = cfg!(target_os = "android");
 const CHANNEL: &str = "nightly";
 const RELEASES_PER_PAGE: usize = 100;
 /// Launcher and SDK releases sit between the nightlies: a week of them fits.
@@ -85,14 +104,25 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// The game.
+    /// The game. Android has no such program — its engine is an installed
+    /// app ([`Self::android_apk`]) that Android runs, not a file the launcher
+    /// starts — so the path named here is never a file there.
     pub fn client(&self) -> PathBuf {
         self.program("horizon-client")
     }
 
-    /// The program that prepares the game's resources.
+    /// The program that prepares the game's resources. Like [`Self::client`],
+    /// it is not a file on Android, where the app does that work.
     pub fn preparer(&self) -> PathBuf {
         self.program("horizon-prepare")
+    }
+
+    /// The APK of the engine's app, when this is a whole Android build (its
+    /// APK and the build's lock file are both there); `None` for a desktop
+    /// build. Android runs no downloaded program, so the engine is an app the
+    /// launcher installs from this file.
+    pub fn android_apk(&self) -> Option<PathBuf> {
+        self.is_whole_as(true).then(|| self.dir.join(ANDROID_APK))
     }
 
     /// The Minecraft version the build plays, from its lock file.
@@ -113,10 +143,26 @@ impl Engine {
             .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
     }
 
+    /// The files a whole build is made of: the lock file and, on Android,
+    /// the engine app's APK, elsewhere the two programs.
+    fn parts(&self, android: bool) -> Vec<PathBuf> {
+        let mut parts = vec![self.lock_file()];
+        if android {
+            parts.push(self.dir.join(ANDROID_APK));
+        } else {
+            parts.extend([self.client(), self.preparer()]);
+        }
+        parts
+    }
+
+    /// Are all the files of a build there, for Android (`android`) or for a
+    /// desktop?
+    fn is_whole_as(&self, android: bool) -> bool {
+        self.parts(android).iter().all(|path| path.is_file())
+    }
+
     fn is_whole(&self) -> bool {
-        [self.client(), self.preparer(), self.lock_file()]
-            .iter()
-            .all(|path| path.is_file())
+        self.is_whole_as(IS_ANDROID)
     }
 }
 
@@ -146,17 +192,26 @@ pub fn minecraft_version_in_lock(lock: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Read the lock file of the build at `commit` from the repository and
-/// name the Minecraft version it plays. Blocks: use a background executor.
-pub fn fetch_minecraft_version(commit: &str, cancel: &AtomicBool) -> Result<String> {
+/// The lock file of the build at `commit`, read from the repository: its
+/// bytes, for a build that is installed without being unpacked, and the
+/// Minecraft version it names.
+fn fetch_lock(commit: &str, cancel: &AtomicBool) -> Result<(Vec<u8>, String)> {
     if !is_folder_name(commit) {
         bail!("not a commit: {commit:?}");
     }
+    let unreadable = || format!("the {LOCK_FILE} of {commit}");
     let bytes = fetch::to_memory(&lock_url(commit), MAX_LOCK_BYTES, cancel)?;
-    let lock: Value = serde_json::from_slice(&bytes)
-        .with_context(|| format!("the {LOCK_FILE} of {commit} is not JSON"))?;
-    minecraft_version_in_lock(&lock)
-        .with_context(|| format!("the {LOCK_FILE} of {commit} names no Minecraft version"))
+    let lock: Value =
+        serde_json::from_slice(&bytes).with_context(|| format!("{} is not JSON", unreadable()))?;
+    let minecraft = minecraft_version_in_lock(&lock)
+        .with_context(|| format!("{} names no Minecraft version", unreadable()))?;
+    Ok((bytes, minecraft))
+}
+
+/// Read the lock file of the build at `commit` from the repository and
+/// name the Minecraft version it plays. Blocks: use a background executor.
+pub fn fetch_minecraft_version(commit: &str, cancel: &AtomicBool) -> Result<String> {
+    fetch_lock(commit, cancel).map(|(_, minecraft)| minecraft)
 }
 
 /// `.../launcher/rust/html/horizon/lock-cache.json` — the Minecraft versions
@@ -225,7 +280,43 @@ pub struct ReleaseSource {
 
 impl Default for ReleaseSource {
     fn default() -> Self {
-        Self::custom(GITHUB_API, &signature::RELEASE_KEYS)
+        Self {
+            api: GITHUB_API.to_string(),
+            keys: release_keys(std::env::var(EXTRA_KEY).ok().as_deref()),
+        }
+    }
+}
+
+/// Horizon's release keys and, when it is a key, the extra one named by
+/// `extra` ([`EXTRA_KEY`]); one that is not a key is not trusted.
+fn release_keys(extra: Option<&str>) -> Vec<String> {
+    let mut keys: Vec<String> = signature::RELEASE_KEYS.iter().map(|key| key.to_string()).collect();
+    match extra {
+        Some(extra) if signature::is_key(extra) => keys.push(extra.to_string()),
+        Some(_) => tracing::warn!("{EXTRA_KEY} is not a release key, so it is not trusted."),
+        None => {}
+    }
+    keys
+}
+
+/// The repository the default source lists: Horizon's, or on Android the one
+/// FolaMC publishes Android builds in.
+fn repository() -> &'static str {
+    if IS_ANDROID {
+        ANDROID_REPOSITORY
+    } else {
+        REPOSITORY
+    }
+}
+
+/// The folder of the installed builds, one folder per version. Android
+/// installs an app only from the launcher's own storage, so there the builds
+/// are not in the public download folder.
+pub(crate) fn engine_root() -> Result<PathBuf> {
+    if IS_ANDROID {
+        config::android_engine_root()
+    } else {
+        config::horizon_download_dir()
     }
 }
 
@@ -246,7 +337,7 @@ pub fn install_engine(
 
 /// Every installed build, newest first.
 pub fn installed_engines() -> Result<Vec<Engine>> {
-    let root = config::horizon_download_dir()?;
+    let root = engine_root()?;
     let entries = match std::fs::read_dir(&root) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -279,7 +370,7 @@ fn default_version(listed: Result<Option<String>>, installed: Option<String>) ->
 
 /// The installed build named `version`, if there is one.
 pub fn installed_engine(version: &str) -> Result<Option<Engine>> {
-    Ok(installed_in(&config::horizon_download_dir()?, version))
+    Ok(installed_in(&engine_root()?, version))
 }
 
 fn installed_in(root: &Path, version: &str) -> Option<Engine> {
@@ -300,7 +391,8 @@ pub(crate) fn is_folder_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
-/// The release archive for a platform, as `std::env::consts` names it.
+/// The release archive for a platform, as `std::env::consts` names it. On
+/// Android it is the engine app's APK.
 fn archive_name(os: &str, arch: &str) -> Result<&'static str> {
     Ok(match (os, arch) {
         ("windows", "x86_64") => "horizon-windows-x64.zip",
@@ -308,6 +400,7 @@ fn archive_name(os: &str, arch: &str) -> Result<&'static str> {
         ("linux", "x86_64") => "horizon-linux-x86_64.tar.gz",
         ("macos", "aarch64") => "horizon-macos-arm64.zip",
         ("macos", "x86_64") => "horizon-macos-x64.zip",
+        ("android", "aarch64") => ANDROID_APK,
         _ => bail!("Horizon has no build for this computer ({os} {arch})."),
     })
 }
@@ -382,10 +475,11 @@ impl ReleaseSource {
     /// [`list_engine_releases`] from this source.
     pub fn list(&self, cancel: &AtomicBool) -> Result<Vec<EngineRelease>> {
         let archive = archive_name(std::env::consts::OS, std::env::consts::ARCH)?;
+        let repository = repository();
         let mut releases: Vec<Value> = Vec::new();
         for page in 1..=MAX_PAGES {
             let url = format!(
-                "{}/repos/{REPOSITORY}/releases?per_page={RELEASES_PER_PAGE}&page={page}",
+                "{}/repos/{repository}/releases?per_page={RELEASES_PER_PAGE}&page={page}",
                 self.api
             );
             let body = fetch::to_memory(&url, MAX_LIST_BYTES, cancel)
@@ -415,7 +509,7 @@ impl ReleaseSource {
             return Ok(engine);
         }
         let sha256 = self.signed_sha256(release, cancel)?;
-        let root = config::horizon_download_dir()?;
+        let root = engine_root()?;
         let staging = TempFolder::new(&root)?;
         let archive = staging.path().join(&release.archive.name);
         fetch::to_file(
@@ -427,8 +521,15 @@ impl ReleaseSource {
             cancel,
         )
         .with_context(|| format!("Could not download Horizon {}", release.version))?;
-        let unpacked = unpack(&archive, &staging.path().join("unpacked"))
-            .with_context(|| format!("Could not unpack Horizon {}", release.version))?;
+        let unpacked = staging.path().join("unpacked");
+        if IS_ANDROID {
+            stage_android(release, &archive, &unpacked, cancel).with_context(|| {
+                format!("Could not prepare Horizon {} for installation", release.version)
+            })?;
+        } else {
+            unpack(&archive, &unpacked)
+                .with_context(|| format!("Could not unpack Horizon {}", release.version))?;
+        }
         check_cancelled(cancel)?;
         publish(&root, &release.version, &unpacked)
     }
@@ -505,6 +606,23 @@ fn make_programs_executable(_dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Put a verified Android build in `dir`: the APK as it was downloaded and
+/// the build's lock file, read from the repository at the build's commit
+/// since the APK is not unpacked. Nothing is made executable — Android runs
+/// no downloaded program; it installs the app from the APK.
+fn stage_android(
+    release: &EngineRelease,
+    archive: &Path,
+    dir: &Path,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let unreadable = || format!("Could not read the {LOCK_FILE} of Horizon {}", release.version);
+    let (lock, _) = fetch_lock(&release.commit, cancel).with_context(unreadable)?;
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(dir.join(LOCK_FILE), lock)?;
+    rename(archive, &dir.join(ANDROID_APK))
+}
+
 /// Move a finished `unpacked` build to its place under `root`.
 fn publish(root: &Path, version: &str, unpacked: &Path) -> Result<Engine> {
     let staged = Engine {
@@ -512,14 +630,15 @@ fn publish(root: &Path, version: &str, unpacked: &Path) -> Result<Engine> {
         dir: unpacked.to_path_buf(),
     };
     if !staged.is_whole() {
-        bail!("The download of Horizon {version} lacks programs it needs.");
+        let missing = if IS_ANDROID { "the app it needs" } else { "programs it needs" };
+        bail!("The download of Horizon {version} lacks {missing}.");
     }
     if let Some(engine) = installed_in(root, version) {
         return Ok(engine);
     }
     let dir = root.join(version);
     if dir.exists() {
-        // Damaged: a program is gone, so it no longer counts as installed.
+        // Damaged: a file of the build is gone, so it no longer counts as installed.
         std::fs::remove_dir_all(&dir)
             .with_context(|| format!("removing the damaged {}", dir.display()))?;
     }
@@ -618,14 +737,72 @@ mod tests {
             ("linux", "x86_64", "horizon-linux-x86_64.tar.gz"),
             ("macos", "aarch64", "horizon-macos-arm64.zip"),
             ("macos", "x86_64", "horizon-macos-x64.zip"),
+            ("android", "aarch64", "horizon-android-arm64.apk"),
         ];
         for (os, arch, name) in names {
             assert_eq!(archive_name(os, arch).unwrap(), name);
         }
-        for (os, arch) in [("linux", "aarch64"), ("android", "aarch64"), ("windows", "x86")] {
+        for (os, arch) in [("linux", "aarch64"), ("android", "arm"), ("windows", "x86")] {
             let error = archive_name(os, arch).unwrap_err().to_string();
             assert!(error.contains("no build for this computer"), "{error}");
         }
+    }
+
+    /// An Android build is whole with the engine app's APK and the lock
+    /// file, and with nothing less; the desktop's programs make none.
+    #[test]
+    fn an_android_build_is_whole_with_its_apk_and_its_lock() {
+        let dir = std::env::temp_dir().join(format!("folamc-android-engine-{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let engine = Engine {
+            version: "nightly-2026-12-25-0342a42".to_string(),
+            dir: dir.clone(),
+        };
+        let (apk, lock) = (dir.join(ANDROID_APK), dir.join(LOCK_FILE));
+
+        assert!(!engine.is_whole_as(true));
+        assert_eq!(engine.android_apk(), None);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("horizon-client"), b"client").unwrap();
+        std::fs::write(dir.join("horizon-prepare"), b"prepare").unwrap();
+        assert!(!engine.is_whole_as(true), "the desktop's programs are no Android build");
+        std::fs::write(&lock, b"{}").unwrap();
+        assert!(!engine.is_whole_as(true));
+        assert_eq!(engine.android_apk(), None);
+
+        std::fs::write(&apk, b"apk").unwrap();
+
+        assert!(engine.is_whole_as(true));
+        assert_eq!(engine.android_apk(), Some(apk.clone()));
+        assert_eq!(engine.lock_file(), lock);
+        assert!(engine.is_whole_as(false), "the desktop's files are all there as well");
+
+        std::fs::remove_file(&apk).unwrap();
+        assert!(!engine.is_whole_as(true));
+        assert_eq!(engine.android_apk(), None);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The extra key joins Horizon's keys when it is a key, and is left out
+    /// when it is not one.
+    #[test]
+    fn the_extra_key_joins_horizons_keys_when_it_is_a_key() {
+        use base64::engine::general_purpose::STANDARD;
+        use base64::Engine as _;
+        use ed25519_dalek::SigningKey;
+
+        let horizon: Vec<String> =
+            signature::RELEASE_KEYS.iter().map(|key| key.to_string()).collect();
+        assert_eq!(release_keys(None), horizon);
+        assert_eq!(release_keys(Some("not a key")), horizon);
+
+        let key = STANDARD.encode(SigningKey::from_bytes(&[5; 32]).verifying_key().to_bytes());
+        let mut with_extra = horizon.clone();
+        with_extra.push(key.clone());
+        assert_eq!(release_keys(Some(key.as_str())), with_extra);
+        let short = &key[..key.len() - 4];
+        assert_eq!(release_keys(Some(short)), horizon, "a key is 32 bytes, no less");
     }
 
     #[test]

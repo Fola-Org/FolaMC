@@ -24,6 +24,9 @@
 //!             ├── LWJGL/<version>/  e.g. LWJGL/3.3.3/lwjgl-3.3.3.jar
 //!             └── com/mojang/...  e.g. com/mojang/minecraft/1.21.4/minecraft-1.21.4.jar
 //! ```
+//!
+//! Android keeps the Horizon engine outside this tree, in the launcher's
+//! own storage ([`android_engine_dir`]): an app is installed only from there.
 
 use anyhow::Result;
 use std::path::PathBuf;
@@ -54,6 +57,32 @@ pub fn horizon_dir() -> Result<PathBuf> {
 /// downloaded engine version.
 pub fn horizon_download_dir() -> Result<PathBuf> {
     Ok(horizon_dir()?.join("download"))
+}
+
+/// The launcher's own storage, which no other app can write:
+/// `FOLAMC_PRIVATE_HOME` when the host names it (the Android app sets it
+/// to its `getFilesDir()`), else the data folder.
+fn private_home() -> Result<PathBuf> {
+    match std::env::var("FOLAMC_PRIVATE_HOME") {
+        Ok(dir) if !dir.is_empty() => Ok(PathBuf::from(dir)),
+        _ => data::data_dir(),
+    }
+}
+
+/// `<private home>/engine/horizon` — the installed Horizon engines on
+/// Android, one folder per version. Android installs an app only from the
+/// app's own storage, never from the public data folder, so the engine is
+/// kept here and not in [`horizon_download_dir`].
+pub fn android_engine_root() -> Result<PathBuf> {
+    Ok(private_home()?.join("engine").join("horizon"))
+}
+
+/// `<private home>/engine/horizon/<version>` — an installed Horizon engine
+/// on Android: `horizon-android-arm64.apk` (the engine app, which the
+/// launcher installs) and `research-lock.json`. The folder is only named
+/// here, never made.
+pub fn android_engine_dir(version: &str) -> Result<PathBuf> {
+    Ok(android_engine_root()?.join(version))
 }
 
 /// `.../folamc/launcher/rust/prepared/engine` — one folder per version,
@@ -215,4 +244,53 @@ pub fn asset_object_path(hash: &str) -> Result<PathBuf> {
 #[allow(dead_code)]
 pub fn asset_index_path(id: &str) -> Result<PathBuf> {
     Ok(assets_indexes_dir()?.join(format!("{id}.json")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VERSION: &str = "nightly-2026-12-25-0342a42";
+
+    /// Set `name` back to what it was before the test.
+    fn restore(name: &str, before: Option<std::ffi::OsString>) {
+        match before {
+            Some(value) => std::env::set_var(name, value),
+            None => std::env::remove_var(name),
+        }
+    }
+
+    /// The engine's folder is in the private home the host names, and in
+    /// the data folder when it names none; either way it is only named.
+    #[test]
+    fn the_android_engine_lives_in_the_private_home() {
+        let (private_before, data_before) = (
+            std::env::var_os("FOLAMC_PRIVATE_HOME"),
+            std::env::var_os("FOLAMC_HOME"),
+        );
+        let scratch = std::env::temp_dir().join(format!("folamc-config-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(&scratch).unwrap();
+        std::env::set_var("FOLAMC_HOME", &scratch);
+
+        std::env::remove_var("FOLAMC_PRIVATE_HOME");
+        let in_data = || data::data_dir().unwrap().join("engine").join("horizon").join(VERSION);
+        assert_eq!(android_engine_dir(VERSION).unwrap(), in_data());
+        assert_eq!(android_engine_root().unwrap(), in_data().parent().unwrap());
+
+        let private = scratch.join("private");
+        std::env::set_var("FOLAMC_PRIVATE_HOME", &private);
+        let in_private = private.join("engine").join("horizon").join(VERSION);
+        assert_eq!(android_engine_dir(VERSION).unwrap(), in_private);
+        assert_eq!(android_engine_root().unwrap(), in_private.parent().unwrap());
+        assert!(!private.exists(), "the folder is not made here");
+
+        // An empty value names nothing, so the data folder is used again.
+        std::env::set_var("FOLAMC_PRIVATE_HOME", "");
+        assert_eq!(android_engine_dir(VERSION).unwrap(), in_data());
+
+        restore("FOLAMC_PRIVATE_HOME", private_before);
+        restore("FOLAMC_HOME", data_before);
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
 }

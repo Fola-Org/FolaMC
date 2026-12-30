@@ -8,7 +8,7 @@ use std::time::SystemTime;
 
 use crate::config;
 use crate::java::instances::InstanceConfig;
-use crate::rust::release::{is_folder_name, rename, Engine};
+use crate::rust::release::{engine_root, is_folder_name, rename, Engine};
 use crate::rust::{native, prepare};
 
 const REMOVED: &str = ".removed";
@@ -73,7 +73,8 @@ impl StorageDirs {
         let native = native::NativeDirs::of_launcher()?;
         Ok(Self {
             instances: config::rust_instances_dir()?,
-            engines: config::horizon_download_dir()?,
+            // The folder the engine is installed into — on Android the launcher's own storage.
+            engines: engine_root()?,
             prepared: config::rust_prepared_engine_dir()?,
             natives: native.builds,
             builder: native.tools,
