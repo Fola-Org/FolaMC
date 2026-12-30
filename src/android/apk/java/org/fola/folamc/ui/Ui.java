@@ -132,6 +132,16 @@ public final class Ui {
         text.setEllipsize(android.text.TextUtils.TruncateAt.END);
     }
 
+    /** A chip row that scrolls sideways (no scrollbars) instead of
+     *  overflowing its card; the chips keep their natural sizes. */
+    public static android.widget.HorizontalScrollView chipsScroll(Context c, View row) {
+        android.widget.HorizontalScrollView scroll = new android.widget.HorizontalScrollView(c);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.addView(row, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return scroll;
+    }
+
     /** Clip a view to its rounded outline (the dialog card's corners). */
     public static void clipRounded(final View view, final int radiusPx) {
         view.setOutlineProvider(new android.view.ViewOutlineProvider() {

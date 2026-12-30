@@ -85,7 +85,7 @@ public final class LoginView extends ScrollView {
 
         FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
                 activity.getResources() == null ? ViewGroup.LayoutParams.MATCH_PARENT
-                        : Ui.dp(activity, profile.loginCardWidthDp()),
+                        : Ui.fitWidthPx(activity, profile.loginCardWidthDp(), 16),
                 ViewGroup.LayoutParams.WRAP_CONTENT);
         cardLp.gravity = Gravity.CENTER;
         wrapper.addView(card, cardLp);
@@ -126,7 +126,7 @@ public final class LoginView extends ScrollView {
         }
         int width = activity.getResources() == null
                 ? ViewGroup.LayoutParams.MATCH_PARENT
-                : Ui.dp(activity, profile.loginCardWidthDp());
+                : Ui.fitWidthPx(activity, profile.loginCardWidthDp(), 16);
         if (lp.width != width) {
             lp.width = width;
             card.setLayoutParams(lp);

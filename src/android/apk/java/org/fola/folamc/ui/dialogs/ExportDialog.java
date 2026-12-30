@@ -70,8 +70,11 @@ public final class ExportDialog extends Dialog implements Dialogs.Now {
         final FolaTheme.Spec theme = FolaApp.get().theme();
         LinearLayout root = Ui.column(activity, theme.background);
 
-        root.addView(Ui.text(activity, "Export " + instanceName, 20,
-                theme.onBackground, true), Ui.linear(
+        TextView title = Ui.text(activity, "Export " + instanceName, 20,
+                theme.onBackground, true);
+        // An instance name can be long: two lines, then an ellipsis.
+        Ui.lines(title, 2);
+        root.addView(title, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(Ui.text(activity,
                 "Pack the picked content into a file you can share or re-import.",
@@ -83,7 +86,7 @@ public final class ExportDialog extends Dialog implements Dialogs.Now {
         LinearLayout.LayoutParams formatLp = Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         Ui.margins(formatLp, activity, 0, 14, 0, 0);
-        root.addView(formatRow, formatLp);
+        root.addView(Ui.chipsScroll(activity, formatRow), formatLp);
         for (int i = 0; i < FORMATS.length; i++) {
             final int index = i;
             TextView chip = Ui.pill(activity, FORMATS[i],
@@ -182,11 +185,11 @@ public final class ExportDialog extends Dialog implements Dialogs.Now {
             }
         });
         actions.addView(cancel, new LinearLayout.LayoutParams(
-                Ui.dp(activity, 108), Ui.dp(activity, 46)));
+                0, Ui.dp(activity, 46), 1f));
         exportButton = Dialogs.pill(activity, "Export",
                 theme.primary, theme.onPrimary, 20);
         LinearLayout.LayoutParams exportLp = new LinearLayout.LayoutParams(
-                Ui.dp(activity, 108), Ui.dp(activity, 46));
+                0, Ui.dp(activity, 46), 1f);
         exportLp.leftMargin = Ui.dp(activity, 10);
         actions.addView(exportButton, exportLp);
         exportButton.setOnClickListener(new View.OnClickListener() {

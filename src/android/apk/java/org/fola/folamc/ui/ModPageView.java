@@ -154,8 +154,10 @@ public final class ModPageView extends FrameLayout {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         buildHeader();
+        // The three pickers scroll sideways as one row instead of
+        // overflowing the page.
         pickersRow = Ui.row(activity, 0);
-        body.addView(pickersRow, Ui.linear(
+        body.addView(Ui.chipsScroll(activity, pickersRow), Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         fileDetailSlot = Ui.column(activity, 0);
         body.addView(fileDetailSlot, Ui.linear(
@@ -637,8 +639,10 @@ public final class ModPageView extends FrameLayout {
         TextView install = ModeSelectView.pillButton(activity, "Install",
                 theme.primary, theme.onPrimary, 18);
         Ui.size(install, 13);
+        // Hugs its label (never wider than the row allows), 88dp at least.
+        install.setMinimumWidth(Ui.dp(activity, 88));
         LinearLayout.LayoutParams installLp = new LinearLayout.LayoutParams(
-                Ui.dp(activity, 104), Ui.dp(activity, 44));
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 44));
         installLp.leftMargin = Ui.dp(activity, 8);
         row.addView(install, installLp);
         install.setOnClickListener(new View.OnClickListener() {
@@ -723,22 +727,43 @@ public final class ModPageView extends FrameLayout {
                 label + ": " + (selectedOption < options.length && selectedOption >= 0
                         ? options[selectedOption] : "\u2014"),
                 13, theme.primary, true);
+        // "Version: <file label>" stays on one line inside a capped pill.
+        Ui.ellipsis(menu);
+        menu.setMaxWidth(Ui.dp(activity, 160));
         menu.setBackground(Ui.ripple(activity, theme.surfaceHighest, Ui.R_CHIP));
         menu.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 7),
                 Ui.dp(activity, 12), Ui.dp(activity, 7));
         menu.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                android.widget.PopupWindow popup = new android.widget.PopupWindow(
-                        menuList(options, selectedOption, onPick),
-                        Ui.dp(activity, profile.menuWidthDp(240)),
-                        ViewGroup.LayoutParams.WRAP_CONTENT, true);
-                popup.setBackgroundDrawable(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
-                popup.setOutsideTouchable(true);
-                popup.showAsDropDown(menu, 0, Ui.dp(activity, 4));
+                showMenuPopup(menu, options, selectedOption, onPick);
             }
         });
         return menu;
+    }
+
+    /**
+     * Up to 30 options in a card no taller than the window, closed the
+     * moment one is picked.
+     */
+    private void showMenuPopup(View anchor, final String[] options, int selectedOption,
+                               final ControlPick onPick) {
+        final FolaTheme.Spec theme = FolaApp.get().theme();
+        final android.widget.PopupWindow[] holder = new android.widget.PopupWindow[1];
+        android.widget.ScrollView list = org.fola.folamc.ui.dialogs.Dialogs.card(activity,
+                menuList(options, selectedOption, new ControlPick() {
+                    @Override
+                    public void onPick(int index) {
+                        holder[0].dismiss();
+                        onPick.onPick(index);
+                    }
+                }));
+        holder[0] = new android.widget.PopupWindow(list,
+                Ui.dp(activity, profile.menuWidthDp(240)),
+                ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        holder[0].setBackgroundDrawable(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
+        holder[0].setOutsideTouchable(true);
+        holder[0].showAsDropDown(anchor, 0, Ui.dp(activity, 4));
     }
 
     private LinearLayout menuList(final String[] options, int selectedOption,

@@ -138,7 +138,7 @@ public final class VersionPickerDialog extends Dialog implements Dialogs.Now {
             addFilter("Snapshots", showSnapshots);
             addFilter("Beta", showOldBeta);
             addFilter("Alpha", showOldAlpha);
-            root.addView(filterRow, Ui.linear(
+            root.addView(Ui.chipsScroll(activity, filterRow), Ui.linear(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
 

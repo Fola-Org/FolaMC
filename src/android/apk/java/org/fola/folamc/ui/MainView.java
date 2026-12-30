@@ -106,6 +106,7 @@ public final class MainView extends FrameLayout {
             return;
         }
         hideAccountMenu();
+        hideOverflowMenu();
         this.profile = newProfile;
         int keep = selected;
         if (homeTab != null) {
@@ -245,9 +246,10 @@ public final class MainView extends FrameLayout {
         bar.addView(icon, iconLp);
 
         TextView title = Ui.text(activity, "FolaMC", 18, theme.onBackground, true);
-        title.setSingleLine(true);
+        // The title takes the bar's spare width and clips at its end.
+        Ui.ellipsis(title);
         bar.addView(title, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView enginePill = Ui.pill(activity, "Java", theme.onSecondaryContainer,
                 theme.secondaryContainer);
@@ -265,10 +267,6 @@ public final class MainView extends FrameLayout {
             versionLp.leftMargin = Ui.dp(activity, 8);
             bar.addView(version, versionLp);
         }
-
-        // Spring the account chip + actions to the right.
-        View spring = new View(activity);
-        bar.addView(spring, new LinearLayout.LayoutParams(0, 1, 1f));
 
         final LinearLayout accountChip = buildAccountChip(theme);
         LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
@@ -305,40 +303,110 @@ public final class MainView extends FrameLayout {
                 }
             });
             Motion.press(moveBtn);
-        } else {
-            bar.addView(Ui.iconButton(activity, R.drawable.ic_swap_horiz,
-                    theme.onSurfaceVariant, "Move to Rust", new View.OnClickListener() {
+        }
+
+        if (profile.useNavigationRail()) {
+            bar.addView(Ui.iconButton(activity, R.drawable.ic_settings, theme.onSurfaceVariant,
+                    "Settings", new View.OnClickListener() {
                         @Override
                         public void onClick(View v) {
-                            if (host() != null) {
-                                host().showModeSelect();
-                            }
+                            openSettings(SettingsLayer.SECTION_PICKER);
                         }
                     }), new LinearLayout.LayoutParams(
                     Ui.dp(activity, 44), Ui.dp(activity, 44)));
+
+            // Logout — the desktop's last topbar action: sign out and fall
+            // back to the login screen (the account menu's Logout handler).
+            bar.addView(Ui.iconButton(activity, R.drawable.ic_logout, theme.onSurfaceVariant,
+                    "Logout", new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            onAccountMenu(3);
+                        }
+                    }), new LinearLayout.LayoutParams(
+                    Ui.dp(activity, 44), Ui.dp(activity, 44)));
+        } else {
+            // Phones: the three actions fold into one overflow button, so
+            // the title and the account chip always fit the bar and Logout
+            // can never be pushed off-screen.
+            final View more = Ui.iconButton(activity, R.drawable.ic_menu,
+                    theme.onSurfaceVariant, "More actions", new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            showOverflowMenu(v);
+                        }
+                    });
+            bar.addView(more, new LinearLayout.LayoutParams(
+                    Ui.dp(activity, 44), Ui.dp(activity, 44)));
         }
 
-        bar.addView(Ui.iconButton(activity, R.drawable.ic_settings, theme.onSurfaceVariant,
-                "Settings", new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        openSettings(SettingsLayer.SECTION_PICKER);
-                    }
-                }), new LinearLayout.LayoutParams(
-                Ui.dp(activity, 44), Ui.dp(activity, 44)));
+        return bar;
+    }
 
-        // Logout — the desktop's last topbar action: sign out and fall
-        // back to the login screen (the account menu's Logout handler).
-        bar.addView(Ui.iconButton(activity, R.drawable.ic_logout, theme.onSurfaceVariant,
-                "Logout", new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
+    /** The phone topbar's overflow: Move to Rust, Settings, Logout. */
+    private void showOverflowMenu(View anchor) {
+        final FolaTheme.Spec theme = FolaApp.get().theme();
+        final String[] labels = {"Move to Rust", "Settings", "Logout"};
+        final int[] icons = {R.drawable.ic_swap_horiz, R.drawable.ic_settings, R.drawable.ic_logout};
+        LinearLayout menu = Ui.column(activity, 0);
+        menu.setBackground(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
+        int pad = Ui.dp(activity, 8);
+        menu.setPadding(pad, pad, pad, pad);
+        for (int i = 0; i < labels.length; i++) {
+            final int index = i;
+            LinearLayout row = Ui.row(activity);
+            row.setPadding(pad, pad, pad, pad);
+            row.setBackground(Ui.ripple(activity, theme.surfaceHigh, Ui.R_ROW));
+            row.addView(Ui.icon(activity, icons[i],
+                    index == 2 ? theme.error : theme.onSurfaceVariant, 20));
+            TextView label = Ui.text(activity, labels[i], 14,
+                    index == 2 ? theme.error : theme.onBackground, true);
+            Ui.ellipsis(label);
+            LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            labelLp.leftMargin = Ui.dp(activity, 12);
+            row.addView(label, labelLp);
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    hideOverflowMenu();
+                    if (index == 0) {
+                        if (host() != null) {
+                            host().showModeSelect();
+                        }
+                    } else if (index == 1) {
+                        openSettings(SettingsLayer.SECTION_PICKER);
+                    } else {
                         onAccountMenu(3);
                     }
-                }), new LinearLayout.LayoutParams(
-                Ui.dp(activity, 44), Ui.dp(activity, 44)));
+                }
+            });
+            menu.addView(row, Ui.linear(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        int width = Ui.dp(activity, profile.menuWidthDp(220));
+        PopupWindow popup = new PopupWindow(menu, width,
+                ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        popup.setBackgroundDrawable(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
+        popup.setOutsideTouchable(true);
+        int[] pos = new int[2];
+        anchor.getLocationInWindow(pos);
+        popup.showAtLocation(this, Gravity.NO_GRAVITY,
+                Ui.clampPopupX(anchor, width, Ui.dp(activity, 8)),
+                pos[1] + anchor.getHeight() + Ui.dp(activity, 8));
+        if (!Motion.seen) {
+            Motion.springIn(menu);
+        }
+        overflowMenu = popup;
+    }
 
-        return bar;
+    private PopupWindow overflowMenu;
+
+    private void hideOverflowMenu() {
+        if (overflowMenu != null) {
+            overflowMenu.dismiss();
+            overflowMenu = null;
+        }
     }
 
     /** username + status dot + status label — the desktop account chip. */
@@ -373,6 +441,8 @@ public final class MainView extends FrameLayout {
         chip.addView(dot, dotLp);
 
         TextView status = Ui.text(activity, "", 12, theme.onSurfaceVariant, false);
+        Ui.ellipsis(status);
+        status.setMaxWidth(Ui.dp(activity, 120));
         if (wide) {
             LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -491,10 +561,16 @@ public final class MainView extends FrameLayout {
             row.setBackground(Ui.ripple(activity, FolaApp.get().theme().surfaceHigh, Ui.R_ROW));
 
             LinearLayout texts = Ui.column(activity, 0);
-            texts.addView(Ui.text(activity, labels.get(i), 14,
-                    FolaApp.get().theme().onBackground, true));
-            texts.addView(Ui.text(activity, subs[i], 12,
-                    FolaApp.get().theme().onSurfaceVariant, false));
+            TextView label = Ui.text(activity, labels.get(i), 14,
+                    FolaApp.get().theme().onBackground, true);
+            Ui.ellipsis(label);
+            texts.addView(label, Ui.linear(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            TextView sub = Ui.text(activity, subs[i], 12,
+                    FolaApp.get().theme().onSurfaceVariant, false);
+            Ui.ellipsis(sub);
+            texts.addView(sub, Ui.linear(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             row.addView(texts, new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             row.setOnClickListener(new View.OnClickListener() {

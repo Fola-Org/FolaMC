@@ -162,6 +162,9 @@ public final class SettingsLayer extends FrameLayout {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         barTitle.setPadding(Ui.dp(activity, 4), 0, 0, 0);
         statusLine = Ui.text(activity, "", 12, theme.onSurfaceVariant, false);
+        // One line, clipped at its end, and never wider than a share of the bar.
+        Ui.ellipsis(statusLine);
+        statusLine.setMaxWidth(Ui.dp(activity, 160));
         statusLine.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         bar.addView(statusLine, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -549,14 +552,21 @@ public final class SettingsLayer extends FrameLayout {
         line.addView(avatar, new LinearLayout.LayoutParams(
                 Ui.dp(activity, 44), Ui.dp(activity, 44)));
         LinearLayout who = Ui.column(activity, 0);
-        who.addView(Ui.text(activity, username, 16, theme.onBackground, true));
+        TextView nameView = Ui.text(activity, username, 16, theme.onBackground, true);
+        // The name yields to the status pill beside it, clipped at its end.
+        Ui.ellipsis(nameView);
+        who.addView(nameView, Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         who.addView(Ui.text(activity, kind, 12, theme.onSurfaceVariant, false));
         LinearLayout.LayoutParams whoLp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         whoLp.leftMargin = Ui.dp(activity, 12);
         line.addView(who, whoLp);
-        line.addView(Ui.pill(activity, accounts.optString("status", "Not signed in"),
-                theme.onSecondaryContainer, theme.secondaryContainer));
+        TextView statusPill = Ui.pill(activity, accounts.optString("status", "Not signed in"),
+                theme.onSecondaryContainer, theme.secondaryContainer);
+        statusPill.setMaxWidth(Ui.dp(activity, 140));
+        Ui.ellipsis(statusPill);
+        line.addView(statusPill);
         profile.addView(line, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         sectionBody.addView(profile);
@@ -583,7 +593,10 @@ public final class SettingsLayer extends FrameLayout {
             item.addView(initial, new LinearLayout.LayoutParams(
                     Ui.dp(activity, 36), Ui.dp(activity, 36)));
             LinearLayout texts = Ui.column(activity, 0);
-            texts.addView(Ui.text(activity, name, 14, theme.onBackground, false));
+            TextView savedName = Ui.text(activity, name, 14, theme.onBackground, false);
+            Ui.ellipsis(savedName);
+            texts.addView(savedName, Ui.linear(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             texts.addView(Ui.text(activity, account.optString("kind", ""),
                     12, theme.onSurfaceVariant, false));
             LinearLayout.LayoutParams textsLp = new LinearLayout.LayoutParams(
@@ -802,7 +815,7 @@ public final class SettingsLayer extends FrameLayout {
                 }
             });
         }
-        holder.addView(chips, Ui.linear(
+        holder.addView(Ui.chipsScroll(activity, chips), Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return holder;
     }
@@ -1376,9 +1389,6 @@ public final class SettingsLayer extends FrameLayout {
                 Ui.dp(activity, 12), Ui.dp(activity, 10));
         javaPathField.setSingleLine(true);
         javaPathField.setText(javaPath);
-        LinearLayout execRow = Ui.row(activity);
-        execRow.addView(javaPathField, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView detect = org.fola.folamc.ui.ModeSelectView.pillButton(activity,
                 "Detect", theme.secondaryContainer, theme.onSecondaryContainer, 18);
         detect.setPadding(Ui.dp(activity, 16), 0, Ui.dp(activity, 16), 0);
@@ -1388,10 +1398,6 @@ public final class SettingsLayer extends FrameLayout {
                 detectJava(0);
             }
         });
-        LinearLayout.LayoutParams detectLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 40));
-        detectLp.leftMargin = Ui.dp(activity, 8);
-        execRow.addView(detect, detectLp);
         TextView browse = org.fola.folamc.ui.ModeSelectView.pillButton(activity,
                 "Browse", theme.secondaryContainer, theme.onSecondaryContainer, 18);
         browse.setPadding(Ui.dp(activity, 16), 0, Ui.dp(activity, 16), 0);
@@ -1401,10 +1407,7 @@ public final class SettingsLayer extends FrameLayout {
                 shell.pickJavaExecutable(0);
             }
         });
-        LinearLayout.LayoutParams browseLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 40));
-        browseLp.leftMargin = Ui.dp(activity, 8);
-        execRow.addView(browse, browseLp);
+        LinearLayout execRow = fieldWithPills(javaPathField, detect, browse);
         LinearLayout execLabel = row("Java Executable", null);
         execLabel.addView(execRow, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1496,14 +1499,12 @@ public final class SettingsLayer extends FrameLayout {
                 "Optional executable per Java major. Leave empty to auto-detect that version.",
                 12, theme.onSurfaceVariant, false));
         for (final int major : JAVA_MAJOR_CHOICES) {
-            LinearLayout pinnedRow = Ui.row(activity);
-            TextView majorLabel = Ui.text(activity, "Java " + major,
+                TextView majorLabel = Ui.text(activity, "Java " + major,
                     13, theme.onBackground, true);
             LinearLayout.LayoutParams majorLp = new LinearLayout.LayoutParams(
                     Ui.dp(activity, 56), ViewGroup.LayoutParams.WRAP_CONTENT);
             majorLp.gravity = Gravity.BOTTOM;
             Ui.margins(majorLp, activity, 0, 0, 0, 10);
-            pinnedRow.addView(majorLabel, majorLp);
 
             EditText field = new EditText(activity);
             field.setHint("Java " + major + " executable path");
@@ -1517,8 +1518,6 @@ public final class SettingsLayer extends FrameLayout {
             field.setSingleLine(true);
             field.setText(pinned == null ? "" : pinned.optString(String.valueOf(major), ""));
             javaPinnedFields.put(major, field);
-            pinnedRow.addView(field, new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             final EditText fieldRef = field;
             field.setOnFocusChangeListener(new View.OnFocusChangeListener() {
                 @Override
@@ -1540,10 +1539,6 @@ public final class SettingsLayer extends FrameLayout {
                     detectJava(major);
                 }
             });
-            LinearLayout.LayoutParams rowDetectLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 38));
-            rowDetectLp.leftMargin = Ui.dp(activity, 6);
-            pinnedRow.addView(rowDetect, rowDetectLp);
             TextView rowBrowse = org.fola.folamc.ui.ModeSelectView.pillButton(
                     activity, "Browse", theme.secondaryContainer,
                     theme.onSecondaryContainer, 16);
@@ -1554,12 +1549,21 @@ public final class SettingsLayer extends FrameLayout {
                     shell.pickJavaExecutable(major);
                 }
             });
-            LinearLayout.LayoutParams rowBrowseLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 38));
-            rowBrowseLp.leftMargin = Ui.dp(activity, 6);
-            pinnedRow.addView(rowBrowse, rowBrowseLp);
-            installation.addView(pinnedRow, Ui.linear(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            LinearLayout fieldLine = fieldWithPills(field, rowDetect, rowBrowse);
+            if (profile.isCompact()) {
+                // A phone canvas: the pills stack under the field.
+                LinearLayout block = Ui.column(activity, 0);
+                block.addView(majorLabel, Ui.linear(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                block.addView(fieldLine, Ui.linear(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                installation.addView(block, Ui.linear(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            } else {
+                fieldLine.addView(majorLabel, 0, majorLp);
+                installation.addView(fieldLine, Ui.linear(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
         }
 
         // Test Settings + its results.
@@ -1604,6 +1608,35 @@ public final class SettingsLayer extends FrameLayout {
         engineBlock.addView(bundles, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         loadEngineBundles(bundles);
+    }
+
+    /**
+     * A field with its action pills: beside it on a wide canvas, on their
+     * own line under it on a phone (a weighted field sharing a narrow row
+     * with two pills collapses to a sliver).
+     */
+    private LinearLayout fieldWithPills(View field, TextView... pills) {
+        boolean compact = profile.isCompact();
+        LinearLayout line = compact ? Ui.column(activity, 0) : Ui.row(activity);
+        LinearLayout.LayoutParams fieldLp = new LinearLayout.LayoutParams(
+                compact ? ViewGroup.LayoutParams.MATCH_PARENT : 0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, compact ? 0f : 1f);
+        line.addView(field, fieldLp);
+        LinearLayout pillLine = compact ? Ui.row(activity) : line;
+        for (int i = 0; i < pills.length; i++) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 40));
+            lp.leftMargin = Ui.dp(activity, compact && i == 0 ? 0 : 8);
+            if (compact && i == 0) {
+                lp.topMargin = Ui.dp(activity, 8);
+            }
+            pillLine.addView(pills[i], lp);
+        }
+        if (compact) {
+            line.addView(pillLine, Ui.linear(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        return line;
     }
 
     /** Persist one pinned major's executable into pinned_java_paths. */

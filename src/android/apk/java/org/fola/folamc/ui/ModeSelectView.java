@@ -211,6 +211,9 @@ public final class ModeSelectView extends ScrollView {
         button.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         button.setTextColor(ink);
         button.setGravity(Gravity.CENTER);
+        // One line, clipped at the end: "Continue as <e-mail>" must never
+        // wrap inside the 52dp pill.
+        Ui.ellipsis(button);
         // Keep the label off the pill's rounded ends — wrap-width pills
         // (the login actions) otherwise read as clipped at both edges.
         int hpad = Ui.dp(c, 20);

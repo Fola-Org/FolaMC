@@ -17,6 +17,7 @@ import android.widget.TextView;
 import org.fola.folamc.R;
 import org.fola.folamc.ui.FolaApp;
 import org.fola.folamc.ui.FolaTheme;
+import org.fola.folamc.ui.SafeInsets;
 import org.fola.folamc.ui.Ui;
 
 /**
@@ -59,6 +60,7 @@ public final class IconEditorDialog extends Dialog implements Dialogs.Now {
     private int chosenBg = 6;
     private int chosenSymbol = 0;
     private FrameLayout preview;
+    private LinearLayout symbolGrid;
 
     public IconEditorDialog(Activity activity, int currentBg, String currentSymbol,
                             Listener listener) {
@@ -144,7 +146,7 @@ public final class IconEditorDialog extends Dialog implements Dialogs.Now {
         // Symbols.
         root.addView(Ui.text(activity, "Symbol", 14, theme.onBackground, true),
                 Ui.linear(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        LinearLayout symbolGrid = new LinearLayout(activity);
+        symbolGrid = new LinearLayout(activity);
         symbolGrid.setOrientation(LinearLayout.VERTICAL);
         symbolGrid.setTag(R.id.tag_symbol_grid);
         root.addView(symbolGrid, Ui.linear(
@@ -206,27 +208,25 @@ public final class IconEditorDialog extends Dialog implements Dialogs.Now {
     }
 
     private void refreshSymbols() {
-        LinearLayout grid = (LinearLayout) null;
-        View root = findViewById(android.R.id.content);
-        // Rebuild the symbol grid in place.
-        if (root instanceof ViewGroup) {
-            ViewGroup content = (ViewGroup) root;
-            for (int i = 0; i < content.getChildCount(); i++) {
-                View child = content.getChildAt(i);
-                if (child instanceof LinearLayout && child.getTag(R.id.tag_symbol_grid) != null) {
-                    grid = (LinearLayout) child;
-                    break;
-                }
-            }
-        }
+        // The grid is kept as a field: searching the window's content frame
+        // for it never found it (it sits inside the card), so the symbol
+        // tiles never rendered.
+        LinearLayout grid = symbolGrid;
         if (grid == null) {
             return;
         }
         grid.removeAllViews();
+        // As many 52dp cells as the card's inner width holds (3 at least):
+        // a fixed 6 columns ran 312dp wide and off a narrow phone card.
+        int cellPx = Ui.dp(activity, 44) + Ui.dp(activity, 8);
+        int innerPx = grid.getWidth() > 0 ? grid.getWidth()
+                : Math.min(Ui.dp(activity, 480), SafeInsets.visibleWidthPx(activity)
+                        - Ui.dp(activity, 32)) - Ui.dp(activity, 2 * (22 + 20));
+        int cols = Math.max(3, innerPx / cellPx);
         final FolaTheme.Spec theme = FolaApp.get().theme();
         LinearLayout row = null;
         for (int i = 0; i < ICON_SYMBOLS.length; i++) {
-            if (i % 6 == 0) {
+            if (i % cols == 0) {
                 row = new LinearLayout(activity);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 grid.addView(row, Ui.linear(

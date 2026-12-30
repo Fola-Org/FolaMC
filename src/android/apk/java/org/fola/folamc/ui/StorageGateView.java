@@ -117,7 +117,7 @@ public final class StorageGateView extends ScrollView {
                 SafeInsets.TOP | SafeInsets.BOTTOM | SafeInsets.SIDES);
         LinearLayout.LayoutParams cardLp = Ui.linear(
                 profile.gateCardWidthDp() > 0
-                        ? Ui.dp(activity, profile.gateCardWidthDp())
+                        ? Ui.fitWidthPx(activity, profile.gateCardWidthDp(), 16)
                         : ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
         center.addView(card, cardLp);
@@ -140,7 +140,7 @@ public final class StorageGateView extends ScrollView {
             ViewGroup.LayoutParams lp = card.getLayoutParams();
             if (lp instanceof LinearLayout.LayoutParams) {
                 lp.width = profile.gateCardWidthDp() > 0
-                        ? Ui.dp(activity, profile.gateCardWidthDp())
+                        ? Ui.fitWidthPx(activity, profile.gateCardWidthDp(), 16)
                         : ViewGroup.LayoutParams.MATCH_PARENT;
                 card.setLayoutParams(lp);
             }

@@ -112,7 +112,7 @@ public final class PlaceholderTab extends ScrollView {
             cardWidthDp = Math.min(cardWidthDp, Math.max(0, profile.widthDp - 48));
         }
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
-                Ui.dp(activity, cardWidthDp), ViewGroup.LayoutParams.WRAP_CONTENT);
+                Ui.fitWidthPx(activity, cardWidthDp, 24), ViewGroup.LayoutParams.WRAP_CONTENT);
         cardHolder.addView(card, cardLp);
 
         Motion.stagger(content, 56);

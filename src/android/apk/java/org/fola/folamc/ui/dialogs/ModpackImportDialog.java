@@ -134,11 +134,16 @@ public final class ModpackImportDialog extends Dialog implements Dialogs.Now {
         int pad = Ui.dp(activity, 12);
         row.setPadding(pad, pad, pad, pad);
         TextView key = Ui.text(activity, label, 13, theme.onSurfaceVariant, false);
+        Ui.ellipsis(key);
         row.addView(key, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView val = Ui.text(activity, value, 13, theme.onBackground, true);
-        row.addView(val, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView val = Ui.text(activity, value, 13, theme.onBackground, true);
+        // The value takes the rest of the row and clips at its end.
+        Ui.ellipsis(val);
+        LinearLayout.LayoutParams valLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        valLp.leftMargin = Ui.dp(activity, 12);
+        row.addView(val, valLp);
         LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rowLp.topMargin = Ui.dp(activity, 10);

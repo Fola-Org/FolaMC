@@ -328,17 +328,20 @@ public final class InstancesTab extends FrameLayout {
         header.addView(chevron, new LinearLayout.LayoutParams(
                 Ui.dp(activity, 20), Ui.dp(activity, 20)));
 
+        // The name takes the row's spare width and clips at its end, so a
+        // long group name never pushes the count off the header.
         TextView name = Ui.text(activity, group, 15, theme.onBackground, true);
+        Ui.ellipsis(name);
         LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         nameLp.leftMargin = Ui.dp(activity, 8);
         header.addView(name, nameLp);
 
         TextView count = Ui.text(activity,
                 members == 1 ? "1 instance" : members + " instances",
                 12, theme.onSurfaceVariant, false);
-        LinearLayout.LayoutParams countLp = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout.LayoutParams countLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         countLp.leftMargin = Ui.dp(activity, 10);
         header.addView(count, countLp);
 
@@ -792,8 +795,9 @@ public final class InstancesTab extends FrameLayout {
         details = new InstanceDetailsView(activity, shell, tile, new Runnable() {
             @Override
             public void run() {
-                details = null;
-                reload();
+                // The list must come back too: closeDetails() rebuilds it
+                // (nulling the field alone repainted a detached list).
+                closeDetails();
             }
         }, profile);
         removeAllViews();
@@ -887,7 +891,8 @@ public final class InstancesTab extends FrameLayout {
         popup.setBackgroundDrawable(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
         popup.setOutsideTouchable(true);
         popup.showAtLocation(this, Gravity.NO_GRAVITY,
-                Math.max(pos[0], Ui.dp(activity, 8)),
+                Ui.clampPopupX(anchor, Ui.dp(activity, profile.menuWidthDp(240)),
+                        Ui.dp(activity, 8)),
                 pos[1] + anchor.getHeight() + Ui.dp(activity, 4));
         Motion.springIn(menu);
     }

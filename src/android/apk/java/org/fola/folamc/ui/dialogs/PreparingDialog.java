@@ -73,6 +73,8 @@ public final class PreparingDialog extends Dialog implements Dialogs.Now {
         LinearLayout root = Ui.column(activity, theme.background);
 
         TextView title = Ui.text(activity, title(), 20, theme.onBackground, true);
+        // A loader name can be long: two lines, then an ellipsis.
+        Ui.lines(title, 2);
         root.addView(title, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 

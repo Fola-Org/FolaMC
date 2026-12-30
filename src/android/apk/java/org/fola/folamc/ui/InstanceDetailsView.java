@@ -399,7 +399,8 @@ public final class InstanceDetailsView extends FrameLayout {
         popup.setBackgroundDrawable(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
         popup.setOutsideTouchable(true);
         popup.showAtLocation(this, Gravity.NO_GRAVITY,
-                Math.max(pos[0] - Ui.dp(activity, 220), Ui.dp(activity, 8)),
+                Ui.clampPopupX(anchor, Ui.dp(activity, profile.menuWidthDp(300)),
+                        Ui.dp(activity, 8)),
                 pos[1] + anchor.getHeight() + Ui.dp(activity, 4));
         Motion.springIn(menu);
     }
@@ -633,7 +634,8 @@ public final class InstanceDetailsView extends FrameLayout {
         popup.setBackgroundDrawable(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
         popup.setOutsideTouchable(true);
         popup.showAtLocation(this, Gravity.NO_GRAVITY,
-                Math.max(pos[0] - Ui.dp(activity, 210), Ui.dp(activity, 8)),
+                Ui.clampPopupX(anchor, Ui.dp(activity, profile.menuWidthDp(290)),
+                        Ui.dp(activity, 8)),
                 pos[1] + anchor.getHeight() + Ui.dp(activity, 4));
         Motion.springIn(menu);
     }
@@ -877,8 +879,13 @@ public final class InstanceDetailsView extends FrameLayout {
         LinearLayout.LayoutParams textsLp = new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         textsLp.leftMargin = Ui.dp(activity, 10);
-        texts.addView(Ui.text(activity, entry.optString("name", ""), 14,
-                theme.onBackground, false));
+        TextView name = Ui.text(activity, entry.optString("name", ""), 14,
+                theme.onBackground, false);
+        // One line, clipped in the middle: a mod id keeps its head and tail.
+        name.setMaxLines(1);
+        name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        texts.addView(name, Ui.linear(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         String sub = isDir ? "Folder" : Ui.humanBytes(entry.optLong("bytes", 0));
         texts.addView(Ui.text(activity, sub, 11, theme.onSurfaceFaint, false));
         row.addView(texts, textsLp);
@@ -1194,7 +1201,15 @@ public final class InstanceDetailsView extends FrameLayout {
                 if (scroller == null || scroller.getHeight() <= 0) {
                     return;
                 }
-                int topInViewport = card.getTop() - scroller.getScrollY();
+                // The card's offset inside the scroller's content: walk
+                // every parent up to the scroller (its own getTop() is
+                // relative to the console block, not to the content).
+                int topInViewport = 0;
+                for (View v = card; v != null && v != scroller;
+                        v = v.getParent() instanceof View ? (View) v.getParent() : null) {
+                    topInViewport += v.getTop();
+                }
+                topInViewport -= scroller.getScrollY();
                 int available = scroller.getHeight()
                         - scroller.getPaddingBottom() - topInViewport;
                 int height = Math.max(available, Ui.dp(activity, 240));

@@ -102,11 +102,11 @@ public final class ModUpdatesDialog extends Dialog implements Dialogs.Now {
             }
         });
         actions.addView(close, new LinearLayout.LayoutParams(
-                Ui.dp(activity, 108), Ui.dp(activity, 46)));
+                0, Ui.dp(activity, 46), 1f));
         updateAllButton = Dialogs.pill(activity, "Update all",
                 theme.primary, theme.onPrimary, 20);
         LinearLayout.LayoutParams allLp = new LinearLayout.LayoutParams(
-                Ui.dp(activity, 132), Ui.dp(activity, 46));
+                0, Ui.dp(activity, 46), 1f);
         allLp.leftMargin = Ui.dp(activity, 10);
         actions.addView(updateAllButton, allLp);
         updateAllButton.setOnClickListener(new View.OnClickListener() {

@@ -215,22 +215,6 @@ public final class DiscoverTab extends LinearLayout {
         searchRow.addView(search, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        searchRow.addView(chip("Modrinth", false, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                curseforge = false;
-                paintSourceChips();
-                reload();
-            }
-        }));
-        searchRow.addView(chip("CurseForge", true, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                curseforge = true;
-                paintSourceChips();
-                reload();
-            }
-        }));
         addView(searchRow, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -259,6 +243,28 @@ public final class DiscoverTab extends LinearLayout {
                 categoryRow.addView(gap, new LinearLayout.LayoutParams(Ui.dp(activity, 8), 0));
             }
         }
+        // The two sources ride at the end of the category scroller: the
+        // search field keeps the whole row above it.
+        View sourceGap = new View(activity);
+        categoryRow.addView(sourceGap, new LinearLayout.LayoutParams(Ui.dp(activity, 12), 0));
+        categoryRow.addView(chip("Modrinth", false, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                curseforge = false;
+                paintSourceChips();
+                reload();
+            }
+        }));
+        View sourceGap2 = new View(activity);
+        categoryRow.addView(sourceGap2, new LinearLayout.LayoutParams(Ui.dp(activity, 8), 0));
+        categoryRow.addView(chip("CurseForge", true, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                curseforge = true;
+                paintSourceChips();
+                reload();
+            }
+        }));
         chips.addView(categoryRow, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         addView(chips, Ui.linear(
@@ -274,7 +280,7 @@ public final class DiscoverTab extends LinearLayout {
                 sort = index;
                 reload();
             }
-        }));
+        }), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         android.view.View gap = new android.view.View(activity);
         controls.addView(gap, new LinearLayout.LayoutParams(Ui.dp(activity, 12), 0));
         controls.addView(controlMenu("View: " + VIEW_LABELS[viewLimitIndex()],
@@ -284,7 +290,7 @@ public final class DiscoverTab extends LinearLayout {
                 viewLimit = index == 0 ? 0 : Integer.parseInt(VIEW_LABELS[index]);
                 reload();
             }
-        }));
+        }), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         addView(controls, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -318,21 +324,40 @@ public final class DiscoverTab extends LinearLayout {
                                  final int selectedOption, final ControlPick onPick) {
         final FolaTheme.Spec theme = FolaApp.get().theme();
         final TextView menu = Ui.text(activity, label, 13, theme.primary, true);
+        Ui.ellipsis(menu);
         menu.setBackground(Ui.ripple(activity, theme.surfaceHighest, Ui.R_CHIP));
         menu.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 7), Ui.dp(activity, 12), Ui.dp(activity, 7));
         menu.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                android.widget.PopupWindow popup = new android.widget.PopupWindow(
-                        menuList(options, selectedOption, onPick),
-                        Ui.dp(activity, profile.menuWidthDp(210)),
-                        ViewGroup.LayoutParams.WRAP_CONTENT, true);
-                popup.setBackgroundDrawable(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
-                popup.setOutsideTouchable(true);
-                popup.showAsDropDown(menu, 0, Ui.dp(activity, 4));
+                showMenuPopup(menu, options, selectedOption, onPick);
             }
         });
         return menu;
+    }
+
+    /**
+     * The options in a card no taller than the window, closed the moment
+     * one is picked.
+     */
+    private void showMenuPopup(View anchor, final String[] options, int selectedOption,
+                               final ControlPick onPick) {
+        final FolaTheme.Spec theme = FolaApp.get().theme();
+        final android.widget.PopupWindow[] holder = new android.widget.PopupWindow[1];
+        android.widget.ScrollView list = org.fola.folamc.ui.dialogs.Dialogs.card(activity,
+                menuList(options, selectedOption, new ControlPick() {
+                    @Override
+                    public void onPick(int index) {
+                        holder[0].dismiss();
+                        onPick.onPick(index);
+                    }
+                }));
+        holder[0] = new android.widget.PopupWindow(list,
+                Ui.dp(activity, profile.menuWidthDp(210)),
+                ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        holder[0].setBackgroundDrawable(Ui.rounded(activity, theme.surfaceHigh, Ui.R_CARD));
+        holder[0].setOutsideTouchable(true);
+        holder[0].showAsDropDown(anchor, 0, Ui.dp(activity, 4));
     }
 
     private LinearLayout menuList(final String[] options, int selectedOption,
@@ -354,8 +379,6 @@ public final class DiscoverTab extends LinearLayout {
                 @Override
                 public void onClick(View v) {
                     onPick.onPick(index);
-                    // Dismiss: the row's popup window is not reachable here
-                    // directly; tapping an option also refreshes the view.
                 }
             });
             column.addView(row, Ui.linear(
@@ -387,10 +410,9 @@ public final class DiscoverTab extends LinearLayout {
 
     private void paintSourceChips() {
         FolaTheme.Spec theme = FolaApp.get().theme();
-        LinearLayout searchRow = (LinearLayout) getChildAt(2);
-        for (int i = 0; i < searchRow.getChildCount(); i++) {
-            View child = searchRow.getChildAt(i);
-            if (child instanceof TextView) {
+        for (int i = 0; i < categoryRow.getChildCount(); i++) {
+            View child = categoryRow.getChildAt(i);
+            if (child instanceof TextView && child.getTag() != null) {
                 boolean curse = "curseforge".equals(child.getTag());
                 boolean active = curse == curseforge;
                 ((TextView) child).setTextColor(active ? theme.onPrimaryContainer : theme.onSurfaceVariant);
@@ -404,7 +426,7 @@ public final class DiscoverTab extends LinearLayout {
         FolaTheme.Spec theme = FolaApp.get().theme();
         for (int i = 0; i < categoryRow.getChildCount(); i++) {
             View child = categoryRow.getChildAt(i);
-            if (!(child instanceof TextView)) {
+            if (!(child instanceof TextView) || child.getTag() != null) {
                 continue;
             }
             boolean active = i / 2 == category;
@@ -689,7 +711,8 @@ public final class DiscoverTab extends LinearLayout {
             final ImageView icon = new ImageView(activity);
             icon.setBackground(Ui.rounded(activity, theme.surfaceHighest, 14));
             icon.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            int iconSize = Ui.dp(activity, profile.tablet ? 72 : 64);
+            int iconSize = Ui.dp(activity, profile.tablet ? 72
+                    : profile.isCompact() ? 48 : 64);
             LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(iconSize, iconSize);
             iconLp.rightMargin = Ui.dp(activity, profile.tablet ? 16 : 14);
             card.addView(icon, iconLp);
@@ -764,14 +787,15 @@ public final class DiscoverTab extends LinearLayout {
             card.addView(middle, new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-            // Right: the install action.
-            LinearLayout right = Ui.column(activity, 0);
-            right.setGravity(Gravity.CENTER_VERTICAL);
+            // The install action: its own column beside the text on a
+            // tablet; on a phone the card is too narrow for a fixed button
+            // there (the meta pills drew across it), so the button takes a
+            // second row under the pills.
             TextView install = ModeSelectView.pillButton(activity, "Install",
                     theme.primaryContainer, theme.onPrimaryContainer, 20);
             Ui.size(install, 13);
-            right.addView(install, new LinearLayout.LayoutParams(
-                    Ui.dp(activity, 108), Ui.dp(activity, 44)));
+            LinearLayout.LayoutParams installLp = new LinearLayout.LayoutParams(
+                    Ui.dp(activity, 108), Ui.dp(activity, 44));
             install.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -787,12 +811,29 @@ public final class DiscoverTab extends LinearLayout {
                     }
                 }
             });
-            right.addView(Ui.text(activity,
+            TextView source = Ui.text(activity,
                     item.optString("source", "") + " \u00B7 " + item.optString("kind", ""),
-                    10, theme.onSurfaceFaint, false), new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            card.addView(right, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                    10, theme.onSurfaceFaint, false);
+            if (profile.isCompact()) {
+                LinearLayout actionRow = Ui.row(activity, 0);
+                actionRow.addView(new View(activity), new LinearLayout.LayoutParams(0, 1, 1f));
+                actionRow.addView(source, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                installLp.leftMargin = Ui.dp(activity, 8);
+                actionRow.addView(install, installLp);
+                LinearLayout.LayoutParams actionLp = Ui.linear(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                actionLp.topMargin = Ui.dp(activity, 10);
+                middle.addView(actionRow, actionLp);
+            } else {
+                LinearLayout right = Ui.column(activity, 0);
+                right.setGravity(Gravity.CENTER_VERTICAL);
+                right.addView(install, installLp);
+                right.addView(source, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                card.addView(right, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
         }
 
         /**

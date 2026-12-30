@@ -183,11 +183,11 @@ public final class ProfileEditorDialog extends Dialog implements Dialogs.Now {
             }
         });
         actions.addView(cancel, new LinearLayout.LayoutParams(
-                Ui.dp(activity, 108), Ui.dp(activity, 46)));
+                0, Ui.dp(activity, 46), 1f));
         saveButton = Dialogs.pill(activity, "Save",
                 theme.primary, theme.onPrimary, 20);
         LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(
-                Ui.dp(activity, 108), Ui.dp(activity, 46));
+                0, Ui.dp(activity, 46), 1f);
         saveLp.leftMargin = Ui.dp(activity, 10);
         actions.addView(saveButton, saveLp);
         saveButton.setOnClickListener(new View.OnClickListener() {

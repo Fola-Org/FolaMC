@@ -138,7 +138,7 @@ public final class HomeTab extends FrameLayout {
         TextView create = ModeSelectView.pillButton(activity, "Create instance",
                 theme.primary, theme.onPrimary, 26);
         LinearLayout.LayoutParams createLp = new LinearLayout.LayoutParams(
-                Ui.dp(activity, 220), Ui.dp(activity, 52));
+                Ui.fitWidthPx(activity, 220, 24), Ui.dp(activity, 52));
         createLp.gravity = Gravity.CENTER_HORIZONTAL;
         createLp.topMargin = Ui.dp(activity, 16);
         content.addView(create, createLp);
@@ -275,7 +275,7 @@ public final class HomeTab extends FrameLayout {
         TextView importButton = ModeSelectView.pillButton(activity, "Import from launcher",
                 theme.secondaryContainer, theme.onSecondaryContainer, 22);
         LinearLayout.LayoutParams importLp = new LinearLayout.LayoutParams(
-                Ui.dp(activity, 220), Ui.dp(activity, 48));
+                Ui.fitWidthPx(activity, 220, 24), Ui.dp(activity, 48));
         importLp.gravity = Gravity.CENTER_HORIZONTAL;
         importLp.topMargin = Ui.dp(activity, 8);
         importLp.bottomMargin = Ui.dp(activity, 12);

@@ -323,7 +323,7 @@ public final class CreateInstanceDialog extends Dialog implements Dialogs.Now {
                 }
             });
         }
-        page.addView(loaderChipsRow, Ui.linear(
+        page.addView(Ui.chipsScroll(activity, loaderChipsRow), Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         paintLoaderChips();
 

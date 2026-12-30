@@ -66,9 +66,12 @@ public final class ModpackInstallDialog extends Dialog implements Dialogs.Now {
 
         LinearLayout card = Ui.column(activity, 0);
 
-        card.addView(Ui.text(activity,
+        TextView title = Ui.text(activity,
                 "Installing " + info.optString("name", "the pack"),
-                20, theme.onBackground, true), Ui.linear(
+                20, theme.onBackground, true);
+        // A pack name can be long: two lines, then an ellipsis.
+        Ui.lines(title, 2);
+        card.addView(title, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         stageLine = Ui.text(activity, "Reading the pack\u2026",

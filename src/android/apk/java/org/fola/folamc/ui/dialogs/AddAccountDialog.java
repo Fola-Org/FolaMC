@@ -89,6 +89,15 @@ public final class AddAccountDialog extends Dialog implements Dialogs.Now {
         } else {
             buildMicrosoft(theme);
         }
+        if (msStatus == null) {
+            // The Ely.By and offline variants report their errors into
+            // their own line (only the Microsoft card used to have one, so
+            // a failed sign-in there said nothing).
+            msStatus = Ui.text(activity, "", 12, theme.error, false);
+            msStatus.setVisibility(View.GONE);
+            body.addView(msStatus, Ui.linear(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
 
         setContentView(Dialogs.card(activity, root));
         Dialogs.frame(this, root, activity, 480);
@@ -377,6 +386,7 @@ public final class AddAccountDialog extends Dialog implements Dialogs.Now {
     private void msStatusLike(String message) {
         if (msStatus != null) {
             msStatus.setText(message);
+            msStatus.setVisibility(View.VISIBLE);
         }
     }
 
