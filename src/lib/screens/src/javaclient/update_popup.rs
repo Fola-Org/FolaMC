@@ -43,11 +43,79 @@ impl Page {
     }
 }
 
+/// The popup's way in and out. A popup floats over the launcher (and
+/// over the Settings page it was opened from) — neither of them unmounts
+/// — so it needs no page slide: it rises from a little below on the
+/// bouncy spring as it opens, with a small overshoot, and sinks back the
+/// same way as it closes. The spring settles past 1.0 on the way in, and
+/// the surface is placed by the raw value, so the overshoot shows.
+///
+/// The popup stays mounted while [`Self::open`]; the frame loop ticks it
+/// (see [`Self::tick`]) and the caller drops what it held once it has
+/// left the tree.
+#[derive(Debug, Default)]
+pub(super) struct PopupMotion {
+    /// The popup is mounted: on its way in, up, or on its way out.
+    pub open: bool,
+    /// It was closed and is on its way out.
+    pub closing: bool,
+    rise: Option<M3Motion>,
+}
+
+impl PopupMotion {
+    /// Mount the popup and start its way in.
+    pub(super) fn show(&mut self, now_ms: f64) {
+        self.open = true;
+        self.closing = false;
+        let mut rise = M3Motion::bouncy(0.0, now_ms);
+        rise.set_target(1.0, now_ms);
+        self.rise = Some(rise);
+    }
+
+    /// Start the popup's way out. The tick unmounts it once the spring
+    /// settles.
+    pub(super) fn hide(&mut self, now_ms: f64) {
+        if !self.open {
+            return;
+        }
+        self.closing = true;
+        if let Some(rise) = self.rise.as_mut() {
+            rise.set_target(0.0, now_ms);
+        }
+    }
+
+    /// Sample the rise, and unmount a popup whose exit has played. True
+    /// while the popup moves or just left — the caller keeps frames
+    /// coming.
+    pub(super) fn tick(&mut self, now_ms: f64) -> bool {
+        if !self.open {
+            return false;
+        }
+        let Some(rise) = self.rise.as_mut() else {
+            return false;
+        };
+        let _ = rise.sample(now_ms);
+        if self.closing && rise.is_settled() {
+            self.open = false;
+            self.closing = false;
+            return true;
+        }
+        !rise.is_settled()
+    }
+
+    /// Where the popup is on its way: 0 below and transparent, 1 in
+    /// place. The raw spring value — it overshoots past 1.0 as the popup
+    /// lands, which is the bounce.
+    pub(super) fn at(&mut self, now_ms: f64) -> f32 {
+        self.rise.as_mut().map_or(1.0, |rise| rise.sample(now_ms))
+    }
+}
+
 /// The popup's state.
 #[derive(Debug)]
 pub(super) struct UpdatePopup {
-    /// The page's way in and out (see `page`): mounted while `open`.
-    pub motion: PageMotion,
+    /// The popup's way in and out ([`PopupMotion`]): mounted while `open`.
+    pub motion: PopupMotion,
     pub page: Page,
     /// The channel being read — the launcher's effective channel when
     /// the popup opened.
@@ -292,7 +360,7 @@ impl RefreshSpin {
 impl Default for UpdatePopup {
     fn default() -> Self {
         Self {
-            motion: PageMotion::default(),
+            motion: PopupMotion::default(),
             page: Page::Checking,
             channel: crate::launcher::update::UpdateChannel::Release,
             releases: Vec::new(),
@@ -409,16 +477,16 @@ impl JavaClientView {
     }
 
     pub(super) fn close_update_popup(&mut self, cx: &mut Context<Self>) {
-        // The page slides out with what it shows; what it holds (the
-        // releases, the notes, a download) is dropped when it has left, and
-        // the next opening starts clean.
+        // The popup sinks back with what it shows; what it holds (the
+        // releases, the notes, a download) is dropped when it has left,
+        // and the next opening starts clean.
         let now = self.now_ms();
         self.update_popup.motion.hide(now);
         self.update_popup.menu_open = false;
         cx.notify();
     }
 
-    /// What the page leaves behind once it is out of the tree.
+    /// What the popup leaves behind once it is out of the tree.
     pub(super) fn forget_update_popup(&mut self) {
         self.update_popup.notes = None;
         self.update_popup.notes_closing_ms = None;
@@ -765,11 +833,14 @@ pub const UPDATE_MENU_WIDTH: f32 = 320.0;
 
 /// The page entrance: slides in from the right and fades up on the fast
 /// expressive spring, the overshoot giving it a small recoil.
-/// How tall the page's scroll areas (the list, the notes) may be: the
-/// window under the top row, the body's padding and the headline.
-fn page_room(window: &Window) -> f32 {
-    (f32::from(window.viewport_size().height) - 170.0).max(240.0)
+/// How tall the popup's scroll areas (the list, the notes) may be: the
+/// window under the popup's headline, its navbar and the margins around
+/// it — and never more than a comfortable reading height.
+fn popup_room(window: &Window) -> f32 {
+    (f32::from(window.viewport_size().height) - 340.0).clamp(240.0, 600.0)
 }
+
+/// The page entrance, as the popup's pages share it.
 
 fn page_enter(page: Page, generation: u64, el: Div) -> AnyElement {
     let token = folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_SPATIAL;
@@ -862,10 +933,9 @@ impl JavaClientView {
             }
         };
 
-        // The top row: the back arrow, the page's name, then Refresh and
-        // the Update split button at the right.
+        // The navbar along the bottom: Back · Refresh · … · Update ▾.
         // Refresh: the arrow turns while the check runs (the spin's clock
-        // is the page's own), so the click has a visible consequence.
+        // is the popup's own), so the click has a visible consequence.
         let spin_angle = self.update_popup.refresh_spin.angle(now) % 360.0;
         let mut refresh = material_button("java-update-refresh", ButtonVariant::Text)
             .icon(button_icon("refresh").rotate(spin_angle.to_radians()))
@@ -925,70 +995,81 @@ impl JavaClientView {
             this.update_popup_toggle_menu(*open, cx);
         }));
 
-        let top = div()
-            .w_full()
-            .h(px(72.0))
-            .flex_shrink_0()
+        // Back leaves the notes slide-over first, then the popup.
+        let mut back = material_button("java-update-back", ButtonVariant::Text)
+            .icon(button_icon("arrow_back"))
+            .child("Back");
+        back = back.on_click(cx.listener(|this, _, _, cx| {
+            if this.update_popup.notes.is_some() {
+                this.close_notes(cx);
+            } else {
+                this.close_update_popup(cx);
+            }
+        }));
+        let navbar = div()
             .flex()
             .flex_row()
             .items_center()
-            .gap(rem(12.0))
-            .px(rem(24.0))
-            .child(super::page::back_arrow(
-                "java-update-back",
-                // Back leaves the notes slide-over first, then the page;
-                // the arrow says where the page leads.
-                if notes_open { "Back to the releases" } else { "Back to settings" },
-                self.update_popup.motion.back_pressed,
-                |this| &mut this.update_popup.motion,
-                |this, cx| {
-                    if this.update_popup.notes.is_some() {
-                        this.close_notes(cx);
-                    } else {
-                        this.close_update_popup(cx);
-                    }
-                },
-                cx,
-            ))
-            .child(
-                m3_type(div(), TypeRole::TitleLarge)
-                    .text_color(color(ColorRole::ON_SURFACE))
-                    .child("Update"),
-            )
+            .gap(px(6.0))
+            .child(back)
             .child(div().flex_1())
             .child(refresh)
             .child(update)
             .child(dropdown);
 
-        // The body: the page's headline over its content, as wide as the
-        // popup was. The list and the notes scroll in their own area (its
-        // room is the page's), so the page itself does not scroll.
-        let body = div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .px(rem(28.0))
-            .py(rem(20.0))
+        let dialog = MaterialDialog::new("java-update-popup")
+            .size(DialogSize::Large)
+            .width(POPUP_WIDTH)
+            .headline(headline)
+            .close_button("Close")
+            .content(dialog_content(body))
+            .action(navbar)
+            .on_dismiss({
+                let view = view.clone();
+                move |_window, cx| {
+                    let _ = view.update(cx, |this, cx| this.close_update_popup(cx));
+                }
+            });
+
+        // The popup's own layer (the kit's modal, mounted already open,
+        // pops in dead): the scrim fades with the popup and the surface
+        // rises from below on the bouncy spring — landing with a small
+        // overshoot — and sinks back the same way as it closes. The
+        // launcher, and the Settings page under it, stay mounted.
+        let at = self.update_popup.motion.at(now);
+        let scrim = div()
+            .absolute()
+            .size_full()
+            .top_0()
+            .left_0()
+            .bg(color(ColorRole::SCRIM).opacity(0.32 * at.clamp(0.0, 1.0)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| this.close_update_popup(cx)),
+            );
+        div()
+            .absolute()
+            .size_full()
+            .top_0()
+            .left_0()
             .flex()
-            .flex_col()
+            .items_center()
+            .justify_center()
+            .occlude()
+            .child(scrim)
             .child(
                 div()
-                    .w_full()
-                    .max_w(px(POPUP_WIDTH))
-                    .mx_auto()
-                    .flex()
-                    .flex_col()
-                    .gap(rem(14.0))
-                    .child(
-                        m3_type(div(), TypeRole::HeadlineSmall)
-                            .text_color(color(ColorRole::ON_SURFACE))
-                            .child(headline),
-                    )
-                    .child(body),
-            );
-
-        let at = self.update_popup.motion.at(now);
-        super::page::frame(at, top, body)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_move(|_, _, cx| cx.stop_propagation())
+                    // Unclamped on purpose: the spring lands past 1.0 and
+                    // settles back, which is the bounce.
+                    .opacity(at.clamp(0.0, 1.0))
+                    .mt(px(36.0 * (1.0 - at)))
+                    .child(dialog),
+            )
+            .into_any_element()
     }
 
     /// Page 1: the running line under "Checking Releases of …".
@@ -1041,7 +1122,7 @@ impl JavaClientView {
         // intro until the new list lands; a failed one says so in place.
         let refreshing = self.update_popup.refresh_spin.running();
         let refresh_error = self.update_popup.error.clone();
-        let room = page_room(window);
+        let room = popup_room(window);
         let mut list = div().flex().flex_col().gap(px(10.0)).w_full().pb(px(4.0));
         for (step, release) in releases.into_iter().enumerate() {
             let verid = release.verid;
@@ -1308,7 +1389,7 @@ impl JavaClientView {
         let Some(notes) = self.update_popup.notes.clone() else {
             return div().into_any_element();
         };
-        let room = page_room(window);
+        let room = popup_room(window);
         let verid = notes.verid;
         let reading: AnyElement = if notes.loading {
             div()
@@ -1547,7 +1628,7 @@ fn status_chip_text(label: &str, tone: ColorRole) -> Div {
 #[cfg(test)]
 mod tests {
     // No `use super::*` — see xml/render.rs for why.
-    use super::{CardStatus, NoteKind, NotesView, Page, UpdatePopup};
+    use super::{CardStatus, NoteKind, NotesView, Page, PopupMotion, UpdatePopup};
     use crate::launcher::update::{UpdateChannel, UpdateRelease};
 
     fn release(verid: u64) -> UpdateRelease {
@@ -1565,6 +1646,39 @@ mod tests {
         let mut r = release(verid);
         r.body = body.to_string();
         r
+    }
+
+    /// The popup rises on the bouncy spring — past its place, then back —
+    /// rests without asking for frames, and sinks back out of the tree
+    /// when closed.
+    #[test]
+    fn the_popup_rises_with_a_bounce_and_sinks_back_out() {
+        let mut motion = PopupMotion::default();
+        assert!(!motion.open && !motion.tick(0.0), "nothing is mounted");
+
+        motion.show(1_000.0);
+        assert!(motion.open && !motion.closing);
+        assert!(motion.tick(1_016.0), "it is on its way up");
+        let peak = (1_050..1_600)
+            .step_by(16)
+            .map(|t| motion.at(t as f64))
+            .fold(0.0f32, f32::max);
+        assert!(peak > 1.02, "the bouncy spring overshoots its place: {peak}");
+        assert!((motion.at(3_000.0) - 1.0).abs() < 0.01, "it rests in place");
+        assert!(!motion.tick(3_000.0), "a popup at rest asks for no frame");
+
+        motion.hide(4_000.0);
+        assert!(motion.open && motion.closing, "on its way out it is still mounted");
+        assert!(motion.tick(4_016.0));
+        assert!(motion.at(6_000.0) < 0.01, "it is back down");
+        // The exit has played: it leaves the tree and says so once.
+        assert!(motion.tick(6_000.0));
+        assert!(!motion.open && !motion.closing);
+        assert!(!motion.tick(6_016.0));
+
+        // Closing a popup that is not up does nothing.
+        motion.hide(7_000.0);
+        assert!(!motion.open);
     }
 
     #[test]

@@ -1983,21 +1983,20 @@ impl JavaClientView {
                 animating = true;
             }
         }
-        // The pages that take the window over (Settings, Update, a
-        // Discover project's page) slide on their own springs; a page whose
-        // exit has played unmounts here, and the launcher mounts again.
-        let update_was_open = self.update_popup.motion.open;
-        for page in [
-            &mut self.settings.motion,
-            &mut self.update_popup.motion,
-            &mut self.mod_page.motion,
-        ] {
+        // The pages that take the window over (Settings, a Discover
+        // project's page) slide on their own springs; a page whose exit
+        // has played unmounts here, and the launcher mounts again.
+        for page in [&mut self.settings.motion, &mut self.mod_page.motion] {
             if page.tick(now_ms) {
                 animating = true;
             }
         }
-        // The Update page out of the tree drops what it held: the
-        // releases, the notes, a download.
+        // The Update popup rises and sinks on its own spring; out of the
+        // tree, it drops what it held: the releases, the notes, a download.
+        let update_was_open = self.update_popup.motion.open;
+        if self.update_popup.motion.tick(now_ms) {
+            animating = true;
+        }
         if update_was_open && !self.update_popup.motion.open {
             self.forget_update_popup();
         }
@@ -3708,9 +3707,10 @@ impl Render for JavaClientView {
         // page, and pointer events fell through to them. When they close,
         // the launcher UI mounts right back.
         let chrome_destroyed = self.settings.motion.open
-            // The Update page and a Discover project's page are pages of
-            // their own too (`page`): the launcher beneath them unmounts.
-            || self.update_popup.motion.open
+            // A Discover project's page is a page of its own too (`page`):
+            // the launcher beneath it unmounts. The Update popup is not a
+            // page — it floats over the launcher, which stays mounted and
+            // is kept from taking clicks by the popup's occluding layer.
             || self.mod_page.motion.open
             || self.dialogs.version_picker_open
             || (self.console_fullscreen && self.open_instance.is_some());
@@ -3722,7 +3722,10 @@ impl Render for JavaClientView {
             )
         } else {
             let topbar_el = div().child(self.render_topbar(cx)).into_any_element();
-            let rail_el = div().h_full().child(self.render_rail(cx));
+            let rail_el = div()
+                .h_full()
+                .debug_selector(|| "java-client-rail".into())
+                .child(self.render_rail(cx));
             (
                 topbar_el.into_any_element(),
                 rail_el.into_any_element(),
@@ -3819,10 +3822,10 @@ impl Render for JavaClientView {
         } else {
             div().into_any_element()
         };
-        // The Update page (Settings ▸ Update — "Check for updates") and a
-        // Discover project's page: pages in their own right, mounted like
-        // the Settings page — in flow, under the dialogs they open.
-        let update_page = if self.update_popup.motion.open {
+        // The Update popup (Settings ▸ Update — "Check for updates"): a
+        // popup over the launcher, mounted after the Settings page so it
+        // paints above the page it was opened from — neither unmounts.
+        let update_popup = if self.update_popup.motion.open {
             self.render_update_popup(window, cx)
         } else {
             div().into_any_element()
@@ -4039,7 +4042,7 @@ impl Render for JavaClientView {
                 ),
             )
             .child(settings_page)
-            .child(update_page)
+            .child(update_popup)
             .child(mod_page)
             .child(console_fullscreen)
             .children(gallery_viewer)

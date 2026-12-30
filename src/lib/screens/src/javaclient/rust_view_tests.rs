@@ -187,18 +187,27 @@ fn a_project_page_takes_the_window_over_and_gives_it_back(cx: &mut TestAppContex
     }
 }
 
+/// The Update menu is a popup, not a page: the launcher stays on screen
+/// beneath it (the rail is exactly where it was), it sinks back when
+/// closed, and forgets what it held once it has left.
 #[gpui_kit::test]
-fn the_update_page_takes_the_window_over_and_forgets_what_it_held(cx: &mut TestAppContext) {
+fn the_update_popup_floats_over_the_launcher_and_forgets_what_it_held(cx: &mut TestAppContext) {
     let (view, cx) = open_rust(cx);
+    let rail_before = cx.debug_bounds("java-client-rail").expect("the rail is on screen");
     view.update(cx, |view, cx| view.open_update_popup(cx));
     draw(cx);
     view.read_with(cx, |view, _| {
         assert!(view.update_popup.motion.open && !view.update_popup.motion.closing);
     });
+    let rail_under = cx
+        .debug_bounds("java-client-rail")
+        .expect("the launcher stays mounted under the popup");
+    assert_eq!(rail_before, rail_under);
+
     view.update(cx, |view, cx| view.close_update_popup(cx));
     let give_up = Instant::now() + Duration::from_secs(5);
     while view.read_with(cx, |view, _| view.update_popup.motion.open) {
-        assert!(Instant::now() < give_up, "the page leaves once its exit has played");
+        assert!(Instant::now() < give_up, "the popup leaves once its exit has played");
         draw(cx);
         std::thread::sleep(Duration::from_millis(20));
     }
