@@ -639,10 +639,7 @@ impl JavaClientView {
             .flex_1()
             .min_w_0()
             .h_full()
-            // Frosty Glass: the frosted panel host shows through.
-            .when(!self.settings.data.appearance.frosty_glass, |el| {
-                el.bg(color(ColorRole::SURFACE))
-            })
+            .bg(color(ColorRole::SURFACE))
             .child(self.gallery.clone())
             .into_any_element()
     }

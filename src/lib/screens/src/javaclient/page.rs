@@ -113,33 +113,24 @@ pub(super) fn back_arrow(
 }
 
 /// A page's frame: its top row and body on the page's own surface, sliding
-/// in from the right and back out (`at` is [`PageMotion::at`]). With a
-/// `frost` layer the surface turns translucent over it — the Frosty Glass
-/// rule of the Settings page; without one the page is a plain surface.
+/// in from the right and back out (`at` is [`PageMotion::at`]).
 pub(super) fn frame(
     at: f32,
-    frost: Option<AnyElement>,
     top: impl IntoElement,
     body: impl IntoElement,
 ) -> AnyElement {
-    let page_bg = if frost.is_some() {
-        color(ColorRole::SURFACE).opacity(0.42)
-    } else {
-        color(ColorRole::SURFACE)
-    };
-    let mut page = div().size_full().relative();
-    if let Some(frost) = frost {
-        page = page.child(div().absolute().inset_0().child(frost));
-    }
-    page.child(
-        div()
-            .size_full()
-            .bg(page_bg)
-            .flex()
-            .flex_col()
-            .child(top)
-            .child(body),
-    )
+    div()
+        .size_full()
+        .relative()
+        .child(
+            div()
+                .size_full()
+                .bg(color(ColorRole::SURFACE))
+                .flex()
+                .flex_col()
+                .child(top)
+                .child(body),
+        )
     .absolute()
     .inset_0()
     // Shared axis: the page slides in from the right and fades up as it

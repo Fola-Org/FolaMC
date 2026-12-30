@@ -355,25 +355,10 @@ pub(super) struct SettingsState {
     /// found, or not looked for yet). Cached so the render never shells
     /// out to gsettings/xfconf; refreshed by `generate_background_seed`.
     pub wallpaper_path: Option<PathBuf>,
-    /// Appearance ▸ the Frosty Glass row's sub-page (Windows & Blurs)
-    /// is open. The knobs moved out of the main Appearance scroll into
-    /// their own pane; reset when the page (re)opens.
-    pub appearance_blurs_open: bool,
     pub rust_env_input: Option<Entity<InputState>>,
     /// Engine memory + resolution-scale sliders.
     pub rust_mem_slider: Option<Entity<SliderState>>,
     pub res_scale_slider: Option<Entity<SliderState>>,
-
-    // ── Frosty Glass (Appearance ▸ Windows & Blurs) ──────────────────
-    /// The tint colour hex field.
-    pub frosty_tint_input: Option<Entity<InputState>>,
-    /// The Windows & Blurs sliders (created on demand, re-seeded each open).
-    pub frosty_radius_slider: Option<Entity<SliderState>>,
-    pub frosty_strength_slider: Option<Entity<SliderState>>,
-    pub frosty_opacity_slider: Option<Entity<SliderState>>,
-    pub frosty_saturation_slider: Option<Entity<SliderState>>,
-    pub frosty_noise_slider: Option<Entity<SliderState>>,
-    pub frosty_corner_slider: Option<Entity<SliderState>>,
 
     // ── Update (Settings ▸ Update, pictures 7-8) ────────────────────
     pub update: UpdateUi,
@@ -474,17 +459,9 @@ impl SettingsState {
             rust_args_input: None,
             palette_name_input: None,
             wallpaper_path: None,
-            appearance_blurs_open: false,
             rust_env_input: None,
             rust_mem_slider: None,
             res_scale_slider: None,
-            frosty_tint_input: None,
-            frosty_radius_slider: None,
-            frosty_strength_slider: None,
-            frosty_opacity_slider: None,
-            frosty_saturation_slider: None,
-            frosty_noise_slider: None,
-            frosty_corner_slider: None,
             update: UpdateUi::default(),
             beta_confirm_open: false,
             leave_beta_confirm_open: false,
@@ -524,14 +501,6 @@ impl SettingsState {
         self.rust_env_input = None;
         self.rust_mem_slider = None;
         self.res_scale_slider = None;
-        self.appearance_blurs_open = false;
-        self.frosty_tint_input = None;
-        self.frosty_radius_slider = None;
-        self.frosty_strength_slider = None;
-        self.frosty_opacity_slider = None;
-        self.frosty_saturation_slider = None;
-        self.frosty_noise_slider = None;
-        self.frosty_corner_slider = None;
         self.beta_confirm_open = false;
         self.leave_beta_confirm_open = false;
         self.rust.close_dialog();
@@ -722,24 +691,6 @@ impl JavaClientView {
         if on {
             self.generate_background_seed(cx);
         }
-    }
-
-    /// Toggle Frosty Glass — the master switch (Appearance ▸ Frosty Glass).
-    /// The client's panels pick the frosted background up on their next
-    /// frame and the frost bake starts; this only flips the flag.
-    fn set_frosty_glass(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.settings.data.appearance.frosty_glass == on {
-            return;
-        }
-        self.settings.data.appearance.frosty_glass = on;
-        self.save_settings_status(
-            if on {
-                "Frosty Glass on — the frosted panels are baking."
-            } else {
-                "Frosty Glass off."
-            },
-            cx,
-        );
     }
 
     /// Pick "picture" or "wallpaper" as the source and regenerate.
@@ -2083,21 +2034,6 @@ impl JavaClientView {
         let section = self.settings.section;
         let content = self.render_settings_section(section, window, cx);
 
-        // Frosty Glass ▸ Windows & Blurs ▸ "frost the Settings page": the
-        // page paints its OWN frosted pane under a translucent surface —
-        // the frost replaces the page's background (the window behind the
-        // page stays a plain Material surface; the frost never covers the
-        // whole launcher).
-        let frosty_page = self.settings.data.appearance.frosty_glass
-            && self.settings.data.appearance.frosty.blur_settings_page;
-        let frost = frosty_page.then(|| {
-            div()
-                .child(self.frost_bg.render_page(
-                    &self.settings.data.appearance.frosty,
-                    frosty::light_theme(),
-                ))
-                .into_any_element()
-        });
         let body = div()
             .flex_1()
             .min_h_0()
@@ -2107,7 +2043,7 @@ impl JavaClientView {
             .child(nav)
             .child(content);
 
-        super::page::frame(panel_p, frost, top, body)
+        super::page::frame(panel_p, top, body)
     }
 
     /// The left navigation column: one subheader + item list per group.
@@ -2961,113 +2897,6 @@ impl JavaClientView {
                 ),
             );
 
-        // ── Frosty Glass (Android 17 window blurs) ──
-        // The master switch; every other knob lives on the Windows &
-        // Blurs sub-page it opens.
-        let frosty_on = self.settings.data.appearance.frosty_glass;
-        let frosty_toggle = div()
-            .flex()
-            .flex_col()
-            .gap(rem(10.0))
-            .child(switch_row(
-                cx,
-                "java-set-frosty-glass",
-                "Frosty Glass",
-                "Android 17 window blurs — the launcher's panels turn into frosted glass: the desktop wallpaper, blurred and tinted, replaces the panels' background. Off by default.",
-                frosty_on,
-                |this, on, _window, cx| {
-                    this.set_frosty_glass(*on, cx);
-                },
-            ));
-
-        // "All of config must be in Appearance > Windows & Blurs (shown
-        // when the user enables Frosty Glass)": the whole card moved OUT
-        // of this scroll onto its own sub-page, reached by clicking the
-        // Frosty Glass row below.
-        if self.settings.appearance_blurs_open {
-            let back_btn =
-                material_button("java-set-appearance-back", ButtonVariant::Text)
-                    .icon(button_icon("arrow_back"))
-                    .child("Appearance")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.settings.appearance_blurs_open = false;
-                        cx.notify();
-                    }));
-            let page = div()
-                .flex()
-                .flex_col()
-                .gap(rem(14.0))
-                .child(back_btn)
-                .child(frosty_toggle)
-                .child(self.render_windows_blurs(window, cx));
-            return page.into_any_element();
-        }
-
-        // The Frosty Glass row: current state + a chevron — a card that
-        // opens the Windows & Blurs sub-page, not a switch inline in the
-        // main scroll.
-        let frosty_row = MaterialCard::new("java-set-frosty-open", CardVariant::Filled)
-            .rounded(px(18.0))
-            .w_full()
-            .accessibility_label("Frosty Glass — Windows & Blurs")
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.settings.appearance_blurs_open = true;
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .w_full()
-                    .p(rem(14.0))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(rem(12.0))
-                    .child(
-                        div()
-                            .size(px(40.0))
-                            .rounded_full()
-                            .bg(color(ColorRole::SECONDARY_CONTAINER))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(role_icon(
-                                "blur_on",
-                                20.0,
-                                ColorRole::ON_SECONDARY_CONTAINER,
-                            )),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.0))
-                            .child(
-                                m3_type(div(), TypeRole::TitleSmall)
-                                    .text_color(color(ColorRole::ON_SURFACE))
-                                    .child("Frosty Glass"),
-                            )
-                            .child(
-                                m3_type(div(), TypeRole::BodySmall)
-                                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                                    .child(
-                                        "Android 17 window blurs — every knob lives in Windows & Blurs.",
-                                    ),
-                            ),
-                    )
-                    .child(
-                        m3_type(div(), TypeRole::LabelMedium)
-                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                            .child(if frosty_on { "On" } else { "Off" }),
-                    )
-                    .child(role_icon(
-                        "chevron_right",
-                        22.0,
-                        ColorRole::ON_SURFACE_VARIANT,
-                    )),
-            );
-
         let body = div()
             .flex()
             .flex_col()
@@ -3076,8 +2905,6 @@ impl JavaClientView {
             .child(MaterialDivider::new("java-set-appearance-divider-1"))
             .child(background_block)
             .child(MaterialDivider::new("java-set-appearance-divider-2"))
-            .child(frosty_row)
-            .child(MaterialDivider::new("java-set-appearance-divider-3"))
             .child(saved_block)
             .child(
                 m3_type(div(), TypeRole::BodySmall)
@@ -3090,291 +2917,6 @@ impl JavaClientView {
             "palette",
             "Appearance",
             "Material palette, light/dark mode and contrast, or a palette generated from your background.",
-            body,
-        )
-    }
-
-    /// Appearance ▸ Windows & Blurs: every Frosty Glass knob — blur
-    /// radius, strength, the tint colour and its opacity, saturation,
-    /// grain, the pane's corner radius, and which chrome shares the
-    /// frost. Everything persists through `appearance.frosty` and the
-    /// client re-bakes the background the moment a knob lands.
-    fn render_windows_blurs(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let frosty = self.settings.data.appearance.frosty.clone();
-
-        // The tint hex field (live preview swatch beside it).
-        let tint_input = Self::ensure_settings_input(
-            &mut self.settings.frosty_tint_input,
-            window,
-            cx,
-            "Tint colour, like #1B1B1F",
-            frosty.tint.clone(),
-            |this, value, cx| {
-                let trimmed = value.trim().to_string();
-                let looks_like_hex = {
-                    let hex = trimmed.trim_start_matches('#');
-                    hex.len() == 6
-                        && hex.chars().all(|c| c.is_ascii_hexdigit())
-                };
-                if looks_like_hex && this.settings.data.appearance.frosty.tint != trimmed {
-                    this.settings.data.appearance.frosty.tint = trimmed;
-                    this.save_settings_status("Frosty tint saved.", cx);
-                }
-            },
-        );
-
-        // The tint presets: Material-ish frosts, one click each.
-        const TINT_PRESETS: [&str; 8] = [
-            "#1B1B1F", "#263238", "#F8F9FA", "#ECEFF1", "#1C1B1F", "#2E2A4F", "#0F3D3E",
-            "#3B1F2B",
-        ];
-        let mut presets = div().flex().flex_row().flex_wrap().gap(rem(8.0));
-        for (idx, preset) in TINT_PRESETS.iter().enumerate() {
-            let rgb = u32::from_str_radix(preset.trim_start_matches('#'), 16)
-                .unwrap_or(0x1B1B1F);
-            let selected = frosty.tint.eq_ignore_ascii_case(preset);
-            let value = preset.to_string();
-            presets = presets.child(
-                MaterialCard::new(
-                    SharedString::from(format!("java-set-frosty-tint-{idx}").leak()),
-                    CardVariant::Filled,
-                )
-                .selected(selected)
-                .rounded(px(14.0))
-                .size(px(44.0))
-                .accessibility_label(value.clone())
-                .on_click(cx.listener(move |this, _ev, _window, cx| {
-                    this.settings.data.appearance.frosty.tint = value.clone();
-                    this.save_settings_status("Frosty tint saved.", cx);
-                }))
-                .child(
-                    div().size_full().p(px(4.0)).child(
-                        div()
-                            .size_full()
-                            .rounded(px(10.0))
-                            .bg(hex_rgba(rgb, 1.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(div().size(px(18.0)).rounded_full().bg(hex_rgba(rgb, 1.0))),
-                    ),
-                ),
-            );
-        }
-
-        // A labelled slider row: title, the live value, the Material
-        // slider. Values persist on release (the codebase's own pattern).
-        let slider_row =
-            |state: &Entity<SliderState>, id: &'static str, label: &str, value: String| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(rem(4.0))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(rem(10.0))
-                            .child(
-                                m3_type(div(), TypeRole::LabelLarge)
-                                    .text_color(color(ColorRole::ON_SURFACE))
-                                    .child(label.to_string()),
-                            )
-                            .child(
-                                m3_type(div(), TypeRole::LabelMedium)
-                                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                                    .child(value),
-                            ),
-                    )
-                    .child(MaterialSlider::new(state, id))
-            };
-
-        let radius = Self::ensure_stepped_slider(
-            &mut self.settings.frosty_radius_slider,
-            cx,
-            frosty.blur_radius as f32,
-            0.,
-            100.,
-            1.,
-            |this, v, cx| {
-                this.settings.data.appearance.frosty.blur_radius = v;
-                this.save_settings_status("Blur radius saved.", cx);
-            },
-        );
-        let strength = Self::ensure_stepped_slider(
-            &mut self.settings.frosty_strength_slider,
-            cx,
-            frosty.blur_strength as f32,
-            0.,
-            100.,
-            1.,
-            |this, v, cx| {
-                this.settings.data.appearance.frosty.blur_strength = v;
-                this.save_settings_status("Blur strength saved.", cx);
-            },
-        );
-        let opacity = Self::ensure_stepped_slider(
-            &mut self.settings.frosty_opacity_slider,
-            cx,
-            frosty.tint_opacity as f32,
-            0.,
-            100.,
-            1.,
-            |this, v, cx| {
-                this.settings.data.appearance.frosty.tint_opacity = v;
-                this.save_settings_status("Tint opacity saved.", cx);
-            },
-        );
-        let saturation = Self::ensure_stepped_slider(
-            &mut self.settings.frosty_saturation_slider,
-            cx,
-            frosty.saturation as f32,
-            0.,
-            200.,
-            5.,
-            |this, v, cx| {
-                this.settings.data.appearance.frosty.saturation = v;
-                this.save_settings_status("Frost saturation saved.", cx);
-            },
-        );
-        let noise = Self::ensure_stepped_slider(
-            &mut self.settings.frosty_noise_slider,
-            cx,
-            frosty.noise as f32,
-            0.,
-            100.,
-            1.,
-            |this, v, cx| {
-                this.settings.data.appearance.frosty.noise = v;
-                this.save_settings_status("Grain saved.", cx);
-            },
-        );
-        let corner = Self::ensure_stepped_slider(
-            &mut self.settings.frosty_corner_slider,
-            cx,
-            frosty.corner_radius as f32,
-            0.,
-            64.,
-            1.,
-            |this, v, cx| {
-                this.settings.data.appearance.frosty.corner_radius = v;
-                this.save_settings_status("Corner radius saved.", cx);
-            },
-        );
-
-        let body = div()
-            .flex()
-            .flex_col()
-            .gap(rem(12.0))
-            .child(
-                m3_type(div(), TypeRole::BodySmall)
-                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                    .child(
-                        "The look of Android 17's window blurs, on your desktop: FolaMC's \
-                         window turns translucent, the desktop behind it is blurred and tinted \
-                         — every knob below is yours.",
-                    ),
-            )
-            .child(slider_row(&radius, "java-set-frosty-radius", "Blur radius", format!("{} dp", frosty.blur_radius)))
-            .child(slider_row(
-                &strength,
-                "java-set-frosty-strength",
-                "Blur strength",
-                format!("{}%", frosty.blur_strength),
-            ))
-            .child(MaterialDivider::new("java-set-frosty-divider-1"))
-            .child(
-                m3_type(div(), TypeRole::LabelLarge)
-                    .text_color(color(ColorRole::ON_SURFACE))
-                    .child("Tint colour"),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_end()
-                    .gap(rem(10.0))
-                    .child(
-                        div()
-                            .id("java-set-frosty-swatch")
-                            .size(px(44.0))
-                            .rounded(px(12.0))
-                            .bg(hex_rgba(frosty.tint_rgb(), 1.0))
-                            .border_1()
-                            .border_color(color(ColorRole::OUTLINE_VARIANT)),
-                    )
-                    .child(
-                        TextField::new("java-set-frosty-tint", &tint_input)
-                            .label("Tint colour, like #1B1B1F")
-                            .w(px(220.0))
-                            .variant(TextFieldVariant::Outlined)
-                            .shape(TextFieldShape::Rounded),
-                    ),
-            )
-            .child(presets)
-            .child(slider_row(
-                &opacity,
-                "java-set-frosty-opacity",
-                "Tint opacity",
-                format!("{}%", frosty.tint_opacity),
-            ))
-            .child(MaterialDivider::new("java-set-frosty-divider-2"))
-            .child(slider_row(
-                &saturation,
-                "java-set-frosty-saturation",
-                "Frost saturation",
-                format!("{}%", frosty.saturation),
-            ))
-            .child(slider_row(&noise, "java-set-frosty-noise", "Grain", format!("{}%", frosty.noise)))
-            .child(slider_row(
-                &corner,
-                "java-set-frosty-corner",
-                "Corner radius",
-                format!("{} px", frosty.corner_radius),
-            ))
-            .child(MaterialDivider::new("java-set-frosty-divider-3"))
-            .child(switch_row(
-                cx,
-                "java-set-frosty-chrome",
-                "Frost the top bar and rail",
-                "The top bar and the rail lie on the window's own glass; off, they keep the plain surface and only the content is frosted.",
-                frosty.blur_chrome,
-                |this, on, _window, cx| {
-                    this.settings.data.appearance.frosty.blur_chrome = *on;
-                    this.save_settings_status("Chrome frost saved.", cx);
-                },
-            ))
-            .child(switch_row(
-                cx,
-                "java-set-frosty-settings",
-                "Frost the Settings page",
-                "The fullscreen Settings page paints translucent over the frost too.",
-                frosty.blur_settings_page,
-                |this, on, _window, cx| {
-                    this.settings.data.appearance.frosty.blur_settings_page = *on;
-                    this.save_settings_status("Settings frost saved.", cx);
-                },
-            ))
-            .child(
-                m3_type(div(), TypeRole::BodySmall)
-                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                    .child(
-                        "The frosted background re-bakes a moment after each change — \
-                         the window itself blurs only where your compositor supports it \
-                         (macOS, Windows 11, KDE Plasma, Hyprland).",
-                    ),
-            );
-
-        block_card(
-            "java-set-windows-blurs-block",
-            "blur_on",
-            "Windows & Blurs",
-            "Everything Frosty Glass: the blur, the tint, the grain, the corners.",
             body,
         )
     }

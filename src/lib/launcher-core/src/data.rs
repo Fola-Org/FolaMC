@@ -734,152 +734,6 @@ pub struct AppearanceSettings {
     /// a saved palette is a plain string.
     #[serde(default)]
     pub background_seed: String,
-    /// "Frosty Glass": Android 17's window blurs (source.android.com/docs/
-    /// core/display/window-blurs) — the desktop behind the launcher is
-    /// blurred and tinted through a translucent window. Off by default.
-    #[serde(default)]
-    pub frosty_glass: bool,
-    /// Every knob of the frosty glass look. Kept even while the feature is
-    /// off, so turning it back on restores the exact look.
-    #[serde(default)]
-    pub frosty: FrostyGlassSettings,
-}
-
-/// The Frosty Glass look (Appearance ▸ Windows & Blurs): what gets blurred,
-/// how strong, and which tint rides on top. Everything lives in settings.json
-/// under `appearance.frosty`.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-pub struct FrostyGlassSettings {
-    /// The blur radius in dp — the "blur_radius" of Android's window blur,
-    /// how far the desktop behind the window smears out.
-    #[serde(default = "default_frosty_radius")]
-    pub blur_radius: u32,
-    /// How strong the window-level blur is, 0-100% — below 100 the blur is
-    /// mixed with a clear view of the desktop.
-    #[serde(default = "default_frosty_strength")]
-    pub blur_strength: u32,
-    /// The tint colour painted over the blur, `#rrggbb`.
-    #[serde(default = "default_frosty_tint")]
-    pub tint: String,
-    /// How opaque that tint is, 0-100%.
-    #[serde(default = "default_frosty_tint_opacity")]
-    pub tint_opacity: u32,
-    /// Colour saturation of the blurred content behind, 0-200% (Android's
-    /// blur "saturation" knob; >100% makes the frost pop).
-    #[serde(default = "default_frosty_saturation")]
-    pub saturation: u32,
-    /// Film grain over the frost, 0-100% — 0 is plain glass (the
-    /// reference's Haze materials ship 15% grain by default).
-    #[serde(default = "default_frosty_noise")]
-    pub noise: u32,
-    /// The corner radius of the launcher's frosted pane, in px.
-    #[serde(default = "default_frosty_corner_radius")]
-    pub corner_radius: u32,
-    /// Whether the side rail + top bar share the frost.
-    #[serde(default = "default_frosty_chrome")]
-    pub blur_chrome: bool,
-    /// Whether the fullscreen Settings page shares the frost.
-    #[serde(default = "default_frosty_chrome")]
-    pub blur_settings_page: bool,
-}
-
-fn default_frosty_radius() -> u32 {
-    // material-3-frosted: AOSP's window-blur guidance says "80 px =
-    // good frosted glass" — the reference look the launcher ships with.
-    80
-}
-fn default_frosty_strength() -> u32 {
-    // Fully frosted, like every glass preset in the reference (Haze's
-    // materials blur the backdrop outright; the strength mix stays a
-    // knob for the user who wants a clearer view).
-    100
-}
-fn default_frosty_tint() -> String {
-    // GlassStyle.regular's white tint — glass, not a dark dim layer.
-    "#FFFFFF".to_string()
-}
-fn default_frosty_tint_opacity() -> u32 {
-    // GlassStyle.regular: tint White @ 16% alpha.
-    16
-}
-fn default_frosty_saturation() -> u32 {
-    110
-}
-fn default_frosty_corner_radius() -> u32 {
-    // The reference's dialog shape: 28dp corners.
-    28
-}
-fn default_frosty_noise() -> u32 {
-    // Haze's default noiseFactor 0.15 — the grain that keeps big frosted
-    // panes from banding.
-    15
-}
-fn default_frosty_chrome() -> bool {
-    true
-}
-
-impl Default for FrostyGlassSettings {
-    fn default() -> Self {
-        Self {
-            blur_radius: default_frosty_radius(),
-            blur_strength: default_frosty_strength(),
-            tint: default_frosty_tint(),
-            tint_opacity: default_frosty_tint_opacity(),
-            saturation: default_frosty_saturation(),
-            noise: default_frosty_noise(),
-            corner_radius: default_frosty_corner_radius(),
-            blur_chrome: default_frosty_chrome(),
-            blur_settings_page: default_frosty_chrome(),
-        }
-    }
-}
-
-impl FrostyGlassSettings {
-    /// The tint colour as a `#rrggbb` u32 (0xRRGGBB); the default tint when
-    /// the stored string does not parse.
-    pub fn tint_rgb(&self) -> u32 {
-        let hex = self.tint.trim().trim_start_matches('#');
-        if hex.len() == 6 {
-            if let Ok(value) = u32::from_str_radix(&hex.to_ascii_lowercase(), 16) {
-                return value;
-            }
-        }
-        0xFFFFFF
-    }
-
-    /// The tint colour as GPUI's 0xRRGGBBAA (alpha from `tint_opacity`).
-    pub fn tint_argb(&self) -> u32 {
-        let alpha = (self.tint_opacity.clamp(0, 100) as f32 / 100.0 * 255.0).round() as u32;
-        (self.tint_rgb() << 8) | (alpha & 0xFF)
-    }
-
-    /// One-time migration: a settings file still carrying the PRE-reference
-    /// defaults (radius 24, strength 60, the dark `#1B1B1F` tint at 55%,
-    /// no grain, 18px corners) moves to the material-3-frosted reference
-    /// defaults, so an existing install actually SEES the reworked look —
-    /// defaults alone would leave it on the values it already saved. A
-    /// knob the user really moved is left exactly as they set it.
-    pub fn migrate_reference_defaults(&mut self) {
-        if *self == Self::pre_reference_defaults() {
-            *self = Self::default();
-        }
-    }
-
-    /// The defaults the pre-reference build wrote — the migration's
-    /// before-picture.
-    fn pre_reference_defaults() -> Self {
-        Self {
-            blur_radius: 24,
-            blur_strength: 60,
-            tint: "#1B1B1F".to_string(),
-            tint_opacity: 55,
-            saturation: 110,
-            noise: 0,
-            corner_radius: 18,
-            blur_chrome: true,
-            blur_settings_page: true,
-        }
-    }
 }
 
 fn default_background_source() -> String {
@@ -901,8 +755,6 @@ impl Default for AppearanceSettings {
             background_source: default_background_source(),
             background_picture: String::new(),
             background_seed: String::new(),
-            frosty_glass: false,
-            frosty: FrostyGlassSettings::default(),
         }
     }
 }
@@ -1232,10 +1084,6 @@ pub fn load_settings() -> Result<LauncherSettings> {
             Some(chrono::Local::now().format("%d/%m/%Y").to_string());
         save_settings(&settings)?;
     }
-    // Frosty Glass: a file saved before the material-3-frosted rework
-    // still carries the OLD defaults — bump it to the reference look
-    // once (any knob the user actually moved is left alone).
-    settings.appearance.frosty.migrate_reference_defaults();
     Ok(settings)
 }
 
@@ -1260,42 +1108,6 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).expect("create temp home");
         dir
-    }
-
-    #[test]
-    fn frosty_reference_defaults_match_the_material_3_frosted_reference() {
-        // AOSP 80px frosted blur, fully frosted, white tint at 16%,
-        // 15% grain, 28dp corners — the reference look the launcher
-        // ships with.
-        let def = FrostyGlassSettings::default();
-        assert_eq!(def.blur_radius, 80);
-        assert_eq!(def.blur_strength, 100);
-        assert_eq!(def.tint.to_ascii_uppercase(), "#FFFFFF");
-        assert_eq!(def.tint_opacity, 16);
-        assert_eq!(def.noise, 15);
-        assert_eq!(def.corner_radius, 28);
-        assert_eq!(def.tint_rgb(), 0xFFFFFF);
-        assert_eq!(def.tint_argb() >> 8, 0xFFFFFF);
-        assert_eq!((def.tint_argb() & 0xFF), 41, "16% alpha ≈ 41/255");
-    }
-
-    #[test]
-    fn frosty_old_defaults_migrate_a_touched_knob_stays() {
-        // The before-picture (what a pre-reference file saved) moves to
-        // the reference defaults…
-        let mut old = FrostyGlassSettings::pre_reference_defaults();
-        old.migrate_reference_defaults();
-        assert_eq!(old, FrostyGlassSettings::default());
-        // …but ONE moved knob pins the whole set to the user's choice.
-        let mut touched = FrostyGlassSettings::pre_reference_defaults();
-        touched.blur_radius = 37; // anything but the old default
-        touched.migrate_reference_defaults();
-        assert_eq!(touched.blur_radius, 37);
-        assert_eq!(touched.tint, "#1B1B1F", "the rest stays as the user had it");
-        // And an already-migrated file is a no-op away from the floor.
-        let mut fresh = FrostyGlassSettings::default();
-        fresh.migrate_reference_defaults();
-        assert_eq!(fresh, FrostyGlassSettings::default());
     }
 
     #[test]
@@ -1329,45 +1141,23 @@ mod tests {
         assert_eq!(back.custom_palettes[0].name, "Dusk");
     }
 
+    /// Frosty Glass is gone. A settings.json written while it existed
+    /// still carries its keys; they are ignored on load and gone on the
+    /// next save, and nothing about the rest of the file changes.
     #[test]
-    fn frosty_glass_is_off_by_default_and_fully_round_trips() {
-        // A settings.json written before Frosty Glass existed: no
-        // frosty_glass / frosty keys at all — the feature must load OFF,
-        // not crash, and carry its own defaults.
-        let old = r#"{"engine":null,"version":null,"game_args":"","auto_update":true,
-            "appearance":{"theme":"sage_ivory","mode":"dark","contrast":"standard"}}"#;
+    fn a_settings_file_from_the_frosty_glass_builds_still_loads() {
+        let old = r##"{"engine":null,"version":null,"game_args":"","auto_update":true,
+            "appearance":{"theme":"sage_ivory","mode":"dark","contrast":"standard",
+            "frosty_glass":true,
+            "frosty":{"blur_radius":80,"blur_strength":45,"tint":"#4F2E8C",
+            "tint_opacity":100,"saturation":200,"noise":12,"corner_radius":0,
+            "blur_chrome":false,"blur_settings_page":true}}}"##;
         let settings: LauncherSettings = serde_json::from_str(old).unwrap();
-        assert!(!settings.appearance.frosty_glass);
-        // The material-3-frosted reference defaults (see
-        // migrate_reference_defaults): 80px frosted blur, white tint.
-        assert_eq!(settings.appearance.frosty.blur_radius, 80);
-        assert_eq!(settings.appearance.frosty.tint_rgb(), 0xFFFFFF);
-
-        // The user's exact look survives a save/load round trip, and the
-        // tint alpha rides tint_opacity into the 0xAARRGGBB-free form the
-        // renderer paints (0xRRGGBBAA: alpha last).
-        let mut settings = settings;
-        settings.appearance.frosty_glass = true;
-        settings.appearance.frosty.blur_radius = 80;
-        settings.appearance.frosty.blur_strength = 45;
-        settings.appearance.frosty.tint = "#4F2E8C".into();
-        settings.appearance.frosty.tint_opacity = 100;
-        settings.appearance.frosty.saturation = 200;
-        settings.appearance.frosty.noise = 12;
-        settings.appearance.frosty.corner_radius = 0;
-        settings.appearance.frosty.blur_chrome = false;
-        let json = serde_json::to_string(&settings).unwrap();
-        let mut back: LauncherSettings = serde_json::from_str(&json).unwrap();
-        assert!(back.appearance.frosty_glass);
-        assert_eq!(back.appearance.frosty.blur_radius, 80);
-        assert_eq!(back.appearance.frosty.tint, "#4F2E8C");
-        assert_eq!(back.appearance.frosty.tint_rgb(), 0x4F2E8C);
-        assert_eq!(back.appearance.frosty.tint_argb(), 0x4F2E8CFF);
-        assert!(!back.appearance.frosty.blur_chrome);
-
-        // A malformed tint falls back to the default instead of panicking.
-        back.appearance.frosty.tint = "not a colour".into();
-        assert_eq!(back.appearance.frosty.tint_rgb(), 0xFFFFFF);
+        assert_eq!(settings.appearance.theme, "sage_ivory");
+        let saved = serde_json::to_string(&settings).unwrap();
+        assert!(!saved.contains("frosty"), "the retired keys are not written back: {saved}");
+        let back: LauncherSettings = serde_json::from_str(&saved).unwrap();
+        assert_eq!(back.appearance.theme, "sage_ivory");
     }
 
     #[test]

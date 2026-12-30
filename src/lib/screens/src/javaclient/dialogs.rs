@@ -1865,45 +1865,7 @@ impl JavaClientView {
                         })),
                 );
         }
-        // Frosty Glass: the Create dialog wears the frosted pane too. The
-        // dialog surface's own container role turns fully transparent
-        // inside a Scope, so the frost pane behind it IS the surface —
-        // same frosted-panel look as the content panes, with text and
-        // controls keeping their full-contrast roles.
-        let frosty_on = self.settings.data.appearance.frosty_glass;
-        let frosty_settings = self.settings.data.appearance.frosty.clone();
-        let surface: AnyElement = if frosty_on {
-            let scheme = gpui_kit_material::theme::scheme().with_role(
-                ColorRole::SURFACE_CONTAINER_HIGH,
-                gpui_kit_material::color::Color {
-                    r: 0.0,
-                    g: 0.0,
-                    b: 0.0,
-                    a: 0.0,
-                },
-            );
-            div()
-                .relative()
-                .child(
-                    // The frost pane is clipped to the kit dialog's own
-                    // corner radius, bounded to the surface's bounds —
-                    // while the wrapper stays open so the dialog's
-                    // elevation shadow still paints outside it.
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .overflow_hidden()
-                        .rounded(px(28.0))
-                        .child(self.frost_bg.render_dialog(
-                        &frosty_settings,
-                        frosty::light_theme(),
-                    )),
-                )
-                .child(Scope::new("java-create-dialog-frost").scheme(scheme).child(dialog))
-                .into_any_element()
-        } else {
-            dialog.into_any_element()
-        };
+        let surface: AnyElement = dialog.into_any_element();
 
         // FolaMC's dialog layer: centered + the scrim fade / surface rise
         // the kit modal never played (mounted already-open). See

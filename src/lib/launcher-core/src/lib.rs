@@ -26,7 +26,6 @@ pub mod deps;
 pub mod discord;
 pub mod downloads;
 pub mod elyby;
-pub mod frosty;
 pub mod horizon;
 pub mod java;
 pub mod launcher_info;

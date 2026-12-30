@@ -987,20 +987,8 @@ impl JavaClientView {
                     .child(body),
             );
 
-        // Frosty Glass ▸ "frost the Settings page": the Update page is of
-        // the Settings pages, and takes the same glass.
-        let frost_on = self.settings.data.appearance.frosty_glass
-            && self.settings.data.appearance.frosty.blur_settings_page;
-        let frost = frost_on.then(|| {
-            div()
-                .child(self.frost_bg.render_page(
-                    &self.settings.data.appearance.frosty,
-                    frosty::light_theme(),
-                ))
-                .into_any_element()
-        });
         let at = self.update_popup.motion.at(now);
-        super::page::frame(at, frost, top, body)
+        super::page::frame(at, top, body)
     }
 
     /// Page 1: the running line under "Checking Releases of …".

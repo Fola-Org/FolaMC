@@ -707,37 +707,7 @@ impl JavaClientView {
                 })));
         }
 
-        // Frosty Glass wears the wizard too (the create dialog's shape).
-        let frosty_on = self.settings.data.appearance.frosty_glass;
-        let frosty_settings = self.settings.data.appearance.frosty.clone();
-        let surface: AnyElement = if frosty_on {
-            let scheme = gpui_kit_material::theme::scheme().with_role(
-                ColorRole::SURFACE_CONTAINER_HIGH,
-                gpui_kit_material::color::Color {
-                    r: 0.0,
-                    g: 0.0,
-                    b: 0.0,
-                    a: 0.0,
-                },
-            );
-            div()
-                .relative()
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .overflow_hidden()
-                        .rounded(px(28.0))
-                        .child(self.frost_bg.render_dialog(
-                        &frosty_settings,
-                        frosty::light_theme(),
-                    )),
-                )
-                .child(Scope::new("java-server-wizard-frost").scheme(scheme).child(dialog))
-                .into_any_element()
-        } else {
-            dialog.into_any_element()
-        };
+        let surface: AnyElement = dialog.into_any_element();
 
         self.dialog_layer(
             "java-server-wizard",

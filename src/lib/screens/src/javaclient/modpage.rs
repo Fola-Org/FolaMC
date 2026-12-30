@@ -986,20 +986,8 @@ impl JavaClientView {
                     .gap(rem(14.0))
                     .child(content),
             );
-        // Frosty Glass ▸ "frost the top bar and rail": the project's page
-        // stands where the Discover tab does, on the same glass.
-        let frost_on = self.settings.data.appearance.frosty_glass
-            && self.settings.data.appearance.frosty.blur_chrome;
-        let frost = frost_on.then(|| {
-            div()
-                .child(self.frost_bg.render_page(
-                    &self.settings.data.appearance.frosty,
-                    frosty::light_theme(),
-                ))
-                .into_any_element()
-        });
         let _ = window;
-        super::page::frame(at, frost, top, body)
+        super::page::frame(at, top, body)
     }
 
     /// Close a project's page: it slides out, and Discover is back.
