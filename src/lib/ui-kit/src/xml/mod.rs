@@ -25,7 +25,7 @@
 //! | --- | --- |
 //! | `text="..."` | text content |
 //! | `icon="symbol"` | a Material Symbol leading the text |
-//! | `slot="id"` | a host-supplied element (`XmlScreen::slot`) |
+//! | `slot="id"` | a host-supplied element (`XmlScreen::slot`; `XmlScreen::hide_slot` takes the node out of the layout) |
 //! | `spacer="true"` | an empty flexible spacer |
 //! | `role="HeadlineSmall"` | an M3 type role |
 //! | `tonal="SURFACE_CONTAINER_HIGH"` | an M3 tonal surface |

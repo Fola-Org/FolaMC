@@ -20,6 +20,7 @@
     <div text="No Minecraft install needed: FolaMC downloads it from Mojang for your account." role="BodyMedium" on="ON_SURFACE_VARIANT"/>
     <div flex="column" items="center" gap="12" margin_top="18" animate="login.actions">
       <div slot="microsoft-button"/>
+      <div slot="offline-button"/>
       <div slot="skip-button"/>
     </div>
   </div>

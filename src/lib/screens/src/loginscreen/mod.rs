@@ -10,6 +10,11 @@
 //! - light fill  `0xCFC6FF`   (was `0xB4C5FF` light blue)
 //! - deep ink    `0x2B1C7B`   (was `0x002A78` navy)
 //! - outline     `0x8379A8` / `0xC5BFE3` (was blue-gray pair)
+//!
+//! A third page (`offline.rs`) rides the same morph, and only in a build
+//! made with the switch on (`crate::env_switch_on`): its pill is the one
+//! door into it, and the welcome page leaves the pill's slot out of the
+//! layout otherwise.
 
 use crate::scale::sx;
 use gpui_kit::base::{spring, Spring};
@@ -18,9 +23,12 @@ use gpui_kit_material::prelude::*;
 use std::time::{Duration, Instant};
 
 pub mod microsoft;
+pub mod offline;
 
 use self::microsoft::MicrosoftLogin;
+use self::offline::OfflineLogin;
 use crate::nav::RootNav;
+use folamc_ui_kit::gui::button_icon;
 use folamc_ui_kit::m3pill::{m3_pill, rgba_hex, M3PillState, M3PillVariant};
 use folamc_ui_kit::xml::XmlScreen;
 
@@ -28,6 +36,8 @@ use folamc_ui_kit::xml::XmlScreen;
 pub enum LoginScreen {
     Welcome,
     Microsoft,
+    /// The one-field page behind the build switch (`offline.rs`).
+    Offline,
 }
 
 /// The Microsoft four-square logo mark (Fluent brand colors).
@@ -99,6 +109,9 @@ fn screen_height(s: LoginScreen) -> f32 {
     match s {
         LoginScreen::Welcome => 460.0,
         LoginScreen::Microsoft => 640.0,
+        // Shorter than the welcome card: one field and two pills, so the
+        // morph into it is a contraction, not only a growth.
+        LoginScreen::Offline => 420.0,
     }
 }
 
@@ -119,9 +132,13 @@ pub struct LoginView {
     morph_id: Option<&'static str>,
     morph_initialized: bool,
     microsoft: Option<Entity<MicrosoftLogin>>,
+    /// Made on the first visit to the Offline page and dropped on leaving
+    /// it, like `microsoft` — the form starts empty every time.
+    offline: Option<Entity<OfflineLogin>>,
     start_time: Instant,
     btn_ms_pill: M3PillState,
     btn_notnow_pill: M3PillState,
+    btn_offline_pill: M3PillState,
     /// The welcome page, deserialized from `loginscreen.xml`.
     welcome_xml: XmlScreen,
     last_frame_time: Instant,
@@ -139,9 +156,11 @@ impl LoginView {
             morph_id: None,
             morph_initialized: false,
             microsoft: None,
+            offline: None,
             start_time: Instant::now(),
             btn_ms_pill: M3PillState::new(0.0),
             btn_notnow_pill: M3PillState::new(0.0),
+            btn_offline_pill: M3PillState::new(0.0),
             welcome_xml: XmlScreen::parse(include_str!("loginscreen.xml")).unwrap_or_default(),
             last_frame_time: Instant::now(),
         }
@@ -184,6 +203,23 @@ impl LoginView {
         self.microsoft.clone().unwrap()
     }
 
+    /// The Offline page, made on first use. Its text field needs the window
+    /// to exist, so — unlike the Microsoft page — it cannot be made in
+    /// `LoginView::new`.
+    fn ensure_offline(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<OfflineLogin> {
+        if let Some(page) = self.offline.clone() {
+            return page;
+        }
+        let parent = cx.entity().downgrade();
+        let page = cx.new(|cx| OfflineLogin::new(parent, window, cx));
+        self.offline = Some(page.clone());
+        page
+    }
+
     fn render_screen_content(
         &mut self,
         screen: LoginScreen,
@@ -194,6 +230,7 @@ impl LoginView {
         match screen {
             LoginScreen::Welcome => self.render_welcome(now_ms, window, cx).into_any_element(),
             LoginScreen::Microsoft => self.ensure_microsoft(cx).into_any_element(),
+            LoginScreen::Offline => self.ensure_offline(window, cx).into_any_element(),
         }
     }
 
@@ -250,7 +287,7 @@ impl LoginView {
         );
 
         // The welcome page's layout, copy and entrances live in
-        // `loginscreen.xml`; the two pills stay real kit components with their
+        // `loginscreen.xml`; the pills stay real kit components with their
         // handlers and are handed to the screen as slots.
         self.welcome_xml
             .slot("ms-logo", ms_logo(21.0).into_any_element());
@@ -258,6 +295,44 @@ impl LoginView {
             .slot("microsoft-button", ms_pill.into_any_element());
         self.welcome_xml
             .slot("skip-button", notnow_pill.into_any_element());
+
+        // The third way in exists only in a build made with the switch on.
+        // It sits under the primary pill as an outlined one in the "Not now"
+        // lavender, so the order stays: filled, outlined, text.
+        if crate::env_switch_on() {
+            let offline_pill = m3_pill(
+                "login-btn-offline",
+                &mut self.btn_offline_pill,
+                |v: &mut LoginView| &mut v.btn_offline_pill,
+                M3PillVariant::Outlined {
+                    bg: 0x000000,
+                    border: 0xCFC6FF,
+                    fg: 0xCFC6FF,
+                },
+                Some(480.0),
+                44.0,
+                now_ms,
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .gap(sx(10.0))
+                    .text_size(sx(15.0))
+                    .text_color(rgba_hex(0xCFC6FF, 1.0))
+                    .child(button_icon("cloud_off"))
+                    .child("Play offline"),
+                |this, _window, cx| this.navigate_to(LoginScreen::Offline, cx),
+                cx,
+            );
+            self.welcome_xml
+                .slot("offline-button", offline_pill.into_any_element());
+        } else {
+            // The slot node is a div of its own: left empty it would still
+            // stand between the two pills and the column's gap would double.
+            self.welcome_xml.hide_slot("offline-button");
+        }
+
         self.welcome_xml.render(window, cx)
     }
 }
@@ -278,7 +353,9 @@ impl Render for LoginView {
         self.last_frame_time = frame_now;
 
         let now_ms = self.start_time.elapsed().as_secs_f64() * 1000.0;
-        let pills_unsettled = self.btn_ms_pill.tick(now_ms) || self.btn_notnow_pill.tick(now_ms);
+        let pills_unsettled = self.btn_ms_pill.tick(now_ms)
+            || self.btn_notnow_pill.tick(now_ms)
+            || self.btn_offline_pill.tick(now_ms);
         if pills_unsettled {
             window.request_animation_frame();
             cx.notify();
@@ -296,6 +373,11 @@ impl Render for LoginView {
                     LoginScreen::Microsoft => {
                         if self.screen != LoginScreen::Microsoft {
                             self.microsoft = None;
+                        }
+                    }
+                    LoginScreen::Offline => {
+                        if self.screen != LoginScreen::Offline {
+                            self.offline = None;
                         }
                     }
                     LoginScreen::Welcome => {}

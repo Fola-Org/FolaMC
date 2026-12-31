@@ -36,8 +36,11 @@ pub struct XmlScreen {
     transitions: HashMap<String, TransitionDoc>,
     /// Host-published transition progress, keyed by `<Transition id>`.
     channels: HashMap<String, f32>,
-    /// Host-supplied interactive elements, keyed by `slot="..."`.
-    slots: HashMap<String, AnyElement>,
+    /// What the host supplied for each `slot="..."`: the element to render,
+    /// or `None` for a slot it took out of the layout ([`XmlScreen::hide_slot`]).
+    /// Each entry is removed by the render that places it, so the host
+    /// supplies its slots again every frame.
+    slots: HashMap<String, Option<AnyElement>>,
 }
 
 impl Default for XmlScreen {
@@ -101,7 +104,16 @@ impl XmlScreen {
 
     /// Supply the element a `slot="..."` node renders.
     pub fn slot(&mut self, id: impl Into<String>, element: AnyElement) {
-        self.slots.insert(id.into(), element);
+        self.slots.insert(id.into(), Some(element));
+    }
+
+    /// Take a `slot="..."` node out of the layout: it renders with
+    /// `display: none`. A slot node is a `div` of its own, so a hidden
+    /// element handed to [`slot`](Self::slot) would only leave that div
+    /// empty — still a flex item, and the gap of the column it sits in
+    /// would open a hole where it stands.
+    pub fn hide_slot(&mut self, id: impl Into<String>) {
+        self.slots.insert(id.into(), None);
     }
 
     /// Render the screen.
@@ -263,8 +275,11 @@ impl XmlScreen {
             el = el.child(node.text.clone());
         }
         if !node.slot.is_empty() {
-            if let Some(element) = self.slots.remove(&node.slot) {
-                el = el.child(element);
+            if let Some(filled) = self.slots.remove(&node.slot) {
+                el = match filled {
+                    Some(element) => el.child(element),
+                    None => el.hidden(),
+                };
             }
         }
 
