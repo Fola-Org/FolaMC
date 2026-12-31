@@ -4062,8 +4062,8 @@ impl JavaClientView {
                 let second = f32::from(bounds[1].1);
                 (first, (second - first).max(1.0))
             }
-            Some(bounds) if !bounds.is_empty() => (f32::from(bounds[0].1), BANNER_PITCH),
-            _ => (0.0, BANNER_PITCH),
+            Some(bounds) if !bounds.is_empty() => (f32::from(bounds[0].1), banner_pitch()),
+            _ => (0.0, banner_pitch()),
         };
         let idx = hold.idx.min(groups_len.saturating_sub(1));
         self.banner_drag = Some(BannerDrag {
@@ -4097,7 +4097,10 @@ impl JavaClientView {
             // rows shift around the ghost. The pointer picks the row whose
             // center it is nearest to.
             let y_rel = f32::from(position.y) - drag.origin_y;
-            let target = (((y_rel - BANNER_ROW_H / 2.0) / drag.pitch).round() as i32)
+            // Half the row as it is drawn: the pointer picks the row whose
+            // centre it is nearest to, and the row is scaled with the UI.
+            let half_row = f32::from(sx(BANNER_ROW_H)) / 2.0;
+            let target = (((y_rel - half_row) / drag.pitch).round() as i32)
                 .clamp(0, last_group as i32) as usize;
             if target != drag.target_idx {
                 drag.target_idx = target;
@@ -4440,6 +4443,13 @@ impl DupMove {
 /// arming a drag snapshots the real pitch and falls back to this.
 const BANNER_ROW_H: f32 = 56.0;
 const BANNER_PITCH: f32 = BANNER_ROW_H + 10.0;
+
+/// The pitch the drag counts the pointer's row in when the banners on
+/// screen cannot say it themselves (fewer than two of them painted): the
+/// design pitch at the UI's scale, the pitch the rows are really drawn at.
+fn banner_pitch() -> f32 {
+    BANNER_PITCH * crate::scale::ui_scale()
+}
 
 #[cfg(test)]
 mod reveal_tests {
