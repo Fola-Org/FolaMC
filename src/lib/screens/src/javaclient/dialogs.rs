@@ -615,10 +615,10 @@ const INSTALL_CORNER: f32 = 20.0;
 /// with the window — and a window of another width carried the dialog cut,
 /// or beside a margin of its own, for the whole settle of the spring. Only
 /// before the dialog has ever been laid out is the rect `width` wide (in
-/// rems), leaving the window 100 px above and below — a frame at which the
-/// window is still the control's size, so that rect is never seen. Centred,
-/// as the plain layer centres a dialog ([`resting_rect`]), whatever the
-/// recorded width: the plain layer clamps nothing, and neither does this.
+/// rems), leaving the viewport 100 px above and below — a frame at which
+/// the window is still the control's size, so that rect is never seen.
+/// Centred, as the plain layer centres a dialog ([`resting_rect`]), whatever
+/// the recorded width: the plain layer clamps nothing, and neither does this.
 pub(super) fn dialog_rest_rect(
     window: &Window,
     width: f32,

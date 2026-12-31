@@ -23,6 +23,21 @@ window is never an empty rectangle laid over the page: at the start it
 the whole way: the window paints them over what it carries, whatever
 surface that paints of its own.
 
+**A window is its popup's colour at the popup.** A kit dialog's surface —
+its colour and the shadow it rests in — is what the window is there, and a
+travel that carries one says nothing more (`Control::new` gives a control's
+travel exactly that). A popup that is not a kit dialog says its own colour
+(`Travel::ink`): the bounce grows the window past the popup, and the margin
+that shows is the window's colour, which must be the popup's.
+
+**The window carries the popup's shadow, and clips the popup.** The
+carried popup is clipped to its own rectangle, so the kit dialog's own
+shadow never paints inside the window during the bounce; the window paints
+the popup's resting shadow (`Travel::elevation`, the kit dialog's level 3
+by default) under itself, arriving with the popup's content, so the
+hand-over to the plain dialog has no seam. A popup that rests flat or
+brings its own shadow (the menus) gives `elevation::level0()`.
+
 **The dim travels with the window.** The scrim behind a popup is the
 travel's: none while the window is still the control, all of it under the
 popup at rest, and in between ahead of the window — three quarters of the
@@ -34,10 +49,15 @@ push, so its first frame already moves. A spring easing out of rest
 looked like a close that waited before it sucked in.
 
 **A window travels to where the popup rests.** The target is the popup's
-recorded *size* placed by the plain layer's own rule (centred:
-`resting_rect`, or `dialog_rest_rect` for a kit dialog) — never the rect a
-travel itself laid the popup at, which moves every frame and made the
-window land in the wrong place and jump.
+recorded *size* — width and height — placed by the plain layer's own rule
+(centred: `resting_rect`, or `dialog_rest_rect` for a kit dialog) — never
+the rect a travel itself laid the popup at, which moves every frame and
+made the window land in the wrong place and jump. `dialog_rest_rect`
+centres the size the dialog was recorded at: the kit, not the caller,
+decides a dialog's width, and the width a caller names is only the
+fallback for the frame before anything was recorded. A window of the
+caller's width carried the dialog cut, or beside a margin of window, for
+the whole settle of the spring.
 
 **Nothing else opens a popup.** No popup slides up, fades in dead, or
 uses the kit's own overlay or menu motion.
@@ -61,14 +81,20 @@ uses the kit's own overlay or menu motion.
    when the control has content of its own that must show while the window
    returns to it. The window is a kit dialog's surface at the popup — the
    dialog's colour and the shadow it rests in — so a travel that carries
-   one says nothing more. A popup that is anything else (a filled card, a
-   plain box) gives its own surface: `popup_colour` is the colour it
-   paints, and `.elevation(…)` the shadow it rests in (`elevation::level0()`
-   for a flat one) — the bounce grows the window past the popup, and the
-   margin that shows is the window's colour, which must be the popup's.
-   `popup` is the popup's recorded size where the plain
-   layer rests it (`resting_rect`, `dialog_rest_rect`), never the rect the
-   travel laid it at. At rest the surface is the plain popup.
+   one says nothing more (`Control::new` gives a control's travel the
+   same). A popup that is anything else (a filled card, a plain box) gives
+   its own surface: `popup_colour` is the colour it paints, and
+   `.elevation(…)` the shadow it rests in (`elevation::level0()` for a flat
+   one, or one that brings its own shadow) — the bounce grows the window
+   past the popup, and the margin that shows is the window's colour, which
+   must be the popup's. The window paints that shadow under itself, coming
+   in with the popup's content (`window_shadow`), and clips the popup to
+   the popup's own rectangle, so the popup's own shadow never shows inside
+   it. `popup` is the popup's recorded size — width and height — where the
+   plain layer rests it (`resting_rect`, `dialog_rest_rect`; for a kit
+   dialog the width a caller names is only the fallback before anything
+   was recorded), never the rect the travel laid it at. At rest the
+   surface is the plain popup.
 4. **Mount it in a layer that spans the window, with the scrim of its
    travel.** `dialog_layer_travel(id, surface, close, enter = false,
    shade, at = u, cx)`; a `DialogTravel` hands the scrim back whole for
@@ -76,15 +102,23 @@ uses the kit's own overlay or menu motion.
    nothing while a travel is already running. `shade` is 0 for a popup
    stacked on another popup's layer (the layer beneath carries the one
    scrim). `dialog_layer_over` is for a popup that is simply there and
-   simply gone — one no control opened — and fades in on its own.
+   simply gone — one no control opened — and fades in on its own. Layers
+   stack in the order the root mounts them, and a popup opened under one
+   still on screen shows beneath it. The Instances page's dialogs mount
+   above the client root's dialog layers, so the quick-create key leaves
+   them be (`instances_dialog_shown`), and opening Create instance drops a
+   Create group dialog that is on screen (`drop_create_group_dialog`)
+   rather than let it sit on top of Create instance until its travel ended.
 5. **Menus:** `SuckMenu` (`suck_menu.rs`) does 1–4 for a `MaterialMenu`
    and places it under its trigger with `menu_rest`.
 
 The helpers live in `src/lib/screens/src/javaclient/preparing.rs`
-(`container_transform`, `Travel`, `window_at`, `anchor`, `content_opacity`,
-`back_opacity`, `mix`, `Scrim`, `travel_shade`, `fading`),
+(`container_transform`, `Travel`, `Travel::elevation`, `dialog_surface`,
+`window_shadow`, `window_at`, `anchor`, `content_opacity`, `back_opacity`,
+`mix`, `Scrim`, `travel_shade`, `fading`),
 `src/lib/screens/src/javaclient/dialogs.rs` (`resting_rect`,
-`dialog_rest_rect`) and `suck_menu.rs`. Their unit tests pin the shape.
+`dialog_rest_rect`, `dialog_rest_size`, `Control`) and `suck_menu.rs`.
+Their unit tests pin the shape.
 
 A popup that leaves for somewhere else on screen rather than for a control
 — a download minimised to the top bar's pill — travels the same way

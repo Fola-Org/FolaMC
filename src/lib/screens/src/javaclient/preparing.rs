@@ -3719,9 +3719,12 @@ impl JavaClientView {
             || self.dup_move.is_some()
     }
 
-    /// The dialog leaves at once, its travel forgotten: the Create instance
-    /// dialog is taking the window, and nothing it could shrink back into
-    /// would be seen.
+    /// The dialog leaves at once, its travel forgotten. Its layer mounts
+    /// above the Create instance dialog's (`render` in mod.rs mounts
+    /// `render_instance_overlays` after `render_create_dialog`), so a
+    /// Create group dialog left on screen — open, or shrinking back into
+    /// its button — would sit on top of Create instance until its travel
+    /// ended.
     pub(super) fn drop_create_group_dialog(&mut self) {
         self.create_group_open = false;
         self.travel_drop(CREATE_GROUP);
