@@ -2328,9 +2328,13 @@ impl JavaClientView {
             .into_any_element()
     }
 
-    /// A modal dialog's full-window layer, drawn by FolaMC instead of the
-    /// kit's Dialog host: an occluding scrim (click anywhere to dismiss)
-    /// with the centered dialog surface on top.
+    /// A dialog's full-window layer, drawn by FolaMC instead of the kit's
+    /// Dialog host: an occluding scrim (click anywhere to dismiss) with
+    /// the centered dialog surface on top. Every dialog now travels or
+    /// fades (see the registry in `dialogs.rs`), so this is the layer a
+    /// popup with no travel of its own still mounts through; the two
+    /// middlemen nobody calls any more (`dialog_layer`,
+    /// `dialog_layer_with`) left with them.
     ///
     /// Why not `MaterialDialog::modal`: a kit modal overlay mounted
     /// already-open adopts its motion channel's first target instantly
@@ -2342,41 +2346,13 @@ impl JavaClientView {
     /// page underneath can never be clicked through (video 2's
     /// fall-through). The surface stops propagation, so a press inside the
     /// dialog never reaches the scrim (the context-menu layer's fix).
-    pub(super) fn dialog_layer(
-        &self,
-        enter_id: &'static str,
-        surface: impl IntoElement,
-        close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        self.dialog_layer_with(enter_id, surface, close, true, cx)
-    }
-
-    /// [`Self::dialog_layer`], for a surface that an outer motion places:
-    /// the scrim fades in as always, but the surface neither rises nor
-    /// fades of its own accord (`enter` is false) — the caller's motion
-    /// says where it is and how much of it shows. The element and its
-    /// animation id are the same as the entering layer's, so a surface that
-    /// starts placed and is later handed to the entering layer does not
-    /// replay an entrance.
-    pub(super) fn dialog_layer_with(
-        &self,
-        enter_id: &'static str,
-        surface: impl IntoElement,
-        close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-        enter: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        self.dialog_layer_over(enter_id, surface, close, enter, 1.0, cx)
-    }
-
-    /// [`Self::dialog_layer_with`] with a say over the scrim. `shade` is
-    /// how much of the scrim's darkening shows, 0 to 1, for as long as the
-    /// layer is mounted. A layer stacked on another of FolaMC's dialog
-    /// layers takes 0: the layer beneath carries the one scrim (the Create
-    /// instance dialog under Choose a destination), and this one only takes
-    /// the click. A popup that travels takes [`Self::dialog_layer_travel`]
-    /// instead, so its scrim moves with its window.
+    /// `shade` is how much of the scrim's darkening shows, 0 to 1, for as
+    /// long as the layer is mounted. A layer stacked on another of
+    /// FolaMC's dialog layers takes 0: the layer beneath carries the one
+    /// scrim (the Create instance dialog under Choose a destination), and
+    /// this one only takes the click. A popup that travels takes
+    /// [`Self::dialog_layer_travel`] instead, so its scrim moves with its
+    /// window.
     pub(super) fn dialog_layer_over(
         &self,
         enter_id: &'static str,
