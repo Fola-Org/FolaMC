@@ -39,9 +39,19 @@ pub enum M3PillVariant {
     Text { fg: u32 },
 }
 
+/// A pill's size on screen: `width` and `height` are design pixels, and
+/// the UI's scale applies to both, so a pill shrinks with the card it
+/// sits in — 480 × 52 on the design is 360 × 39 at three quarters.
+pub(crate) fn pill_size(width: f32, height: f32) -> (gpui_kit::Pixels, gpui_kit::Pixels) {
+    (crate::scale::sx(width), crate::scale::sx(height))
+}
+
 /// Renders a pill through `MaterialButton` so the ripple expands from the
 /// mouse pointer and fills the pill, and the state layer lights the pill on
 /// hover/press, using `gpui_kit_material`'s M3 Expressive implementation.
+///
+/// `width` and `height` are design pixels; the UI's scale applies to them
+/// ([`pill_size`]).
 pub fn m3_pill<T: 'static>(
     id: &'static str,
     _state: &mut M3PillState,
@@ -78,10 +88,11 @@ pub fn m3_pill<T: 'static>(
     }
     btn = btn.text_color(rgba_hex(fg, 0.92));
 
-    if let Some(w) = width {
-        btn = btn.w(px(w));
+    let (scaled_width, scaled_height) = pill_size(width.unwrap_or(0.0), height);
+    if width.is_some() {
+        btn = btn.w(scaled_width);
     }
-    btn = btn.h(px(height));
+    btn = btn.h(scaled_height);
 
     btn = btn.on_click(cx.listener(
         move |this: &mut T, _: &ClickEvent, window: &mut Window, cx: &mut Context<T>| {
@@ -90,4 +101,22 @@ pub fn m3_pill<T: 'static>(
     ));
 
     btn.into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    // Explicit imports, no glob: under `gpui_kit::*` GPUI's `test`
+    // attribute macro shadows the built-in one.
+    use super::pill_size;
+    use gpui_kit::px;
+
+    #[test]
+    fn a_pill_follows_the_ui_scale() {
+        let before = crate::scale::ui_scale();
+        crate::scale::set_ui_scale(0.75);
+        assert_eq!(pill_size(480.0, 52.0), (px(360.0), px(39.0)));
+        crate::scale::set_ui_scale(1.0);
+        assert_eq!(pill_size(480.0, 52.0), (px(480.0), px(52.0)));
+        crate::scale::set_ui_scale(before);
+    }
 }

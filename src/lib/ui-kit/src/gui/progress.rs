@@ -36,6 +36,11 @@
 //!   the 4dp gap (the full-width track straight through the wave's band
 //!   read as the bar overlapping itself with blank segments — the
 //!   single most visible wrong note in the old paint).
+//!
+//! Every length here is a design pixel drawn in the UI's scale
+//! (`crate::scale`), so the indicators shrink with a compact launcher; the
+//! ratios — the wave's phase and pacing, the amplitude profile, the arc's
+//! sweep — stay exactly as the spec has them.
 
 use gpui_kit::*;
 use gpui_kit_material::prelude::*;
@@ -123,14 +128,22 @@ fn spec_stroke(size: f32) -> f32 {
 /// `wavy` selects the M3E wavy variant — honoured only at the spec's
 /// wavy size (≥48dp, the LargeSize pair); smaller rings fall back to
 /// the straight arc because track + 4dp gap + wave does not fit.
+///
+/// `size` is design pixels: the ring and every length it is drawn with
+/// follow the UI's scale.
 pub fn m3e_circular_indicator(
     size: f32,
     now_ms: f64,
     fraction: Option<f32>,
     wavy: bool,
 ) -> AnyElement {
-    let stroke = spec_stroke(size);
-    let track_stroke = if size >= 40.0 { LINEAR_THICKNESS } else { stroke * 0.8 };
+    let scale = crate::scale::ui_scale();
+    let stroke = spec_stroke(size) * scale;
+    let track_stroke = if size >= 40.0 {
+        LINEAR_THICKNESS * scale
+    } else {
+        stroke * 0.8
+    };
     // Indeterminate: the MUI "circular with track" look — a ~270° arc
     // with round caps riding the visible track, one calm lap per
     // 1400ms. Determinate: the arc is value × 360°, parked at 12
@@ -149,13 +162,20 @@ pub fn m3e_circular_indicator(
     } else {
         1.0
     };
-    let amplitude = if wavy { CIRC_WAVE_AMPLITUDE * breath } else { 0.0 };
+    let amplitude = if wavy {
+        CIRC_WAVE_AMPLITUDE * breath * scale
+    } else {
+        0.0
+    };
+    // The track-active gap and the wave's wavelength, in the UI's scale.
+    let gap = TRACK_ACTIVE_GAP * scale;
+    let wave_length = (CIRC_WAVE_LENGTH * scale).max(1.0);
     // The wave crawls along the arc at one wavelength per second — the
     // M3E wavy "travelling" feel without touching the spin pace.
     let wave_drift = if wavy { wave_phase(now_ms) } else { 0.0 };
 
     div()
-        .size(px(size))
+        .size(crate::scale::sx(size))
         .child(
             canvas(
                 move |_, _, _| {},
@@ -171,11 +191,8 @@ pub fn m3e_circular_indicator(
                     // gap, no wave).
                     let (r_track, r_active) = if size >= 40.0 {
                         let r_track = side / 2.0 - track_stroke / 2.0 - 1.0;
-                        let r_active = r_track
-                            - track_stroke / 2.0
-                            - TRACK_ACTIVE_GAP
-                            - stroke / 2.0
-                            - amplitude.max(0.0);
+                        let r_active =
+                            r_track - track_stroke / 2.0 - gap - stroke / 2.0 - amplitude.max(0.0);
                         (r_track, r_active)
                     } else {
                         let r = side / 2.0 - stroke.max(track_stroke) / 2.0 - 1.0;
@@ -210,8 +227,7 @@ pub fn m3e_circular_indicator(
                                 // Phase in radians: arc-length px → cycles
                                 // (÷λ) → radians (×TAU), plus the drift.
                                 amplitude
-                                    * (((deg - start).to_radians() * r_active
-                                        / CIRC_WAVE_LENGTH.max(1.0)
+                                    * (((deg - start).to_radians() * r_active / wave_length
                                         * std::f32::consts::TAU
                                         + wave_drift)
                                         .sin())
@@ -275,10 +291,21 @@ pub fn m3e_linear_indicator(now_ms: f64, fraction: f32, wavy: bool) -> AnyElemen
 
 /// The determinate paint: active indicator + gap + track + stop dot.
 fn linear_determinate(now_ms: f64, f: f32, wavy: bool) -> AnyElement {
-    let height = if wavy { LINEAR_LARGE_HEIGHT } else { LINEAR_HEIGHT };
-    let mid = height / 2.0;
+    // The design lengths, each drawn in the UI's scale: the container, the
+    // stroke, the gap, the stop dot, the wave's amplitude and wavelength.
+    let scale = crate::scale::ui_scale();
+    let design_height = if wavy {
+        LINEAR_LARGE_HEIGHT
+    } else {
+        LINEAR_HEIGHT
+    };
+    let mid = design_height * scale / 2.0;
+    let stroke = LINEAR_THICKNESS * scale;
+    let gap = TRACK_ACTIVE_GAP * scale;
+    let stop = STOP_SIZE * scale;
+    let wave_length = WAVE_LENGTH * scale;
     let amp = if wavy {
-        WAVE_AMPLITUDE * wave_amplitude_fraction(f)
+        WAVE_AMPLITUDE * scale * wave_amplitude_fraction(f)
     } else {
         0.0
     };
@@ -286,7 +313,7 @@ fn linear_determinate(now_ms: f64, f: f32, wavy: bool) -> AnyElement {
     div()
         .relative()
         .w_full()
-        .h(px(height))
+        .h(crate::scale::sx(design_height))
         .child(
             canvas(
                 move |_, _, _| {},
@@ -302,10 +329,10 @@ fn linear_determinate(now_ms: f64, f: f32, wavy: bool) -> AnyElement {
                     // 1. The ACTIVE indicator: 0 → fill, straight or
                     //    waving with the spec's 40dp wavelength.
                     let steps = ((fill / 2.0).ceil() as usize).max(8);
-                    let mut active = stroked(LINEAR_THICKNESS);
+                    let mut active = stroked(stroke);
                     for i in 0..=steps {
                         let x = fill * i as f32 / steps as f32;
-                        let y = mid + amp * wave_y(x, WAVE_LENGTH, phase);
+                        let y = mid + amp * wave_y(x, wave_length, phase);
                         let p = point(px(ox + x), px(oy + y));
                         if i == 0 {
                             active.move_to(p);
@@ -319,10 +346,10 @@ fn linear_determinate(now_ms: f64, f: f32, wavy: bool) -> AnyElement {
 
                     // 2. The TRACK: after the 4dp gap, ending where the
                     //    stop indicator takes over. Never under the fill.
-                    let track_x0 = fill + TRACK_ACTIVE_GAP;
-                    let track_x1 = w - STOP_SIZE;
+                    let track_x0 = fill + gap;
+                    let track_x1 = w - stop;
                     if track_x1 > track_x0 + 1.0 {
-                        let mut track = stroked(LINEAR_THICKNESS);
+                        let mut track = stroked(stroke);
                         track.move_to(point(px(ox + track_x0), px(oy + mid)));
                         track.line_to(point(px(ox + track_x1), px(oy + mid)));
                         if let Ok(path) = track.build() {
@@ -331,7 +358,7 @@ fn linear_determinate(now_ms: f64, f: f32, wavy: bool) -> AnyElement {
                     }
 
                     // 3. The STOP indicator: the 4dp dot at the very end.
-                    paint_stop_dot(window, ox + w - STOP_SIZE / 2.0, oy + mid);
+                    paint_stop_dot(window, ox + w - stop / 2.0, oy + mid);
                 },
             )
             .absolute()
@@ -357,10 +384,15 @@ fn linear_determinate(now_ms: f64, f: f32, wavy: bool) -> AnyElement {
 /// indeterminate bar is the running line, never a wave.)
 fn linear_indeterminate_flat(now_ms: f64) -> AnyElement {
     let running = running_line(now_ms);
+    // The stroke, the stop dot and the line's place, in the UI's scale.
+    let scale = crate::scale::ui_scale();
+    let mid = LINEAR_HEIGHT * scale / 2.0;
+    let stroke = LINEAR_THICKNESS * scale;
+    let stop = STOP_SIZE * scale;
     div()
         .relative()
         .w_full()
-        .h(px(LINEAR_HEIGHT))
+        .h(crate::scale::sx(LINEAR_HEIGHT))
         .child(
             canvas(
                 move |_, _, _| {},
@@ -371,12 +403,11 @@ fn linear_indeterminate_flat(now_ms: f64) -> AnyElement {
                     }
                     let ox = f32::from(bounds.origin.x);
                     let oy = f32::from(bounds.origin.y);
-                    let mid = LINEAR_HEIGHT / 2.0;
-                    let track_x1 = w - STOP_SIZE;
+                    let track_x1 = w - stop;
 
                     // The full-width track, ending where the stop dot
                     // takes over.
-                    let mut track = stroked(LINEAR_THICKNESS);
+                    let mut track = stroked(stroke);
                     track.move_to(point(px(ox), px(oy + mid)));
                     track.line_to(point(px(ox + track_x1), px(oy + mid)));
                     if let Ok(path) = track.build() {
@@ -390,7 +421,7 @@ fn linear_indeterminate_flat(now_ms: f64) -> AnyElement {
                         if x1 - x0 < 0.5 {
                             continue;
                         }
-                        let mut path = stroked(LINEAR_THICKNESS);
+                        let mut path = stroked(stroke);
                         path.move_to(point(px(ox + x0), px(oy + mid)));
                         path.line_to(point(px(ox + x1), px(oy + mid)));
                         if let Ok(path) = path.build() {
@@ -398,7 +429,7 @@ fn linear_indeterminate_flat(now_ms: f64) -> AnyElement {
                         }
                     }
 
-                    paint_stop_dot(window, ox + w - STOP_SIZE / 2.0, oy + mid);
+                    paint_stop_dot(window, ox + w - stop / 2.0, oy + mid);
                 },
             )
             .absolute()
@@ -488,7 +519,7 @@ pub(crate) fn running_bar(t: f32, bar: RunningBar) -> (f32, f32) {
 /// The 4dp stop-indicator dot — a filled circle at (x, y), in the
 /// active colour per the spec (StopColor = primary).
 fn paint_stop_dot(window: &mut Window, x: f32, y: f32) {
-    let radius = STOP_SIZE / 2.0;
+    let radius = STOP_SIZE / 2.0 * crate::scale::ui_scale();
     let mut dot = PathBuilder::default().with_style(PathStyle::Fill(Default::default()));
     let sides = 24;
     let mut points = Vec::with_capacity(sides);
