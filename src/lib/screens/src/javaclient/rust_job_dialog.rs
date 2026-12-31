@@ -209,7 +209,7 @@ impl JavaClientView {
             .child(canvas(
                 move |bounds, _, _| {
                     *dialog_bounds.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        Some(resting_rect(bounds.size, viewport));
+                        Some(resting_rect(super::dialogs::resting_size(bounds.size), viewport));
                 },
                 |_, _, _, _| {},
             )
