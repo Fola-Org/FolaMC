@@ -547,6 +547,9 @@ pub struct JavaClientView {
     loading_cf_mods: bool,
     loading_cf_modpacks: bool,
     loading_ftb_modpacks: bool,
+    /// Whether the one-off load of FTB's index from disk was started on
+    /// this Discover visit (see `ensure_ftb_index_in_memory`).
+    ftb_index_load_attempted: bool,
     loading_mr_shaders: bool,
     loading_cf_shaders: bool,
     loading_mr_resource_packs: bool,
@@ -1161,6 +1164,7 @@ impl JavaClientView {
             loading_cf_mods: false,
             loading_cf_modpacks: false,
             loading_ftb_modpacks: false,
+            ftb_index_load_attempted: false,
             loading_mr_shaders: false,
             loading_cf_shaders: false,
             loading_mr_resource_packs: false,
@@ -1652,6 +1656,7 @@ impl JavaClientView {
         // (the startup job keeps a fresh one).
         crate::launcher::java::ftb::request_ftb_refresh();
         self.fetch_started = false;
+        self.ftb_index_load_attempted = false;
         self.start_fetch(cx);
         cx.notify();
     }
@@ -1827,6 +1832,42 @@ impl JavaClientView {
                         view.live_search.total = 0;
                         view.live_search.error = Some("search worker stopped".into());
                     }
+                }
+                view.discover_items_dirty = true;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// FTB's index on disk, brought into memory when the startup job did
+    /// not deliver it — it failed, or a search built the index after it had
+    /// run — so the plain list does not stay empty while the searches find
+    /// packs. The job reads a fresh cache without the network (and fetches
+    /// only when there is none); one attempt per Discover visit, renewed by
+    /// "Fetch again".
+    fn ensure_ftb_index_in_memory(&mut self, cx: &mut Context<Self>) {
+        if self.loading_ftb_modpacks
+            || self.ftb_index_load_attempted
+            || !self.catalog.ftb_modpacks.is_empty()
+        {
+            return;
+        }
+        self.ftb_index_load_attempted = true;
+        self.loading_ftb_modpacks = true;
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(catalog::run_job(catalog::FetchJob::FtbModpacks));
+        });
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { rx.recv().ok() })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.loading_ftb_modpacks = false;
+                if let Some(Ok(catalog::FetchOutcome::FtbModpacks(items))) = result {
+                    view.catalog.ftb_modpacks = items;
                 }
                 view.discover_items_dirty = true;
                 cx.notify();
@@ -3293,6 +3334,9 @@ impl JavaClientView {
         if let Some(k) = rust_kind {
             self.ensure_rust_rows(k, &query, view_count, cx);
         } else {
+            if source == CatalogSource::Ftb && query.trim().is_empty() {
+                self.ensure_ftb_index_in_memory(cx);
+            }
             self.ensure_discover_items(source, kind, &query, sort_idx, view_count);
         }
         let loading = match rust_kind {
@@ -3319,12 +3363,6 @@ impl JavaClientView {
             Some(_) => format!("{total} projects"),
             None => "No feed yet".to_string(),
         };
-        // The first FTB index is being fetched and nothing is cached yet:
-        // the list below is still its skeleton, and the header says why.
-        let indexing_ftb = source == CatalogSource::Ftb
-            && kind == Some(CatalogKind::Modpack)
-            && self.loading_ftb_modpacks
-            && self.catalog.ftb_modpacks.is_empty();
         let header = div()
             .w_full()
             .flex()
@@ -3363,31 +3401,17 @@ impl JavaClientView {
                     .flex_row()
                     .items_center()
                     .gap(rem(8.0))
-                    // FTB's first index: the line sits in the count's own
-                    // row, before the slot, so neither the count label nor
-                    // the rows under the header move while it shows.
-                    .when(indexing_ftb, |el| {
-                        el.child(
-                            m3_type(div(), TypeRole::LabelLarge)
-                                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                                .child("Indexing FTB's packs…"),
-                        )
-                    })
                     // m3/5: reserved spinner slot so the count label never
-                    // shifts when loading starts/stops. While FTB's first
-                    // index is fetched the slot is the real M3E indicator,
-                    // turning on the view clock — `discover_live` keeps the
-                    // frames coming for exactly that state.
+                    // shifts when loading starts/stops. FTB's first index
+                    // says so in the list itself — its loading row turns the
+                    // M3E indicator over the skeleton cards.
                     .child(
                         div()
                             .size(sx(16.0))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .when(indexing_ftb, |el| {
-                                el.child(m3e_circular_indicator(16.0, now_ms, None, false))
-                            })
-                            .when(loading && !indexing_ftb, |el| {
+                            .when(loading, |el| {
                                 el.child(role_icon("sync", 16.0, ColorRole::ON_SURFACE_VARIANT))
                             }),
                     )
