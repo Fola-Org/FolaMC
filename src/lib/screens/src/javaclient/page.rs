@@ -15,6 +15,7 @@
 //! body under it, on the page's own surface.
 
 use super::*;
+use crate::scale::sx;
 
 /// Where a page is on its way in or out.
 #[derive(Debug, Default)]
@@ -139,7 +140,7 @@ pub(super) fn frame(
     // opens, and slides back out to the right as it closes — the same
     // spring drives `at` both ways.
     .opacity(at)
-    .ml(px(40.0 * (1.0 - at)))
+    .ml(sx(40.0 * (1.0 - at)))
     .into_any_element()
 }
 
