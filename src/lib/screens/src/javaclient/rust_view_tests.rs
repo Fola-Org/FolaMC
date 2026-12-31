@@ -704,6 +704,66 @@ fn ftb_lists_its_packs_and_its_other_tabs_list_nothing(cx: &mut TestAppContext) 
     });
 }
 
+/// An FTB pack opens the same popup out of its Install button, and its
+/// versions — the manifests the provider's file list maps to files — fill
+/// the pickers: the picked file is the version's `.ftbpack`, on the game
+/// version and loader that version targets.
+#[gpui_kit::test]
+fn an_ftb_pack_opens_its_page_and_picks_its_versions_ftbpack(cx: &mut TestAppContext) {
+    use crate::launcher::java::catalog::{CatalogItem, CatalogKind, CatalogSource};
+    use crate::launcher::java::modinstall::{ModFile, ModFiles};
+    let (view, cx) = open_rust(cx);
+    let item = Rc::new(CatalogItem {
+        id: "126".into(),
+        source: CatalogSource::Ftb,
+        kind: CatalogKind::Modpack,
+        title: "FTB Presents Direwolf20 1.21".into(),
+        categories: vec!["NeoForge".into()],
+        ..empty_item()
+    });
+    let install = Bounds::new(point(sx(860.0), sx(420.0)), size(sx(96.0), sx(40.0)));
+    view.update(cx, |view, cx| {
+        view.catalog_install_bounds.lock().unwrap().insert("126".into(), install);
+        view.open_mod_page(item, cx);
+    });
+    view.read_with(cx, |view, _| {
+        let page = &view.mod_page;
+        assert!(page.motion.open && !page.motion.closing, "the popup is up, on its way out of the button");
+        assert_eq!(page.origin, Some(install), "it grows out of the button that was clicked");
+        assert_eq!(page.item.source.label(), "FTB");
+    });
+    // The pack's versions as `fetch_mod_files_blocking` maps them.
+    let version = |name: &str, id: u64| ModFile {
+        label: name.into(),
+        filename: format!("126-{name}.ftbpack"),
+        url: format!("https://api.modpacks.ch/public/modpack/126/{id}"),
+        size: 0,
+        game_versions: vec!["1.21.1".into()],
+        loaders: vec!["NeoForge".into()],
+        date_published: String::new(),
+        downloads: 0,
+    };
+    let files = ModFiles {
+        files: vec![version("1.0.0", 12482), version("0.9.5", 12000)],
+        game_versions: vec!["1.21.1".into()],
+        loaders: vec!["NeoForge".into()],
+    };
+    view.update_in(cx, |view, window, cx| {
+        view.engine = Engine::Java;
+        view.mod_page.files = Some(files);
+        let _ = view.render_mod_page(window, cx);
+        assert_eq!(
+            view.mod_page.picked_target(),
+            Some(("1.21.1".into(), "NeoForge".into())),
+            "the version's own game and loader are the pick"
+        );
+        let picked = view.mod_page.picked_file().expect("a version is picked");
+        assert_eq!(picked.label, "1.0.0", "the newest version first");
+        assert_eq!(picked.filename, "126-1.0.0.ftbpack");
+        assert!(picked.url.ends_with("/126/12482"), "the version manifest's own URL");
+    });
+}
+
 /// Create instance and Choose a destination are one window with two
 /// shapes: it grows out of the Create dialog's rect into the picker's — the
 /// Create dialog stays mounted under it — and Cancel shrinks it back; the

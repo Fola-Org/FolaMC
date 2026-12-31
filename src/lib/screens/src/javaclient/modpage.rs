@@ -6,9 +6,11 @@
 //! the travel itself is `dialogs::install_travel`).
 //!
 //! The page loads the project's installable content from its provider
-//! (Modrinth / CurseForge): icon, name, author, tags, stats, description
+//! (Modrinth / CurseForge / FTB): icon, name, author, tags, stats, description
 //! and — the part the install flow needs — the version pickers (game
-//! version, loader, file) filled from the provider's real file list.
+//! version, loader, file) filled from the provider's real file list. An FTB
+//! pack's files are its versions' manifests, which Install keeps as
+//! `.ftbpack` pointers for the installer.
 //!
 //! "Install into instance" then lists ONLY the instances that can run
 //! the picked file (same loader + same game version: a `fabric 1.21`
@@ -22,7 +24,7 @@ use super::*;
 use crate::launcher::java::catalog::CatalogItem;
 use crate::launcher::java::modinstall::{self, InstalledOrigin, ModFile, ModFiles};
 use super::dialogs::{dialog_rest_rect, install_travel, tracked_surface, RestingBounds};
-use super::rust_content::{scrolling, DIALOG_CHROME};
+use super::rust_content::{scrolling, section_label, DIALOG_CHROME};
 use super::update_popup::PopupMotion;
 
 fn java_instance_dir(rel: &str) -> anyhow::Result<PathBuf> {
@@ -38,7 +40,7 @@ pub(super) struct ModUpdate {
     pub current: String,
     /// The newest matching file on the provider.
     pub file: ModFile,
-    /// "modrinth" / "curseforge" (from the origin registry).
+    /// "modrinth" / "curseforge" / "ftb" (from the origin registry).
     pub source: String,
     pub project_id: String,
     /// True once this row was re-downloaded.
@@ -285,7 +287,8 @@ impl JavaClientView {
 
     /// Install the picked file into one matching instance.
     /// The modpack branch of the content page's Install button: download
-    /// the picked pack file, then hand it to the destination dialog (the
+    /// the picked pack file (an FTB version's file is its manifest, kept as
+    /// a `.ftbpack`), then hand it to the destination dialog (the
     /// "install into what group" step) exactly like the custom-create
     /// flow — the group pick then creates the instance and
     /// start_modpack_install takes over.
@@ -300,8 +303,11 @@ impl JavaClientView {
             return;
         };
         let item = self.mod_page.item.clone();
+        let source = item.source;
         // Untagged packs ("Any") fall back to the project's primary loader
-        // so the instance config stays a real loader label.
+        // so the instance config stays a real loader label. An FTB version
+        // names its own loader, so the pick is already one of the instance's
+        // labels ("NeoForge", "Forge", "Fabric", "Quilt").
         let loader_label = if loader == "Any" {
             item.primary_loader().to_string()
         } else {
@@ -325,7 +331,8 @@ impl JavaClientView {
                         .unwrap_or_else(|_| std::path::PathBuf::from("."));
                     std::fs::create_dir_all(&dir)?;
                     // Keep the provider's file name but strip any path
-                    // parts (the same rule the mod download applies).
+                    // parts (the same rule the mod download applies). An
+                    // FTB file is already named `{id}-{version}.ftbpack`.
                     let safe_name = filename
                         .trim()
                         .rsplit(['/', '\\'])
@@ -334,7 +341,18 @@ impl JavaClientView {
                         .to_string();
                     anyhow::ensure!(!safe_name.is_empty() && !safe_name.contains(".."));
                     let dest = dir.join(safe_name);
+                    // Modrinth and CurseForge hand over the pack itself; an
+                    // FTB file is the version's manifest, the JSON the
+                    // installer reads as a `.ftbpack` pointer. Both arrive
+                    // the same way: one download into the cache.
                     modinstall::download_to_blocking(&url, &dest)?;
+                    if source == CatalogSource::Ftb {
+                        // The manifest is checked to be one before the
+                        // destination dialog opens: an error document in
+                        // its place would otherwise only surface after the
+                        // instance had been created for it.
+                        crate::launcher::java::modpack::inspect_modpack_blocking(&dest)?;
+                    }
                     anyhow::Ok(dest)
                 })
                 .await;
@@ -934,6 +952,17 @@ impl JavaClientView {
 
         content = content.child(body);
 
+        // What an FTB pack says of itself — its synopsis, read as Markdown
+        // through the kit's renderer, under an "About" label as the Rust
+        // page has it. The other two sources' pages keep their shape.
+        if item.source == crate::launcher::java::catalog::CatalogSource::Ftb
+            && !item.description.trim().is_empty()
+        {
+            content = content
+                .child(section_label("About"))
+                .child(folamc_ui_kit::gui::markdown::render_markdown(&item.description));
+        }
+
         let can_install = self.mod_page.picked_file().is_some() && busy.is_none();
         let picking_now = self.mod_page.picking || self.mod_page.busy.is_some();
         let install_label = match (&self.mod_page.busy, picking_now) {
@@ -1082,6 +1111,7 @@ impl JavaClientView {
                     for (filename, origin) in origins {
                         let source = match origin.source.as_str() {
                             "curseforge" => crate::launcher::java::catalog::CatalogSource::CurseForge,
+                            "ftb" => crate::launcher::java::catalog::CatalogSource::Ftb,
                             _ => crate::launcher::java::catalog::CatalogSource::Modrinth,
                         };
                         let Ok(files) =
