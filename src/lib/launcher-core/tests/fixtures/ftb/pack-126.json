@@ -1,0 +1,391 @@
+{
+ "synopsis": "Join Direwolf20 for an immersive Minecraft journey set in the minecraft 1.21 mod ecosystem. Brought to you by an FTB and Direwolf20 collaboration!",
+ "description": "# FTB Presents Direwolf20 1.21: A New Chapter in the Ultimate Modded Minecraft Adventure\n\nSince 2011, FTB and Direwolf20 have been crafting kitchen-sink-style modpacks that are perfect for modded Minecraft fans of all skill levels. Now, with version 1.21, get ready for the most advanced and immersive experience yet!\n\nWhether you're playing alongside Direwolf20 in his latest YouTube series or forging your own path with friends, *FTB Presents Direwolf20 1.21* brings a handpicked selection of mods that offer endless possibilities. Craft intricate systems, build awe-inspiring creations, and automate everything as you explore new heights of creativity.\n\n\u2026(trimmed for the fixture)",
+ "art": [
+  {
+   "id": 1234,
+   "type": "square",
+   "updated": 1726346926,
+   "url": "https://apps.modpacks.ch/modpacks/art/115/logo.png",
+   "mirrors": [],
+   "sha1": "57ce54d7727507382d1fd57fd541d7a1b0839967",
+   "size": 392926,
+   "width": 512,
+   "height": 512,
+   "compressed": true
+  },
+  {
+   "id": 1235,
+   "type": "splash",
+   "updated": 1726346926,
+   "url": "https://apps.modpacks.ch/modpacks/art/115/bg.png",
+   "mirrors": [],
+   "sha1": "519253d160b9d7522e50ff559efd2a81e653ba80",
+   "size": 2591082,
+   "width": 1920,
+   "height": 1080,
+   "compressed": true
+  }
+ ],
+ "links": [],
+ "authors": [
+  {
+   "id": 8,
+   "name": "FTB Team",
+   "type": "team",
+   "website": "",
+   "updated": 1585874706
+  }
+ ],
+ "versions": [
+  {
+   "creeperhostVersionId": 546890,
+   "specs": {
+    "id": 927,
+    "minimum": 4096,
+    "recommended": 6144
+   },
+   "targets": [
+    {
+     "version": "21.1.51",
+     "id": 10353,
+     "name": "neoforge",
+     "type": "modloader",
+     "updated": 0
+    },
+    {
+     "version": "1.21.1",
+     "id": 10271,
+     "name": "minecraft",
+     "type": "game",
+     "updated": 0
+    },
+    {
+     "version": "21.0.4+7-LTS",
+     "id": 10200,
+     "name": "java",
+     "type": "runtime",
+     "updated": 1721296182
+    }
+   ],
+   "private": false,
+   "id": 12482,
+   "name": "1.0.0",
+   "type": "release",
+   "updated": 1726343594
+  },
+  {
+   "creeperhostVersionId": 547682,
+   "specs": {
+    "id": 928,
+    "minimum": 4096,
+    "recommended": 6144
+   },
+   "targets": [
+    {
+     "version": "21.1.51",
+     "id": 10353,
+     "name": "neoforge",
+     "type": "modloader",
+     "updated": 0
+    },
+    {
+     "version": "1.21.1",
+     "id": 10271,
+     "name": "minecraft",
+     "type": "game",
+     "updated": 0
+    },
+    {
+     "version": "21.0.4+7-LTS",
+     "id": 10200,
+     "name": "java",
+     "type": "runtime",
+     "updated": 1721296182
+    }
+   ],
+   "private": false,
+   "id": 12486,
+   "name": "1.1.0",
+   "type": "release",
+   "updated": 1726555564
+  },
+  {
+   "creeperhostVersionId": 548200,
+   "specs": {
+    "id": 930,
+    "minimum": 4096,
+    "recommended": 6144
+   },
+   "targets": [
+    {
+     "version": "21.1.54",
+     "id": 10365,
+     "name": "neoforge",
+     "type": "modloader",
+     "updated": 0
+    },
+    {
+     "version": "1.21.1",
+     "id": 10271,
+     "name": "minecraft",
+     "type": "game",
+     "updated": 0
+    },
+    {
+     "version": "21.0.4+7-LTS",
+     "id": 10200,
+     "name": "java",
+     "type": "runtime",
+     "updated": 1721296182
+    }
+   ],
+   "private": false,
+   "id": 12491,
+   "name": "1.1.1",
+   "type": "release",
+   "updated": 1726692130
+  },
+  {
+   "creeperhostVersionId": 548216,
+   "specs": {
+    "id": 933,
+    "minimum": 4096,
+    "recommended": 6144
+   },
+   "targets": [
+    {
+     "version": "21.1.54",
+     "id": 10365,
+     "name": "neoforge",
+     "type": "modloader",
+     "updated": 0
+    },
+    {
+     "version": "1.21.1",
+     "id": 10271,
+     "name": "minecraft",
+     "type": "game",
+     "updated": 0
+    },
+    {
+     "version": "21.0.4+7-LTS",
+     "id": 10200,
+     "name": "java",
+     "type": "runtime",
+     "updated": 1721296182
+    }
+   ],
+   "private": false,
+   "id": 12494,
+   "name": "1.1.2",
+   "type": "release",
+   "updated": 1726695398
+  },
+  {
+   "creeperhostVersionId": 550456,
+   "specs": {
+    "id": 935,
+    "minimum": 4096,
+    "recommended": 6144
+   },
+   "targets": [
+    {
+     "version": "21.1.61",
+     "id": 10374,
+     "name": "neoforge",
+     "type": "modloader",
+     "updated": 0
+    },
+    {
+     "version": "1.21.1",
+     "id": 10271,
+     "name": "minecraft",
+     "type": "game",
+     "updated": 0
+    },
+    {
+     "version": "21.0.4+7-LTS",
+     "id": 10200,
+     "name": "java",
+     "type": "runtime",
+     "updated": 1721296182
+    }
+   ],
+   "private": false,
+   "id": 12503,
+   "name": "1.2.1",
+   "type": "release",
+   "updated": 1727350829
+  },
+  {
+   "creeperhostVersionId": 556489,
+   "specs": {
+    "id": 941,
+    "minimum": 4096,
+    "recommended": 6144
+   },
+   "targets": [
+    {
+     "version": "21.1.69",
+     "id": 10396,
+     "name": "neoforge",
+     "type": "modloader",
+     "updated": 0
+    },
+    {
+     "version": "1.21.1",
+     "id": 10271,
+     "name": "minecraft",
+     "type": "game",
+     "updated": 0
+    },
+    {
+     "version": "21.0.4+7-LTS",
+     "id": 10200,
+     "name": "java",
+     "type": "runtime",
+     "updated": 1721296182
+    }
+   ],
+   "private": false,
+   "id": 12530,
+   "name": "1.3.0",
+   "type": "release",
+   "updated": 1728912894
+  },
+  {
+   "creeperhostVersionId": 564012,
+   "specs": {
+    "id": 957,
+    "minimum": 4096,
+    "recommended": 6144
+   },
+   "targets": [
+    {
+     "version": "21.1.74",
+     "id": 10436,
+     "name": "neoforge",
+     "type": "modloader",
+     "updated": 0
+    },
+    {
+     "version": "1.21.1",
+     "id": 10271,
+     "name": "minecraft",
+     "type": "game",
+     "updated": 0
+    },
+    {
+     "version": "21.0.4+7-LTS",
+     "id": 10200,
+     "name": "java",
+     "type": "runtime",
+     "updated": 1721296182
+    }
+   ],
+   "private": false,
+   "id": 12591,
+   "name": "1.4.0",
+   "type": "release",
+   "updated": 1730974432
+  },
+  {
+   "creeperhostVersionId": 564417,
+   "specs": {
+    "id": 960,
+    "minimum": 4096,
+    "recommended": 6144
+   },
+   "targets": [
+    {
+     "version": "21.1.74",
+     "id": 10436,
+     "name": "neoforge",
+     "type": "modloader",
+     "updated": 0
+    },
+    {
+     "version": "1.21.1",
+     "id": 10271,
+     "name": "minecraft",
+     "type": "game",
+     "updated": 0
+    },
+    {
+     "version": "21.0.4+7-LTS",
+     "id": 10200,
+     "name": "java",
+     "type": "runtime",
+     "updated": 1721296182
+    }
+   ],
+   "private": false,
+   "id": 12599,
+   "name": "1.4.1",
+   "type": "release",
+   "updated": 1731106463
+  }
+ ],
+ "installs": 47175,
+ "plays": 239118,
+ "tags": [
+  {
+   "id": 12,
+   "name": "Magic"
+  },
+  {
+   "id": 23,
+   "name": "Exploration"
+  },
+  {
+   "id": 13,
+   "name": "Tech"
+  },
+  {
+   "id": 27,
+   "name": "Kitchen"
+  },
+  {
+   "id": 28,
+   "name": "Sink"
+  },
+  {
+   "id": 55,
+   "name": "NeoForge"
+  },
+  {
+   "id": 56,
+   "name": "1.21"
+  },
+  {
+   "id": 9,
+   "name": "FTB"
+  }
+ ],
+ "featured": true,
+ "refreshed": 1798704692,
+ "notification": "",
+ "rating": {
+  "id": -1,
+  "configured": false,
+  "verified": false,
+  "age": 7,
+  "gambling": false,
+  "frightening": true,
+  "alcoholdrugs": false,
+  "nuditysexual": false,
+  "sterotypeshate": false,
+  "language": false,
+  "violence": true
+ },
+ "status": "success",
+ "released": 1724971868,
+ "provider": "modpacks.ch",
+ "plays_14d": 2,
+ "private": false,
+ "id": 126,
+ "name": "FTB Presents Direwolf20 1.21",
+ "type": "release",
+ "updated": 1724968268
+}

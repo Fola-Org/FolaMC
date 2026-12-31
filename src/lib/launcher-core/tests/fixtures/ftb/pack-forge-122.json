@@ -1,0 +1,219 @@
+{
+ "synopsis": "Continuing its tradition, Builder's Paradise 2 stands in stark contrast to the technologically focused, goal-oriented skyblock packs of recent times. FTB proudly presents a pack that cherishes the beauty, freedom, and grandeur of modded Minecraft.",
+ "description": "(trimmed for the fixture)",
+ "art": [
+  {
+   "id": 1124,
+   "type": "square",
+   "updated": 1720703019,
+   "url": "https://apps.modpacks.ch/modpacks/art/111/512x512.png",
+   "mirrors": [],
+   "sha1": "f56b922261e04456bf7bf37ab8d72766061d8289",
+   "size": 444381,
+   "width": 512,
+   "height": 512,
+   "compressed": true
+  },
+  {
+   "id": 1125,
+   "type": "splash",
+   "updated": 1720703019,
+   "url": "https://apps.modpacks.ch/modpacks/art/111/mainmenu.png",
+   "mirrors": [],
+   "sha1": "69c01a1e69f28c7e3f5a3fefadaa0d02e8c3dbe6",
+   "size": 2033728,
+   "width": 1920,
+   "height": 1080,
+   "compressed": true
+  }
+ ],
+ "links": [],
+ "authors": [
+  {
+   "id": 8,
+   "name": "FTB Team",
+   "type": "team",
+   "website": "",
+   "updated": 1585874706
+  }
+ ],
+ "versions": [
+  {
+   "creeperhostVersionId": 497688,
+   "specs": {
+    "id": 796,
+    "minimum": 6144,
+    "recommended": 8096
+   },
+   "targets": [
+    {
+     "version": "47.2.23",
+     "id": 9811,
+     "name": "forge",
+     "type": "modloader",
+     "updated": 0
+    },
+    {
+     "version": "1.20.1",
+     "id": 4746,
+     "name": "minecraft",
+     "type": "game",
+     "updated": 1687206772
+    },
+    {
+     "version": "17.0.10+7",
+     "id": 9734,
+     "name": "java",
+     "type": "runtime",
+     "updated": 1708207630
+    }
+   ],
+   "private": false,
+   "id": 11840,
+   "name": "1.0.0",
+   "type": "release",
+   "updated": 1713542710
+  },
+  {
+   "creeperhostVersionId": 502494,
+   "specs": {
+    "id": 816,
+    "minimum": 6144,
+    "recommended": 8096
+   },
+   "targets": [
+    {
+     "version": "47.2.23",
+     "id": 9811,
+     "name": "forge",
+     "type": "modloader",
+     "updated": 0
+    },
+    {
+     "version": "1.20.1",
+     "id": 4746,
+     "name": "minecraft",
+     "type": "game",
+     "updated": 1687206772
+    },
+    {
+     "version": "17.0.10+7",
+     "id": 9734,
+     "name": "java",
+     "type": "runtime",
+     "updated": 1708207630
+    }
+   ],
+   "private": false,
+   "id": 11937,
+   "name": "1.1.0",
+   "type": "release",
+   "updated": 1715033668
+  },
+  {
+   "creeperhostVersionId": 525865,
+   "specs": {
+    "id": 882,
+    "minimum": 6144,
+    "recommended": 8096
+   },
+   "targets": [
+    {
+     "version": "47.2.23",
+     "id": 9811,
+     "name": "forge",
+     "type": "modloader",
+     "updated": 0
+    },
+    {
+     "version": "1.20.1",
+     "id": 4746,
+     "name": "minecraft",
+     "type": "game",
+     "updated": 1687206772
+    },
+    {
+     "version": "17.0.10+7",
+     "id": 9734,
+     "name": "java",
+     "type": "runtime",
+     "updated": 1708207630
+    }
+   ],
+   "private": false,
+   "id": 12266,
+   "name": "1.2.0",
+   "type": "release",
+   "updated": 1721069749
+  }
+ ],
+ "installs": 51667,
+ "plays": 215636,
+ "tags": [
+  {
+   "id": 13,
+   "name": "Tech"
+  },
+  {
+   "id": 12,
+   "name": "Magic"
+  },
+  {
+   "id": 27,
+   "name": "Kitchen"
+  },
+  {
+   "id": 23,
+   "name": "Exploration"
+  },
+  {
+   "id": 28,
+   "name": "Sink"
+  },
+  {
+   "id": 30,
+   "name": "Building"
+  },
+  {
+   "id": 50,
+   "name": "1.20.1"
+  },
+  {
+   "id": 51,
+   "name": "Sandbox"
+  },
+  {
+   "id": 52,
+   "name": "Forge"
+  },
+  {
+   "id": 9,
+   "name": "FTB"
+  }
+ ],
+ "featured": false,
+ "refreshed": 1798704149,
+ "notification": "",
+ "rating": {
+  "id": -1,
+  "configured": false,
+  "verified": false,
+  "age": 7,
+  "gambling": false,
+  "frightening": true,
+  "alcoholdrugs": false,
+  "nuditysexual": false,
+  "sterotypeshate": false,
+  "language": false,
+  "violence": true
+ },
+ "status": "success",
+ "released": 1712302851,
+ "provider": "modpacks.ch",
+ "plays_14d": 0,
+ "private": false,
+ "id": 122,
+ "name": "FTB Builders Paradise 2",
+ "type": "release",
+ "updated": 1712299251
+}

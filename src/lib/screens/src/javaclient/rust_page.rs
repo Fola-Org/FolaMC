@@ -586,6 +586,7 @@ impl JavaClientView {
             source: match item.source {
                 CatalogSource::Modrinth => "modrinth".into(),
                 CatalogSource::CurseForge => "curseforge".into(),
+                CatalogSource::Ftb => "ftb".into(),
             },
             project_id: item.id.clone(),
             label: file.label.clone(),

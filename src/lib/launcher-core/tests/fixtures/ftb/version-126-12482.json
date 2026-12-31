@@ -1,0 +1,142 @@
+{
+ "creeperhostVersionId": 546890,
+ "status": "success",
+ "installs": 6327,
+ "plays": 13236,
+ "refreshed": 1798675059,
+ "changelog": "https://api.modpacks.ch/public/modpack/126/12482/changelog",
+ "parent": 126,
+ "notification": "",
+ "links": [],
+ "targets": [
+  {
+   "version": "21.1.51",
+   "id": 10353,
+   "name": "neoforge",
+   "type": "modloader",
+   "updated": 0
+  },
+  {
+   "version": "1.21.1",
+   "id": 10271,
+   "name": "minecraft",
+   "type": "game",
+   "updated": 0
+  },
+  {
+   "version": "21.0.4+7-LTS",
+   "id": 10200,
+   "name": "java",
+   "type": "runtime",
+   "updated": 1721296182
+  }
+ ],
+ "specs": {
+  "id": 927,
+  "minimum": 4096,
+  "recommended": 6144
+ },
+ "files": [
+  {
+   "version": "0",
+   "path": "./config/CoroUtil",
+   "url": "https://dist.modpacks.ch/modpacks/0/FTB%20Flagship-1.0.0-alpha.4/config/CoroUtil/3bd7d98616d2c4ff4ee7c8e12257bf7e5891d955",
+   "mirrors": [],
+   "sha1": "3bd7d98616d2c4ff4ee7c8e12257bf7e5891d955",
+   "size": 121,
+   "tags": [],
+   "clientonly": false,
+   "serveronly": false,
+   "optional": false,
+   "id": 359393,
+   "name": "General.toml",
+   "type": "config",
+   "updated": 1723494605
+  },
+  {
+   "version": "8",
+   "path": "./config/Mekanism",
+   "url": "https://dist.modpacks.ch/modpacks/8/FTB%20Evolution-1.0.0-alpha.10/config/Mekanism/1c9af754d1d7562b8852ce4c27cc407e72a1e8f1",
+   "mirrors": [],
+   "sha1": "1c9af754d1d7562b8852ce4c27cc407e72a1e8f1",
+   "size": 7819,
+   "tags": [],
+   "clientonly": false,
+   "serveronly": false,
+   "optional": false,
+   "id": 360133,
+   "name": "generators.toml",
+   "type": "config",
+   "updated": 1724884249
+  },
+  {
+   "version": "4",
+   "path": "./config/Mekanism",
+   "url": "https://dist.modpacks.ch/modpacks/4/FTB%20Evolution-1.0.0-alpha.10/config/Mekanism/96e5cf58dc8c44516076a946914e85f2a20693dc",
+   "mirrors": [],
+   "sha1": "96e5cf58dc8c44516076a946914e85f2a20693dc",
+   "size": 4059,
+   "tags": [],
+   "clientonly": false,
+   "serveronly": false,
+   "optional": false,
+   "id": 360132,
+   "name": "machine-storage.toml",
+   "type": "config",
+   "updated": 1724884249
+  },
+  {
+   "version": "0",
+   "path": "./config/",
+   "url": "",
+   "mirrors": [],
+   "sha1": "",
+   "size": 0,
+   "tags": [],
+   "clientonly": false,
+   "serveronly": false,
+   "optional": false,
+   "id": 900001,
+   "name": "",
+   "type": "config",
+   "updated": 0
+  },
+  {
+   "version": "0",
+   "path": "./server.properties",
+   "url": "https://dist.modpacks.ch/modpacks/0/pack/server.properties",
+   "mirrors": [],
+   "sha1": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "size": 120,
+   "tags": [],
+   "clientonly": false,
+   "serveronly": true,
+   "optional": false,
+   "id": 900002,
+   "name": "server.properties",
+   "type": "config",
+   "updated": 0
+  },
+  {
+   "version": "0",
+   "path": "./mods/optional-thing-1.0.0.jar",
+   "url": "https://dist.modpacks.ch/modpacks/0/pack/mods/optional-thing-1.0.0.jar",
+   "mirrors": [],
+   "sha1": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "size": 2048,
+   "tags": [],
+   "clientonly": false,
+   "serveronly": false,
+   "optional": true,
+   "id": 900003,
+   "name": "optional-thing-1.0.0.jar",
+   "type": "mod",
+   "updated": 0
+  }
+ ],
+ "private": false,
+ "id": 12482,
+ "name": "1.0.0",
+ "type": "release",
+ "updated": 1726343594
+}

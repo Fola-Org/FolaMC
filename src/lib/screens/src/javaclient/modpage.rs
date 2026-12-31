@@ -407,6 +407,7 @@ impl JavaClientView {
                 crate::launcher::java::catalog::CatalogSource::CurseForge => {
                     "curseforge".into()
                 }
+                crate::launcher::java::catalog::CatalogSource::Ftb => "ftb".into(),
             },
             project_id,
             label: file_label.clone(),

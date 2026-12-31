@@ -2742,6 +2742,7 @@ impl JavaClientView {
                                                         CatalogSource::CurseForge => {
                                                             ColorRole::TERTIARY_CONTAINER
                                                         }
+                                                        CatalogSource::Ftb => ColorRole::ERROR_CONTAINER,
                                                     }))
                                                     .child(
                                                         m3_type(div(), TypeRole::LabelSmall)
@@ -2752,6 +2753,7 @@ impl JavaClientView {
                                                                 CatalogSource::CurseForge => {
                                                                     ColorRole::ON_TERTIARY_CONTAINER
                                                                 }
+                                                                CatalogSource::Ftb => ColorRole::ON_ERROR_CONTAINER,
                                                             }))
                                                             .child(item.source.label()),
                                                     ),

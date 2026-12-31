@@ -120,6 +120,9 @@ pub fn fetch_mod_files_blocking(
                 let url = format!("https://api.curse.tools/v1/mods/{id}/files?pageSize=100");
                 Ok(parse_curseforge_files(&get_json(&client, &url).await?))
             }
+            // An FTB pack's versions come from its own page (java::ftb);
+            // the modpack part of the round fills this in.
+            CatalogSource::Ftb => Ok(ModFiles::default()),
         }
     })
 }

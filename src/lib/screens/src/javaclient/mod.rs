@@ -1569,6 +1569,9 @@ impl JavaClientView {
             }
             (CatalogSource::Modrinth, CatalogKind::DataPack) => self.loading_mr_datapacks,
             (CatalogSource::CurseForge, CatalogKind::DataPack) => self.loading_cf_datapacks,
+            // FTB's index arrives with one job (the Discover part of the
+            // round gives it a flag); until then nothing is loading.
+            (CatalogSource::Ftb, _) => false,
         }
     }
 

@@ -400,6 +400,8 @@ pub fn catalog_search(query: &str) -> String {
 fn source_of(label: &str) -> catalog::CatalogSource {
     if label.eq_ignore_ascii_case("curseforge") {
         catalog::CatalogSource::CurseForge
+    } else if label.eq_ignore_ascii_case("ftb") {
+        catalog::CatalogSource::Ftb
     } else {
         catalog::CatalogSource::Modrinth
     }
@@ -1739,6 +1741,7 @@ fn parse_source(label: &str) -> anyhow::Result<catalog::CatalogSource> {
     match label.trim().to_ascii_lowercase().as_str() {
         "modrinth" => Ok(catalog::CatalogSource::Modrinth),
         "curseforge" => Ok(catalog::CatalogSource::CurseForge),
+        "ftb" => Ok(catalog::CatalogSource::Ftb),
         other => anyhow::bail!("unknown source {other:?}"),
     }
 }

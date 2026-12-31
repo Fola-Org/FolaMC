@@ -51,13 +51,43 @@ pub struct MinecraftVersion {
 pub enum CatalogSource {
     Modrinth,
     CurseForge,
+    /// FTB's modpacks, through modpacks.ch's public API (`java::ftb`).
+    /// FTB publishes modpacks only — `supports` says so.
+    Ftb,
 }
 
 impl CatalogSource {
+    /// Every source, in the order Discover's strip shows them.
+    pub const ALL: [CatalogSource; 3] = [
+        CatalogSource::Modrinth,
+        CatalogSource::CurseForge,
+        CatalogSource::Ftb,
+    ];
+
     pub fn label(self) -> &'static str {
         match self {
             CatalogSource::Modrinth => "Modrinth",
             CatalogSource::CurseForge => "CurseForge",
+            CatalogSource::Ftb => "FTB",
+        }
+    }
+
+    /// Whether this source publishes projects of this kind.
+    pub fn supports(self, kind: CatalogKind) -> bool {
+        match self {
+            CatalogSource::Modrinth | CatalogSource::CurseForge => true,
+            CatalogSource::Ftb => kind == CatalogKind::Modpack,
+        }
+    }
+
+    /// The most hits one search request may ask this source for; 0 for a
+    /// source whose search is local (FTB's index is searched in memory).
+    /// CurseForge's API answers a page over fifty with a 400.
+    pub fn page_size_cap(self) -> usize {
+        match self {
+            CatalogSource::Modrinth => 100,
+            CatalogSource::CurseForge => 50,
+            CatalogSource::Ftb => 0,
         }
     }
 }
@@ -216,6 +246,9 @@ impl CatalogCache {
             }
             (CatalogSource::Modrinth, CatalogKind::DataPack) => &self.modrinth_data_packs,
             (CatalogSource::CurseForge, CatalogKind::DataPack) => &self.curseforge_data_packs,
+            // FTB's packs arrive with the index (the next part); until then
+            // the source has nothing cached.
+            (CatalogSource::Ftb, _) => &[],
         }
     }
 
@@ -1191,6 +1224,9 @@ pub fn search_live_blocking(
                 }
                 Ok(merge_curseforge_pages(&pages, kind, limit))
             }
+            // FTB has no search endpoint; the next part searches the
+            // local index here. Until then the source answers nothing.
+            CatalogSource::Ftb => Ok((Vec::new(), 0)),
         }
     });
     let (items, total) = fetched?;
