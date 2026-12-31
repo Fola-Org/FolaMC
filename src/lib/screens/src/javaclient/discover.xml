@@ -14,7 +14,7 @@
     <div flex="row" gap="12" items="center" justify="between" animate="discover.header">
       <div flex="column" gap="2">
         <div text="Discover" role="HeadlineSmall" on="ON_SURFACE"/>
-        <div text="Modpacks, mods, resource packs and shaders from Modrinth and CurseForge." role="BodyMedium" on="ON_SURFACE_VARIANT"/>
+        <div text="Modpacks, mods, resource packs and shaders from Modrinth, CurseForge and FTB." role="BodyMedium" on="ON_SURFACE_VARIANT"/>
       </div>
       <div slot="search"/>
     </div>

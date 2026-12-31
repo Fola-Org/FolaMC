@@ -649,6 +649,61 @@ fn a_horizon_project_popup_grows_out_of_its_install_button_and_back_into_it(cx: 
     assert!(cx.debug_bounds("rust-page-surface").is_none(), "the popup left the tree");
 }
 
+/// FTB's cached index fills the Modpacks tab in the chosen sort (Downloads
+/// by installs, Relevance by name), and a tab FTB cannot serve lists
+/// nothing and asks the search worker for nothing — its note says so.
+#[gpui_kit::test]
+fn ftb_lists_its_packs_and_its_other_tabs_list_nothing(cx: &mut TestAppContext) {
+    use crate::launcher::java::catalog::{CatalogItem, CatalogKind, CatalogSource};
+    let (view, cx) = open_rust(cx);
+    view.update_in(cx, |view, window, cx| {
+        view.engine = Engine::Java;
+        view.discover_source = CatalogSource::Ftb;
+        let pack = |id: &str, title: &str, installs: u64| CatalogItem {
+            id: id.into(),
+            source: CatalogSource::Ftb,
+            kind: CatalogKind::Modpack,
+            title: title.into(),
+            downloads: installs,
+            ..empty_item()
+        };
+        view.catalog.ftb_modpacks = vec![
+            pack("126", "FTB Presents Direwolf20 1.21", 47_175),
+            pack("7", "Sky Factory 5", 9_000),
+            pack("3", "direwolf20", 12_000),
+        ];
+        // Downloads: the pack's installs.
+        view.discover_sort = 1;
+        view.discover_items_dirty = true;
+        let _ = view.render_discover(0.0, window, cx);
+        let titles = |view: &JavaClientView| {
+            view.discover_rows
+                .iter()
+                .map(|row| row.title.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            titles(view),
+            ["FTB Presents Direwolf20 1.21", "direwolf20", "Sky Factory 5"]
+        );
+        assert_eq!(view.discover_total, 3);
+        // Relevance has nothing to rank without a query: the names.
+        view.discover_sort = 0;
+        view.discover_items_dirty = true;
+        let _ = view.render_discover(0.0, window, cx);
+        assert_eq!(titles(view), ["direwolf20", "FTB Presents Direwolf20 1.21", "Sky Factory 5"]);
+        // The Mods tab, even with a query in the box.
+        view.discover_tab = 1;
+        view.discover_query = "sky".into();
+        view.discover_filtered_query = "sky".into();
+        view.discover_items_dirty = true;
+        let _ = view.render_discover(0.0, window, cx);
+        assert!(view.discover_rows.is_empty());
+        assert_eq!(view.discover_total, 0);
+        assert!(view.live_search.key.is_none(), "nothing was searched for");
+    });
+}
+
 /// Create instance and Choose a destination are one window with two
 /// shapes: it grows out of the Create dialog's rect into the picker's — the
 /// Create dialog stays mounted under it — and Cancel shrinks it back; the

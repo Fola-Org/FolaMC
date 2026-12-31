@@ -1466,6 +1466,7 @@ impl JavaClientView {
             || self.loading_mr_modpacks
             || self.loading_cf_mods
             || self.loading_cf_modpacks
+            || self.loading_ftb_modpacks
             || self.loading_mr_shaders
             || self.loading_cf_shaders
             || self.loading_mr_resource_packs
@@ -1587,6 +1588,10 @@ impl JavaClientView {
         self.loading_mr_modpacks = true;
         self.loading_cf_mods = true;
         self.loading_cf_modpacks = true;
+        // FTB's index is the slowest of the jobs (every pack page, up to
+        // 90 s): without its flag the loop below sees the others land and
+        // stops polling before the index arrives.
+        self.loading_ftb_modpacks = true;
         self.loading_mr_shaders = true;
         self.loading_cf_shaders = true;
         self.loading_mr_resource_packs = true;
@@ -1838,6 +1843,14 @@ impl JavaClientView {
         if !self.discover_items_dirty {
             return;
         }
+        // FTB publishes modpacks only: its other tabs carry no rows, no
+        // total and no live search to wait for.
+        if source == CatalogSource::Ftb && kind != Some(CatalogKind::Modpack) {
+            self.discover_rows.clear();
+            self.discover_total = 0;
+            self.discover_items_dirty = false;
+            return;
+        }
         let query_lower = query.trim().to_lowercase();
         let live_active = kind.is_some() && !query_lower.is_empty();
         let total;
@@ -1872,7 +1885,15 @@ impl JavaClientView {
         };
         match sort_idx {
             // Relevance: keep the API's live-ranking order for live results
-            // (and the fetch order for cached items).
+            // (and the fetch order for cached items). FTB's plain list has
+            // no ranking to keep — without a query it falls back to the
+            // pack's name, as its own sort list does.
+            0 if source == CatalogSource::Ftb && !live_active => items.sort_by(|a, b| {
+                a.title
+                    .to_lowercase()
+                    .cmp(&b.title.to_lowercase())
+                    .then_with(|| a.title.cmp(&b.title))
+            }),
             0 => {}
             1 => items.sort_by(|a, b| b.downloads.cmp(&a.downloads)),
             2 => items.sort_by(|a, b| b.follows.cmp(&a.follows)),
@@ -1900,6 +1921,20 @@ impl JavaClientView {
             })
             .collect();
         self.discover_items_dirty = false;
+    }
+
+    /// Show a Discover category tab. The category strip and the FTB note's
+    /// "Browse FTB modpacks" both come through here, so the list plays the
+    /// same entrance for either.
+    fn show_discover_tab(&mut self, tab: usize, cx: &mut Context<Self>) {
+        if tab < DISCOVER_TABS.len() && self.discover_tab != tab {
+            self.discover_tab = tab;
+            self.note_discover_tab(tab);
+            self.discover_items_dirty = true;
+            let now = self.now_ms();
+            self.note_content_changed(now);
+            cx.notify();
+        }
     }
 
     fn request_icon(&mut self, url: &str) {
@@ -2925,6 +2960,12 @@ impl JavaClientView {
         // + live-search flow (the old Data Packs "coming soon"
         // placeholder hid a tab whose fetch jobs already existed).
 
+        // FTB publishes modpacks only: on its other tabs nothing loads and
+        // nothing is searched — the list says so and offers the modpacks.
+        if source == CatalogSource::Ftb && tab != 0 {
+            return self.render_ftb_modpacks_only(tab, cx);
+        }
+
         if loading && self.discover_rows.is_empty() {
             let mut rows = div().flex().flex_col().gap(rem(10.0));
             for i in 0..5 {
@@ -3160,6 +3201,58 @@ impl JavaClientView {
         .into_any_element()
     }
 
+    /// What a tab FTB cannot serve shows in place of results: the note that
+    /// FTB publishes modpacks only, and the way to its modpacks. The note
+    /// enters on the bouncy spring — a fade with a 10px rise — and its id
+    /// carries the tab, so a switch between two such tabs plays it again.
+    fn render_ftb_modpacks_only(&self, tab: usize, cx: &mut Context<Self>) -> AnyElement {
+        let browse = material_button("java-discover-ftb-modpacks", ButtonVariant::Tonal)
+            .button_size(ButtonSize::Medium)
+            .icon(button_icon("inventory_2"))
+            .child("Browse FTB modpacks")
+            .on_click(cx.listener(|this, _, _, cx| this.show_discover_tab(0, cx)));
+        let token = folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL;
+        let enter = gpui_kit::Animation::new(std::time::Duration::from_millis(token.duration_ms))
+            .with_easing(folamc_ui_kit::xml::motion::easing(token));
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div().with_animation(
+                    ("java-discover-ftb-only-enter", tab),
+                    enter,
+                    move |el, delta| {
+                        // The rise is a paint offset, so the centered card
+                        // really travels 10px (a margin would re-center it
+                        // into half that), and it is left unclamped: the
+                        // bouncy curve goes a touch past its rest and
+                        // settles back.
+                        el.opacity(delta.clamp(0.0, 1.0))
+                            .relative()
+                            .top(px(10.0 * (1.0 - delta)))
+                    },
+                )
+                .child(
+                    MaterialCard::new("java-discover-ftb-only", CardVariant::Filled)
+                        .rounded(sx(28.0))
+                        .child(div().p(rem(28.0)).child(
+                            empty_state(
+                                "inventory_2",
+                                "FTB publishes modpacks only.",
+                                "Mods, resource packs, data packs and shaders are on Modrinth and \
+                                 CurseForge.",
+                            )
+                            .child(div().h(sx(10.0)))
+                            .child(browse),
+                        )),
+                ),
+            )
+            .into_any_element()
+    }
+
     fn render_discover(
         &mut self,
         now_ms: f64,
@@ -3184,7 +3277,11 @@ impl JavaClientView {
             _ => None,
         };
         let rust_kind = kind.filter(|_| self.shows_rust_index(tab));
-        let live_active = kind.is_some() && rust_kind.is_none() && !query.trim().is_empty();
+        // FTB publishes modpacks only: its other tabs show a note instead
+        // of results, and ask nothing of the search worker.
+        let ftb_only = source == CatalogSource::Ftb && kind != Some(CatalogKind::Modpack);
+        let live_active =
+            kind.is_some() && rust_kind.is_none() && !ftb_only && !query.trim().is_empty();
         if let Some(k) = kind {
             if live_active {
                 self.ensure_live_search(source, k, &query, cx);
@@ -3214,9 +3311,17 @@ impl JavaClientView {
         let is_placeholder = rust_kind.is_some() && !self.rust_content.provider.is_available();
         let result_count = match kind {
             _ if is_placeholder => String::new(),
+            // FTB's index holds packs and nothing else.
+            Some(_) if source == CatalogSource::Ftb => format!("{total} packs"),
             Some(_) => format!("{total} projects"),
             None => "No feed yet".to_string(),
         };
+        // The first FTB index is being fetched and nothing is cached yet:
+        // the list below is still its skeleton, and the header says why.
+        let indexing_ftb = source == CatalogSource::Ftb
+            && kind == Some(CatalogKind::Modpack)
+            && self.loading_ftb_modpacks
+            && self.catalog.ftb_modpacks.is_empty();
         let header = div()
             .w_full()
             .flex()
@@ -3240,7 +3345,7 @@ impl JavaClientView {
                             .child(match self.engine {
                                 Engine::Java => {
                                     "Browse mods, modpacks, resource packs, data packs and shaders \
-                                     from Modrinth & CurseForge"
+                                     from Modrinth, CurseForge & FTB"
                                 }
                                 Engine::Rust => {
                                     "Browse mods, modpacks and shaders from Horizon, resource packs \
@@ -3255,15 +3360,31 @@ impl JavaClientView {
                     .flex_row()
                     .items_center()
                     .gap(rem(8.0))
+                    // FTB's first index: the line sits in the count's own
+                    // row, before the slot, so neither the count label nor
+                    // the rows under the header move while it shows.
+                    .when(indexing_ftb, |el| {
+                        el.child(
+                            m3_type(div(), TypeRole::LabelLarge)
+                                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                .child("Indexing FTB's packs…"),
+                        )
+                    })
                     // m3/5: reserved spinner slot so the count label never
-                    // shifts when loading starts/stops.
+                    // shifts when loading starts/stops. While FTB's first
+                    // index is fetched the slot is the real M3E indicator,
+                    // turning on the view clock — `discover_live` keeps the
+                    // frames coming for exactly that state.
                     .child(
                         div()
                             .size(sx(16.0))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .when(loading, |el| {
+                            .when(indexing_ftb, |el| {
+                                el.child(m3e_circular_indicator(16.0, now_ms, None, false))
+                            })
+                            .when(loading && !indexing_ftb, |el| {
                                 el.child(role_icon("sync", 16.0, ColorRole::ON_SURFACE_VARIANT))
                             }),
                     )
@@ -3277,7 +3398,9 @@ impl JavaClientView {
         // ── Search row: full-width search + source switch ──────────────────
         // Picture 8: the Modrinth / CurseForge pills ride the SAME
         // connected segmented strip the Instance menu's tabs wear (the
-        // newer badge), not the old loose filter chips.
+        // newer badge), not the old loose filter chips. Java's strip has a
+        // third segment, FTB, and its indicator travels to it as to the
+        // other two; the Rust client's packs come from the first two alone.
         let source_switch = div()
             .flex()
             .flex_row()
@@ -3285,21 +3408,33 @@ impl JavaClientView {
             .flex_shrink_0()
             .child({
                 let view_source = view.clone();
-                ConnectedButtonGroup::new("java-discover-source", "Catalog source")
-                    .options([("modrinth", "Modrinth"), ("curseforge", "CurseForge")])
+                let java = self.engine == Engine::Java;
+                let strip = ConnectedButtonGroup::new("java-discover-source", "Catalog source");
+                let strip = if java {
+                    strip
+                        .options([
+                            ("modrinth", "Modrinth"),
+                            ("curseforge", "CurseForge"),
+                            ("ftb", "FTB"),
+                        ])
+                        .icon("ftb", button_icon("local_fire_department"))
+                } else {
+                    strip.options([("modrinth", "Modrinth"), ("curseforge", "CurseForge")])
+                };
+                strip
                     .icon("modrinth", button_icon("public"))
                     .icon("curseforge", button_icon("whatshot"))
-                    .selected(if source == CatalogSource::Modrinth {
-                        "modrinth"
-                    } else {
-                        "curseforge"
+                    .selected(match source {
+                        CatalogSource::Ftb if java => "ftb",
+                        CatalogSource::CurseForge => "curseforge",
+                        _ => "modrinth",
                     })
                     .segmented()
                     .on_change(move |value, _window, cx| {
-                        let picked = if value.as_ref() == "curseforge" {
-                            CatalogSource::CurseForge
-                        } else {
-                            CatalogSource::Modrinth
+                        let picked = match value.as_ref() {
+                            "curseforge" => CatalogSource::CurseForge,
+                            "ftb" => CatalogSource::Ftb,
+                            _ => CatalogSource::Modrinth,
                         };
                         let _ = view_source.update(cx, |this, cx| {
                             if this.catalog_source() != picked {
@@ -3367,14 +3502,7 @@ impl JavaClientView {
                 let picked = value.as_ref();
                 let _ = view_tab.update(cx, |this, cx| {
                     if let Ok(i) = picked.parse::<usize>() {
-                        if i < DISCOVER_TABS.len() && this.discover_tab != i {
-                            this.discover_tab = i;
-                            this.note_discover_tab(i);
-                            this.discover_items_dirty = true;
-                            let now = this.now_ms();
-                            this.note_content_changed(now);
-                            cx.notify();
-                        }
+                        this.show_discover_tab(i, cx);
                     }
                 });
             });
