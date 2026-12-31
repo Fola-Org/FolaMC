@@ -1701,6 +1701,14 @@ fn swatches_clicked_in_quick_succession_land_on_the_last_one(cx: &mut TestAppCon
     view.update(cx, |view, cx| view.open_settings(1, cx));
     draw(cx);
     draw(cx);
+    // The palette swatches are off while Background palettes is on: a click
+    // on one then returns at once. Opening Settings loads settings.json anew,
+    // and under the home `open_rust` shares by process that file holds what
+    // a_colour_of_your_own_paints_the_palette_from_the_picker saved — the
+    // switch on, with its colour — so in the suite this test's clicks did
+    // nothing and the paint stayed where it was. The swatches' own state is
+    // set after that reload and before the clicks.
+    view.update(cx, |view, _| view.settings.data.appearance.background_palettes = false);
     let scheme_of = |cx: &mut VisualTestContext| {
         view.read_with(cx, |view, _| super::settings::theme_scheme_of(&view.settings.data))
     };
@@ -1709,11 +1717,10 @@ fn swatches_clicked_in_quick_succession_land_on_the_last_one(cx: &mut TestAppCon
         cx.simulate_click(bounds.center(), Modifiers::none());
     };
 
-    // The paint has no palette yet in a test of its own: the first swatch is
-    // painted at once and its chain ends on the same frame. Under the whole
-    // suite the paint is not always empty when this test starts, and the
-    // swatch is then a blend like any other — so the clock is moved past it
-    // before the paint is read, which costs nothing when there was no blend.
+    // On a test thread of its own the paint has no palette yet: the first
+    // swatch is painted at once and its chain ends on the same frame. The
+    // clock is moved past any blend all the same, should the paint not be
+    // fresh; that costs nothing when there was none.
     click(cx, "java-set-theme-swatch-0");
     frame(cx);
     cx.executor().advance_clock(Duration::from_secs(2));
