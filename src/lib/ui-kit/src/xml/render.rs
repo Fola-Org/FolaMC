@@ -2,6 +2,11 @@
 //! `div()` builder chains, with every animated node wrapped in
 //! `.with_animation()` on its M3 Expressive token.
 //!
+//! Every length a screen names — a gap, a padding, a size, a text size, a
+//! corner, an animated offset — is in design pixels and goes through
+//! [`crate::scale::sx`], so a screen follows Compact UI with the rest of
+//! the launcher (the login welcome card is drawn from one).
+//!
 //! Two motion channels exist, mirroring the two inline definition elements:
 //!
 //! - `<Animate>` — self-timed. The node is wrapped in GPUI's animation
@@ -26,6 +31,7 @@ use gpui_kit_material::prelude::*;
 use super::motion::{self, MotionToken};
 use super::schema::{AnimateDoc, NodeDoc, ScreenDoc, TokenDoc, TransitionDoc};
 use crate::gui::symbols::role_icon;
+use crate::scale::sx;
 use crate::gui::widgets::m3_type;
 
 /// A parsed XML screen, ready to render.
@@ -174,34 +180,34 @@ impl XmlScreen {
             _ => {}
         }
         if let Some(gap) = node.number(&node.gap) {
-            el = el.gap(px(gap));
+            el = el.gap(sx(gap));
         }
         if let Some(padding) = node.number(&node.padding) {
-            el = el.p(px(padding));
+            el = el.p(sx(padding));
         }
         if let Some(padding) = node.number(&node.padding_x) {
-            el = el.px(px(padding));
+            el = el.px(sx(padding));
         }
         if let Some(padding) = node.number(&node.padding_y) {
-            el = el.py(px(padding));
+            el = el.py(sx(padding));
         }
         if let Some(width) = node.number(&node.width) {
-            el = el.w(px(width));
+            el = el.w(sx(width));
         }
         if let Some(height) = node.number(&node.height) {
-            el = el.h(px(height));
+            el = el.h(sx(height));
         }
         if let Some(size) = node.number(&node.size) {
-            el = el.size(px(size));
+            el = el.size(sx(size));
         }
         if let Some(min_height) = node.number(&node.min_height) {
-            el = el.min_h(px(min_height));
+            el = el.min_h(sx(min_height));
         }
         if let Some(min_width) = node.number(&node.min_width) {
-            el = el.min_w(px(min_width));
+            el = el.min_w(sx(min_width));
         }
         if let Some(max_width) = node.number(&node.max_width) {
-            el = el.max_w(px(max_width));
+            el = el.max_w(sx(max_width));
         }
         if let Some(grow) = node.number(&node.grow) {
             if grow > 0.0 {
@@ -209,15 +215,15 @@ impl XmlScreen {
             }
         }
         if let Some(margin) = node.number(&node.margin_top) {
-            el = el.mt(px(margin));
+            el = el.mt(sx(margin));
         }
         if let Some(margin) = node.number(&node.margin_bottom) {
-            el = el.mb(px(margin));
+            el = el.mb(sx(margin));
         }
         if node.radius.trim().eq_ignore_ascii_case("full") {
             el = el.rounded_full();
         } else if let Some(radius) = node.number(&node.radius) {
-            el = el.rounded(px(radius));
+            el = el.rounded(sx(radius));
         }
         if NodeDoc::flag(&node.clip) || NodeDoc::flag(&node.overflow) {
             el = el.overflow_hidden();
@@ -246,10 +252,10 @@ impl XmlScreen {
             el = m3_type(el, role);
         }
         if let Some(size) = node.number(&node.text_size) {
-            el = el.text_size(px(size));
+            el = el.text_size(sx(size));
         }
         if let Some(height) = node.number(&node.line_height) {
-            el = el.line_height(px(height));
+            el = el.line_height(sx(height));
         }
         el = match node.weight.as_str() {
             "medium" => el.font_weight(FontWeight::MEDIUM),
@@ -321,19 +327,19 @@ impl XmlScreen {
                 el = el.opacity((from + (to - from) * t).clamp(0.0, 1.0));
             }
             if let Some((from, to)) = offset_x {
-                el = el.ml(px(from + (to - from) * t));
+                el = el.ml(sx(from + (to - from) * t));
             }
             if let Some((from, to)) = offset_y {
-                el = el.mt(px(from + (to - from) * t));
+                el = el.mt(sx(from + (to - from) * t));
             }
             if let Some((from, to)) = radius {
-                el = el.rounded(px((from + (to - from) * t).max(0.0)));
+                el = el.rounded(sx((from + (to - from) * t).max(0.0)));
             }
             if let Some((from, to)) = width {
-                el = el.w(px((from + (to - from) * t).max(1.0)));
+                el = el.w(sx((from + (to - from) * t).max(1.0)));
             }
             if let Some((from, to)) = height {
-                el = el.h(px((from + (to - from) * t).max(1.0)));
+                el = el.h(sx((from + (to - from) * t).max(1.0)));
             }
             el
         })
@@ -349,19 +355,19 @@ fn apply_transition(el: Div, spec: &TransitionDoc, progress: Option<f32>) -> Div
         el = el.opacity((from + (to - from) * t).clamp(0.0, 1.0));
     }
     if let Some((from, to)) = spec.offset_x() {
-        el = el.ml(px(from + (to - from) * t));
+        el = el.ml(sx(from + (to - from) * t));
     }
     if let Some((from, to)) = spec.offset_y() {
-        el = el.mt(px(from + (to - from) * t));
+        el = el.mt(sx(from + (to - from) * t));
     }
     if let Some((from, to)) = spec.radius() {
-        el = el.rounded(px((from + (to - from) * t).max(0.0)));
+        el = el.rounded(sx((from + (to - from) * t).max(0.0)));
     }
     if let Some((from, to)) = spec.width() {
-        el = el.w(px((from + (to - from) * t).max(1.0)));
+        el = el.w(sx((from + (to - from) * t).max(1.0)));
     }
     if let Some((from, to)) = spec.height() {
-        el = el.h(px((from + (to - from) * t).max(1.0)));
+        el = el.h(sx((from + (to - from) * t).max(1.0)));
     }
     el
 }
