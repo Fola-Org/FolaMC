@@ -374,16 +374,19 @@ fn the_icon_editor_grows_out_of_the_icon_and_shrinks_back_into_it(cx: &mut TestA
         assert!(view.dialogs.icon_editor_open && view.dialogs.icon_editor_shown(), "mounted from the first frame");
     });
     draw(cx);
-    // The first frame is the icon: the editor has never been laid out, so
-    // this frame lays it out and records where it rests.
-    let reveal = cx.debug_bounds("dialog-reveal").expect("the editor's window is on screen from the first frame");
+    // The editor has never been laid out: the first frame lays it out where
+    // the plain layer puts it, unseen, and records where it rests — the rect
+    // the window grows towards. There is no window yet; the icon is still
+    // the Create dialog's own.
     assert!(
-        near(reveal.origin.x, icon.origin.x)
-            && near(reveal.origin.y, icon.origin.y)
-            && near(reveal.size.width, icon.size.width)
-            && near(reveal.size.height, icon.size.height),
-        "the window {reveal:?} starts at the icon {icon:?}"
+        cx.debug_bounds("dialog-reveal").is_none(),
+        "no window before the editor's rect is known"
     );
+    let first = view.read_with(cx, editor_bounds)
+        .1
+        .expect("the editor's rect is recorded by the first frame");
+    draw(cx);
+    cx.debug_bounds("dialog-reveal").expect("the window runs from the next frame");
     // The window's origin is on the line from the icon's to the editor's, at
     // the spring's value, until the plain layer takes over.
     let (mut checked, mut travelling) = (0, None);
@@ -428,6 +431,13 @@ fn the_icon_editor_grows_out_of_the_icon_and_shrinks_back_into_it(cx: &mut TestA
             && near(surface.origin.x, rest.origin.x)
             && near(surface.size.height, rest.size.height),
         "the window's last bounds {travelling:?} are the editor's {rest:?} (the plain layer's {surface:?}): no jump"
+    );
+    assert!(
+        near(first.origin.x, rest.origin.x)
+            && near(first.origin.y, rest.origin.y)
+            && near(first.size.width, rest.size.width)
+            && near(first.size.height, rest.size.height),
+        "the first frame's rect {first:?} is where the plain layer puts the editor {rest:?}"
     );
 
     // Cancel: the window leaves the editor's rect and shrinks into the

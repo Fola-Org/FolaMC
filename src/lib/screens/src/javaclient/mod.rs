@@ -3809,7 +3809,7 @@ impl Render for JavaClientView {
         };
         // The Icon editor mounts when it opens and leaves once its window
         // has shrunk back into the Create dialog's icon (`closing`): while
-        // it travels, it is seen through `reveal_between`.
+        // it travels, the window carries it (`container_transform`).
         let icon_editor_dialog = if self.dialogs.icon_editor_shown() {
             self.render_icon_editor_dialog(window, cx)
         } else {

@@ -9,8 +9,9 @@
 //! `IconButton`, `MaterialButton`). Create instance and the Icon editor are
 //! mounted in FolaMC's own dialog layer (`dialog_layer_with`, preparing.rs):
 //! the Icon editor is one window that grows out of the Create dialog's big
-//! icon and shrinks back into it (`reveal_between`), instead of a kit modal
-//! sliding up over it.
+//! icon and shrinks back into it (`container_transform`) — taking the
+//! icon's colour at the icon and showing the icon inside it on the way
+//! back — instead of a kit modal sliding up over it.
 
 use crate::scale::sx;
 use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
@@ -19,7 +20,7 @@ use gpui_kit::PathPromptOptions;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use super::preparing::reveal_between;
+use super::preparing::{container_transform, unseen, Travel};
 use super::*;
 use crate::launcher::java::catalog::{CatalogItem, CatalogSource};
 use crate::launcher::java::instances::{self, InstanceConfig};
@@ -447,7 +448,7 @@ pub(super) fn hex_of(color: Hsla) -> u32 {
 
 /// Where a dialog's surface — or a thing a dialog grows out of — rested
 /// when it was last painted, in window coordinates. A canvas inside it
-/// records this every frame it is painted; a travel (`reveal_between`)
+/// records this every frame it is painted; a travel (`container_transform`)
 /// reads it.
 pub(super) type RestingBounds = Arc<Mutex<Option<Bounds<Pixels>>>>;
 
@@ -468,8 +469,8 @@ pub(super) fn bounds_recorder(slot: RestingBounds) -> AnyElement {
 /// A dialog surface that records where it rests: the wrapper is exactly
 /// the surface's size, so the canvas inside records the surface's own
 /// bounds at its own place — laid out at rest by the plain layer, or at
-/// the same place from the first frame of a travel (see `reveal_between`,
-/// which lays its content out where the plain layer will put it).
+/// the same place by the frame before a travel (`unseen`, which lays out
+/// a popup the plain layer has not placed yet exactly where it will).
 pub(super) fn tracked_surface(
     surface: impl IntoElement,
     selector: &'static str,
@@ -1472,6 +1473,24 @@ impl JavaClientView {
         .detach();
     }
 
+    /// The Create dialog's big icon as it is painted there: the palette's
+    /// swatch (or her own pick) under the symbol, or the picture she
+    /// uploaded, at the Create dialog's size and corner. The dialog's click
+    /// target and rect recorder wrap it; the Icon editor's window draws the
+    /// same icon inside itself on the way back into it
+    /// (`render_icon_editor_dialog`), so at the icon the window shows what
+    /// the Create dialog shows, pixel for pixel.
+    fn create_icon_preview(&self) -> AnyElement {
+        render_icon_preview(
+            self.dialogs.icon_bg_hex(),
+            self.dialogs.icon_symbol_idx,
+            self.dialogs.icon_image.as_ref(),
+            CREATE_ICON_SIZE,
+            CREATE_ICON_CORNER,
+            36.0,
+        )
+    }
+
     /// Open the Icon editor: its window grows out of the Create dialog's big
     /// icon preview on the bouncy spring. It mounts from the first frame,
     /// revealed through that window (`render_icon_editor_dialog`).
@@ -2424,14 +2443,7 @@ impl JavaClientView {
             .cursor_pointer()
             .debug_selector(|| "java-custom-icon".into())
             .on_click(cx.listener(|this, _, _, cx| this.open_icon_editor(cx)))
-            .child(render_icon_preview(
-                self.dialogs.icon_bg_hex(),
-                self.dialogs.icon_symbol_idx,
-                self.dialogs.icon_image.as_ref(),
-                CREATE_ICON_SIZE,
-                CREATE_ICON_CORNER,
-                36.0,
-            ))
+            .child(self.create_icon_preview())
             .child(bounds_recorder(Arc::clone(&self.dialogs.icon_preview_bounds)));
 
         let icon_buttons = div()
@@ -2737,12 +2749,17 @@ impl JavaClientView {
     /// icon preview and shrinks back into it on the bouncy spring. The
     /// editor — the kit dialog's surface, with no modal of its own — is
     /// mounted from the first frame of the opening until the shrink has
-    /// settled. While the travel runs it is seen through `reveal_between`,
-    /// which lays it out exactly where the plain layer puts it, so when the
+    /// settled. While the travel runs the window carries it
+    /// (`container_transform`), laid out once at its own size, so when the
     /// spring settles the plain layer takes over with no jump and no second
-    /// entrance (the same id). The layer's scrim deepens as the window
-    /// grows and lifts as it shrinks: the Create dialog's own scrim is all
-    /// that is left on the frame the editor leaves.
+    /// entrance (the same id). The window is the icon at the icon: its
+    /// colour is the icon's there and the editor's surface at the editor,
+    /// and on its way back it shows the icon itself — the same element the
+    /// Create dialog paints — so the glyph is back inside the window well
+    /// before it arrives, instead of a dark box closing on an empty circle.
+    /// The layer's scrim deepens as the window grows and lifts as it
+    /// shrinks: the Create dialog's own scrim is all that is left on the
+    /// frame the editor leaves.
     ///
     /// It used to be a kit modal that slid up over the Create dialog and
     /// faded out in place: its window never moved.
@@ -2793,33 +2810,34 @@ impl JavaClientView {
             "icon-editor-surface",
             Arc::clone(&self.dialogs.icon_editor_bounds),
         );
-        // At rest the editor is the plain layer's. Otherwise it is seen
-        // through the window between the icon's rect and its own, placed by
-        // the spring's raw value: it grows a touch past the editor as it
-        // lands, and a touch past the icon on the way back. On the first
-        // opening the editor has never been laid out, so that frame grows
-        // from the icon to the icon — it lays the editor out and records
-        // where it rests — and the travel runs from the next frame.
+        // At rest the editor is the plain layer's. Otherwise the window
+        // carries it between the icon's rect and its own, placed by the
+        // spring's raw value: it grows a touch past the editor as it lands,
+        // and a touch past the icon on the way back. The window returns to
+        // the Create dialog's own icon — its colour at the icon (the
+        // editor's surface at the editor), and the icon itself drawn at the
+        // icon's place inside it, fading out as the window leaves and back
+        // in as it returns. On the first opening the editor has never been
+        // laid out: that frame lays it out where the plain layer puts it,
+        // unseen, and records where it rests; the window runs from the next
+        // frame.
         let u = self.dialogs.icon_editor_t.value;
         let (preview, rest) = (
             self.dialogs.icon_preview_bounds.lock().ok().and_then(|b| *b),
             self.dialogs.icon_editor_bounds.lock().ok().and_then(|b| *b),
         );
         let resting = self.dialogs.icon_editor_open && self.dialogs.icon_editor_t.is_settled();
-        let (surface, enter, shade) = match (resting, preview) {
-            (true, _) | (_, None) => (editor, true, 1.0),
-            (false, Some(preview)) => {
-                let to = rest.unwrap_or(preview);
-                let corner = if rest.is_some() { DIALOG_CORNER } else { CREATE_ICON_CORNER };
+        let (surface, enter, shade) = match (resting, preview, rest) {
+            (true, _, _) | (_, None, _) => (editor, true, 1.0),
+            (false, Some(_), None) => (unseen(editor), false, 0.0),
+            (false, Some(preview), Some(rest)) => {
+                let icon = self.dialogs.icon_bg_hex() & 0xFF_FFFF;
                 (
-                    reveal_between(
-                        preview,
-                        to,
-                        u,
-                        window.viewport_size(),
-                        CREATE_ICON_CORNER,
-                        corner,
-                        editor,
+                    container_transform(
+                        Travel::new(preview, rest, CREATE_ICON_CORNER, DIALOG_CORNER, editor)
+                            .ink(hex_rgba(icon, 1.0), color(ColorRole::SURFACE_CONTAINER_HIGH))
+                            .at(u)
+                            .back(preview, self.create_icon_preview()),
                     ),
                     false,
                     u.clamp(0.0, 1.0),

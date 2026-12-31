@@ -2495,8 +2495,6 @@ impl Travel {
 
     /// The window's colour at the origin (`ink_from`) and at the popup
     /// (`ink_to`).
-    // The travels that give their origin a colour land in their own parts.
-    #[allow(dead_code)]
     pub fn ink(mut self, from: Rgba, to: Rgba) -> Self {
         self.ink_from = from;
         self.ink_to = to;
@@ -2511,8 +2509,6 @@ impl Travel {
 
     /// The origin's own content, drawn at `bounds` inside the window while
     /// the window returns to it.
-    // The travels that show their origin land in their own parts.
-    #[allow(dead_code)]
     pub fn back(mut self, bounds: Bounds<Pixels>, content: AnyElement) -> Self {
         self.back = Some(Back { bounds, content });
         self
@@ -2619,6 +2615,18 @@ pub(crate) fn reveal_between(
     content: AnyElement,
 ) -> AnyElement {
     container_transform(Travel::new(from, to, radius_from, radius_to, content).at(u))
+}
+
+/// A popup laid out where the plain layer puts it and shown as nothing:
+/// the frame before a travel, while the popup has never been laid out and
+/// the window has no rect of its own to grow towards. Mounted like this
+/// (`dialog_layer_over` with `enter` false centres it as the plain layer
+/// does) it records where it rests (`tracked_surface`), and the window runs
+/// from the next frame. Grown towards the origin's rect instead — the only
+/// one known on that frame — the window would land the popup on the origin
+/// and it would jump to its place when the plain layer took over.
+pub(crate) fn unseen(surface: impl IntoElement) -> AnyElement {
+    div().opacity(0.0).child(surface).into_any_element()
 }
 
 pub(super) fn menu_enter(id: impl Into<ElementId>, child: impl IntoElement) -> AnyElement {
