@@ -107,6 +107,10 @@ pub(crate) fn login_shape_deco() -> impl IntoElement {
 
 fn screen_height(s: LoginScreen) -> f32 {
     match s {
+        // The welcome card carries a third pill in a build made with the
+        // switch on — 44 px and the column's 12 px gap — so it is that much
+        // taller, and the actions never touch the card's foot.
+        LoginScreen::Welcome if crate::env_switch_on() => 516.0,
         LoginScreen::Welcome => 460.0,
         LoginScreen::Microsoft => 640.0,
         // Shorter than the welcome card: one field and two pills, so the
