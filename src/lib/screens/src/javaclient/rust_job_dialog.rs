@@ -4,7 +4,7 @@
 //! own output.
 
 use crate::scale::sx;
-use super::dialogs::{bounds_recorder, RestingBounds};
+use super::dialogs::{bounds_recorder, resting_rect, RestingBounds};
 use super::preparing::{Scrim, container_transform, stops_presses, window_at, Travel};
 use super::rust_job::{
     build_failed, build_panel_target, compiler_line, step_rows_at, ActivityKind, JobKind, JobPhase,
@@ -209,7 +209,7 @@ impl JavaClientView {
             .child(canvas(
                 move |bounds, _, _| {
                     *dialog_bounds.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        Some(centred(bounds.size, viewport));
+                        Some(resting_rect(bounds.size, viewport));
                 },
                 |_, _, _, _| {},
             )
@@ -349,7 +349,7 @@ impl JavaClientView {
             .lock()
             .ok()
             .and_then(|b| *b)
-            .map_or_else(|| centred(panel_size, viewport), |menu| build_panel_rest(menu, panel_size, viewport));
+            .map_or_else(|| resting_rect(panel_size, viewport), |menu| build_panel_rest(menu, panel_size, viewport));
         // The menu's window this frame: the layer above it must let the
         // menu keep its presses.
         let kept = self.menu_window();
@@ -894,16 +894,6 @@ fn build_action(
         .child(bounds_recorder(bounds))
 }
 
-/// Where a surface of `size` rests when the plain layer centres it in the
-/// window.
-fn centred(size: Size<Pixels>, viewport: Size<Pixels>) -> Bounds<Pixels> {
-    let origin = point(
-        px((f32::from(viewport.width) - f32::from(size.width)) / 2.0),
-        px((f32::from(viewport.height) - f32::from(size.height)) / 2.0),
-    );
-    Bounds { origin, size }
-}
-
 /// Where the Build Status panel rests, given the Status Menu's `menu`: as
 /// near the menu as its own size allows. Beside it first — a gap to the
 /// menu's right, centred on the menu's middle — when the window is wide
@@ -939,7 +929,7 @@ pub(super) fn build_panel_rest(
 #[cfg(test)]
 mod tests {
     use super::{
-        build_panel_rest, centred, BUILD_PANEL_GAP, BUILD_PANEL_HEIGHT, BUILD_PANEL_MARGIN,
+        build_panel_rest, resting_rect, BUILD_PANEL_GAP, BUILD_PANEL_HEIGHT, BUILD_PANEL_MARGIN,
         SPLIT_PANEL_WIDTH,
     };
     use gpui_kit::{point, px, size, Bounds, Pixels};
@@ -954,7 +944,7 @@ mod tests {
 
     #[test]
     fn the_centred_rest_is_the_middle_of_the_window() {
-        let rest = centred(size(px(480.0), px(300.0)), size(px(1100.0), px(720.0)));
+        let rest = resting_rect(size(px(480.0), px(300.0)), size(px(1100.0), px(720.0)));
         assert!(near(rest.origin.x, 310.0) && near(rest.origin.y, 210.0), "{rest:?}");
     }
 
@@ -1028,7 +1018,7 @@ fn copy_build_log(this: &mut JavaClientView, cx: &mut Context<JavaClientView>) {
 /// round, so its Close is always inside the window.
 fn log_full_rest(viewport: Size<Pixels>) -> Bounds<Pixels> {
     let inner = |edge: Pixels| px((f32::from(edge) - LOG_FULL_MARGIN * 2.0).max(0.0));
-    centred(size(inner(viewport.width), inner(viewport.height)), viewport)
+    resting_rect(size(inner(viewport.width), inner(viewport.height)), viewport)
 }
 
 /// The body of a failed build's menu: the first line of the error, then the

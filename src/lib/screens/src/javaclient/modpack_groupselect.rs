@@ -16,7 +16,7 @@
 use crate::scale::sx;
 use gpui_kit::component::input::InputState;
 
-use super::dialogs::{
+use super::dialogs::{resting_rect, 
     hover_text_button, stagger_in, status_line, tracked_surface, CreatePage, DIALOG_CORNER,
 };
 use super::preparing::{container_transform, unseen, Travel};
@@ -524,8 +524,10 @@ impl JavaClientView {
                     .child("Creating..."),
             );
         }
-        // The picker's rect is recorded whenever it is laid out: at rest, by
-        // the frame before a travel (`unseen`), and by the travel itself.
+        // The picker's size is recorded whenever it is laid out; its place
+        // while the window carries it is not its resting one, so the window
+        // travels to that size where the plain layer centres it
+        // (`resting_rect`), never to the rect a travel laid it at.
         let picker = tracked_surface(
             dialog,
             "destination-surface",
@@ -555,7 +557,8 @@ impl JavaClientView {
         let (surface, enter) = match (resting, create, rest) {
             (true, _, _) | (false, None, _) => (picker, true),
             (false, Some(_), None) => (unseen(picker), false),
-            (false, Some(create), Some(rest)) => {
+            (false, Some(create), Some(recorded)) => {
+                let rest = resting_rect(recorded.size, window.viewport_size());
                 let mut travel =
                     Travel::new(create, rest, DIALOG_CORNER, DIALOG_CORNER, picker).at(u);
                 // The Custom page only: its fields have no entrance

@@ -592,6 +592,20 @@ pub(super) fn dialog_rest_rect(
     )
 }
 
+/// Where a surface of `size` rests when the plain layer centres it in the
+/// window — what a window travels to when what it carries is centred at
+/// rest. The size is exact on any frame the surface is laid out, even one
+/// where the window carries it; its *place* on such a frame is not (see
+/// [`tracked_surface`]), so a travel takes the recorded size and this rule,
+/// never the recorded rect.
+pub(super) fn resting_rect(size: Size<Pixels>, viewport: Size<Pixels>) -> Bounds<Pixels> {
+    let origin = point(
+        px((f32::from(viewport.width) - f32::from(size.width)) / 2.0),
+        px((f32::from(viewport.height) - f32::from(size.height)) / 2.0),
+    );
+    Bounds { origin, size }
+}
+
 /// A dialog's surface (`dialog`, already wrapped by [`tracked_surface`])
 /// seen through the window that grows out of a Discover card's Install
 /// button (`origin`) into the dialog's own rect (`to`), placed at the
@@ -3321,20 +3335,25 @@ impl JavaClientView {
         // icon's place inside it, fading out as the window leaves and back
         // in as it returns. On the first opening the editor has never been
         // laid out: that frame lays it out where the plain layer puts it,
-        // unseen, and records where it rests; the window runs from the next
-        // frame.
+        // unseen, and records how big it is; the window runs from the next
+        // frame. Its target is that size where the plain layer centres it,
+        // never the rect the travel itself laid the editor at — which moved
+        // every frame, so the window chased it, landed low and to the right
+        // of the editor's place, and jumped to the centre when the plain
+        // layer took over (the owner's "some popup moves for some reason").
         let u = self.dialogs.icon_editor_t.value;
-        let (preview, rest) = (
+        let (preview, size) = (
             self.dialogs.icon_preview_bounds.lock().ok().and_then(|b| *b),
             self.dialogs.icon_editor_bounds.lock().ok().and_then(|b| *b),
         );
         let resting = self.dialogs.icon_editor_open && self.dialogs.icon_editor_t.is_settled();
-        let (surface, enter, scrim) = match (resting, preview, rest) {
+        let (surface, enter, scrim) = match (resting, preview, size) {
             (true, _, _) | (_, None, _) => (editor, true, Scrim::Shade(1.0)),
             // The frame before a travel: laid out where the plain layer
             // puts it, unseen, under no scrim yet.
             (false, Some(_), None) => (unseen(editor), false, Scrim::Travel { shade: 1.0, at: 0.0 }),
-            (false, Some(preview), Some(rest)) => {
+            (false, Some(preview), Some(recorded)) => {
+                let rest = resting_rect(recorded.size, window.viewport_size());
                 let icon = self.dialogs.icon_bg_hex() & 0xFF_FFFF;
                 (
                     container_transform(
@@ -4191,5 +4210,25 @@ mod add_account_intro_tests {
             assert_eq!(intro.trim(), intro, "padded at an end: {intro:?}");
             assert!(intro.ends_with('.'), "{intro:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod resting_rect_tests {
+    // No `use super::*` — see version.rs for why.
+    use super::resting_rect;
+    use gpui_kit::{px, size};
+
+    /// A centred surface rests at the viewport's middle less half its size:
+    /// the rect a window travels to, from the size the canvas recorded and
+    /// the plain layer's own rule — never from where a travel laid it.
+    #[test]
+    fn a_centred_surface_rests_in_the_middle() {
+        let rest = resting_rect(size(px(400.0), px(300.0)), size(px(1100.0), px(720.0)));
+        assert_eq!((rest.origin.x, rest.origin.y), (px(350.0), px(210.0)));
+        assert_eq!((rest.size.width, rest.size.height), (px(400.0), px(300.0)));
+        // Taller than the viewport: centred all the same, above the top.
+        let tall = resting_rect(size(px(400.0), px(900.0)), size(px(1100.0), px(720.0)));
+        assert_eq!(tall.origin.y, px(-90.0));
     }
 }
