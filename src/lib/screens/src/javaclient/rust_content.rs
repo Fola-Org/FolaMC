@@ -20,6 +20,15 @@ const STALE_MS: f64 = 600_000.0;
 /// The height a dialog needs besides its content: title, buttons, margins.
 pub(super) const DIALOG_CHROME: Pixels = px(240.0);
 
+/// The Rust mode dialogs' sites on the travel registry: the task popup, the
+/// ask/tell dialog, the Updates popup and the modpack preview. None has a
+/// button to grow out of that is painted when it opens (a job or a menu item
+/// shows each), so each fades in on the spring and out again.
+pub(super) const RUST_TASK: &str = "java-rust-task";
+pub(super) const RUST_CONFIRM: &str = "java-rust-confirm";
+pub(super) const RUST_UPDATES: &str = "java-rust-updates";
+pub(super) const RUST_PACK: &str = "java-rust-pack";
+
 pub(super) struct RustContent {
     pub provider: Provider,
     pub index: Option<Arc<LoadedIndex>>,
@@ -120,6 +129,9 @@ struct Confirm {
     text: String,
     /// The button that goes on. None: there is only something to read.
     yes: Option<(String, Answer)>,
+    /// The dialog is on its way back out: its close handlers do nothing
+    /// until it has left the tree.
+    closing: bool,
 }
 
 impl JavaClientView {
@@ -184,11 +196,24 @@ impl JavaClientView {
         });
         let handle = TaskHandle { progress: progress.clone(), cancel: cancel.clone() };
         self.rust_content.task = Some(RustTask { title, progress, cancel, _on_quit: on_quit });
-        cx.notify();
+        // A job opens it, not a button: the popup fades in on the spring,
+        // and the page dims with it.
+        self.travel_open(RUST_TASK, 20.0, ColorRole::SURFACE, None, cx);
         cx.spawn(async move |this, cx| {
             let result = cx.background_executor().spawn(async move { work(&handle) }).await;
             let _ = this.update(cx, |this, cx| {
-                this.rust_content.task = None;
+                // The work is done: the popup leaves on the spring, unless
+                // the player already sent it on its way — a second close
+                // would push the window again. The task stays until the
+                // popup has left the tree (see `render_rust_task`).
+                let stopping = this
+                    .rust_content
+                    .task
+                    .as_ref()
+                    .is_some_and(|task| task.cancel.load(Ordering::Acquire));
+                if !stopping {
+                    this.travel_close(RUST_TASK, cx);
+                }
                 match result {
                     Err(e) if e.is::<Cancelled>() => this.set_notice("Cancelled.", false, cx),
                     result => done(this, result, cx),
@@ -210,8 +235,14 @@ impl JavaClientView {
         cx: &mut Context<Self>,
     ) {
         let yes = Some((yes.into(), Box::new(answer) as Answer));
-        self.rust_content.confirm = Some(Confirm { title: title.into(), text: text.into(), yes });
-        cx.notify();
+        self.rust_content.confirm = Some(Confirm {
+            title: title.into(),
+            text: text.into(),
+            yes,
+            closing: false,
+        });
+        // No single button opened it: the dialog fades in on the spring.
+        self.travel_open(RUST_CONFIRM, 20.0, ColorRole::SURFACE, None, cx);
     }
 
     /// [`Self::ask`] about native mods, which can do anything on this computer.
@@ -233,8 +264,9 @@ impl JavaClientView {
         cx: &mut Context<Self>,
     ) {
         self.rust_content.confirm =
-            Some(Confirm { title: title.into(), text: text.into(), yes: None });
-        cx.notify();
+            Some(Confirm { title: title.into(), text: text.into(), yes: None, closing: false });
+        // No single button opened it: the dialog fades in on the spring.
+        self.travel_open(RUST_CONFIRM, 20.0, ColorRole::SURFACE, None, cx);
     }
 
     /// Close what belongs to the engine that was on screen: both engines can
@@ -244,6 +276,9 @@ impl JavaClientView {
         self.mod_page.motion = super::update_popup::PopupMotion::default();
         self.update_check.open = false;
         self.export_dialog.open = false;
+        self.travel_drop(RUST_CONFIRM);
+        self.travel_drop(RUST_UPDATES);
+        self.travel_drop(RUST_PACK);
         let state = &mut self.rust_content;
         state.page = None;
         state.pack = None;
@@ -265,14 +300,37 @@ impl JavaClientView {
         let room = window.viewport_size().height - DIALOG_CHROME;
         let mut layers = Vec::new();
         layers.extend(self.render_rust_page(window, room, cx));
-        layers.extend(self.render_rust_updates(room, cx));
-        layers.extend(self.render_rust_pack(room, cx));
-        layers.extend(self.render_rust_task(cx));
-        layers.extend(self.render_rust_confirm(room, cx));
+        layers.extend(self.render_rust_updates(window, room, cx));
+        layers.extend(self.render_rust_pack(window, room, cx));
+        layers.extend(self.render_rust_task(window, cx));
+        layers.extend(self.render_rust_confirm(window, room, cx));
         layers
     }
 
-    fn render_rust_task(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// Cancel, the scrim or Escape: the work is told to stop and the popup
+    /// is on its way out at once, instead of waiting for the work to
+    /// notice. The task stays until the popup has left the tree (see
+    /// `render_rust_task`).
+    fn close_rust_task(&mut self, cx: &mut Context<Self>) {
+        let Some(task) = self.rust_content.task.as_ref() else {
+            return;
+        };
+        // Already stopping: the popup is on its way out already.
+        if task.cancel.load(Ordering::Acquire) {
+            return;
+        }
+        task.cancel.store(true, Ordering::Release);
+        self.travel_close(RUST_TASK, cx);
+    }
+
+    /// The task's popup. No button opens it, so it fades in; it fades out
+    /// when the work is done or the player dismisses it, and the task is
+    /// dropped once the popup has left the tree.
+    fn render_rust_task(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // The popup has left the tree: the task goes with it.
+        if !self.travel_mounted(RUST_TASK) {
+            self.rust_content.task = None;
+        }
         let task = self.rust_content.task.as_ref()?;
         let stopping = task.cancel.load(Ordering::Acquire);
         let (what, done, total) = task.progress.lock().map(|p| p.clone()).unwrap_or_default();
@@ -285,6 +343,7 @@ impl JavaClientView {
         let body = div().flex().flex_col().gap(rem(14.0)).child(body_text(line)).child(
             super::preparing::m3_linear_indicator(fraction, self.now_ms()),
         );
+        let view = cx.entity().downgrade();
         let dialog = MaterialDialog::new("java-rust-task")
             .size(DialogSize::Medium)
             .width(480.0)
@@ -295,21 +354,52 @@ impl JavaClientView {
                     .child("Cancel")
                     .when(stopping, |b| b.disabled(true))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(task) = &this.rust_content.task {
-                            task.cancel.store(true, Ordering::Release);
-                        }
-                        cx.notify();
+                        this.close_rust_task(cx);
                     })),
-            );
-        Some(self.dialog_layer("java-rust-task", dialog, |_, _| {}, cx))
+            )
+            .on_dismiss(move |_window, cx| {
+                let _ = view.update(cx, |this, cx| this.close_rust_task(cx));
+            });
+        // The popup fades in and out on the spring, and the scrim travels
+        // with it. While it travels back, a press on the scrim changes
+        // nothing.
+        Some(self.travel_layer(
+            RUST_TASK,
+            self.now_ms(),
+            window,
+            480.0,
+            dialog.into_any_element(),
+            |this, cx| this.close_rust_task(cx),
+            cx,
+        ))
     }
 
+    /// Cancel, Close, the scrim or Escape: the dialog is on its way out. The
+    /// question stays until the dialog has left the tree.
     fn close_confirm(&mut self, cx: &mut Context<Self>) {
-        self.rust_content.confirm = None;
-        cx.notify();
+        let Some(confirm) = self.rust_content.confirm.as_mut() else {
+            return;
+        };
+        // Already on its way out: a second close would push it again.
+        if confirm.closing {
+            return;
+        }
+        confirm.closing = true;
+        self.travel_close(RUST_CONFIRM, cx);
     }
 
-    fn render_rust_confirm(&mut self, room: Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The ask/tell dialog. No single button opens it, so it fades in; a
+    /// close fades it out, and an answer drops it at once.
+    fn render_rust_confirm(
+        &mut self,
+        window: &Window,
+        room: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        // The dialog has left the tree: the question goes with it.
+        if !self.travel_mounted(RUST_CONFIRM) {
+            self.rust_content.confirm = None;
+        }
         let confirm = self.rust_content.confirm.as_ref()?;
         let view = cx.entity().downgrade();
         let yes = confirm.yes.as_ref().map(|(label, _)| label.clone());
@@ -333,6 +423,8 @@ impl JavaClientView {
                     .child(yes)
                     .on_click(cx.listener(|this, _, _, cx| {
                         let confirm = this.rust_content.confirm.take();
+                        // The answer was given: the dialog leaves at once.
+                        this.travel_drop(RUST_CONFIRM);
                         if let Some((_, answer)) = confirm.and_then(|confirm| confirm.yes) {
                             answer(this, cx);
                         }
@@ -340,7 +432,18 @@ impl JavaClientView {
                     })),
             );
         }
-        Some(self.dialog_layer("java-rust-confirm", dialog, |this, cx| this.close_confirm(cx), cx))
+        // The dialog fades in and out on the spring, and the scrim travels
+        // with it. While it travels back, a press on the scrim changes
+        // nothing.
+        Some(self.travel_layer(
+            RUST_CONFIRM,
+            self.now_ms(),
+            window,
+            480.0,
+            dialog.into_any_element(),
+            |this, cx| this.close_confirm(cx),
+            cx,
+        ))
     }
 }
 

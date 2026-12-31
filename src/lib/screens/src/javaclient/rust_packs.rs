@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::modpack_groupselect::DestinationPending;
 use super::rust_content::{
-    body_text, message_box, scrolling, section_label, COMING_SOON, NATIVE_MOD_WARNING,
+    body_text, message_box, scrolling, section_label, COMING_SOON, NATIVE_MOD_WARNING, RUST_PACK,
 };
 use super::rust_page::plays_on;
 use super::*;
@@ -42,6 +42,9 @@ pub(super) struct PackPlan {
     preview: PackPreview,
     index: Arc<LoadedIndex>,
     allow_native: bool,
+    /// The preview showing this plan is on its way back out: its close
+    /// handlers do nothing until the preview has left the tree.
+    closing: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -134,12 +137,16 @@ impl JavaClientView {
                 };
                 let preview = preview_of(&index, &source)?;
                 anyhow::ensure!(!task.is_cancelled(), Cancelled);
-                Ok(PackPlan { source, preview, index, allow_native: false })
+                Ok(PackPlan { source, preview, index, allow_native: false, closing: false })
             },
             |this, plan, cx| match plan {
                 Ok(plan) if this.engine == Engine::Rust => {
                     this.rust_content.page = None;
                     this.rust_content.pack = Some(plan);
+                    // The page's Install button went with the page, and the
+                    // task that read the pack closed on its own: nothing is
+                    // left to grow out of, so the preview fades in.
+                    this.travel_open(RUST_PACK, 20.0, ColorRole::SURFACE, None, cx);
                 }
                 Ok(_) => {}
                 Err(e) => this.set_notice(format!("{e:#}"), true, cx),
@@ -159,6 +166,8 @@ impl JavaClientView {
         let Some(plan) = self.rust_content.pack.take() else {
             return;
         };
+        // The answer was given: the preview leaves at once.
+        self.travel_drop(RUST_PACK);
         let preview = &plan.preview;
         let cfg = rust_instances::new_config(
             &preview.name,
@@ -229,11 +238,32 @@ impl JavaClientView {
         }
     }
 
+    /// Cancel, the scrim or Escape: the preview is on its way out. The plan
+    /// stays until the preview has left the tree.
+    fn close_rust_pack(&mut self, cx: &mut Context<Self>) {
+        let Some(plan) = self.rust_content.pack.as_mut() else {
+            return;
+        };
+        // Already on its way out: a second close would push it again.
+        if plan.closing {
+            return;
+        }
+        plan.closing = true;
+        self.travel_close(RUST_PACK, cx);
+    }
+
+    /// The modpack preview. Nothing it could grow out of is on screen once
+    /// there is something to show, so it fades in; a close fades it out.
     pub(super) fn render_rust_pack(
         &mut self,
+        window: &Window,
         room: Pixels,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        // The preview has left the tree: the plan goes with it.
+        if !self.travel_mounted(RUST_PACK) {
+            self.rust_content.pack = None;
+        }
         let preview = self.rust_content.pack.as_ref()?.preview.clone();
         let has_native = !preview.native_mods.is_empty();
         let mut facts = vec![format!("Minecraft {}", preview.game_version)];
@@ -256,10 +286,6 @@ impl JavaClientView {
                 .child(body_text(preview.native_mods.join(", ")));
         }
         let view = cx.entity().downgrade();
-        let close = |this: &mut Self, cx: &mut Context<Self>| {
-            this.rust_content.pack = None;
-            cx.notify();
-        };
         let plain_label = if has_native { "Install with them off" } else { "Install" };
         let plain_variant = if has_native { ButtonVariant::Tonal } else { ButtonVariant::Filled };
         let mut dialog = MaterialDialog::new("java-rust-pack")
@@ -270,7 +296,7 @@ impl JavaClientView {
             .action(
                 material_button("java-rust-pack-cancel", ButtonVariant::Text)
                     .child("Cancel")
-                    .on_click(cx.listener(move |this, _, _, cx| close(this, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.close_rust_pack(cx))),
             )
             .action(
                 material_button("java-rust-pack-go", plain_variant)
@@ -278,7 +304,7 @@ impl JavaClientView {
                     .on_click(cx.listener(|this, _, _, cx| this.accept_rust_pack(false, cx))),
             )
             .on_dismiss(move |_window, cx| {
-                let _ = view.update(cx, close);
+                let _ = view.update(cx, |this, cx| this.close_rust_pack(cx));
             });
         if has_native {
             dialog = dialog.action(
@@ -287,7 +313,18 @@ impl JavaClientView {
                     .on_click(cx.listener(|this, _, _, cx| this.accept_rust_pack(true, cx))),
             );
         }
-        Some(self.dialog_layer("java-rust-pack", dialog, close, cx))
+        // The preview fades in and out on the spring, and the scrim travels
+        // with it. While it travels back, a press on the scrim changes
+        // nothing.
+        Some(self.travel_layer(
+            RUST_PACK,
+            self.now_ms(),
+            window,
+            560.0,
+            dialog.into_any_element(),
+            |this, cx| this.close_rust_pack(cx),
+            cx,
+        ))
     }
 
     /// The export dialog's extra choice in Rust mode.

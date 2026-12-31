@@ -1,7 +1,7 @@
 //! The update check of a Rust instance: Horizon content against the index,
 //! resource packs against Modrinth and CurseForge.
 
-use super::rust_content::{content_row, message_box, scrolling, TaskHandle};
+use super::rust_content::{content_row, message_box, scrolling, TaskHandle, RUST_UPDATES};
 use super::*;
 use crate::launcher::rust::content::{
     find_catalog_updates_blocking, find_updates_blocking, plan_blocking, update_blocking,
@@ -51,6 +51,9 @@ pub(super) struct RustUpdates {
     index: Option<Arc<LoadedIndex>>,
     updates: Vec<Newer>,
     errors: Vec<String>,
+    /// The popup is on its way back out: its close handlers do nothing
+    /// until it has left the tree.
+    closing: bool,
 }
 
 fn find_blocking(rel: &str) -> Found {
@@ -119,8 +122,18 @@ impl JavaClientView {
             index: None,
             updates: Vec::new(),
             errors: Vec::new(),
+            closing: false,
         });
-        cx.notify();
+        if self.travel_mounted(RUST_UPDATES) {
+            // Checked again while it is still up (after an update): the popup
+            // stays where it is and shows the new check.
+            cx.notify();
+        } else {
+            // The Add more... menu's item that asked for the check is gone
+            // by the time there is something to show: nothing to grow out
+            // of, so the popup fades in on the spring.
+            self.travel_open(RUST_UPDATES, 20.0, ColorRole::SURFACE, None, cx);
+        }
         cx.spawn(async move |this, cx| {
             let of = rel.clone();
             let found = cx.background_executor().spawn(async move { find_blocking(&of) }).await;
@@ -170,11 +183,32 @@ impl JavaClientView {
         }
     }
 
+    /// Close, the scrim or Escape: the popup is on its way out. The check
+    /// stays until the popup has left the tree.
+    fn close_rust_updates(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.rust_content.updates.as_mut() else {
+            return;
+        };
+        // Already on its way out: a second close would push it again.
+        if state.closing {
+            return;
+        }
+        state.closing = true;
+        self.travel_close(RUST_UPDATES, cx);
+    }
+
+    /// The Updates popup. No button it could grow out of is on screen by the
+    /// time there is something to show, so it fades in; a close fades it out.
     pub(super) fn render_rust_updates(
         &mut self,
+        window: &Window,
         room: Pixels,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        // The popup has left the tree: the check goes with it.
+        if !self.travel_mounted(RUST_UPDATES) {
+            self.rust_content.updates = None;
+        }
         let state = self.rust_content.updates.as_ref()?;
         let (checking, updates) = (state.checking, state.updates.clone());
         let mut body = div().flex().flex_col().gap(rem(12.0));
@@ -219,10 +253,6 @@ impl JavaClientView {
         body = body.child(rows);
 
         let view = cx.entity().downgrade();
-        let close = |this: &mut Self, cx: &mut Context<Self>| {
-            this.rust_content.updates = None;
-            cx.notify();
-        };
         let mut dialog = MaterialDialog::new("java-rust-updates")
             .size(DialogSize::Medium)
             .width(560.0)
@@ -230,7 +260,7 @@ impl JavaClientView {
             .close_button("Close")
             .content(scrolling("java-rust-updates-scroll", room, body))
             .on_dismiss(move |_window, cx| {
-                let _ = view.update(cx, close);
+                let _ = view.update(cx, |this, cx| this.close_rust_updates(cx));
             });
         if !updates.is_empty() {
             dialog = dialog.action(
@@ -242,6 +272,17 @@ impl JavaClientView {
                     })),
             );
         }
-        Some(self.dialog_layer("java-rust-updates", dialog, close, cx))
+        // The popup fades in and out on the spring, and the scrim travels
+        // with it. While it travels back, a press on the scrim changes
+        // nothing.
+        Some(self.travel_layer(
+            RUST_UPDATES,
+            self.now_ms(),
+            window,
+            560.0,
+            dialog.into_any_element(),
+            |this, cx| this.close_rust_updates(cx),
+            cx,
+        ))
     }
 }
