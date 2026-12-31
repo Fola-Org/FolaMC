@@ -763,6 +763,9 @@ impl JavaClientView {
             selected_provider: default_provider,
             selected_version: default_version.clone(),
         };
+        // The Preparing dialog has just closed over it: no button opened the
+        // picker, so it has no origin and fades in with the spring.
+        self.travel_open(JAVA_PICKER, 20.0, ColorRole::SURFACE, None, cx);
         if jm::sources_stale() {
             let exec = cx.background_executor().clone();
             cx.spawn(async move |this, cx| {
@@ -831,6 +834,11 @@ impl JavaClientView {
 
     /// Install the provider + version currently chosen in the two dropdowns.
     pub(super) fn install_selected_java(&mut self, cx: &mut Context<Self>) {
+        // The picker is fading out: its Install button still shows, but the
+        // question was closed.
+        if !self.dialogs.java_picker.open {
+            return;
+        }
         if self.dialogs.java_picker.installing_provider.is_some() {
             return;
         }
@@ -890,7 +898,10 @@ impl JavaClientView {
                         }
                         this.refresh_instances();
                         this.set_notice(format!("Java {} installed", entry.version), false, cx);
+                        // The install has landed — a path that closes the
+                        // picker on its own: it leaves at once.
                         this.dialogs.java_picker.open = false;
+                        this.travel_drop(JAVA_PICKER);
                     }
                     Err(e) => {
                         tracing::error!("Java install failed: {e}");
@@ -903,10 +914,19 @@ impl JavaClientView {
         .detach();
     }
 
+    /// Cancel, Escape or the scrim: the picker fades out with the spring. It
+    /// stays mounted, taking no press, until its travel has settled. (The
+    /// install, once it has landed, is a path that closes on its own: the
+    /// picker then leaves at once.)
     pub(super) fn close_java_picker(&mut self, cx: &mut Context<Self>) {
+        // Already on its way out: a press on the scrim, or on the Cancel
+        // button the picker still shows, changes nothing.
+        if !self.dialogs.java_picker.open {
+            return;
+        }
         self.dialogs.java_picker.open = false;
         self.dialogs.java_picker.installing_provider = None;
-        cx.notify();
+        self.travel_close(JAVA_PICKER, cx);
     }
 
     pub(super) fn tick_java_picker(&mut self) -> bool {
@@ -1835,13 +1855,20 @@ impl JavaClientView {
     /// The "Instance exists" dialog's Rename action: move the instance
     /// into the destination under a suffixed name ("{name} 2", "{name} 3", …).
     pub(super) fn rename_dup_move(&mut self, cx: &mut Context<Self>) {
+        // On its way out the dialog still shows its Rename button, but the
+        // question was closed: the folder must not move now.
+        if self.dup_move_closing {
+            return;
+        }
         let Some(dup) = self.dup_move.take() else {
             return;
         };
         if self.is_busy_rust(&dup.rel, cx) {
+            self.leave_dup_move();
             return;
         }
         let Ok(base) = self.instances_base() else {
+            self.leave_dup_move();
             return;
         };
         let name = dup.rel.rsplit('/').next().unwrap_or(&dup.rel).to_string();
@@ -1871,6 +1898,7 @@ impl JavaClientView {
         }
         let to = dest_dir.join(&new_name);
         if !from.is_dir() {
+            self.leave_dup_move();
             return;
         }
         if to.exists() {
@@ -1889,7 +1917,7 @@ impl JavaClientView {
         }
         match std::fs::rename(&from, &to) {
             Ok(()) => {
-                self.dup_move_input = None;
+                self.leave_dup_move();
                 self.refresh_instances();
                 self.set_notice(
                     format!("Moved {name} into {} as {new_name}", dup.group_label()),
@@ -1900,18 +1928,32 @@ impl JavaClientView {
             Err(e) => {
                 tracing::error!("moving {} as {new_name}: {e}", dup.rel);
                 self.set_notice(format!("Could not move {name}: {e}"), true, cx);
+                self.leave_dup_move();
             }
         }
         cx.notify();
     }
 
-    /// The "Instance exists" dialog's Cancel action (also used by the
-    /// scrim / close button).
-    pub(super) fn dismiss_dup_move(&mut self, cx: &mut Context<Self>) {
+    /// A path that closes the "Instance exists" question on its own — the
+    /// move was made, or could not be: the question leaves at once, with
+    /// no way back, and the name field goes with it.
+    fn leave_dup_move(&mut self) {
         self.dup_move = None;
-        // A fresh, re-seeded input next time the dialog opens.
         self.dup_move_input = None;
-        cx.notify();
+        self.dup_move_closing = false;
+        self.travel_drop(DUP_MOVE);
+    }
+
+    /// The "Instance exists" dialog's Cancel (also the scrim): the question
+    /// fades out with the spring. It stays mounted, taking no press, until
+    /// its travel has settled — `render_instance_overlays` clears it then.
+    pub(super) fn dismiss_dup_move(&mut self, cx: &mut Context<Self>) {
+        // Not asked, or already on its way out: nothing to send away.
+        if self.dup_move.is_none() || self.dup_move_closing {
+            return;
+        }
+        self.dup_move_closing = true;
+        self.travel_close(DUP_MOVE, cx);
     }
 
     /// The "Instance exists" popup: an instance with the same name is
@@ -1995,9 +2037,14 @@ impl JavaClientView {
                     let _ = view.update(cx, |this, cx| this.dismiss_dup_move(cx));
                 }
             });
-        self.dialog_layer(
-            "java-instance-exists",
-            surface,
+        // Out of the drop that found the clash, from no button: the dialog
+        // fades in, and fades out again once it is sent away.
+        self.travel_layer(
+            DUP_MOVE,
+            self.now_ms(),
+            window,
+            560.0,
+            surface.into_any_element(),
             |this, cx| this.dismiss_dup_move(cx),
             cx,
         )
@@ -2033,7 +2080,10 @@ impl JavaClientView {
                 rel: rel.to_string(),
                 group: group.clone(),
             });
-            cx.notify();
+            self.dup_move_closing = false;
+            // Out of the drop that found the clash: no button opened it, so
+            // the dialog has no origin and fades in with the spring.
+            self.travel_open(DUP_MOVE, 20.0, ColorRole::SURFACE, None, cx);
             return;
         }
         if let Some(parent) = to.parent() {
@@ -2996,8 +3046,7 @@ impl JavaClientView {
                 |this, _window, cx| {
                     this.open_group_menu_id = None;
                     this.open_menu = None;
-                    this.group_editor_open = true;
-                    cx.notify();
+                    this.open_group_list_editor(cx);
                 },
             ),
         ]);
@@ -3299,7 +3348,7 @@ pub(super) fn m3_linear_indicator(fraction: f32, now_ms: f64) -> AnyElement {
 impl JavaClientView {
     pub(super) fn render_java_picker_dialog(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let view = cx.entity().downgrade();
@@ -3521,25 +3570,39 @@ impl JavaClientView {
                 install_btn.on_click(cx.listener(|this, _, _, cx| this.install_selected_java(cx)));
         }
 
-        MaterialDialog::new("java-picker-dialog")
+        let dialog = MaterialDialog::new("java-picker-dialog")
             .size(DialogSize::Medium)
             .width(560.0)
             .headline("Do you want to install Java?")
             .action(cancel_btn)
             .action(install_btn)
-            .animation(DialogAnimation::SlideUp) // popups: allow — still opens the old way; the next round moves it onto the travel
-            .modal(self.dialogs.java_picker.open)
             .content(dialog_content(body))
-            // Same as the preparing dialog: while a JDK download is in
-            // flight, the scrim (the dim area around the dialog) must not
-            // swallow clicks and hide the install progress.
-            .dismiss_on_scrim(!busy)
             .on_dismiss({
                 let view = view.clone();
                 move |_window, cx| {
                     let _ = view.update(cx, |this, cx| this.close_java_picker(cx));
                 }
-            })
+            });
+        // After the Preparing dialog, from no button: the picker fades in,
+        // and out again once it is sent away. While a JDK download is in
+        // flight the scrim takes the press and does nothing, as it never
+        // dismissed the dialog and hid the install progress.
+        self.travel_layer(
+            JAVA_PICKER,
+            now_ms,
+            window,
+            560.0,
+            dialog.into_any_element(),
+            |this, cx| {
+                if !this.dialogs.java_picker.open
+                    || this.dialogs.java_picker.installing_provider.is_some()
+                {
+                    return;
+                }
+                this.close_java_picker(cx);
+            },
+            cx,
+        )
     }
 }
 
@@ -3557,8 +3620,30 @@ pub(super) fn provider_label(provider: &str) -> &'static str {
 
 /// The Create group dialog's site on the travel registry.
 const CREATE_GROUP: &str = "java-create-group-dialog";
+/// The Edit Group List dialog's site.
+const GROUP_EDITOR: &str = "java-group-list-editor";
+/// The "Instance exists" question's site.
+const DUP_MOVE: &str = "java-instance-exists";
+/// The Java picker's site.
+const JAVA_PICKER: &str = "java-picker-dialog";
 
 impl JavaClientView {
+    /// Edit Group List, out of the group header's menu: no button of its own
+    /// is under it, so the dialog has no origin — it fades in with the spring.
+    pub(super) fn open_group_list_editor(&mut self, cx: &mut Context<Self>) {
+        self.group_editor_open = true;
+        self.travel_open(GROUP_EDITOR, 20.0, ColorRole::SURFACE, None, cx);
+    }
+
+    /// Done, the scrim or Escape: the dialog fades out with the spring.
+    /// Closing mid-drag must not leave a stale hold or drag behind.
+    pub(super) fn close_group_list_editor(&mut self, cx: &mut Context<Self>) {
+        self.banner_hold = None;
+        self.banner_drag = None;
+        self.group_editor_open = false;
+        self.travel_close(GROUP_EDITOR, cx);
+    }
+
     pub(super) fn open_create_group_dialog(&mut self, cx: &mut Context<Self>) {
         self.create_group_open = true;
         // Out of the Create group button: its tonal pill is the window's
@@ -3661,7 +3746,7 @@ impl JavaClientView {
     /// up/down buttons as a keyboard-friendly alternative.
     pub(super) fn render_group_list_editor(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let view = cx.entity().downgrade();
@@ -3875,26 +3960,24 @@ impl JavaClientView {
             .on_dismiss({
                 let view = view.clone();
                 move |_window, cx| {
-                    let _ = view.update(cx, |this, cx| {
-                        // Closing mid-drag (Done, scrim) must not leave a
-                        // stale hold/drag behind.
-                        this.banner_hold = None;
-                        this.banner_drag = None;
-                        this.group_editor_open = false;
-                        cx.notify();
-                    });
+                    let _ = view.update(cx, |this, cx| this.close_group_list_editor(cx));
                 }
             });
-        self.dialog_layer(
-            "java-group-list-editor",
-            surface,
+        // Out of the group header's menu, from no button: the dialog fades
+        // in, and out again once it is sent away.
+        self.travel_layer(
+            GROUP_EDITOR,
+            self.now_ms(),
+            window,
+            560.0,
+            surface.into_any_element(),
             |this, cx| {
-                // Closing mid-drag (Done, scrim) must not leave a stale
-                // hold/drag behind.
-                this.banner_hold = None;
-                this.banner_drag = None;
-                this.group_editor_open = false;
-                cx.notify();
+                // Already on its way out: the scrim takes the press and
+                // does nothing.
+                if !this.group_editor_open {
+                    return;
+                }
+                this.close_group_list_editor(cx);
             },
             cx,
         )
@@ -4064,12 +4147,21 @@ impl JavaClientView {
         } else {
             div().into_any_element()
         };
-        let group_editor = if self.group_editor_open {
+        let group_editor = if self.group_editor_open || self.travel_mounted(GROUP_EDITOR) {
             self.render_group_list_editor(window, cx).into_any_element()
         } else {
             div().into_any_element()
         };
-        let dup_move = if self.dup_move.is_some() {
+        // The "Instance exists" question, sent away: once its travel has
+        // settled it is gone, and the name field it held goes with it.
+        if self.dup_move.is_some() && self.dup_move_closing && !self.travel_mounted(DUP_MOVE) {
+            self.dup_move = None;
+            self.dup_move_closing = false;
+            self.dup_move_input = None;
+        }
+        let dup_move = if self.dup_move.is_some()
+            && (!self.dup_move_closing || self.travel_mounted(DUP_MOVE))
+        {
             self.render_dup_move_dialog(window, cx).into_any_element()
         } else {
             div().into_any_element()

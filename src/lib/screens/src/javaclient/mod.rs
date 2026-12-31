@@ -640,6 +640,9 @@ pub struct JavaClientView {
     /// The rename popup's editable name — the user can type any name for
     /// the moved copy instead of only accepting the suggested suffix.
     dup_move_input: Option<Entity<InputState>>,
+    /// The "Instance exists" dialog was sent away (Cancel, the scrim) and is
+    /// fading out: still mounted, taking no press, until its travel settles.
+    dup_move_closing: bool,
     banner_hold: Option<preparing::BannerHold>,
     banner_drag: Option<preparing::BannerDrag>,
     /// The ghost spring pair: the drag ghost card chases the pointer on
@@ -1223,6 +1226,7 @@ impl JavaClientView {
             group_editor_open: false,
             dup_move: None,
             dup_move_input: None,
+            dup_move_closing: false,
             banner_hold: None,
             banner_drag: None,
             ghost_x: M3Motion::spatial(0.0, 0.0),
@@ -4232,13 +4236,16 @@ impl Render for JavaClientView {
         // The "Preparing …" dialog (the create flow's download steps) and
         // the finalize Java picker. The picker mounts above the preparing
         // dialog (it opens only after the flow closes it, so they never
-        // compete — but both are modal layers, order matters anyway).
+        // compete — but both are modal layers, order matters anyway). The
+        // picker stays mounted while it fades out, until its travel settles.
         let preparing_dialog = if shows_java_jobs && self.dialogs.preparing.open {
             self.render_preparing_dialog(window, cx).into_any_element()
         } else {
             div().into_any_element()
         };
-        let java_picker_dialog = if shows_java_jobs && self.dialogs.java_picker.open {
+        let java_picker_dialog = if shows_java_jobs
+            && (self.dialogs.java_picker.open || self.travel_mounted("java-picker-dialog"))
+        {
             self.render_java_picker_dialog(window, cx)
                 .into_any_element()
         } else {
