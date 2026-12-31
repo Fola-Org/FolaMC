@@ -70,8 +70,9 @@ impl JavaClientView {
                 if self.engine != Engine::Java {
                     self.switch_engine(cx);
                 }
+                // The dialog rises out of the pill (see `PreparePhase`).
                 if self.dialogs.preparing.running {
-                    self.dialogs.preparing.open = true;
+                    self.dialogs.preparing.rise(self.now_ms());
                 }
             }
         }

@@ -2093,7 +2093,7 @@ impl JavaClientView {
         }
         // The preparing flow's progress + the Java picker's install bar
         // (both poll handles every frame while open).
-        if self.tick_preparing() {
+        if self.tick_preparing(now_ms) {
             animating = true;
         }
         if self.tick_java_picker() {

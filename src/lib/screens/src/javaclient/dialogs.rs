@@ -220,6 +220,8 @@ pub(super) struct JavaDialogs {
     /// Where the editor rests when it is simply there: what its window
     /// grows towards.
     pub icon_editor_bounds: RestingBounds,
+    /// The preparing dialog's rest: its size, recorded by the layer that carries it.
+    pub preparing_bounds: RestingBounds,
     pub editor_bg_idx: usize,
     pub editor_symbol_idx: usize,
     pub editor_image: Option<PathBuf>,
@@ -318,6 +320,7 @@ impl JavaDialogs {
             icon_editor_t: M3Motion::bouncy(0.0, now_ms),
             icon_preview_bounds: Arc::default(),
             icon_editor_bounds: Arc::default(),
+            preparing_bounds: Arc::default(),
             editor_bg_idx: 2,
             editor_symbol_idx: 0,
             editor_image: None,

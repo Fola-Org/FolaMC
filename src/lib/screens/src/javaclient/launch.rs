@@ -441,7 +441,8 @@ impl JavaClientView {
         // re-open its progress dialog instead (or point at the pill).
         if self.dialogs.preparing.running {
             if self.dialogs.preparing.rel_dir.as_deref() == Some(rel) {
-                self.dialogs.preparing.open = true;
+                // Out of the top bar's pill if that is where it was.
+                self.dialogs.preparing.rise(self.now_ms());
                 cx.notify();
             } else {
                 self.set_notice(

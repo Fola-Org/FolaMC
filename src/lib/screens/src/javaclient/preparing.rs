@@ -18,6 +18,7 @@
 //! shimmer before the first byte lands, and the kit's SlideUp entrance.
 
 use crate::scale::sx;
+use super::dialogs::{DIALOG_CORNER, resting_rect};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -89,9 +90,33 @@ fn jar_caption(bytes: u64, total: u64) -> String {
     )
 }
 
+/// Where the preparing dialog is.
+///
+/// "Download in background" and the dialog's X do not just hide it: the
+/// dialog *sinks* into the top bar's pill, the way the Rust job's popup
+/// does (`rust_job::JobPhase`). It stays mounted while it sinks and while
+/// it rises again out of the pill, seen through a window that is the pill
+/// at one end and the dialog at the other; only in the pill is it gone, and
+/// the flow keeps running there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PreparePhase {
+    Open,
+    /// Leaving for the pill.
+    Sinking,
+    /// In the pill; the flow keeps running.
+    Background,
+    /// Coming back out of the pill.
+    Rising,
+}
+
 /// The whole preparing-dialog state (one flow at a time).
 pub(super) struct PreparingState {
+    /// The dialog is mounted: open, and on its way to or from the pill.
     pub open: bool,
+    pub phase: PreparePhase,
+    /// How far the current travel is: 0 at the dialog's own bounds, 1 at
+    /// the pill's (for a sink), and the other way for a rise.
+    pub phase_t: M3Motion,
     pub flow: PrepareFlow,
     /// The instance folder (relative to `java/instances/`, including any
     /// group folder) the flow belongs to.
@@ -112,6 +137,8 @@ impl PreparingState {
     pub(super) fn new() -> Self {
         Self {
             open: false,
+            phase: PreparePhase::Background,
+            phase_t: M3Motion::spatial(0.0, 0.0),
             flow: PrepareFlow::Vanilla,
             rel_dir: None,
             game_version: String::new(),
@@ -133,6 +160,8 @@ impl PreparingState {
         loader_version: String,
     ) {
         self.open = true;
+        self.phase = PreparePhase::Open;
+        self.phase_t = M3Motion::spatial(0.0, 0.0);
         self.flow = flow;
         self.rel_dir = rel_dir;
         self.game_version = game_version.clone();
@@ -528,7 +557,8 @@ impl JavaClientView {
         // starting a second download over the same folder.
         if self.dialogs.preparing.running {
             if self.dialogs.preparing.rel_dir.as_deref() == Some(rel.as_str()) {
-                self.dialogs.preparing.open = true;
+                // Out of the top bar's pill if that is where it was.
+                self.dialogs.preparing.rise(self.now_ms());
                 cx.notify();
             } else {
                 self.set_notice(
@@ -563,17 +593,88 @@ impl JavaClientView {
         }
     }
 
+    /// "Download in background", the X, Escape: a running flow's dialog
+    /// sinks into the top bar's pill and the flow keeps running there. A
+    /// flow that has finished or failed has nothing to keep running, and its
+    /// dialog leaves at once.
     pub(super) fn close_preparing(&mut self, cx: &mut Context<Self>) {
-        self.dialogs.preparing.open = false;
+        let now = self.now_ms();
+        if self.dialogs.preparing.running {
+            self.dialogs.preparing.sink(now);
+        } else {
+            self.dialogs.preparing.leave();
+        }
         cx.notify();
     }
 
-    pub(super) fn tick_preparing(&mut self) -> bool {
+    /// Advance the preparing dialog's travel, then its steps. True while
+    /// frames are worth asking for: the dialog is on its way, or a flow is
+    /// running.
+    pub(super) fn tick_preparing(&mut self, now_ms: f64) -> bool {
+        let travelling = self.dialogs.preparing.settle(now_ms);
         if !self.dialogs.preparing.running {
-            return false;
+            return travelling;
         }
         self.dialogs.preparing.sync_steps();
         true
+    }
+}
+
+impl PreparingState {
+    /// Start the sink into the pill. The spring starts where the dialog is
+    /// and leaves at once (`M3Motion::depart`), so the first frame of the
+    /// sink already moves.
+    pub(super) fn sink(&mut self, now_ms: f64) {
+        if !self.open || self.phase != PreparePhase::Open {
+            return;
+        }
+        self.phase = PreparePhase::Sinking;
+        self.phase_t = M3Motion::spatial(0.0, now_ms);
+        self.phase_t.depart(1.0, now_ms);
+    }
+
+    /// Start the rise out of the pill, on the bouncy spring.
+    pub(super) fn rise(&mut self, now_ms: f64) {
+        if self.open {
+            return;
+        }
+        self.open = true;
+        self.phase = PreparePhase::Rising;
+        self.phase_t = M3Motion::bouncy(1.0, now_ms);
+        self.phase_t.set_target(0.0, now_ms);
+    }
+
+    /// A flow that stopped: its dialog leaves on this frame.
+    pub(super) fn leave(&mut self) {
+        self.open = false;
+        self.phase = PreparePhase::Background;
+    }
+
+    /// Advance the travel by its spring. True while the dialog is on its
+    /// way to or from the pill.
+    pub(super) fn settle(&mut self, now_ms: f64) -> bool {
+        let _ = self.phase_t.sample(now_ms);
+        match self.phase {
+            // Landed in the pill.
+            PreparePhase::Sinking if self.phase_t.is_settled() => {
+                self.phase = PreparePhase::Background;
+                self.open = false;
+                false
+            }
+            // Fully risen: the window is the dialog's own bounds.
+            PreparePhase::Rising if self.phase_t.is_settled() => {
+                self.phase = PreparePhase::Open;
+                false
+            }
+            PreparePhase::Sinking | PreparePhase::Rising => true,
+            PreparePhase::Open | PreparePhase::Background => false,
+        }
+    }
+
+    /// Where the window is between the dialog (0) and the pill (1): the
+    /// same number both ways, so the sink is the rise run backwards.
+    pub(super) fn travel(&self) -> f32 {
+        1.0 - self.phase_t.value
     }
 }
 
@@ -2920,7 +3021,7 @@ impl JavaClientView {
     /// before the first byte), and Retry/Cancel on failure.
     pub(super) fn render_preparing_dialog(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let view = cx.entity().downgrade();
@@ -2950,21 +3051,14 @@ impl JavaClientView {
             );
         }
 
+        // X / Escape minimizes a running flow to the top-bar pill; the
+        // download itself is not cancelled.
         let mut dialog = MaterialDialog::new("java-preparing-dialog")
             .size(DialogSize::Medium)
             .width(480.0)
             .headline(title)
-            // X / Escape minimizes a running flow to the top-bar pill; the
-            // download itself is not cancelled.
             .close_button("Close")
-            .animation(DialogAnimation::SlideUp) // popups: allow — still opens the old way; the next round moves it onto the travel
-            .modal(self.dialogs.preparing.open)
             .content(dialog_content(body))
-            // Picture 3: while the flow is RUNNING, a click on the dim
-            // backdrop must NOT close the dialog — the user loses sight of
-            // the progress. Only a finished / failed flow may be swiped
-            // away on the scrim (and Escape still closes it too).
-            .dismiss_on_scrim(!running)
             .on_dismiss({
                 let view = view.clone();
                 move |_window, cx| {
@@ -2973,6 +3067,7 @@ impl JavaClientView {
             });
 
         if running {
+            // "Download in background" sinks the dialog into the pill.
             dialog = dialog.action(super::dialogs::hover_text_button(
                 material_button("java-preparing-background", ButtonVariant::Tonal)
                     .icon(button_icon("download"))
@@ -2997,7 +3092,64 @@ impl JavaClientView {
                         })),
                 );
         }
-        dialog
+        // The dialog's size is recorded whenever it is laid out; where it
+        // rests is that size centred in the window (`resting_rect`), the
+        // plain layer's rule — never a place a travel laid it at.
+        let rest = Arc::clone(&self.dialogs.preparing_bounds);
+        let viewport = window.viewport_size();
+        let tracked = div()
+            .relative()
+            .debug_selector(|| "java-preparing-surface".into())
+            .child(dialog)
+            .child(canvas(
+                move |bounds, _, _| {
+                    *rest.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        Some(resting_rect(bounds.size, viewport));
+                },
+                |_, _, _, _| {},
+            ))
+            .absolute()
+            .inset_0()
+            .into_any_element();
+        // At rest the dialog is the plain layer's. While it travels it is
+        // seen through the window between the top bar's pill and its own
+        // rect, carrying its steps: the pill's tonal colour at the pill,
+        // the dialog's surface at the dialog, the scrim the travel's. With
+        // no pill on screen yet there is nothing to travel between, and the
+        // dialog is simply there.
+        let preparing = &self.dialogs.preparing;
+        let travelling = matches!(preparing.phase, PreparePhase::Sinking | PreparePhase::Rising);
+        let (surface, enter, at) = match (
+            travelling,
+            self.job_pill_bounds.lock().ok().and_then(|b| *b),
+            self.dialogs.preparing_bounds.lock().ok().and_then(|b| *b),
+        ) {
+            (true, Some(pill), Some(rest)) => (
+                container_transform(
+                    Travel::new(pill, rest, f32::from(sx(18.0)), DIALOG_CORNER, tracked)
+                        .ink(color(ColorRole::SECONDARY_CONTAINER), color(ColorRole::SURFACE_CONTAINER_HIGH))
+                        .at(preparing.travel()),
+                ),
+                false,
+                preparing.travel(),
+            ),
+            _ => (tracked, true, 1.0),
+        };
+        // Closing means something only at rest: a press on the scrim or the
+        // Close button while the window travels would turn it around.
+        self.dialog_layer_travel(
+            "java-preparing-dialog",
+            surface,
+            |this, cx| {
+                if this.dialogs.preparing.phase == PreparePhase::Open {
+                    this.close_preparing(cx);
+                }
+            },
+            enter,
+            1.0,
+            at,
+            cx,
+        )
     }
 }
 
@@ -4330,5 +4482,56 @@ mod travel_tests {
         // A raw spring value past either end stays on the colour there.
         assert!((mix(origin, popup, 1.1).b - 0.4).abs() < 1e-6);
         assert!((mix(origin, popup, -0.2).r - 0.9).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod preparing_phase_tests {
+    // No `use super::*` — see version.rs for why.
+    use super::{PreparePhase, PreparingState};
+    use crate::javaclient::set_reduce_motion;
+
+    fn settled_travel_to_pill(state: &mut PreparingState) {
+        for t in 0..120 {
+            state.settle(1_000.0 + f64::from(t) * 16.0);
+        }
+    }
+
+    /// "Download in background" sinks a running flow's dialog into the
+    /// pill: it stays mounted while it travels and is gone once it has
+    /// landed; a click on the pill brings it back out the same way; a flow
+    /// that has stopped leaves at once.
+    #[test]
+    fn the_dialog_sinks_into_the_pill_and_rises_out_of_it() {
+        set_reduce_motion(false);
+        let mut state = PreparingState::new();
+        state.reset(super::PrepareFlow::Vanilla, None, "1.21".into(), String::new());
+        assert!(state.open && state.phase == PreparePhase::Open);
+
+        state.sink(1_000.0);
+        assert!(state.open, "mounted while it sinks");
+        assert_eq!(state.phase, PreparePhase::Sinking);
+        assert!(state.settle(1_016.0), "travelling on the first frame");
+        assert!(state.travel() > 0.1, "leaves the dialog at once: {}", state.travel());
+        assert!(state.travel() < 0.3, "and not in a lurch: {}", state.travel());
+        settled_travel_to_pill(&mut state);
+        assert_eq!(state.phase, PreparePhase::Background);
+        assert!(!state.open, "gone once it is in the pill");
+        assert!((state.travel() - 1.0).abs() < 0.001, "at the pill");
+
+        // A second sink while it is already sinking starts nothing new.
+        state.sink(3_000.0);
+        assert_eq!(state.phase, PreparePhase::Background);
+
+        state.rise(3_000.0);
+        assert!(state.open && state.phase == PreparePhase::Rising);
+        settled_travel_to_pill(&mut state);
+        assert_eq!(state.phase, PreparePhase::Open);
+        assert!(state.open, "back at rest, mounted");
+        assert!((state.travel() - 0.0).abs() < 0.001, "at the dialog again");
+
+        state.leave();
+        assert!(!state.open && state.phase == PreparePhase::Background);
+        set_reduce_motion(false);
     }
 }
