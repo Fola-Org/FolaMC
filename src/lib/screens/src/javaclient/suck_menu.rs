@@ -326,10 +326,10 @@ fn suck_layer(
             }
         });
     // The surface paints no background of its own: the window is the menu's
-    // surface colour (`ink_to`, the kit menu's own container) and rounds its
-    // corners over what it carries (`corner_wedges`), so the menu keeps its
-    // shape from the first frame of the travel to the last. A background
-    // here was a square-edged box over the window's corners for the way.
+    // surface colour (`ink_to`, the kit menu's own container) and carries the
+    // menu clipped to its rectangle; the kit menu rounds its own groups, and
+    // at rest the window is exactly the menu's box, so the dropdown keeps the
+    // kit's rounded corners.
     let surface = div()
         .relative()
         .flex()
