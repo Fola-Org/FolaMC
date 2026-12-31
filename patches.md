@@ -8,6 +8,10 @@ Popups and menus grow out of what was clicked and shrink back into it, the Rust 
 - **The Status Menu and the Build Status are two windows.** Show build grows the Build Status out of its own button as a separate window beside the Status Menu, with Copy and Close; Continue in background shrinks the menu into the top-bar pill carrying its content while the panel shrinks into its button.
 - **Discover opens a popup on both engines.** A project's page grows out of its Install button and shrinks back into it on Close.
 - **Menus grow out of their trigger.** The Play split button's menu, the account menu and the form dropdowns (version, loader, Java, memory and permission pickers) open with a bounce out of their trigger and shrink back into it on an outside press or Escape.
+- **Edit instance fits its fields.** A wider dialog; the path fields shrink inside the row so the Browse buttons stay in view, each field has one label, and the dialog grows out of the chevron that opened it.
+- **The build log goes full screen, and a failed build says so.** Fullscreen grows every builder line into a window of its own with Copy; a build that fails shows **Build failed** with the compiler's lines, Copy log, Show log and Retry.
+- **More popups out of their buttons.** Create instance, Import, Add account and Export instance grow out of the control that opened them and shrink back into it; the Home Create button, the Update button and the Add more menu grow out of their triggers, as do Discover's Sort and View pickers.
+- **Reduced motion.** With the system setting on, every popup and menu is simply there and simply gone.
 - **The rule is enforced.** Docs/POPUPS.md; the build fails on a popup that slides, a kit modal or a kit menu (`scripts/ci/check_popups.py`).
 
 The theme keeps up with quick palette clicks, dialogs change shape instead
