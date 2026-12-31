@@ -313,6 +313,8 @@ pub fn instances_import(paths_json: &str) -> String {
 }
 
 /// One `CatalogItem` as the JSON shape the Android cards consume.
+/// `source` is the source's label — `"Modrinth"`, `"CurseForge"`, `"FTB"` —
+/// the string the Discover cards print beside the kind.
 fn item_json(item: &catalog::CatalogItem) -> Value {
     json!({
         "id": item.id,
@@ -343,6 +345,7 @@ pub fn catalog_state() -> String {
         "modrinth_modpacks": cache.modrinth_modpacks.len(),
         "curseforge_mods": cache.curseforge_mods.len(),
         "curseforge_modpacks": cache.curseforge_modpacks.len(),
+        "ftb_modpacks": cache.ftb_modpacks.len(),
         "loaders": !cache.loader_versions.is_empty(),
     })
     .to_string()
@@ -389,7 +392,8 @@ pub fn catalog_fetch_all() -> String {
 }
 
 /// `Launcher.catalogSearch(query)` — the create-dialog search: the
-/// top-16 matches across both sources and both kinds, plus the total.
+/// top-16 matches across every source (FTB's packs included) and both
+/// kinds, plus the total.
 pub fn catalog_search(query: &str) -> String {
     let cache = catalog::load_cached();
     let (top, total) = cache.search_all(query);
@@ -1736,7 +1740,7 @@ pub fn engine_uninstall(id: &str) -> String {
 // each behind the same JSON envelope.
 // ---------------------------------------------------------------------------
 
-/// "modrinth" / "curseforge" (any case) onto the catalog source.
+/// "modrinth" / "curseforge" / "ftb" (any case) onto the catalog source.
 fn parse_source(label: &str) -> anyhow::Result<catalog::CatalogSource> {
     match label.trim().to_ascii_lowercase().as_str() {
         "modrinth" => Ok(catalog::CatalogSource::Modrinth),
@@ -1854,6 +1858,7 @@ pub fn mod_updates_check(rel: &str) -> String {
         for (filename, origin) in modinstall::load_origins_blocking(&instances_base()?.join(rel)) {
             let source = match origin.source.as_str() {
                 "curseforge" => catalog::CatalogSource::CurseForge,
+                "ftb" => catalog::CatalogSource::Ftb,
                 _ => catalog::CatalogSource::Modrinth,
             };
             let Ok(files) = modinstall::fetch_mod_files_blocking(source, &origin.project_id)
@@ -1897,6 +1902,7 @@ pub fn mod_update_apply(rel: &str, filename: &str) -> String {
             .ok_or_else(|| anyhow::anyhow!("{filename} has no recorded origin"))?;
         let source = match origin.source.as_str() {
             "curseforge" => catalog::CatalogSource::CurseForge,
+            "ftb" => catalog::CatalogSource::Ftb,
             _ => catalog::CatalogSource::Modrinth,
         };
         let files = modinstall::fetch_mod_files_blocking(source, &origin.project_id)
@@ -2101,7 +2107,9 @@ pub fn launcher_update_download() -> String {
 /// `Launcher.searchLive(source, kind, query)` — the live provider search
 /// (the Discover tab's fallback when the cache is empty or stale), the
 /// desktop's `search_live_blocking` with the same card shape as
-/// `catalogItems`.
+/// `catalogItems`. FTB has no search endpoint: for `"ftb"` + `"modpack"`
+/// this searches the local pack index (built on this call when missing
+/// or stale); FTB's other kinds answer empty.
 pub fn search_live(source: &str, kind: &str, query: &str) -> String {
     ok_or(|| {
         let src = parse_source(source)?;
@@ -2940,7 +2948,20 @@ mod tests {
             parse_source("curseforge"),
             Ok(catalog::CatalogSource::CurseForge)
         ));
+        assert!(matches!(
+            parse_source("ftb"),
+            Ok(catalog::CatalogSource::Ftb)
+        ));
+        assert!(matches!(parse_source("FTB"), Ok(catalog::CatalogSource::Ftb)));
         assert!(parse_source("github").is_err());
+        // The cached-list parser is lenient where `parse_source` is strict
+        // (an unknown label falls back to Modrinth) — FTB is its third arm.
+        assert!(matches!(source_of("ftb"), catalog::CatalogSource::Ftb));
+        assert!(matches!(source_of("FTB"), catalog::CatalogSource::Ftb));
+        assert!(matches!(
+            source_of("curseforge"),
+            catalog::CatalogSource::CurseForge
+        ));
         assert!(matches!(
             parse_kind("mod"),
             Ok(catalog::CatalogKind::Mod)

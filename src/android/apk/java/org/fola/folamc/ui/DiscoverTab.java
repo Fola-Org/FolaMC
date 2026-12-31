@@ -31,12 +31,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The Discover tab — Modrinth + CurseForge browsing with the desktop's
- * sort/view controls, 180ms-debounced search, source and category chips,
- * recycled card rows, and Install opening the real flows through the
- * shared bridge. Modpacks, Mods, Resource Packs and Shaders are live
- * lists (exactly the desktop's serving set); Data Packs and Servers
- * are placeholders (the desktop's too).
+ * The Discover tab — Modrinth + CurseForge browsing (and FTB's modpacks,
+ * offered on the Modpacks category) with the desktop's sort/view controls,
+ * 180ms-debounced search, source and category chips, recycled card rows,
+ * and Install opening the real flows through the shared bridge. Modpacks,
+ * Mods, Resource Packs and Shaders are live lists (exactly the desktop's
+ * serving set); Data Packs and Servers are placeholders (the desktop's too).
  */
 public final class DiscoverTab extends LinearLayout {
 
@@ -50,6 +50,16 @@ public final class DiscoverTab extends LinearLayout {
             "Relevance", "Downloads", "Follows", "Recently created", "Recently updated",
     };
     private static final String[] VIEW_LABELS = {"30", "60", "100", "Unlimited"};
+    /**
+     * The source chips in the chip row's order: the key the bridge's
+     * {@code catalogItems} / {@code searchLive} take, and the label the chip
+     * (and the Discord presence) shows. FTB publishes modpacks only, so its
+     * chip is offered on the Modpacks category alone.
+     */
+    private static final String[] SOURCE_KEYS = {"modrinth", "curseforge", "ftb"};
+    private static final String[] SOURCE_LABELS = {"Modrinth", "CurseForge", "FTB"};
+    private static final int SOURCE_MODRINTH = 0;
+    private static final int SOURCE_FTB = 2;
 
     /**
      * The alpha-blend the discover-card washes use: accent over the
@@ -78,7 +88,7 @@ public final class DiscoverTab extends LinearLayout {
     private int category = 0;
     private int sort = 1;          // default: Downloads (desktop default)
     private int viewLimit = 30;
-    private boolean curseforge;    // source chip (default Modrinth)
+    private int source = SOURCE_MODRINTH;   // the selected source chip (default Modrinth)
     private String query = "";
     private String searchText = "";
     private boolean restoringSearch;
@@ -165,7 +175,7 @@ public final class DiscoverTab extends LinearLayout {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView sub = Ui.text(activity,
-                "Browse mods and modpacks from Modrinth & CurseForge",
+                "Browse mods and modpacks from Modrinth, CurseForge & FTB",
                 13, theme.onSurfaceVariant, false);
         sub.setPadding(hpad, 0, hpad, 0);
         addView(sub, Ui.linear(
@@ -215,22 +225,20 @@ public final class DiscoverTab extends LinearLayout {
         searchRow.addView(search, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        searchRow.addView(chip("Modrinth", false, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                curseforge = false;
-                paintSourceChips();
-                reload();
-            }
-        }));
-        searchRow.addView(chip("CurseForge", true, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                curseforge = true;
-                paintSourceChips();
-                reload();
-            }
-        }));
+        // One chip per source; a chip is known by its key (its tag). The
+        // row is built once — paintSourceChips() offers the FTB chip on the
+        // Modpacks category alone.
+        for (int i = 0; i < SOURCE_LABELS.length; i++) {
+            final int index = i;
+            searchRow.addView(chip(SOURCE_LABELS[i], SOURCE_KEYS[i], new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    source = index;
+                    paintSourceChips();
+                    reload();
+                }
+            }));
+        }
         addView(searchRow, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -372,31 +380,50 @@ public final class DiscoverTab extends LinearLayout {
         return 3;
     }
 
-    private TextView chip(final String label, final boolean isCurseforge,
-                          View.OnClickListener click) {
+    /** One source chip, tagged with the bridge's source key. */
+    private TextView chip(String label, String key, View.OnClickListener click) {
         TextView chip = Ui.pill(activity, label,
                 FolaApp.get().theme().onSurfaceVariant, FolaApp.get().theme().surfaceHighest);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.leftMargin = Ui.dp(activity, 8);
         chip.setOnClickListener(click);
-        chip.setTag(isCurseforge ? "curseforge" : "modrinth");
+        chip.setTag(key);
         return chip;
     }
 
+    /**
+     * Repaints the source chips for the selected source (the chip row's own
+     * select treatment — the active tint), and offers the FTB chip on the
+     * Modpacks category alone: FTB publishes modpacks and nothing else.
+     */
     private void paintSourceChips() {
         FolaTheme.Spec theme = FolaApp.get().theme();
+        String selected = SOURCE_KEYS[source];
+        boolean ftbOffered = ftbOffered();
         LinearLayout searchRow = (LinearLayout) getChildAt(2);
         for (int i = 0; i < searchRow.getChildCount(); i++) {
             View child = searchRow.getChildAt(i);
-            if (child instanceof TextView) {
-                boolean curse = "curseforge".equals(child.getTag());
-                boolean active = curse == curseforge;
-                ((TextView) child).setTextColor(active ? theme.onPrimaryContainer : theme.onSurfaceVariant);
-                child.setBackground(Ui.rounded(activity,
-                        active ? theme.primaryContainer : theme.surfaceHighest, Ui.R_CHIP));
+            if (!(child instanceof TextView)) {
+                continue;
             }
+            // A chip carries its source key as the tag; the search field
+            // has none and keeps the look it has under Modrinth.
+            String key = child.getTag() instanceof String
+                    ? (String) child.getTag() : SOURCE_KEYS[SOURCE_MODRINTH];
+            if (SOURCE_KEYS[SOURCE_FTB].equals(key)) {
+                child.setVisibility(ftbOffered ? View.VISIBLE : View.GONE);
+            }
+            boolean active = key.equals(selected);
+            ((TextView) child).setTextColor(active ? theme.onPrimaryContainer : theme.onSurfaceVariant);
+            child.setBackground(Ui.rounded(activity,
+                    active ? theme.primaryContainer : theme.surfaceHighest, Ui.R_CHIP));
         }
+    }
+
+    /** True on the one category FTB serves (it publishes modpacks only). */
+    private boolean ftbOffered() {
+        return "modpack".equals(CATEGORY_KINDS[category]);
     }
 
     private void paintCategoryChips() {
@@ -431,17 +458,25 @@ public final class DiscoverTab extends LinearLayout {
 
     private void selectCategory(int index) {
         category = index;
+        // The chip row follows the category: FTB's chip is offered on
+        // Modpacks alone, so leaving that category while FTB is selected
+        // hands the list back to Modrinth.
+        if (source == SOURCE_FTB && !ftbOffered()) {
+            source = SOURCE_MODRINTH;
+        }
         paintCategoryChips();
+        paintSourceChips();
         reload();
     }
 
     public void reload() {
         final String kind = CATEGORY_KINDS[category];
-        final String source = curseforge ? "curseforge" : "modrinth";
+        final String sourceKey = SOURCE_KEYS[source];
+        final boolean ftb = source == SOURCE_FTB;
         // Discord Rich Presence parity: the desktop's presence_activity
         // maps the Discover tab to Activity::discover(tab, source).
         FolaApp.discordScreen("discover",
-                CATEGORIES[category] + "|" + (curseforge ? "CurseForge" : "Modrinth"));
+                CATEGORIES[category] + "|" + SOURCE_LABELS[source]);
         heading.setText("Discover " + CATEGORIES[category].toLowerCase());
         if (!categoryIsLive()) {
             items.clear();
@@ -458,7 +493,16 @@ public final class DiscoverTab extends LinearLayout {
             public JSONArray run() throws Exception {
                 String raw;
                 if (query == null || query.isEmpty()) {
-                    raw = Launcher.catalogItems(source, kind);
+                    raw = Launcher.catalogItems(sourceKey, kind);
+                } else if (ftb) {
+                    // FTB has no search endpoint — its index is searched in
+                    // place. The shared cache search would answer with every
+                    // source's projects under this chip, so a query goes
+                    // straight to the local search (it builds the index when
+                    // the cache has none), and that answer is the list.
+                    JSONArray packs = new JSONObject(
+                            Launcher.searchLive(sourceKey, kind, query)).optJSONArray("items");
+                    return packs != null ? packs : new JSONArray();
                 } else {
                     raw = Launcher.catalogSearch(query);
                 }
@@ -468,7 +512,7 @@ public final class DiscoverTab extends LinearLayout {
                 // live provider search answers instead, so a fresh install
                 // still shows real cards.
                 if ((cached == null || cached.length() == 0) && !query.isEmpty()) {
-                    raw = Launcher.searchLive(source, kind, query);
+                    raw = Launcher.searchLive(sourceKey, kind, query);
                     JSONObject live = new JSONObject(raw);
                     JSONArray liveItems = live.optJSONArray("items");
                     if (liveItems != null && liveItems.length() > 0) {
@@ -546,7 +590,7 @@ public final class DiscoverTab extends LinearLayout {
                 15, theme.onBackground, true));
         card.addView(Ui.text(activity,
                 "Modpacks, Mods, Resource Packs and Shaders are live from "
-                        + "Modrinth and CurseForge right now.",
+                        + "Modrinth, CurseForge and FTB right now.",
                 13, theme.onSurfaceVariant, false));
         noticeSlot.addView(card, Ui.linear(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -560,13 +604,21 @@ public final class DiscoverTab extends LinearLayout {
         int pad = Ui.dp(activity, 18);
         card.setPadding(pad, pad, pad, pad);
         boolean searching = query != null && !query.isEmpty();
+        boolean ftb = source == SOURCE_FTB;
         card.addView(Ui.text(activity, searching
                 ? "No matches for \u201C" + query + "\u201D"
                 : "No " + CATEGORIES[category].toLowerCase() + " cached yet.",
                 15, theme.onBackground, true));
+        // FTB's list is a local index, not a fetched catalog: with no pack
+        // cached yet, the card says how the index arrives. A search that
+        // finds nothing stays "Try a different search." — the local search
+        // builds a missing index itself, so a miss there is a real miss.
         card.addView(Ui.text(activity, searching
                 ? "Try a different search."
-                : "Pull data from the catalog or try the other source.",
+                : ftb
+                        ? "FTB's packs are indexed on first use \u2014 "
+                                + "fetch again or try again."
+                        : "Pull data from the catalog or try the other source.",
                 13, theme.onSurfaceVariant, false));
 
         TextView fetch = ModeSelectView.pillButton(activity, "Fetch again",
@@ -774,6 +826,14 @@ public final class DiscoverTab extends LinearLayout {
             install.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
+                    // An FTB pack installs through the desktop launcher's
+                    // .ftbpack flow, which this bridge does not serve: say
+                    // so, rather than create an empty instance that looks
+                    // like the pack.
+                    if ("FTB".equalsIgnoreCase(item.optString("source", ""))) {
+                        paintNotice("FTB packs install from the desktop launcher for now.", 2);
+                        return;
+                    }
                     // The desktop's split: everything except modpacks opens
                     // the mod page (the provider's real files + the
                     // install-into-instance flow); modpacks keep the
