@@ -90,13 +90,16 @@ pub(super) fn render_background_pill(
     pill_bounds: &Arc<Mutex<Option<Bounds<Pixels>>>>,
     cx: &mut Context<JavaClientView>,
 ) -> impl IntoElement {
-    const TRACK_W: f32 = 180.0;
     // The pill keeps one colour. When the popup landed in it the container
     // used to warm and the glyph to turn half a round; the owner wants the
     // glyph still, so the gulp is gone altogether.
     let container = color(ColorRole::SECONDARY_CONTAINER);
     let recording = Arc::clone(pill_bounds);
-    let fraction = status.fraction.clamp(0.0, 1.0);
+    let fraction = if status.fraction.is_finite() {
+        status.fraction.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     let pct = (fraction * 100.0).floor() as u32;
     let label = if fraction > 0.005 {
         format!("{} · {pct}%", status.title)
@@ -104,12 +107,9 @@ pub(super) fn render_background_pill(
         status.title.clone()
     };
     // Before the first byte lands, a short bar travels along the track so
-    // the pill still reads as live work.
-    let (left, width) = if fraction > 0.005 {
-        (0.0, fraction)
-    } else {
-        ((now_ms % 1800.0 / 1800.0) as f32 * 0.82, 0.18)
-    };
+    // the pill still reads as live work. The fill's place is in fractions
+    // of the track, which is the pill's own inner width.
+    let (left, width) = fill_geom(fraction, now_ms);
     let view = cx.entity().downgrade();
     div()
         .id("java-background-progress-pill")
@@ -119,10 +119,10 @@ pub(super) fn render_background_pill(
         })
         .flex()
         .flex_col()
-        .gap(sx(5.0))
+        .gap(sx(6.0))
         .w(sx(204.0))
         .px(rem(12.0))
-        .py(sx(7.0))
+        .py(sx(8.0))
         .rounded(sx(18.0))
         .bg(container)
         .hover(|el| el.bg(container.opacity(0.88)))
@@ -138,6 +138,8 @@ pub(super) fn render_background_pill(
             .inset_0(),
         )
         .child(
+            // One line whether or not the percentage is shown: the label
+            // truncates instead of wrapping, so the row keeps its height.
             div()
                 .flex()
                 .flex_row()
@@ -154,20 +156,42 @@ pub(super) fn render_background_pill(
                 ),
         )
         .child(
+            // The track is the pill's inner width, so it ends where the label
+            // does and follows Compact UI with the pill. The fill is laid out
+            // in fractions of it: placed in pixels for a track of a fixed
+            // width, it began past the track's end and ran out of the pill.
             div()
+                .relative()
                 .w_full()
-                .h(sx(3.0))
+                .h(sx(4.0))
                 .rounded_full()
                 .bg(color(ColorRole::ON_SECONDARY_CONTAINER).opacity(0.22))
                 .child(
                     div()
-                        .ml(px(TRACK_W * left))
-                        .w(px((TRACK_W * width).max(2.0)))
+                        .absolute()
+                        .left(relative(left))
+                        .w(relative(width.max(0.02)))
                         .h_full()
                         .rounded_full()
                         .bg(color(ColorRole::ON_SECONDARY_CONTAINER)),
                 ),
         )
+}
+
+/// Where the fill sits in the track, as `(left, width)`: both fractions of
+/// the track's width, in `0.0..=1.0`, and together never past its end. With
+/// a fraction the fill grows from the track's start. Before the first byte
+/// lands a short bar, 0.18 of the track, travels from its start to its end
+/// over a 1800 ms cycle and sets off again.
+pub(super) fn fill_geom(fraction: f32, now_ms: f64) -> (f32, f32) {
+    // A fraction that is not a number compares false: it reads as none.
+    if fraction > 0.005 {
+        return (0.0, fraction.clamp(0.0, 1.0));
+    }
+    const CYCLE_MS: f64 = 1800.0;
+    const BAR: f32 = 0.18;
+    let phase = (now_ms.rem_euclid(CYCLE_MS) / CYCLE_MS) as f32;
+    (phase * (1.0 - BAR), BAR)
 }
 
 /// Overall progress across a Rust job's steps (done steps + active fraction).
@@ -195,4 +219,46 @@ fn preparing_fraction(steps: &[PreparingStep]) -> f32 {
         })
         .sum();
     (sum / steps.len() as f32).clamp(0.0, 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    // No `use super::*` — see version.rs for why.
+    use super::fill_geom;
+
+    #[test]
+    fn a_fraction_grows_the_fill_from_the_track_s_start() {
+        assert_eq!(fill_geom(0.75, 0.0), (0.0, 0.75));
+        // The time does not move a fill that has a fraction.
+        assert_eq!(fill_geom(0.75, 1234.0), (0.0, 0.75));
+        // Past the end the fill is the whole track, never more.
+        assert_eq!(fill_geom(2.0, 0.0), (0.0, 1.0));
+    }
+
+    #[test]
+    fn before_the_first_byte_a_short_bar_travels_inside_the_track() {
+        for fraction in [0.0, 0.005, -1.0] {
+            for now_ms in [0.0, 900.0, 1799.0] {
+                let (left, width) = fill_geom(fraction, now_ms);
+                assert_eq!(width, 0.18);
+                assert!(left >= 0.0);
+                assert!(left + width <= 1.0);
+            }
+        }
+        // At the top of the cycle the bar sets off from the track's start;
+        // halfway through it is halfway along its travel.
+        assert_eq!(fill_geom(0.0, 0.0).0, 0.0);
+        assert!((fill_geom(0.0, 900.0).0 - 0.41).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_fraction_that_is_not_a_number_reads_as_none() {
+        for now_ms in [0.0, 900.0, 1799.0] {
+            let (left, width) = fill_geom(f32::NAN, now_ms);
+            assert_eq!(width, 0.18);
+            assert!((0.0..=1.0).contains(&left));
+            assert!((0.0..=1.0).contains(&width));
+            assert!(left + width <= 1.0);
+        }
+    }
 }
