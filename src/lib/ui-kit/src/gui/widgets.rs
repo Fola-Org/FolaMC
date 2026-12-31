@@ -196,8 +196,8 @@ pub fn version_chip(id_prefix: &str, version: &str, track: &str) -> Stateful<Div
                     // past 1.0 and that overshoot is the pop.
                     let size = grown.max(0.0);
                     el.opacity(grown.clamp(0.0, 1.0))
-                        .px(px(8.0 * size))
-                        .py(px(2.0 * size))
+                        .px(sx(8.0 * size))
+                        .py(sx(2.0 * size))
                 })
                 .child(
                     m3_type(div(), TypeRole::LabelMedium)
@@ -319,7 +319,7 @@ pub fn m3_list_row(id: impl Into<ElementId>, height: f32) -> MaterialCard {
     MaterialCard::new(id, CardVariant::Filled)
         .rounded(radius(R_LIST))
         .w_full()
-        .h(px(height))
+        .h(sx(height))
 }
 
 /// The canonical M3 list-row body: 16dp leading/trailing padding, content
@@ -341,7 +341,7 @@ pub fn m3_row_body() -> Div {
 /// background sliver of the spec's contained-list demos. This is the list
 /// wrapper every plain scrollable list in the launcher uses.
 pub fn m3_list() -> Div {
-    div().flex().flex_col().gap(px(LIST_ROW_GAP))
+    div().flex().flex_col().gap(sx(LIST_ROW_GAP))
 }
 
 /// The inner padding of a tab's content card.
@@ -359,14 +359,14 @@ pub const TAB_CARD_MIN_HEIGHT: f32 = 220.0;
 pub fn tab_card(child: impl IntoElement) -> Div {
     div()
         .w_full()
-        .min_h(px(TAB_CARD_MIN_HEIGHT))
+        .min_h(sx(TAB_CARD_MIN_HEIGHT))
         .flex_shrink_0()
         .rounded(sx(20.0))
         .bg(color(ColorRole::SURFACE_CONTAINER_LOW))
-        .p(px(TAB_CARD_PADDING))
+        .p(sx(TAB_CARD_PADDING))
         .flex()
         .flex_col()
-        .gap(px(LIST_ROW_GAP))
+        .gap(sx(LIST_ROW_GAP))
         .child(child)
 }
 
