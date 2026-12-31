@@ -2497,7 +2497,64 @@ pub(crate) fn container_transform(travel: Travel) -> AnyElement {
                 .opacity(content_opacity(u))
                 .child(content),
         )
+        // The corners, over what the window carries: a kit dialog or menu
+        // paints its own surface, and the clip above is a rectangle, so
+        // without these the carried surface showed square corners for the
+        // whole travel. Painted last, in the window's own colour, they are
+        // the rounded clip GPUI has no primitive for.
+        .when_some(corner_wedges(radius, mix(ink_from, ink_to, t)), |window, corners| {
+            window.child(corners)
+        })
         .into_any_element()
+}
+
+/// The four wedges between a rectangle's square corners and its rounded
+/// ones — the part of each `radius × radius` corner square that lies
+/// outside the quarter circle — filled with the window's colour. Nothing
+/// for a corner too small to see.
+fn corner_wedges(radius: f32, ink: Rgba) -> Option<AnyElement> {
+    if radius <= 0.5 {
+        return None;
+    }
+    Some(
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let (x0, y0) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+                let (x1, y1) = (
+                    x0 + f32::from(bounds.size.width),
+                    y0 + f32::from(bounds.size.height),
+                );
+                // A window smaller than twice its corner is a pill: the
+                // wedges meet, and the arc is as wide as the window allows.
+                let r = radius
+                    .min(f32::from(bounds.size.width) / 2.0)
+                    .min(f32::from(bounds.size.height) / 2.0);
+                let (rr, zero) = (point(px(r), px(r)), px(0.0));
+                // Each wedge: the corner, the edge point on one side, the
+                // quarter circle across to the other side, and back.
+                let wedges = [
+                    (point(px(x0), px(y0)), point(px(x0), px(y0 + r)), point(px(x0 + r), px(y0)), true),
+                    (point(px(x1), px(y0)), point(px(x1 - r), px(y0)), point(px(x1), px(y0 + r)), true),
+                    (point(px(x1), px(y1)), point(px(x1), px(y1 - r)), point(px(x1 - r), px(y1)), true),
+                    (point(px(x0), px(y1)), point(px(x0 + r), px(y1)), point(px(x0), px(y1 - r)), true),
+                ];
+                for (corner, from, to, sweep) in wedges {
+                    let mut wedge = PathBuilder::fill();
+                    wedge.move_to(corner);
+                    wedge.line_to(from);
+                    wedge.arc_to(rr, zero, false, sweep, to);
+                    wedge.close();
+                    if let Ok(path) = wedge.build() {
+                        window.paint_path(path, ink);
+                    }
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
+        .into_any_element(),
+    )
 }
 
 /// A popup travel: where the window starts and ends, what it is made of,
