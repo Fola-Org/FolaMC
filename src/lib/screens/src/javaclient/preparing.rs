@@ -2545,7 +2545,7 @@ pub(crate) fn stops_presses(el: Div) -> Div {
 ///   the origin (top, bottom, left, right — or centred where the origin
 ///   sits on the popup's axis), so the part of the popup nearest the
 ///   origin is what the window shows first and the content slides into its
-///   place with the window. It fades in over the first third of the travel
+///   place with the window. It fades in over the last eighth of the travel
 ///   and out over the last third, so it is visible for most of the way:
 ///   the window is never an empty rectangle while it is big enough to
 ///   read.
@@ -2556,6 +2556,18 @@ pub(crate) fn stops_presses(el: Div) -> Div {
 ///   shrinking into Create instance shows Create instance's fields on the
 ///   way. It is a picture of the origin, and takes no press.
 ///
+/// The sheet over the carried content while it is not fully shown: the
+/// surface's last child before the corners, so it is painted over the
+/// content and heard first.
+fn press_guard() -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
 /// The caller must mount the result in a box that spans the window — the
 /// window places itself against its parent — and must not wrap it in any
 /// other box: [`JavaClientView::dialog_layer_with`] with `enter = false`
@@ -2625,6 +2637,12 @@ pub(crate) fn container_transform(travel: Travel) -> AnyElement {
                 .opacity(content_opacity(u))
                 .child(content),
         )
+        // The carried popup takes no press until it is fully shown: gpui
+        // hit-tests an invisible element like a visible one, so a dialog's
+        // buttons would answer a click meant for the page while the window
+        // is still travelling. A sheet over the content keeps it, as the
+        // menu's does (`suck_menu::press_guard`).
+        .when(content_opacity(u) < 1.0, |window| window.child(press_guard()))
         // The corners, over what the window carries: a kit dialog or menu
         // paints its own surface, and the clip above is a rectangle, so
         // without these the carried surface showed square corners for the
@@ -2765,7 +2783,7 @@ impl Travel {
 
 /// The window's rectangle at `u`: each edge and the corner are
 /// `a + (b - a) · u`, so a raw spring value past 1 grows it past `to` (the
-/// bounce) and one below 0 shrinks it past `from`. Width, height and
+/// bounce) and one below 0 leaves it on `from`. Width, height and
 /// corner never go negative.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct WindowAt {
@@ -4538,7 +4556,7 @@ mod travel_tests {
         );
         // Below 0 nothing goes negative.
         let under = window_at(pill, popup, 18.0, 28.0, -1.0);
-        assert_eq!((under.w, under.h, under.radius), (0.0, 0.0, 0.0));
+        assert_eq!((under.w, under.h, under.radius), (200.0, 40.0, 18.0));
     }
 
     /// The content is anchored to the side the origin is on, and centred
@@ -4560,12 +4578,12 @@ mod travel_tests {
     /// is never an empty rectangle while it is big enough to read — and the
     /// origin's content shows while the window returns to it.
     #[test]
-    fn the_content_shows_for_most_of_the_travel() {
+    fn the_content_shows_only_as_the_window_lands() {
         assert_eq!(content_opacity(0.0), 0.0, "the window is still the control");
-        assert_eq!(content_opacity(0.08), 0.0);
-        assert!(content_opacity(0.23) > 0.49 && content_opacity(0.23) < 0.51);
-        assert_eq!(content_opacity(0.38), 1.0, "all of it a third of the way");
-        assert_eq!(content_opacity(1.0), 1.0);
+        assert_eq!(content_opacity(0.5), 0.0, "never while the window is smaller than the popup");
+        assert_eq!(content_opacity(0.88), 0.0);
+        assert!(content_opacity(0.94) > 0.49 && content_opacity(0.94) < 0.51);
+        assert_eq!(content_opacity(1.0), 1.0, "all of it at rest");
         assert_eq!(content_opacity(1.1), 1.0, "the bounce changes nothing");
 
         assert_eq!(

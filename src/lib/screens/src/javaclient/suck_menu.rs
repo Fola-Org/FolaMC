@@ -654,7 +654,7 @@ mod tests {
         assert_eq!(window_corner(trigger, MENU_CORNER, 1.0), MENU_CORNER);
         assert_eq!(window_corner(trigger, MENU_CORNER, 0.5), 18.0);
         let sliver = Bounds::new(point(px(0.0), px(0.0)), size(px(4.0), px(4.0)));
-        assert_eq!(window_corner(sliver, MENU_CORNER, -0.2), 0.0);
+        assert_eq!(window_corner(sliver, MENU_CORNER, -0.2), 2.0, "never past the trigger");
     }
 
     #[test]
