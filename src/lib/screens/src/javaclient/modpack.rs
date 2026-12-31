@@ -395,11 +395,8 @@ impl JavaClientView {
             .suck_menus
             .get("java-details-action-menu")
             .and_then(|menu| menu.trigger.lock().ok().and_then(|bounds| *bounds))
-            .map(|bounds| Control {
-                bounds,
-                corner: 28.0,
-                ink: color(ColorRole::PRIMARY),
-                face: Some(Face::Chevron),
+            .map(|bounds| {
+                Control::new(bounds, 28.0, color(ColorRole::PRIMARY), Some(Face::Chevron))
             });
         self.export_dialog.travel.show(self.now_ms(), origin);
         self.export_dialog.rel = rel.to_string();

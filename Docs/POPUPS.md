@@ -59,7 +59,14 @@ uses the kit's own overlay or menu motion.
    — add `.ink(control_colour, popup_colour)` when the control has a
    colour of its own (a tonal pill, an icon), and `.back(control, content)`
    when the control has content of its own that must show while the window
-   returns to it. `popup` is the popup's recorded size where the plain
+   returns to it. The window is a kit dialog's surface at the popup — the
+   dialog's colour and the shadow it rests in — so a travel that carries
+   one says nothing more. A popup that is anything else (a filled card, a
+   plain box) gives its own surface: `popup_colour` is the colour it
+   paints, and `.elevation(…)` the shadow it rests in (`elevation::level0()`
+   for a flat one) — the bounce grows the window past the popup, and the
+   margin that shows is the window's colour, which must be the popup's.
+   `popup` is the popup's recorded size where the plain
    layer rests it (`resting_rect`, `dialog_rest_rect`), never the rect the
    travel laid it at. At rest the surface is the plain popup.
 4. **Mount it in a layer that spans the window, with the scrim of its

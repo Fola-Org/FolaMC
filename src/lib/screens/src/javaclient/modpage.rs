@@ -1129,11 +1129,11 @@ impl JavaClientView {
             .get(ADD_MORE_MENU)
             .and_then(|menu| menu.trigger.lock().ok())
             .and_then(|rect| *rect)
-            .map(|bounds| Control {
+            .map(|bounds| Control::new(
                 bounds,
-                corner: 20.0,
-                ink: color(ColorRole::SECONDARY_CONTAINER),
-                face: Some(Face::Button {
+                20.0,
+                color(ColorRole::SECONDARY_CONTAINER),
+                Some(Face::Button {
                     id: "java-details-add-face",
                     variant: ButtonVariant::Tonal,
                     size: ButtonSize::Small,
@@ -1142,7 +1142,7 @@ impl JavaClientView {
                     label: "Add more...".into(),
                     chip: None,
                 }),
-            });
+            ));
         let now = self.now_ms();
         self.dialogs
             .travels

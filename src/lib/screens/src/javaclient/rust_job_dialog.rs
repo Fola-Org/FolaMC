@@ -4,6 +4,7 @@
 //! own output.
 
 use crate::scale::sx;
+use gpui_kit_material::tokens::elevation;
 use super::dialogs::{bounds_recorder, resting_bounds_recorder, resting_rect, RestingBounds};
 use super::preparing::{Scrim, container_transform, stops_presses, window_at, Travel};
 use super::rust_job::{
@@ -376,9 +377,15 @@ impl JavaClientView {
             );
         };
         // The button's corner is the hover pill's, scaled with the UI; the
-        // panel's is the card's own.
+        // panel's is the card's own. The window is the menu's colour at the
+        // button and the panel's own at the panel — a filled card's
+        // surface-container-highest, not a dialog's — and rests flat, as a
+        // filled card does.
         let surface = container_transform(
-            Travel::new(button, rest, f32::from(sx(20.0)), f32::from(sx(28.0)), panel).at(u),
+            Travel::new(button, rest, f32::from(sx(20.0)), f32::from(sx(28.0)), panel)
+                .ink(color(ColorRole::SURFACE_CONTAINER_HIGH), color(ColorRole::SURFACE_CONTAINER_HIGHEST))
+                .elevation(elevation::level0())
+                .at(u),
         );
         self.dialog_layer_beside(
             "rust-build-status",

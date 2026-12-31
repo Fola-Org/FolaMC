@@ -274,15 +274,15 @@ impl JavaClientView {
             .get(trigger)
             .and_then(|slot| slot.lock().ok())
             .and_then(|rect| *rect)
-            .map(|bounds| Control {
+            .map(|bounds| Control::new(
                 bounds,
-                corner: 20.0,
-                ink: color(if filled {
+                20.0,
+                color(if filled {
                     ColorRole::PRIMARY
                 } else {
                     ColorRole::SECONDARY_CONTAINER
                 }),
-                face: Some(Face::Button {
+                Some(Face::Button {
                     id: if filled {
                         "java-servers-empty-create-face"
                     } else {
@@ -299,7 +299,7 @@ impl JavaClientView {
                     label: "Create server".into(),
                     chip: None,
                 }),
-            });
+            ));
         let now = self.now_ms();
         self.dialogs
             .travels

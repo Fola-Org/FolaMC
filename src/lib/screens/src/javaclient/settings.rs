@@ -2317,7 +2317,7 @@ impl JavaClientView {
             .lock()
             .ok()
             .and_then(|buttons| buttons.get(pressed).copied())
-            .map(|bounds| Control { bounds, corner, ink: color(ink), face });
+            .map(|bounds| Control::new(bounds, corner, color(ink), face));
         let now = self.now_ms();
         self.dialogs.travels.entry(site).or_default().show(now, origin);
         cx.notify();

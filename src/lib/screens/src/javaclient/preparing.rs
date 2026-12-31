@@ -19,6 +19,7 @@
 
 use crate::scale::sx;
 use super::dialogs::{DIALOG_CORNER, Face};
+use gpui_kit_material::tokens::elevation;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -2584,6 +2585,7 @@ pub(crate) fn container_transform(travel: Travel) -> AnyElement {
         radius_to,
         ink_from,
         ink_to,
+        elevation: _,
         u,
         content,
         back,
@@ -2650,6 +2652,18 @@ pub(crate) fn container_transform(travel: Travel) -> AnyElement {
         .into_any_element()
 }
 
+/// What the kit dialog's surface is made of: the colour of its container
+/// (`MaterialDialog` paints surface-container-high) and the shadow it rests
+/// in (the kit's level 3). The client never sets a dialog's container, so
+/// every dialog it mounts is this. [`Travel::new`] makes the window this at
+/// the popup: the bounce grows the window past the popup, and the margin
+/// that shows is the window's own colour — invisible only where that is
+/// exactly the popup's. A travel that carries anything else gives its own
+/// colour (`.ink`) and the shadow it rests in (`.elevation`).
+pub(crate) fn dialog_surface() -> (Rgba, Vec<BoxShadow>) {
+    (color(ColorRole::SURFACE_CONTAINER_HIGH), elevation::level3())
+}
+
 /// A popup travel: where the window starts and ends, what it is made of,
 /// and what it shows. Built with [`Travel::new`] and its builders.
 pub(crate) struct Travel {
@@ -2661,6 +2675,10 @@ pub(crate) struct Travel {
     pub ink_from: Rgba,
     /// The popup's surface colour: what the window is at `u = 1`.
     pub ink_to: Rgba,
+    /// The shadow the popup rests in — the window's to paint, since at
+    /// rest the window is the popup. The kit dialog's level 3 unless the
+    /// popup is another surface (`.elevation`).
+    pub elevation: Vec<BoxShadow>,
     /// The spring's raw value: 0 at `from`, 1 at `to`, past either at the
     /// bounce.
     pub u: f32,
@@ -2679,9 +2697,12 @@ pub(crate) struct Back {
 }
 
 impl Travel {
-    /// A travel between two rectangles whose window takes the popup's
-    /// surface colour at both ends. `.ink` gives the origin its own colour;
-    /// `.back` shows the origin's content on the way back.
+    /// A travel between two rectangles whose window is a kit dialog's
+    /// surface at the popup — its colour and the shadow it rests in
+    /// ([`dialog_surface`]) — and that colour at the origin too. `.ink`
+    /// gives the origin its own colour, or a popup that is not a kit
+    /// dialog its own; `.elevation` gives such a popup the shadow it rests
+    /// in; `.back` shows the origin's content on the way back.
     pub fn new(
         from: Bounds<Pixels>,
         to: Bounds<Pixels>,
@@ -2689,7 +2710,7 @@ impl Travel {
         radius_to: f32,
         content: AnyElement,
     ) -> Self {
-        let surface = color(ColorRole::SURFACE_CONTAINER_HIGH);
+        let (surface, elevation) = dialog_surface();
         Self {
             from,
             to,
@@ -2697,6 +2718,7 @@ impl Travel {
             radius_to,
             ink_from: surface,
             ink_to: surface,
+            elevation,
             u: 0.0,
             content,
             back: None,
@@ -2708,6 +2730,15 @@ impl Travel {
     pub fn ink(mut self, from: Rgba, to: Rgba) -> Self {
         self.ink_from = from;
         self.ink_to = to;
+        self
+    }
+
+    /// The shadow the popup rests in, for the window to paint: at rest the
+    /// window is the popup and clips what it carries, so the popup's own
+    /// shadow never shows. The kit dialog's level 3 unless the popup says
+    /// otherwise — a filled card rests flat (`elevation::level0()`).
+    pub fn elevation(mut self, elevation: Vec<BoxShadow>) -> Self {
+        self.elevation = elevation;
         self
     }
 
@@ -4437,8 +4468,8 @@ mod reveal_tests {
 #[cfg(test)]
 mod travel_tests {
     // No `use super::*` — see version.rs for why.
-    use super::{anchor, back_opacity, content_opacity, mix, travel_shade, window_at};
-    use gpui_kit::{point, px, size, Bounds, Pixels, Rgba};
+    use super::{Travel, anchor, back_opacity, content_opacity, dialog_surface, mix, travel_shade, window_at};
+    use gpui_kit::{Bounds, IntoElement, Pixels, Rgba, div, point, px, size};
 
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
         Bounds {
@@ -4554,6 +4585,29 @@ mod travel_tests {
         // A raw spring value past either end stays on the colour there.
         assert!((mix(origin, popup, 1.1).b - 0.4).abs() < 1e-6);
         assert!((mix(origin, popup, -0.2).r - 0.9).abs() < 1e-6);
+    }
+
+    /// A travel's window is a kit dialog's surface at the popup — the
+    /// dialog's colour and the shadow it rests in — unless the popup says
+    /// otherwise. The bounce grows the window past the popup, and the margin
+    /// that shows must be the popup's own colour.
+    #[test]
+    fn the_window_is_the_kit_dialog_at_the_popup_unless_told_otherwise() {
+        let (ink, shadow) = dialog_surface();
+        let (from, to) = (rect(0.0, 0.0, 80.0, 40.0), rect(400.0, 200.0, 400.0, 300.0));
+        let travel = Travel::new(from, to, 20.0, 28.0, div().into_any_element());
+        assert_eq!(travel.ink_from, ink, "a dialog's own window starts in its colour too");
+        assert_eq!(travel.ink_to, ink);
+        assert_eq!(travel.elevation.len(), shadow.len());
+        assert!(!travel.elevation.is_empty(), "a kit dialog rests at level 3, which paints a shadow");
+
+        let card = Rgba { r: 0.2, g: 0.3, b: 0.4, a: 1.0 };
+        let flat = Travel::new(from, to, 20.0, 28.0, div().into_any_element())
+            .ink(ink, card)
+            .elevation(Vec::new());
+        assert_eq!(flat.ink_from, ink);
+        assert_eq!(flat.ink_to, card, "another surface gives its own colour");
+        assert!(flat.elevation.is_empty(), "and the shadow it rests in: a filled card's is none");
     }
 }
 

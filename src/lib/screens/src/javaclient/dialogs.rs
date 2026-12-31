@@ -23,7 +23,7 @@ use gpui_kit::PathPromptOptions;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use super::preparing::{container_transform, fading, unseen, Scrim, Travel};
+use super::preparing::{container_transform, dialog_surface, fading, unseen, Scrim, Travel};
 use super::update_popup::PopupMotion;
 use super::*;
 use crate::launcher::java::catalog::{CatalogItem, CatalogSource};
@@ -708,13 +708,21 @@ pub(super) struct DialogTravel {
 
 /// The control a dialog grows out of: where it rested, its corner (in rems)
 /// and its container colour — what the window is where it starts — and its
-/// face, which the window shows again on the way back.
+/// face, which the window shows again on the way back. And the popup's
+/// surface at the other end, `ink_to` and `elevation`: what the window is,
+/// and the shadow it rests in, where it arrives. Every popup a control
+/// opens here is a kit dialog ([`dialog_surface`]), so that is what
+/// [`Control::new`] gives it.
 #[derive(Clone)]
 pub(super) struct Control {
     pub bounds: Bounds<Pixels>,
     pub corner: f32,
     pub ink: Rgba,
     pub face: Option<Face>,
+    /// The popup's surface colour: what the window is at the popup.
+    pub ink_to: Rgba,
+    /// The shadow the popup rests in: the window's to paint.
+    pub elevation: Vec<BoxShadow>,
 }
 
 /// A control's face as the travel draws it (`Travel::back`): the kit's own
@@ -785,6 +793,29 @@ impl Face {
 }
 
 impl Control {
+    /// A control that opens a kit dialog: the window is the control's
+    /// colour at the control and the dialog's surface at the dialog.
+    pub(super) fn new(bounds: Bounds<Pixels>, corner: f32, ink: Rgba, face: Option<Face>) -> Self {
+        let (ink_to, elevation) = dialog_surface();
+        Self { bounds, corner, ink, face, ink_to, elevation }
+    }
+
+    /// The travel between this control and the popup's own rect (`to`): the
+    /// window is the control's colour at the control and the popup's
+    /// surface at the popup, in the shadow the popup rests in, and shows
+    /// the control's face on the way back. `rem_size` is the window's, for
+    /// the control's corner.
+    fn travel_to(&self, to: Bounds<Pixels>, rem_size: Pixels, dialog: AnyElement) -> Travel {
+        let corner = f32::from(rem(self.corner).to_pixels(rem_size));
+        let mut travel = Travel::new(self.bounds, to, corner, DIALOG_CORNER, dialog)
+            .ink(self.ink, self.ink_to)
+            .elevation(self.elevation.clone());
+        if let Some(face) = &self.face {
+            travel = travel.back(self.bounds, face.draw());
+        }
+        travel
+    }
+
     /// A dialog seen through the window between this control and the
     /// dialog's own rect (`to`), at the spring's raw value `u`.
     fn travel(
@@ -794,13 +825,7 @@ impl Control {
         window: &Window,
         dialog: AnyElement,
     ) -> AnyElement {
-        let corner = f32::from(rem(self.corner).to_pixels(window.rem_size()));
-        let mut travel = Travel::new(self.bounds, to, corner, DIALOG_CORNER, dialog)
-            .ink(self.ink, color(ColorRole::SURFACE_CONTAINER_HIGH));
-        if let Some(face) = &self.face {
-            travel = travel.back(self.bounds, face.draw());
-        }
-        container_transform(travel.at(u))
+        container_transform(self.travel_to(to, window.rem_size(), dialog).at(u))
     }
 }
 
@@ -1076,7 +1101,7 @@ impl JavaClientView {
             .get(site)
             .and_then(|slot| slot.lock().ok())
             .and_then(|slot| *slot)
-            .map(|bounds| Control { bounds, corner, ink: color(ink), face });
+            .map(|bounds| Control::new(bounds, corner, color(ink), face));
         let now = self.now_ms();
         self.dialogs.travels.entry(site).or_default().show(now, origin);
         cx.notify();
@@ -1140,7 +1165,7 @@ impl JavaClientView {
             .lock()
             .ok()
             .and_then(|buttons| buttons.get(key).copied())?;
-        Some(Control { bounds, corner, ink: color(ink), face })
+        Some(Control::new(bounds, corner, color(ink), face))
     }
 
     /// The trigger of the menu that is open, as a dialog's origin. An
@@ -1149,12 +1174,7 @@ impl JavaClientView {
     fn menu_control(&self, face: impl Fn(&'static str) -> Option<Face>) -> Option<Control> {
         let (site, menu) = self.suck_menus.iter().find(|(_, menu)| menu.open)?;
         let bounds = menu.trigger.lock().ok().and_then(|bounds| *bounds)?;
-        Some(Control {
-            bounds,
-            corner: 12.0,
-            ink: color(ColorRole::SECONDARY_CONTAINER),
-            face: face(site),
-        })
+        Some(Control::new(bounds, 12.0, color(ColorRole::SECONDARY_CONTAINER), face(site)))
     }
 
     /// The Create instance dialog out of the Home page's Create instance
@@ -4360,5 +4380,36 @@ mod resting_rect_tests {
         // Taller than the viewport: centred all the same, above the top.
         let tall = resting_rect(size(px(400.0), px(900.0)), size(px(1100.0), px(720.0)));
         assert_eq!(tall.origin.y, px(-90.0));
+    }
+}
+
+#[cfg(test)]
+mod control_travel_tests {
+    // No `use super::*` — see version.rs for why.
+    use super::{DIALOG_CORNER, Control, dialog_surface};
+    use gpui_kit::{Bounds, IntoElement, Rgba, div, point, px, size};
+
+    /// The window a control's dialog travels in is the control's colour at
+    /// the control and the kit dialog's surface at the dialog, in the shadow
+    /// the kit dialog rests in — whatever control opened it.
+    #[test]
+    fn the_window_takes_the_dialogs_surface_at_the_dialog() {
+        let tonal = Rgba { r: 0.8, g: 0.6, b: 0.2, a: 1.0 };
+        let control = Control::new(
+            Bounds { origin: point(px(10.0), px(20.0)), size: size(px(120.0), px(40.0)) },
+            16.0,
+            tonal,
+            None,
+        );
+        let to = Bounds { origin: point(px(300.0), px(200.0)), size: size(px(560.0), px(400.0)) };
+        // The kit's rem is 14 px: at that size the control's corner is its own in pixels.
+        let travel = control.travel_to(to, px(14.0), div().into_any_element());
+        let (ink_to, elevation) = dialog_surface();
+        assert_eq!(travel.ink_from, tonal, "the control's colour at the control");
+        assert_eq!(travel.ink_to, ink_to, "the kit dialog's surface at the dialog");
+        assert_eq!(travel.elevation.len(), elevation.len(), "and the shadow it rests in");
+        assert!(!travel.elevation.is_empty());
+        assert_eq!((travel.radius_from, travel.radius_to), (16.0, DIALOG_CORNER));
+        assert!(travel.back.is_none(), "a control with no face shows none on the way back");
     }
 }
