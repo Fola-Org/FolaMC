@@ -30,6 +30,12 @@
 //! picks the channel — which is the repo — and everything else is read
 //! off that repo's releases list.
 //!
+//! A release's Patch Notes are the `patches.md` FILE its tag points at in
+//! the channel's repo ([`UpdateChannel::patches_notes_tag_url_for`]), read
+//! as raw content — the document as that version left it. The release's
+//! `patches.md` ASSET ([`UpdateChannel::patches_notes_url_for`]) is the
+//! second try.
+//!
 //! ```text
 //! FolaAssets/releases                       what the launcher reads
 //! ┌────────────────────────────────┐
@@ -161,11 +167,25 @@ impl UpdateChannel {
         format!("{}{verid}", if self.is_beta() { 'b' } else { 'r' })
     }
 
-    /// Where a channel's release `verid` publishes its patch notes
-    /// ([`PATCHES_ASSET`]) when the release itself is not in hand — the
-    /// tag-based asset URL, the same address
+    /// Where a channel's release `verid` keeps its patch notes: the
+    /// `patches.md` FILE at the release's tag ([`Self::release_tag`]) in the
+    /// channel's own repo, as raw content. This is the FIRST address a
+    /// version's notes are read from; the release's asset
+    /// ([`Self::patches_notes_url_for`]) is the second try.
+    pub fn patches_notes_tag_url_for(self, verid: u64) -> String {
+        format!(
+            "https://raw.githubusercontent.com/{}/{}/{PATCHES_ASSET}",
+            self.repo(),
+            self.release_tag(verid)
+        )
+    }
+
+    /// Where a channel's release `verid` publishes its patch notes as a
+    /// release ASSET ([`PATCHES_ASSET`]) when the release itself is not in
+    /// hand — the tag-based asset URL, the same address
     /// [`UpdateRelease::patches_notes_url`] falls back to for a listed
-    /// release.
+    /// release. It is the SECOND try: the file at the tag
+    /// ([`Self::patches_notes_tag_url_for`]) is read first.
     pub fn patches_notes_url_for(self, verid: u64) -> String {
         format!(
             "https://github.com/{}/releases/download/{}/{PATCHES_ASSET}",
@@ -239,11 +259,25 @@ impl UpdateRelease {
             .map(|(_, url)| url.as_str())
     }
 
-    /// Where the release's patch notes ([`PATCHES_ASSET`]) download from:
-    /// the asset's own URL when the release lists it, else the tag-based
-    /// URL GitHub serves any release asset under — a release published
-    /// before the workflow attached the file answers 404 there, which the
-    /// popup reports as "no patch notes published for this version".
+    /// Where the release's patch notes live first: the `patches.md` FILE
+    /// at the release's own tag in the channel's repo, as raw content —
+    /// see [`UpdateChannel::patches_notes_tag_url_for`]. The release's
+    /// asset ([`Self::patches_notes_url`]) is the second try.
+    pub fn patches_notes_tag_url(&self, channel: UpdateChannel) -> String {
+        format!(
+            "https://raw.githubusercontent.com/{}/{}/{PATCHES_ASSET}",
+            channel.repo(),
+            self.tag
+        )
+    }
+
+    /// Where the release's patch notes ([`PATCHES_ASSET`]) download from as
+    /// a release ASSET: the asset's own URL when the release lists it, else
+    /// the tag-based URL GitHub serves any release asset under — a release
+    /// published before the workflow attached the file answers 404 there,
+    /// which the popup reports as "no patch notes published for this
+    /// version". The SECOND try, after the file at the tag
+    /// ([`Self::patches_notes_tag_url`]).
     pub fn patches_notes_url(&self, channel: UpdateChannel) -> String {
         match self.asset_url(PATCHES_ASSET) {
             Some(url) => url.to_string(),
@@ -626,10 +660,10 @@ pub fn fetch_text_blocking(url: &str) -> Result<String> {
     rt.block_on(fetch_text(url))
 }
 
-/// Fetch a small UTF-8 text document from a release (the patch notes
-/// asset). A 404 — the release published no such asset — is reported as
-/// it is, so the caller can say "no patch notes for this version"
-/// instead of "the network failed".
+/// Fetch a small UTF-8 text document (a release's patch notes — the file at
+/// its tag, or its asset). A 404 — the release published no such file — is
+/// reported as it is, so the caller can say "no patch notes for this
+/// version" instead of "the network failed".
 async fn fetch_text(url: &str) -> Result<String> {
     let response = artifact_client()?
         .get(url)
@@ -1683,15 +1717,25 @@ mod tests {
         // The body rides along as GitHub wrote it — it is never the
         // launcher's Notice (that is NOTICE_URL).
         assert_eq!(b6.body, "## What changed\n\n- the running line\n");
+        // The notes are read from the file at the release's own tag first…
+        assert_eq!(
+            b6.patches_notes_tag_url(UpdateChannel::Beta),
+            "https://raw.githubusercontent.com/Fola-Org/FolaAssets-BETA/b6/patches.md"
+        );
+        // …and from the listed asset second.
         assert_eq!(
             b6.patches_notes_url(UpdateChannel::Beta),
             "https://github.com/Fola-Org/FolaAssets-BETA/releases/download/b6/patches.md"
         );
-        // b5 published no patches.md: its patch notes resolve to the
-        // tag-based URL, where GitHub answers 404 — "no patch notes
-        // published".
+        // b5 published no patches.md asset: its second try is the
+        // tag-based asset URL, where GitHub answers 404 — "no patch notes
+        // published". Its first try is still the file at the tag.
         let b5 = index.find(5).expect("b5");
         assert_eq!(b5.tag, "b5");
+        assert_eq!(
+            b5.patches_notes_tag_url(UpdateChannel::Beta),
+            "https://raw.githubusercontent.com/Fola-Org/FolaAssets-BETA/b5/patches.md"
+        );
         assert_eq!(
             b5.patches_notes_url(UpdateChannel::Beta),
             "https://github.com/Fola-Org/FolaAssets-BETA/releases/download/b5/patches.md"
@@ -1746,6 +1790,38 @@ mod tests {
         assert_eq!(
             NOTICE_URL,
             "https://raw.githubusercontent.com/Fola-Org/FolaMC/main/NOTICE"
+        );
+    }
+
+    /// A version's patch notes are the FILE at its tag: the same number
+    /// names the tag (`r3` / `b3`) in the channel's own repo, read as raw
+    /// content — for a release the list carries and for one it does not.
+    #[test]
+    fn a_version_s_patch_notes_are_the_file_at_its_tag() {
+        assert_eq!(
+            UpdateChannel::patches_notes_tag_url_for(UpdateChannel::Release, 3),
+            "https://raw.githubusercontent.com/Fola-Org/FolaAssets/r3/patches.md"
+        );
+        assert_eq!(
+            UpdateChannel::patches_notes_tag_url_for(UpdateChannel::Beta, 3),
+            "https://raw.githubusercontent.com/Fola-Org/FolaAssets-BETA/b3/patches.md"
+        );
+        let listed = UpdateRelease {
+            verid: 3,
+            version: "0.1.1 (3) Beta".into(),
+            tag: "b3".into(),
+            date_added: None,
+            body: String::new(),
+            artifacts: Vec::new(),
+        };
+        assert_eq!(
+            listed.patches_notes_tag_url(UpdateChannel::Beta),
+            UpdateChannel::patches_notes_tag_url_for(UpdateChannel::Beta, 3)
+        );
+        // The release's asset under the same tag stays the second try.
+        assert_eq!(
+            listed.patches_notes_url(UpdateChannel::Beta),
+            "https://github.com/Fola-Org/FolaAssets-BETA/releases/download/b3/patches.md"
         );
     }
 
