@@ -48,6 +48,9 @@ folamc/
 │   ├── login_session.json
 │   └── stored_session.json
 └── launcher/
+    ├── html/                        — the catalog's cached API answers: Mojang's version manifest,
+    │                                  the Modrinth and CurseForge search pages, FTB's pack index
+    │                                  (`ftb_modpacks.json`, refreshed after 24 h), and `icons/`
     └── server/                      — the hosting panel (see below)
         ├── hosts/<server-name>/     — one folder per hosted server
         └── html/                    — version indexes + the SHARED engine store
