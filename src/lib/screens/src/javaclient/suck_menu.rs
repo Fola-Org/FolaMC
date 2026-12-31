@@ -67,7 +67,7 @@ const MENU_CORNER: f32 = 16.0;
 const ITEM_PRESS_AT: f32 = 0.9;
 /// The kit's menu width, in design px, before the layer has carried the
 /// menu and knows its own.
-const MENU_WIDTH: f32 = 208.0;
+const MENU_WIDTH: f32 = 200.0;
 
 /// Where a menu of `menu` size rests for a trigger at `trigger`: below it,
 /// `gap` clear of it, its start (or end, by `align`) edge on the trigger's.
@@ -138,7 +138,8 @@ impl SuckOrigin {
         Self {
             ink: color(ColorRole::PRIMARY),
             fill: false,
-            align: MenuAlign::Start,
+            // The kit rests a split button's menu on the chevron's end edge.
+            align: MenuAlign::End,
         }
     }
 
