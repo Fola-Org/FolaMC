@@ -500,8 +500,15 @@ public final class DiscoverTab extends LinearLayout {
                     // source's projects under this chip, so a query goes
                     // straight to the local search (it builds the index when
                     // the cache has none), and that answer is the list.
-                    JSONArray packs = new JSONObject(
-                            Launcher.searchLive(sourceKey, kind, query)).optJSONArray("items");
+                    JSONObject answer = new JSONObject(
+                            Launcher.searchLive(sourceKey, kind, query));
+                    // A failed index fetch is said, not shown as "no matches".
+                    if (answer.has("error")) {
+                        paintNotice(answer.optString("error",
+                                "FTB's pack index could not be read."), 2);
+                        return new JSONArray();
+                    }
+                    JSONArray packs = answer.optJSONArray("items");
                     return packs != null ? packs : new JSONArray();
                 } else {
                     raw = Launcher.catalogSearch(query);
