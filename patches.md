@@ -1,5 +1,15 @@
 # What changed
 
+Popups and menus grow out of what was clicked and shrink back into it, the Rust job's Status Menu and Build Status are two windows, the Discover project page is a popup on both engines, and a checker keeps the rule.
+
+## Popups, menus and the job's windows
+
+- **Every travel carries its popup.** The window a popup grows and shrinks through now holds the popup's content on the way and takes the colour of the control it comes from and of the popup it becomes, instead of an empty dark box (Status Menu out of the pill, Icon editor into the icon, Choose a destination back into Create instance).
+- **The Status Menu and the Build Status are two windows.** Show build grows the Build Status out of its own button as a separate window beside the Status Menu, with Copy and Close; Continue in background shrinks the menu into the top-bar pill carrying its content while the panel shrinks into its button.
+- **Discover opens a popup on both engines.** A project's page grows out of its Install button and shrinks back into it on Close.
+- **Menus grow out of their trigger.** The Play split button's menu, the account menu and the form dropdowns (version, loader, Java, memory and permission pickers) open with a bounce out of their trigger and shrink back into it on an outside press or Escape.
+- **The rule is enforced.** Docs/POPUPS.md; the build fails on a popup that slides, a kit modal or a kit menu (`scripts/ci/check_popups.py`).
+
 The theme keeps up with quick palette clicks, dialogs change shape instead
 of flicking, the update menu has fixed Patch Notes and Notice buttons, the
 log tells what happened, every CLI flag has a short form, the environment
