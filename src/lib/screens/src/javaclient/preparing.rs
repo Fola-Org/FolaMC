@@ -2633,6 +2633,8 @@ pub(crate) fn container_transform(travel: Travel) -> AnyElement {
                 .absolute()
                 .left(px(content_left))
                 .top(px(content_top))
+                .w(px(f32::from(to.size.width) * s))
+                .h(px(f32::from(to.size.height) * s))
                 .opacity(content_opacity(u))
                 .child(Scaled { scale: s, child: content }),
         )
