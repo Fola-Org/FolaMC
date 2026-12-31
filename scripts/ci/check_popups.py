@@ -10,7 +10,7 @@ Docs/POPUPS.md. This script reads the screens crate and fails on the calls
 that would break it:
 
   DialogAnimation::SlideUp / SlideDown   the kit's slide
-  .modal(true)                           the kit's modal overlay
+  .modal(…)                              the kit's modal overlay
   MenuPopup::new(                        the kit's menu (reveals from the top)
   SplitButton::new( … .menu(             the kit's split-button menu
 
@@ -43,7 +43,7 @@ RULES: list[tuple[str, re.Pattern[str], str]] = [
     ),
     (
         "modal",
-        re.compile(r"\.modal\(\s*true\s*\)"),
+        re.compile(r"\.modal\("),
         "the kit's modal overlay slides up; use dialog_layer_over with enter = false and a Travel",
     ),
     (
@@ -139,6 +139,7 @@ def self_test() -> int:
             "c.rs": "let p = MenuPopup::new(\"id\", trigger, menu);\n",
             "d.rs": "let b = SplitButton::new(\"id\", \"Play\", \"t\")\n    .icon(i)\n    .menu(menu);\n",
             "e.rs": "// popups: allow\nlet d = MaterialDialog::new(\"x\").modal(true);\n",
+            "g.rs": "let d = MaterialDialog::new(\"x\").modal(self.open);\n",
             "f.rs": "// popups: allow — nothing here\nlet x = 1;\n",
         }
         for name, text in breaks.items():

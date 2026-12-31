@@ -222,6 +222,12 @@ pub(super) struct JavaDialogs {
     pub icon_editor_bounds: RestingBounds,
     /// The preparing dialog's rest: its size, recorded by the layer that carries it.
     pub preparing_bounds: RestingBounds,
+    /// The way in and out of every other dialog, by the dialog's site: the
+    /// spring, the control it grows out of and its own rect.
+    pub travels: std::collections::HashMap<&'static str, DialogTravel>,
+    /// Where each site's trigger rested, by site (written by
+    /// `JavaClientView::travel_trigger`).
+    pub travel_origins: std::collections::HashMap<&'static str, RestingBounds>,
     pub editor_bg_idx: usize,
     pub editor_symbol_idx: usize,
     pub editor_image: Option<PathBuf>,
@@ -321,6 +327,8 @@ impl JavaDialogs {
             icon_preview_bounds: Arc::default(),
             icon_editor_bounds: Arc::default(),
             preparing_bounds: Arc::default(),
+            travels: std::collections::HashMap::new(),
+            travel_origins: std::collections::HashMap::new(),
             editor_bg_idx: 2,
             editor_symbol_idx: 0,
             editor_image: None,
@@ -345,6 +353,8 @@ impl JavaDialogs {
     }
 
     pub(super) fn tick(&mut self, now_ms: f64) -> bool {
+        // Every dialog on the registry (the sites without a field of their own).
+        let registry_moving = self.travels.values_mut().any(|travel| travel.tick(now_ms));
         let _ = self.page_t.sample(now_ms);
         let _ = self.version_panel_t.sample(now_ms);
         // The Icon editor's window: once it has shrunk back into the icon,
@@ -370,7 +380,8 @@ impl JavaDialogs {
         if moving {
             return true;
         }
-        self.page_t.unsettled
+        registry_moving
+            || self.page_t.unsettled
             || self.version_panel_t.unsettled
             || !self.icon_editor_t.is_settled()
             // The Create instance dialog and its destination picker are one
@@ -1001,6 +1012,90 @@ fn option_card(
 impl JavaClientView {
     pub(super) fn open_create_dialog(&mut self, cx: &mut Context<Self>) {
         self.open_create_dialog_from(None, cx);
+    }
+
+    /// The slot a site's trigger records its rect in, made on first use.
+    fn travel_slot(&mut self, site: &'static str) -> RestingBounds {
+        self.dialogs.travel_origins.entry(site).or_default().clone()
+    }
+
+    /// A dialog's trigger — the button that opens it — wrapped so its rect
+    /// is recorded for `site` every frame it paints. The wrapper is exactly
+    /// the trigger's size, so a trigger inside a row keeps its place.
+    pub(super) fn travel_trigger(
+        &mut self,
+        site: &'static str,
+        trigger: impl IntoElement,
+    ) -> AnyElement {
+        let slot = self.travel_slot(site);
+        div().relative().child(trigger).child(bounds_recorder(slot)).into_any_element()
+    }
+
+    /// Open `site`'s dialog out of the trigger that was pressed: the
+    /// trigger's rect, corner and colour are where the window starts, and
+    /// `face` is what it shows there on the way back (the trigger's looks
+    /// under an id of its own). A trigger that has never painted leaves the
+    /// dialog no origin: it fades in instead.
+    pub(super) fn travel_open(
+        &mut self,
+        site: &'static str,
+        corner: f32,
+        ink: ColorRole,
+        face: Option<Face>,
+        cx: &mut Context<Self>,
+    ) {
+        let origin = self
+            .dialogs
+            .travel_origins
+            .get(site)
+            .and_then(|slot| slot.lock().ok())
+            .and_then(|slot| *slot)
+            .map(|bounds| Control { bounds, corner, ink: color(ink), face });
+        let now = self.now_ms();
+        self.dialogs.travels.entry(site).or_default().show(now, origin);
+        cx.notify();
+    }
+
+    /// Close `site`'s dialog: back into its trigger, or away at once when
+    /// it had none. The dialog stays mounted until the window has arrived.
+    pub(super) fn travel_close(&mut self, site: &'static str, cx: &mut Context<Self>) {
+        let now = self.now_ms();
+        self.dialogs.travels.entry(site).or_default().hide(now);
+        cx.notify();
+    }
+
+    /// A path that closes `site`'s dialog on its own: it leaves at once.
+    pub(super) fn travel_drop(&mut self, site: &'static str) {
+        if let Some(travel) = self.dialogs.travels.get_mut(site) {
+            travel.drop();
+        }
+    }
+
+    /// Whether `site`'s dialog is mounted: asked for, or on its way back.
+    pub(super) fn travel_mounted(&self, site: &str) -> bool {
+        self.dialogs.travels.get(site).is_some_and(|travel| travel.motion.open)
+    }
+
+    /// `site`'s dialog for its layer: the dialog as the plain layer draws it
+    /// at rest, the window that carries it while it travels, and the scrim
+    /// that travels with it.
+    pub(super) fn travel_layer(
+        &mut self,
+        site: &'static str,
+        now_ms: f64,
+        window: &Window,
+        width: f32,
+        dialog: AnyElement,
+        close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let rest = self.dialogs.travels.entry(site).or_default().rest.clone();
+        let tracked = tracked_surface(dialog, site, Arc::clone(&rest));
+        let (surface, enter, scrim) = match self.dialogs.travels.get_mut(site) {
+            Some(travel) => travel.surface(now_ms, window, width, &rest, tracked),
+            None => (tracked, true, Scrim::Shade(1.0)),
+        };
+        self.dialog_layer_scrim(site, surface, close, enter, scrim, cx)
     }
 
     /// The Home page's button recorded under `key`, as a dialog's origin:
