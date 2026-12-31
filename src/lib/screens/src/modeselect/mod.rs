@@ -149,6 +149,9 @@ impl Render for ModeSelectView {
         };
         let p = p_raw.clamp(0.0, 1.0);
         let slide_in = 34.0 * (1.0 - p_raw);
+        // The heroes, their icons and the shapes are design pixels, drawn
+        // in the UI's scale so they follow the cards.
+        let scale = crate::scale::ui_scale();
 
         // Hover derived from cursor x.
         if self.has_mouse_moved {
@@ -219,9 +222,9 @@ impl Render for ModeSelectView {
             ink.a *= 1.0 - 0.4 * other_lift;
 
             let dir = if is_left { 1.0 } else { -1.0 };
-            let x = vp_w * xf + 14.0 * lift * dir;
-            let y = vp_h * yf - 10.0 * lift;
-            let eff_size = size * (1.0 + 0.06 * lift);
+            let x = vp_w * xf + 14.0 * lift * dir * scale;
+            let y = vp_h * yf - 10.0 * lift * scale;
+            let eff_size = size * scale * (1.0 + 0.06 * lift);
             let eff_rot = rot + 12.0 * lift * dir;
 
             floating.push(floating_shape(kind, x, y, eff_size, eff_rot, ink).into_any_element());
@@ -257,9 +260,10 @@ impl Render for ModeSelectView {
         let _java_btn_bg = rgba_hex(0xB4C5FF, 1.0);
         let _java_btn_fg = rgba_hex(0x002A78, 1.0);
 
-        // Hero morph sizes/rotations.
-        let rust_hero_size = 190.0 + 16.0 * rust_lift;
-        let java_hero_size = 190.0 + 16.0 * java_lift;
+        // Hero morph sizes/rotations: the size is design pixels in the
+        // UI's scale, the hover lift scaled with it once.
+        let rust_hero_size = (190.0 + 16.0 * rust_lift) * scale;
+        let java_hero_size = (190.0 + 16.0 * java_lift) * scale;
         let rust_hero_rot = -8.0 + 16.0 * rust_lift;
         let java_hero_rot = 8.0 - 16.0 * java_lift;
 
@@ -317,9 +321,9 @@ impl Render for ModeSelectView {
                             .gap(sx(12.0))
                             .child(floating_shape(
                                 ShapeKind::Sunny,
-                                20.0,
-                                20.0,
-                                40.0,
+                                20.0 * scale,
+                                20.0 * scale,
+                                40.0 * scale,
                                 -10.0,
                                 rgba_hex(0xCAC4D0, 0.9),
                             ))
@@ -371,7 +375,7 @@ impl Render for ModeSelectView {
                         div()
                             .w(sx(400.0))
                             .h(sx(520.0))
-                            .mt(px(-slide_in - 14.0 * rust_lift))
+                            .mt(sx(-slide_in - 14.0 * rust_lift))
                             .opacity(p)
                             .rounded(sx(32.0))
                             .bg(rust_card_bg)
@@ -423,7 +427,7 @@ impl Render for ModeSelectView {
                                                     .flex()
                                                     .items_center()
                                                     .justify_center()
-                                                    .child(engine_icon(Engine::Rust, 78.0)),
+                                                    .child(engine_icon(Engine::Rust, f32::from(sx(78.0)))),
                                             ),
                                     ),
                             )
@@ -476,7 +480,7 @@ impl Render for ModeSelectView {
                         div()
                             .w(sx(400.0))
                             .h(sx(520.0))
-                            .mt(px(-slide_in - 14.0 * java_lift))
+                            .mt(sx(-slide_in - 14.0 * java_lift))
                             .opacity(p)
                             .rounded(sx(32.0))
                             .bg(java_card_bg)
@@ -525,7 +529,7 @@ impl Render for ModeSelectView {
                                                     .flex()
                                                     .items_center()
                                                     .justify_center()
-                                                    .child(engine_icon(Engine::Java, 78.0)),
+                                                    .child(engine_icon(Engine::Java, f32::from(sx(78.0)))),
                                             ),
                                     ),
                             )
