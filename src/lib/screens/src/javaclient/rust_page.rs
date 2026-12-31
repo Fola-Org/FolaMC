@@ -17,7 +17,10 @@ use crate::launcher::rust::content::{
 };
 use crate::launcher::rust::index::{ContentKind, Index, Project, Version, PREVIOUS_GAMES};
 use crate::launcher::rust::instances::dir_of;
-use super::dialogs::{dialog_rest_rect, install_travel, tracked_surface, RestingBounds};
+use super::dialogs::{
+    dialog_rest_rect, install_travel, travel_fit_scale, travel_scaled, tracked_surface,
+    RestingBounds,
+};
 use super::preparing::fading;
 use super::update_popup::PopupMotion;
 
@@ -283,10 +286,10 @@ impl JavaClientView {
     /// The Horizon project's page: a Large dialog mounted from the first
     /// frame of its travel out of the Install button until the travel back
     /// has settled. While the travel runs it is seen through
-    /// `install_travel`, which lays it out at its final size, so when the
-    /// spring settles the plain layer takes over in the same place, with no
-    /// jump and no second entrance (the same id). At rest, or with no
-    /// origin, it is the plain layer's.
+    /// `install_travel`, which lays it out at the scale that fits its
+    /// window, so when the spring settles the plain layer takes over in the
+    /// same place, with no jump and no second entrance (the same id). At
+    /// rest, or with no origin, it is the plain layer's.
     pub(super) fn render_rust_page(
         &mut self,
         window: &Window,
@@ -308,66 +311,84 @@ impl JavaClientView {
         let blocked = blocked_everywhere(&loaded.index, project, version);
         let is_pack = project.kind == ContentKind::Modpack;
 
-        let mut content = div().flex().flex_col().gap(rem(14.0)).child(self.rust_page_header(project));
-        content = content.children(page_error.map(|e| message_box("error", e, true)));
-        if picking {
-            content = content
-                .child(section_label(format!("Install {} into", version.version)))
-                .child(self.rust_instance_rows(&loaded.index, project, version, cx));
-        } else {
-            content = content.child(self.rust_version_menu(project, cx));
-            content = content.children(blocked.clone().map(|why| message_box("block", why, true)));
-            content = content.child(version_facts(&loaded.index, project, version));
-            let description = plain_text(&project.description);
-            if !description.is_empty() {
-                content = content.child(section_label("About")).child(body_text(description));
-            }
-        }
-
         let can_install = blocked.is_none();
-        let main = if picking {
-            material_button("java-rust-page-back", ButtonVariant::Tonal)
-                .icon(button_icon("arrow_back"))
-                .child("Versions")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.edit_rust_page(|page| page.picking = false, cx)
-                }))
-        } else {
-            let source = PackSource::Index { id, version: version.version.clone() };
-            material_button("java-rust-page-install", ButtonVariant::Filled)
-                .icon(button_icon(if can_install { "download" } else { "block" }))
-                .child(if is_pack { "Install into a group…" } else { "Install into instance" })
-                .when(!can_install, |b| b.disabled(true))
-                .on_click(cx.listener(move |this, _, _, cx| match is_pack {
-                    true => this.open_rust_pack(source.clone(), cx),
-                    false => this.edit_rust_page(
-                        |page| {
-                            page.picking = true;
-                            page.error = None;
-                        },
-                        cx,
-                    ),
-                }))
+        // Carried, the popup is drawn at the scale that fits the window:
+        // built under the same scale, its design pixels (the header's
+        // icon) and all.
+        let s = match (resting, origin) {
+            (false, Some(origin)) => {
+                let recorded = self
+                    .rust_content
+                    .page
+                    .as_ref()
+                    .and_then(|page| page.rest_bounds.lock().ok())
+                    .and_then(|rest| *rest);
+                let to = dialog_rest_rect(window, 720.0, recorded);
+                Some(travel_fit_scale(origin, to, u))
+            }
+            _ => None,
         };
-        let view = cx.entity().downgrade();
-        let dialog = MaterialDialog::new("java-rust-page")
-            .size(DialogSize::Large)
-            .width(720.0)
-            .headline(project.name.clone())
-            .close_button("Close")
-            .content(scrolling("java-rust-page-scroll", room, content))
-            .action(
-                material_button("java-rust-page-close", ButtonVariant::Text)
-                    .child("Close")
-                    .on_click(cx.listener(|this, _, _, cx| this.close_rust_page(cx))),
-            )
-            .action(main)
-            .on_dismiss(move |_window, cx| {
-                let _ = view.update(cx, |this, cx| this.close_rust_page(cx));
-            });
-        // The popup's rect is recorded whenever it is laid out: its size
-        // from the first frame of a travel, its whole rect at rest.
-        let dialog = tracked_surface(dialog, "rust-page-surface", rest_bounds);
+        let dialog = travel_scaled(s, || {
+            let mut content = div().flex().flex_col().gap(rem(14.0)).child(self.rust_page_header(project));
+            content = content.children(page_error.map(|e| message_box("error", e, true)));
+            if picking {
+                content = content
+                    .child(section_label(format!("Install {} into", version.version)))
+                    .child(self.rust_instance_rows(&loaded.index, project, version, cx));
+            } else {
+                content = content.child(self.rust_version_menu(project, cx));
+                content = content.children(blocked.clone().map(|why| message_box("block", why, true)));
+                content = content.child(version_facts(&loaded.index, project, version));
+                let description = plain_text(&project.description);
+                if !description.is_empty() {
+                    content = content.child(section_label("About")).child(body_text(description));
+                }
+            }
+
+            let main = if picking {
+                material_button("java-rust-page-back", ButtonVariant::Tonal)
+                    .icon(button_icon("arrow_back"))
+                    .child("Versions")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.edit_rust_page(|page| page.picking = false, cx)
+                    }))
+            } else {
+                let source = PackSource::Index { id, version: version.version.clone() };
+                material_button("java-rust-page-install", ButtonVariant::Filled)
+                    .icon(button_icon(if can_install { "download" } else { "block" }))
+                    .child(if is_pack { "Install into a group…" } else { "Install into instance" })
+                    .when(!can_install, |b| b.disabled(true))
+                    .on_click(cx.listener(move |this, _, _, cx| match is_pack {
+                        true => this.open_rust_pack(source.clone(), cx),
+                        false => this.edit_rust_page(
+                            |page| {
+                                page.picking = true;
+                                page.error = None;
+                            },
+                            cx,
+                        ),
+                    }))
+            };
+            let view = cx.entity().downgrade();
+            let dialog = MaterialDialog::new("java-rust-page")
+                .size(DialogSize::Large)
+                .width(720.0)
+                .headline(project.name.clone())
+                .close_button("Close")
+                .content(scrolling("java-rust-page-scroll", room, content))
+                .action(
+                    material_button("java-rust-page-close", ButtonVariant::Text)
+                        .child("Close")
+                        .on_click(cx.listener(|this, _, _, cx| this.close_rust_page(cx))),
+                )
+                .action(main)
+                .on_dismiss(move |_window, cx| {
+                    let _ = view.update(cx, |this, cx| this.close_rust_page(cx));
+                });
+            // The popup's rect is recorded whenever it is laid out: its size
+            // from the first frame of a travel, its whole rect at rest.
+            tracked_surface(dialog, "rust-page-surface", rest_bounds)
+        });
         // The scrim is the travel's, like every popup's: it deepens as the
         // page grows out of its card and lifts as it shrinks back in.
         let (surface, enter, at) = match (resting, origin) {

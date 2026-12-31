@@ -23,7 +23,10 @@ use std::sync::{Arc, Mutex};
 use super::*;
 use crate::launcher::java::assets::ProgressHandle;
 use crate::launcher::java::launch::{self, LaunchProfile, LAUNCHER_ICON_PRESETS};
-use super::dialogs::{dialog_rest_rect, install_travel, tracked_surface, RestingBounds};
+use super::dialogs::{
+    dialog_rest_rect, install_travel, travel_fit_scale, travel_scaled, tracked_surface,
+    RestingBounds,
+};
 use super::preparing::fading;
 use super::update_popup::PopupMotion;
 
@@ -1438,15 +1441,12 @@ impl JavaClientView {
         .detach();
     }
 
-    /// The visual editor: one row per key of `<instancename>.json` —
-    /// ICON, NAME, CLIENT_JAR_FILE, INDEX, LWJGL, LOG. Every path field
-    /// has its own Browse…; the icon offers the four launcher presets
-    /// and a custom file.
-    pub(super) fn render_profile_editor(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    /// The visual editor's surface, its rect recorded: one row per key of
+    /// `<instancename>.json` — ICON, NAME, CLIENT_JAR_FILE, INDEX, LWJGL,
+    /// LOG. Every path field has its own Browse…; the icon offers the four
+    /// launcher presets and a custom file. Drawn at whatever travel scale
+    /// is in force when it is built.
+    fn profile_editor_surface(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.apply_profile_editor_pending(window, cx);
 
         let view = cx.entity().downgrade();
@@ -1963,7 +1963,16 @@ impl JavaClientView {
         // The dialog's rect is recorded whenever it is laid out: its size
         // from the first frame of a travel, its whole rect at rest.
         let rest_bounds = Arc::clone(&self.profile_editor.rest_bounds);
-        let dialog = tracked_surface(dialog, "java-profile-editor-surface", rest_bounds);
+        tracked_surface(dialog, "java-profile-editor-surface", rest_bounds)
+    }
+
+    /// The profile editor's layer: the plain dialog at rest, the window
+    /// that carries it while it travels.
+    pub(super) fn render_profile_editor(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         // At rest the dialog is the plain layer's. Otherwise it is seen
         // through the window between the chevron's rect and its own, placed
         // by the spring's raw value (it grows a touch past the dialog as it
@@ -1977,6 +1986,22 @@ impl JavaClientView {
         let u = self.profile_editor.motion.at(self.now_ms());
         let resting =
             !self.profile_editor.motion.closing && self.profile_editor.motion.is_settled();
+        // Carried, the dialog is drawn at the scale that fits the window:
+        // built under the same scale, its design pixels and all.
+        let s = match (resting, self.profile_editor.origin) {
+            (false, Some(origin)) => {
+                let recorded = self
+                    .profile_editor
+                    .rest_bounds
+                    .lock()
+                    .ok()
+                    .and_then(|rest| *rest);
+                let to = dialog_rest_rect(window, 720.0, recorded);
+                Some(travel_fit_scale(origin, to, u))
+            }
+            _ => None,
+        };
+        let dialog = travel_scaled(s, || self.profile_editor_surface(window, cx));
         let (surface, enter, at) = match (resting, self.profile_editor.origin) {
             (true, _) => (dialog, true, 1.0),
             (false, None) => (fading(dialog, u), true, u),

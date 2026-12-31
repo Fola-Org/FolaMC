@@ -2540,15 +2540,27 @@ pub(crate) fn stops_presses(el: Div) -> Div {
 ///   popup's surface at `u = 1`. At either end the window *is* that
 ///   rectangle, in its place, its corner and its colour, so the hand-over
 ///   to the real control (or the real popup) has no seam.
-/// - The popup's content is **carried by the window**. It is laid out once,
-///   at its final size, and anchored to the side of the window that faces
-///   the origin (top, bottom, left, right — or centred where the origin
-///   sits on the popup's axis), so the part of the popup nearest the
+/// - The popup's content is **carried by the window, at the window's own
+///   size**. It is laid out under a rem (and a travel scale for its design
+///   pixels) that makes it exactly as big as the window allows — the
+///   smaller of the window's width over the popup's and its height over
+///   the popup's ([`fit_scale`]) — so the whole popup is always inside the
+///   window, small at first and growing with it, never a corner of a
+///   full-size popup cut off by the window's edge (the boxed fragments the
+///   owner saw on every travel). It is anchored to the side of the window
+///   that faces the origin (top, bottom, left, right — or centred where the
+///   origin sits on the popup's axis), so the part of the popup nearest the
 ///   origin is what the window shows first and the content slides into its
 ///   place with the window. It fades in over the first third of the travel
 ///   and out over the last third, so it is visible for most of the way:
 ///   the window is never an empty rectangle while it is big enough to
-///   read.
+///   read. At rest the scale is 1 and the content is the popup itself; on
+///   the bounce past `to` it grows a touch with the window and back.
+/// - The window **never lands past its origin**. The spring that closes a
+///   popup overshoots below 0, and the window used to follow it there as a
+///   sliver displaced from the control — a small box stuck beside the
+///   button it should have sunk into. At 0 and below, the window is the
+///   origin exactly ([`window_at`]).
 /// - Optionally the **origin's own content** (`back`) is drawn at the
 ///   origin's place inside the window, shown while the window returns to
 ///   the origin: the Icon editor shrinking into the icon shows the icon
@@ -2575,14 +2587,15 @@ pub(crate) fn container_transform(travel: Travel) -> AnyElement {
     let rect = window_at(from, to, radius_from, radius_to, u);
     let (x, y, w, h, radius) = (rect.x, rect.y, rect.w, rect.h, rect.radius);
     let (anchor_x, anchor_y) = anchor(from, to);
-    // The carried content: at its final size, placed on the window's
-    // anchored side. Before `to` the window is smaller than the content,
-    // so the offset is negative on the far side and the window clips that
-    // side; past `to` (the bounce) it is positive and the window shows a
+    // The carried content, at the scale that fits the window: placed on
+    // the window's anchored side at the size it has under that scale. The
+    // window is never smaller than it, so nothing of it is cut; past `to`
+    // (the bounce) it is a touch smaller than the window, which shows a
     // margin of its own colour on the anchored side.
+    let s = fit_scale(&rect, to);
     let (content_left, content_top) = (
-        (w - f32::from(to.size.width)) * anchor_x,
-        (h - f32::from(to.size.height)) * anchor_y,
+        (w - f32::from(to.size.width) * s) * anchor_x,
+        (h - f32::from(to.size.height) * s) * anchor_y,
     );
     let t = u.clamp(0.0, 1.0);
     stops_presses(div())
@@ -2595,9 +2608,6 @@ pub(crate) fn container_transform(travel: Travel) -> AnyElement {
         .overflow_hidden()
         .debug_selector(|| "dialog-reveal".into())
         .bg(mix(ink_from, ink_to, t))
-        // The popup's edge belongs to the popup: none of it at the origin.
-        .border_1()
-        .border_color(color(ColorRole::OUTLINE_VARIANT).opacity(t))
         .when_some(back, |window, back| {
             let Back { bounds, content } = back;
             window.child(
@@ -2623,10 +2633,8 @@ pub(crate) fn container_transform(travel: Travel) -> AnyElement {
                 .absolute()
                 .left(px(content_left))
                 .top(px(content_top))
-                .w(to.size.width)
-                .h(to.size.height)
                 .opacity(content_opacity(u))
-                .child(content),
+                .child(Scaled { scale: s, child: content }),
         )
         // The corners, over what the window carries: a kit dialog or menu
         // paints its own surface, and the clip above is a rectangle, so
@@ -2637,6 +2645,102 @@ pub(crate) fn container_transform(travel: Travel) -> AnyElement {
             window.child(corners)
         })
         .into_any_element()
+}
+
+/// A popup drawn at `scale` of the launcher: everything in it measured in
+/// rems — the kit's components, type, padding, corners — is laid out and
+/// painted under a rem that much of the window's, and everything FolaMC
+/// measures in design pixels ([`sx`]) is read under the same travel scale.
+/// GPUI resolves a rem at the moment an element is laid out, rendered or
+/// painted, so the whole subtree follows as one piece, whatever built it.
+pub(crate) struct Scaled {
+    scale: f32,
+    child: AnyElement,
+}
+
+/// Draw with the window's rem and the travel scale at `scale` of their
+/// own, and both back as they were when the draw is done.
+fn under_scale<R>(
+    scale: f32,
+    window: &mut Window,
+    cx: &mut App,
+    draw: impl FnOnce(&mut Window, &mut App) -> R,
+) -> R {
+    let rem = window.rem_size();
+    let scaled = px(f32::from(rem) * scale);
+    // The rem goes on the window's stack rather than in its place: a draw
+    // deferred from elsewhere restores its own rem the same way, and a rem
+    // set in the window's place would be hidden under it.
+    window.with_rem_size(Some(scaled), |window| {
+        folamc_ui_kit::scale::with_travel_scale(scale, || draw(window, cx))
+    })
+}
+
+impl Element for Scaled {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let scale = self.scale;
+        let layout = under_scale(scale, window, cx, |window, cx| self.child.request_layout(window, cx));
+        (layout, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let scale = self.scale;
+        under_scale(scale, window, cx, |window, cx| self.child.prepaint(window, cx));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let scale = self.scale;
+        under_scale(scale, window, cx, |window, cx| self.child.paint(window, cx));
+    }
+}
+
+/// How much of its own size the popup fits in a window of `window`: the
+/// smaller of the window's width over the popup's and its height over the
+/// popup's, so at that scale the popup is inside the window on both axes.
+/// Whole (1.0) when the window is the popup, near nothing when it is still
+/// the control, and never past a quarter over on the bounce — a popup
+/// stretched further than that reads as a blur, not as the popup. A popup
+/// with no size on an axis is taken as fitting on it: there is nothing to
+/// divide by.
+pub(crate) fn fit_scale(window: &WindowAt, to: Bounds<Pixels>) -> f32 {
+    let fits = |window: f32, popup: f32| if popup > 0.0 { window / popup } else { 1.0 };
+    fits(window.w, f32::from(to.size.width))
+        .min(fits(window.h, f32::from(to.size.height)))
+        .clamp(0.05, 1.25)
 }
 
 /// The four wedges between a rectangle's square corners and its rounded
@@ -2768,8 +2872,12 @@ impl Travel {
 
 /// The window's rectangle at `u`: each edge and the corner are
 /// `a + (b - a) · u`, so a raw spring value past 1 grows it past `to` (the
-/// bounce) and one below 0 shrinks it past `from`. Width, height and
-/// corner never go negative.
+/// bounce). Below 0 the window is `from` exactly: the spring that returns a
+/// popup to its control overshoots past it (`M3Motion::depart`), and a
+/// window that followed — its place extrapolated on beyond the control
+/// while its size stopped at nothing — landed as a sliver displaced from
+/// the control instead of sinking into it. Width, height and corner never
+/// go negative.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct WindowAt {
     pub x: f32,
@@ -2786,6 +2894,15 @@ pub(crate) fn window_at(
     radius_to: f32,
     u: f32,
 ) -> WindowAt {
+    if u <= 0.0 {
+        return WindowAt {
+            x: f32::from(from.origin.x),
+            y: f32::from(from.origin.y),
+            w: f32::from(from.size.width),
+            h: f32::from(from.size.height),
+            radius: radius_from.max(0.0),
+        };
+    }
     let between = |a: f32, b: f32| a + (b - a) * u;
     WindowAt {
         x: between(f32::from(from.origin.x), f32::from(to.origin.x)),
@@ -4473,7 +4590,9 @@ mod reveal_tests {
 #[cfg(test)]
 mod travel_tests {
     // No `use super::*` — see version.rs for why.
-    use super::{anchor, back_opacity, content_opacity, mix, travel_shade, window_at};
+    use super::{
+        WindowAt, anchor, back_opacity, content_opacity, fit_scale, mix, travel_shade, window_at,
+    };
     use gpui_kit::{point, px, size, Bounds, Pixels, Rgba};
 
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
@@ -4534,9 +4653,61 @@ mod travel_tests {
             "the bounce grows past the popup: {:?}",
             past
         );
-        // Below 0 nothing goes negative.
+        // Below 0 the window is the origin, whole: the way back overshoots
+        // past it, and it never lands beyond the control it returns to.
         let under = window_at(pill, popup, 18.0, 28.0, -1.0);
-        assert_eq!((under.w, under.h, under.radius), (0.0, 0.0, 0.0));
+        assert_eq!(
+            (under.x, under.y, under.w, under.h, under.radius),
+            (500.0, 20.0, 200.0, 40.0, 18.0)
+        );
+    }
+
+    /// A close overshoots past the control (`M3Motion::depart`). The window
+    /// used to follow the spring below 0 — its place extrapolated on, its
+    /// size stopped at nothing — and landed as a sliver beside the button
+    /// it should have sunk into. At or below 0 it is the control.
+    #[test]
+    fn the_window_never_lands_past_its_origin() {
+        let (button, dialog) = (
+            rect(900.0, 640.0, 96.0, 40.0),
+            rect(280.0, 180.0, 560.0, 420.0),
+        );
+        let home = window_at(button, dialog, 20.0, 28.0, 0.0);
+        assert_eq!(home, window_at(button, dialog, 20.0, 28.0, -0.2));
+        assert_eq!(home, window_at(button, dialog, 20.0, 28.0, -0.07));
+        assert_eq!(
+            (home.x, home.y, home.w, home.h),
+            (900.0, 640.0, 96.0, 40.0),
+            "the control's own rect"
+        );
+        // Just past 0 the window has left the control, on its way.
+        let gone = window_at(button, dialog, 20.0, 28.0, 0.05);
+        assert!(gone.x < 900.0 && gone.w > 96.0, "{gone:?}");
+    }
+
+    /// The content fits the window: the scale is whole when the window is
+    /// the popup, the window's share of the popup below that, never nothing
+    /// and never more than a quarter past whole.
+    #[test]
+    fn the_carried_content_fits_the_window() {
+        let popup = rect(280.0, 180.0, 560.0, 420.0);
+        assert_eq!(fit_scale(&window_at(popup, popup, 0.0, 28.0, 1.0), popup), 1.0);
+        let window = |w: f32, h: f32| WindowAt { x: 0.0, y: 0.0, w, h, radius: 0.0 };
+        // Half the popup's size on both axes: half the popup.
+        assert!((fit_scale(&window(280.0, 210.0), popup) - 0.5).abs() < 1e-6);
+        // The narrower axis decides: the popup's height, half its width.
+        assert!((fit_scale(&window(280.0, 420.0), popup) - 0.5).abs() < 1e-6);
+        // The bounce grows the window past the popup; the content follows
+        // it a touch, and no further than a quarter over.
+        assert!((fit_scale(&window(616.0, 462.0), popup) - 1.1).abs() < 1e-5);
+        assert_eq!(fit_scale(&window(1000.0, 1000.0), popup), 1.25);
+        // The control is a dot against the popup: the content is that
+        // small, and never nothing.
+        let dot = window_at(rect(900.0, 640.0, 96.0, 40.0), popup, 0.0, 28.0, 0.0);
+        assert!((fit_scale(&dot, popup) - 40.0 / 420.0).abs() < 1e-6);
+        assert_eq!(fit_scale(&window(0.0, 0.0), popup), 0.05);
+        // A popup with no size on an axis is taken as fitting on it.
+        assert!((fit_scale(&window(280.0, 420.0), rect(0.0, 0.0, 0.0, 420.0)) - 1.0).abs() < 1e-6);
     }
 
     /// The content is anchored to the side the origin is on, and centred

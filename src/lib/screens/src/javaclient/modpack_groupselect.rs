@@ -16,7 +16,7 @@
 use crate::scale::sx;
 use gpui_kit::component::input::InputState;
 
-use super::dialogs::{resting_rect, 
+use super::dialogs::{resting_rect, travel_fit_scale, travel_scaled, 
     hover_text_button, stagger_in, status_line, tracked_surface, CreatePage, DIALOG_CORNER,
 };
 use super::preparing::{container_transform, unseen, Travel};
@@ -345,12 +345,10 @@ impl JavaClientView {
 
     /// The Instance Group Select dialog (§3.1): every existing group, the
     /// always-present **No group**, and **Create new group** — the
-    /// selected destination is clearly marked before confirming.
-    pub(super) fn render_modpack_groupselect(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    /// selected destination is clearly marked before confirming. Its
+    /// surface, its rect recorded; drawn at whatever travel scale is in
+    /// force when it is built ([`Self::render_modpack_groupselect`]).
+    fn destination_surface(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let view = cx.entity().downgrade();
         let groups = self.group_folders();
         let selected = self.dialogs.group_select.group.clone();
@@ -528,34 +526,52 @@ impl JavaClientView {
         // while the window carries it is not its resting one, so the window
         // travels to that size where the plain layer centres it
         // (`resting_rect`), never to the rect a travel laid it at.
-        let picker = tracked_surface(
-            dialog,
-            "destination-surface",
-            Arc::clone(&self.dialogs.destination_bounds),
-        );
-        // This is the Create instance dialog's window in its other shape.
-        // At rest the picker is the plain layer's; while the spring runs the
-        // window carries it between the Create dialog's rect and its own,
-        // placed by the spring's raw value (it grows a touch past the
-        // picker as it lands, and a touch inside the Create dialog on the
-        // way back). While the Create instance dialog is on screen, the
-        // window carries that dialog too, at its own rect (`back`): shown
-        // again as the window shrinks into it, so its fields are back well
-        // before the window arrives, and gone once the window has left it —
-        // the picker's content cross-fades with it inside the one window.
-        // The dialog's own layer draws nothing of it meanwhile (the same
-        // ids twice in a frame), only the scrim. On the first opening the
-        // picker has never been laid out: that frame lays it out where the
-        // plain layer puts it, unseen, and records where it rests; the
-        // window runs from the next frame.
-        let u = self.dialogs.group_select.t.value;
-        let (create, rest) = (
-            self.dialogs.create_dialog_bounds.lock().ok().and_then(|b| *b),
-            self.dialogs.destination_bounds.lock().ok().and_then(|b| *b),
-        );
-        let resting = !self.dialogs.group_select.closing && self.dialogs.group_select.t.is_settled();
+        tracked_surface(dialog, "destination-surface", Arc::clone(&self.dialogs.destination_bounds))
+    }
+
+    /// The Instance Group Select dialog's layer: at rest the picker is the
+    /// plain layer's; while the spring runs the window carries it between
+    /// the Create dialog's rect and its own, placed by the spring's raw
+    /// value (it grows a touch past the picker as it lands, and a touch
+    /// inside the Create dialog on the way back). While the Create instance
+    /// dialog is on screen, the window carries that dialog too, at its own
+    /// rect (`back`): shown again as the window shrinks into it, so its
+    /// fields are back well before the window arrives, and gone once the
+    /// window has left it — the picker's content cross-fades with it inside
+    /// the one window. The dialog's own layer draws nothing of it meanwhile
+    /// (the same ids twice in a frame), only the scrim. On the first opening
+    /// the picker has never been laid out: that frame lays it out where the
+    /// plain layer puts it, unseen, and records where it rests; the window
+    /// runs from the next frame. Carried, the picker is drawn at the scale
+    /// that fits the window — built under the same scale, its design pixels
+    /// and all.
+    pub(super) fn render_modpack_groupselect(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        // Carried, the picker is drawn at the scale that fits the window.
+        let (u, create, rest, resting) = {
+            let select = &self.dialogs.group_select;
+            (
+                select.t.value,
+                self.dialogs.create_dialog_bounds.lock().ok().and_then(|b| *b),
+                self.dialogs.destination_bounds.lock().ok().and_then(|b| *b),
+                !select.closing && select.t.is_settled(),
+            )
+        };
+        let s = match (resting, create, rest) {
+            (false, Some(create), Some(recorded)) => {
+                let rest = resting_rect(recorded.size, window.viewport_size());
+                Some(travel_fit_scale(create, rest, u))
+            }
+            _ => None,
+        };
+        let picker = travel_scaled(s, || self.destination_surface(window, cx));
         let (surface, enter) = match (resting, create, rest) {
             (true, _, _) | (false, None, _) => (picker, true),
+            // The frame before a travel: laid out where the plain layer
+            // puts it, unseen, under no scrim yet.
             (false, Some(_), None) => (unseen(picker), false),
             (false, Some(create), Some(recorded)) => {
                 let rest = resting_rect(recorded.size, window.viewport_size());

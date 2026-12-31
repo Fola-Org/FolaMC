@@ -639,7 +639,7 @@ mod tests {
     }
 
     /// The window's corner is the trigger's at the start and the menu's at
-    /// the end, between on the way, and never negative past the trigger.
+    /// the end, between on the way, and the trigger's again past it.
     #[test]
     fn the_window_keeps_a_round_corner_all_the_way() {
         let trigger = Bounds::new(point(px(100.0), px(200.0)), size(px(48.0), px(40.0)));
@@ -647,8 +647,10 @@ mod tests {
         assert_eq!(window_corner(trigger, MENU_CORNER, 0.0), 20.0);
         assert_eq!(window_corner(trigger, MENU_CORNER, 1.0), MENU_CORNER);
         assert_eq!(window_corner(trigger, MENU_CORNER, 0.5), 18.0);
+        // The close overshoots past the trigger: the window stays the
+        // trigger, corner and all, never a sliver beyond it.
         let sliver = Bounds::new(point(px(0.0), px(0.0)), size(px(4.0), px(4.0)));
-        assert_eq!(window_corner(sliver, MENU_CORNER, -0.2), 0.0);
+        assert_eq!(window_corner(sliver, MENU_CORNER, -0.2), 2.0);
     }
 
     #[test]
