@@ -18,7 +18,7 @@
 //! shimmer before the first byte lands, and the kit's SlideUp entrance.
 
 use crate::scale::sx;
-use super::dialogs::{DIALOG_CORNER, resting_rect};
+use super::dialogs::{DIALOG_CORNER, Face, resting_rect};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -1068,14 +1068,16 @@ impl JavaClientView {
                             )),
                     ),
             )
-            .child(
+            // The button records where it rests: the dialog grows out of it.
+            .child(self.travel_trigger(
+                CREATE_GROUP,
                 material_button("java-instances-create-group", ButtonVariant::Tonal)
                     .icon(button_icon("create_new_folder"))
                     .child("Create group")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.open_create_group_dialog(cx);
                     })),
-            );
+            ));
 
         // ── Sections: one per group, then the groupless tiles ──
         let mut sections: Vec<AnyElement> = Vec::new();
@@ -2089,7 +2091,9 @@ impl JavaClientView {
         self.save_layout(&lay);
         self.instances_layout = lay;
         self.refresh_instances();
+        // The group is made: the dialog leaves at once.
         self.create_group_open = false;
+        self.travel_drop(CREATE_GROUP);
         self.set_notice(
             format!("Group {name} created — hold a tile and drag it in"),
             false,
@@ -3551,10 +3555,36 @@ pub(super) fn provider_label(provider: &str) -> &'static str {
 
 // ─── Group dialogs (create + Edit Group List with drag banners) ────────────
 
+/// The Create group dialog's site on the travel registry.
+const CREATE_GROUP: &str = "java-create-group-dialog";
+
 impl JavaClientView {
     pub(super) fn open_create_group_dialog(&mut self, cx: &mut Context<Self>) {
         self.create_group_open = true;
-        cx.notify();
+        // Out of the Create group button: its tonal pill is the window's
+        // start, and its face is what the window shows on the way back.
+        self.travel_open(
+            CREATE_GROUP,
+            20.0,
+            ColorRole::SECONDARY_CONTAINER,
+            Some(Face::Button {
+                id: "java-instances-create-group-face",
+                variant: ButtonVariant::Tonal,
+                size: ButtonSize::Small,
+                icon: Some("create_new_folder"),
+                trailing: false,
+                label: "Create group".into(),
+                chip: None,
+            }),
+            cx,
+        );
+    }
+
+    /// Cancel, Escape, the close icon or the scrim: the dialog shrinks back
+    /// into the Create group button.
+    pub(super) fn close_create_group_dialog(&mut self, cx: &mut Context<Self>) {
+        self.create_group_open = false;
+        self.travel_close(CREATE_GROUP, cx);
     }
 
     pub(super) fn render_create_group_dialog(
@@ -3590,8 +3620,7 @@ impl JavaClientView {
                 material_button("java-create-group-cancel", ButtonVariant::Text)
                     .child("Cancel")
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.create_group_open = false;
-                        cx.notify();
+                        this.close_create_group_dialog(cx);
                     })),
             )
             .action(
@@ -3605,21 +3634,23 @@ impl JavaClientView {
             .on_dismiss({
                 let view = view.clone();
                 move |_window, cx| {
-                    let _ = view.update(cx, |this, cx| {
-                        this.create_group_open = false;
-                        cx.notify();
-                    });
+                    let _ = view.update(cx, |this, cx| this.close_create_group_dialog(cx));
                 }
             });
-        // FolaMC's dialog layer: centered + the scrim fade / surface rise
-        // the kit modal never played (mounted already-open). See
-        // `dialog_layer`.
-        self.dialog_layer(
-            "java-create-group-dialog",
-            surface,
+        // The dialog grows out of the Create group button and shrinks back
+        // into it; the scrim travels with it. While the window travels, a
+        // press on the scrim changes nothing.
+        self.travel_layer(
+            CREATE_GROUP,
+            self.now_ms(),
+            window,
+            440.0,
+            surface.into_any_element(),
             |this, cx| {
-                this.create_group_open = false;
-                cx.notify();
+                if !this.create_group_open {
+                    return;
+                }
+                this.close_create_group_dialog(cx);
             },
             cx,
         )
@@ -4027,7 +4058,7 @@ impl JavaClientView {
         } else {
             div().into_any_element()
         };
-        let create_group = if self.create_group_open {
+        let create_group = if self.create_group_open || self.travel_mounted(CREATE_GROUP) {
             self.render_create_group_dialog(window, cx)
                 .into_any_element()
         } else {

@@ -176,6 +176,7 @@ impl JavaClientView {
         self.open_tile_menu_slug = None;
         self.open_group_menu_id = None;
         self.create_group_open = false;
+        self.travel_drop("java-create-group-dialog");
         self.close_create_dialog(cx);
         self.dialogs.import_open = false;
         self.gallery = Self::new_gallery(engine, cx);
