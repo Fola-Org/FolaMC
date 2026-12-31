@@ -4659,7 +4659,13 @@ mod reduce_motion_tests {
     /// A popup going home moves on its first frame. A spring leaving rest
     /// has moved 4 % after one frame and 30 % after 50 ms; sent with
     /// `depart` it has moved about a sixth and a half, and lands sooner —
-    /// with the same small bounce past the control, not a lurch.
+    /// with the same small bounce past the control, not a lurch. It comes
+    /// to rest at about 565 ms (sampled every millisecond): the bounce is
+    /// over by 180 ms, but the bouncy spring's tail is still 0.55 % from
+    /// home and moving at 1.8 % of the way per second at 400 ms, well
+    /// outside `sample`'s rest thresholds (0.08 % and 0.8 % per second), so
+    /// the test samples on past that to a bound the spring must rest
+    /// within.
     #[test]
     fn the_way_back_starts_at_once() {
         set_reduce_motion(false);
@@ -4674,11 +4680,18 @@ mod reduce_motion_tests {
         assert!(pushed_50 < 0.5 && pushed_50 > 0.4, "with the start: {pushed_50}");
         // Home sooner, and past it only a little.
         let mut lowest = 1.0f32;
-        for t in 60..400 {
+        let mut rested_at = None;
+        for t in 60..=1_000 {
             lowest = lowest.min(pushed.sample(f64::from(t)));
+            if pushed.is_settled() {
+                rested_at = Some(t);
+                break;
+            }
         }
         assert!(lowest < -0.05 && lowest > -0.12, "the bounce past the control: {lowest}");
-        assert!(pushed.is_settled(), "and it comes to rest");
+        let rested_at = rested_at.expect("and it comes to rest");
+        assert!(rested_at <= 700, "and it comes to rest: {rested_at} ms");
+        assert_eq!(pushed.sample(5_000.0), 0.0, "and it stays at home");
         // Reduced motion: at the target on the spot, as everywhere.
         set_reduce_motion(true);
         let mut still = M3Motion::bouncy(1.0, 0.0);

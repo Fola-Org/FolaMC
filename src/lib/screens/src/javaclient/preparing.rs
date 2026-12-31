@@ -672,8 +672,11 @@ impl PreparingState {
         }
     }
 
-    /// Where the window is between the dialog (0) and the pill (1): the
-    /// same number both ways, so the sink is the rise run backwards.
+    /// Where the window is between the pill (0) and the dialog (1): the `u`
+    /// of `Travel::new(pill, rest)` and the `at` of the dialog layer's
+    /// scrim. The spring's own value runs the other way — 0 at the dialog,
+    /// 1 at the pill — and this is its complement, the same number both
+    /// ways, so the sink is the rise run backwards.
     pub(super) fn travel(&self) -> f32 {
         1.0 - self.phase_t.value
     }
@@ -4731,44 +4734,55 @@ mod preparing_phase_tests {
     use super::{PreparePhase, PreparingState};
     use crate::javaclient::set_reduce_motion;
 
-    fn settled_travel_to_pill(state: &mut PreparingState) {
+    /// Sample `state` on 16 ms frames for two seconds from `from_ms`, by
+    /// which either travel is at rest. The spring is analytical, so a frame
+    /// sampled twice is not moved twice.
+    fn settled_travel(state: &mut PreparingState, from_ms: f64) {
         for t in 0..120 {
-            state.settle(1_000.0 + f64::from(t) * 16.0);
+            state.settle(from_ms + f64::from(t) * 16.0);
         }
     }
 
     /// "Download in background" sinks a running flow's dialog into the
     /// pill: it stays mounted while it travels and is gone once it has
     /// landed; a click on the pill brings it back out the same way; a flow
-    /// that has stopped leaves at once.
+    /// that has stopped leaves at once. The sink leaves with a push
+    /// (`M3Motion::depart`): its first frame already covers a sixth of the
+    /// way, where a spring easing out of rest covers 4 % — moving at once,
+    /// not in a lurch.
     #[test]
     fn the_dialog_sinks_into_the_pill_and_rises_out_of_it() {
         set_reduce_motion(false);
         let mut state = PreparingState::new();
         state.reset(super::PrepareFlow::Vanilla, None, "1.21".into(), String::new());
         assert!(state.open && state.phase == PreparePhase::Open);
+        assert_eq!(state.travel(), 1.0, "at rest the window is the dialog's");
 
         state.sink(1_000.0);
         assert!(state.open, "mounted while it sinks");
         assert_eq!(state.phase, PreparePhase::Sinking);
         assert!(state.settle(1_016.0), "travelling on the first frame");
-        assert!(state.travel() > 0.1, "leaves the dialog at once: {}", state.travel());
-        assert!(state.travel() < 0.3, "and not in a lurch: {}", state.travel());
-        settled_travel_to_pill(&mut state);
+        // `travel()` is 0 at the pill and 1 at the dialog, so the way gone
+        // from the dialog is its complement.
+        let gone = 1.0 - state.travel();
+        assert!(gone > 0.1, "leaves the dialog at once: {}", gone);
+        assert!(gone < 0.3, "and not in a lurch: {}", gone);
+        settled_travel(&mut state, 1_000.0);
         assert_eq!(state.phase, PreparePhase::Background);
         assert!(!state.open, "gone once it is in the pill");
-        assert!((state.travel() - 1.0).abs() < 0.001, "at the pill");
+        assert!(state.travel().abs() < 0.001, "at the pill: {}", state.travel());
 
-        // A second sink while it is already sinking starts nothing new.
+        // A second sink while it is already in the pill starts nothing new.
         state.sink(3_000.0);
         assert_eq!(state.phase, PreparePhase::Background);
 
         state.rise(3_000.0);
         assert!(state.open && state.phase == PreparePhase::Rising);
-        settled_travel_to_pill(&mut state);
+        assert!(state.settle(3_016.0), "travelling on the first frame");
+        settled_travel(&mut state, 3_000.0);
         assert_eq!(state.phase, PreparePhase::Open);
         assert!(state.open, "back at rest, mounted");
-        assert!((state.travel() - 0.0).abs() < 0.001, "at the dialog again");
+        assert!((state.travel() - 1.0).abs() < 0.001, "at the dialog again");
 
         state.leave();
         assert!(!state.open && state.phase == PreparePhase::Background);
