@@ -400,6 +400,8 @@ fn suck_layer(
                 // window is that colour at rest, so there is no seam where
                 // the menu's rounded groups end and the window begins.
                 .ink(menu.origin.ink, menu_surface())
+                // The layer paints the menu's own shadow beside the window.
+                .elevation(elevation::level0())
                 .at(u),
         ))
         .into_any_element()

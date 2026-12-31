@@ -2560,6 +2560,18 @@ pub(crate) fn stops_presses(el: Div) -> Div {
 ///   again before the window has arrived, and the destination picker
 ///   shrinking into Create instance shows Create instance's fields on the
 ///   way. It is a picture of the origin, and takes no press.
+/// - The **window carries the popup's shadow** — the shadow the popup
+///   rests in (`Travel::elevation`, the kit dialog's level 3 unless the
+///   popup says otherwise), painted under the window and coming in with
+///   the popup's content ([`window_shadow`]). An element's own shadow is
+///   painted before its own clip, so the window's `overflow_hidden` does
+///   not cut it. A popup that rests flat, or brings its own shadow (the
+///   menu layer's), gives `elevation::level0()`.
+/// - The carried popup is **clipped to its own rectangle** (`dialog-carried`,
+///   the popup's size and corner). The kit dialog paints its own level-3
+///   shadow, and at the bounce the window is larger than the dialog:
+///   unclipped, that shadow painted in the window's margin and the morph
+///   read as two pages. Inside the clip the dialog's own surface covers it.
 ///
 /// The sheet over the carried content while it is not fully shown: the
 /// window's last child, so it is painted over the content and heard
@@ -2585,7 +2597,7 @@ pub(crate) fn container_transform(travel: Travel) -> AnyElement {
         radius_to,
         ink_from,
         ink_to,
-        elevation: _,
+        elevation,
         u,
         content,
         back,
@@ -2613,6 +2625,9 @@ pub(crate) fn container_transform(travel: Travel) -> AnyElement {
         .overflow_hidden()
         .debug_selector(|| "dialog-reveal".into())
         .bg(mix(ink_from, ink_to, t))
+        .when(!elevation.is_empty(), |window| {
+            window.shadow(window_shadow(&elevation, u))
+        })
         .when_some(back, |window, back| {
             let Back { bounds, content } = back;
             window.child(
@@ -2640,6 +2655,11 @@ pub(crate) fn container_transform(travel: Travel) -> AnyElement {
                 .top(px(content_top))
                 .w(to.size.width)
                 .h(to.size.height)
+                // The popup's own rectangle, and nothing outside it: the
+                // kit dialog's own shadow ends here, inside the window.
+                .rounded(px(radius_to))
+                .overflow_hidden()
+                .debug_selector(|| "dialog-carried".into())
                 .opacity(content_opacity(u))
                 .child(content),
         )
@@ -2801,6 +2821,26 @@ pub(crate) fn window_at(
 /// moves.
 pub(crate) fn content_opacity(u: f32) -> f32 {
     ((u - 0.96) / 0.04).clamp(0.0, 1.0)
+}
+
+/// The shadow the window paints under the popup it carries: the popup's
+/// own resting shadow (`elevation`, the kit dialog's level 3 unless the
+/// popup says otherwise), its alpha following [`content_opacity`] — none
+/// until the window has all but landed, all of it at rest — so the shadow
+/// arrives with the popup's content and leaves with it, and at rest is the
+/// popup's own: the hand-over to the plain popup has no seam. A raw spring
+/// value past either end stays on that end. An empty `elevation` is a popup
+/// that rests flat, or brings its own shadow: none is painted.
+pub(crate) fn window_shadow(elevation: &[BoxShadow], u: f32) -> Vec<BoxShadow> {
+    let shown = content_opacity(u);
+    elevation
+        .iter()
+        .map(|layer| {
+            let mut layer = layer.clone();
+            layer.color.a *= shown;
+            layer
+        })
+        .collect()
 }
 
 /// How much of the origin's content shows at `u`: all of it below 0.6,
@@ -4468,7 +4508,8 @@ mod reveal_tests {
 #[cfg(test)]
 mod travel_tests {
     // No `use super::*` — see version.rs for why.
-    use super::{Travel, anchor, back_opacity, content_opacity, dialog_surface, mix, travel_shade, window_at};
+    use super::{Travel, anchor, back_opacity, content_opacity, dialog_surface, mix, travel_shade, window_at, window_shadow};
+    use gpui_kit_material::tokens::elevation;
     use gpui_kit::{Bounds, IntoElement, Pixels, Rgba, div, point, px, size};
 
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
@@ -4608,6 +4649,38 @@ mod travel_tests {
         assert_eq!(flat.ink_from, ink);
         assert_eq!(flat.ink_to, card, "another surface gives its own colour");
         assert!(flat.elevation.is_empty(), "and the shadow it rests in: a filled card's is none");
+    }
+
+    /// The window paints the popup's shadow — the kit dialog's level 3 —
+    /// and it comes in with the popup's content: none until the window has
+    /// all but landed, all of it at rest, and the bounce changes nothing. A
+    /// popup that rests flat paints none at any point of the way.
+    #[test]
+    fn the_window_carries_the_popup_shadow() {
+        let full = elevation::level3();
+        assert_eq!(full.len(), 2, "the kit dialog's two layers");
+        let alpha = |u: f32| window_shadow(&full, u)[0].color.a;
+        assert_eq!(window_shadow(&full, 0.5).len(), 2, "the layers stay, so nothing pops at either end");
+        assert_eq!(alpha(0.0), 0.0, "the window is still the control");
+        assert_eq!(alpha(0.5), 0.0, "none while the popup's content is hidden");
+        assert_eq!(alpha(0.96), 0.0);
+        let half = alpha(0.98);
+        assert!(half > 0.49 * full[0].color.a && half < 0.51 * full[0].color.a, "{half}");
+        assert_eq!(alpha(1.0), full[0].color.a, "at rest it is the kit dialog's own");
+        assert_eq!(alpha(-0.2), 0.0, "past the control on the bounce: none");
+        assert_eq!(alpha(1.15), full[0].color.a, "past the popup on the bounce: all");
+        let mut last = 0.0;
+        for step in 0..=20 {
+            let at = 0.96 + step as f32 / 500.0;
+            let a = alpha(at);
+            assert!(a >= last, "never less as the window lands: {at} -> {a}");
+            last = a;
+        }
+        let geometry = |shadows: &[gpui_kit::BoxShadow]| {
+            shadows.iter().map(|s| (s.offset.y, s.blur_radius, s.spread_radius)).collect::<Vec<_>>()
+        };
+        assert_eq!(geometry(&window_shadow(&full, 0.5)), geometry(&full), "only the alpha travels");
+        assert!(window_shadow(&elevation::level0(), 1.0).is_empty(), "a flat popup: no shadow at rest");
     }
 }
 

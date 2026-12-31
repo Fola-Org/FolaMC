@@ -469,7 +469,12 @@ impl JavaClientView {
             );
         };
         // The button's corner is the hover pill's; the log's is the card's.
-        let surface = container_transform(Travel::new(button, rest, f32::from(sx(20.0)), 28.0, log).at(u));
+        // The log is a flat surface: the window paints no shadow under it.
+        let surface = container_transform(
+            Travel::new(button, rest, f32::from(sx(20.0)), 28.0, log)
+                .elevation(elevation::level0())
+                .at(u),
+        );
         self.dialog_layer_travel(
             "rust-build-log-fullscreen",
             surface,
