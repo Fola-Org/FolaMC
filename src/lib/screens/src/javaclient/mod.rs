@@ -4294,7 +4294,9 @@ impl Render for JavaClientView {
         } else {
             div().into_any_element()
         };
-        let skin_create_dialog = if self.skin_state.draft.is_some() {
+        let skin_create_dialog = if self.skin_state.draft.is_some()
+            || self.travel_mounted("java-skin-create-dialog")
+        {
             self.render_skin_create_dialog(window, cx)
         } else {
             div().into_any_element()
@@ -4315,18 +4317,24 @@ impl Render for JavaClientView {
         };
         // Confirmation for removing a managed Java from Settings ▸ Java
         // installation. It must paint above the Settings page that opens it.
-        let java_remove_dialog = if self.settings.java_remove_confirm.is_some() {
+        let java_remove_dialog = if self.settings.java_remove_confirm.is_some()
+            || self.travel_mounted("java-set-manager-remove-dialog")
+        {
             self.render_java_remove_dialog(window, cx)
                 .into_any_element()
-        } else if self.settings.rust.asks_to_remove() {
-            self.render_rust_remove_dialog(cx)
+        } else if self.settings.rust.asks_to_remove()
+            || self.travel_mounted("java-set-rust-remove-dialog")
+        {
+            self.render_rust_remove_dialog(window, cx)
         } else {
             div().into_any_element()
         };
         // The "Join the Beta channel?" confirm (Settings ▸ Update — the
         // Get Beta Release switch flipped on). Same layer rule as the
         // remove dialog: it must paint above the Settings page.
-        let beta_confirm_dialog = if self.settings.beta_confirm_open {
+        let beta_confirm_dialog = if self.settings.beta_confirm_open
+            || self.travel_mounted("java-set-beta-confirm-dialog")
+        {
             self.render_beta_confirm_dialog(window, cx)
                 .into_any_element()
         } else {
@@ -4336,7 +4344,9 @@ impl Render for JavaClientView {
         // Release switch flipped off — installing the latest Release
         // over this Beta build is a decision, so it asks). Same layer
         // rule as the join dialog above.
-        let leave_beta_confirm_dialog = if self.settings.leave_beta_confirm_open {
+        let leave_beta_confirm_dialog = if self.settings.leave_beta_confirm_open
+            || self.travel_mounted("java-set-leave-beta-dialog")
+        {
             self.render_leave_beta_confirm_dialog(window, cx)
                 .into_any_element()
         } else {

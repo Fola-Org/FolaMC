@@ -11,6 +11,9 @@ use crate::launcher::saved_skins;
 
 const UPLOAD_AFTER_LABEL: &str = "Upload skin after create";
 
+/// The skin creator's site on the travel registry.
+const SKIN_CREATE: &str = "java-skin-create-dialog";
+
 /// A picked skin that is not saved yet.
 pub(super) struct SkinDraft {
     png: Vec<u8>,
@@ -84,6 +87,10 @@ impl JavaClientView {
                     Some(draft) => {
                         view.skin_state.draft = Some(draft);
                         view.skin_state.set_status(None, false);
+                        // No control to grow out of: the Add skin card that
+                        // asked for the file is the skins page's own, and a
+                        // file dialog came between — the creator fades in.
+                        view.travel_open(SKIN_CREATE, 20.0, ColorRole::SURFACE, None, cx);
                     }
                     None => view.skin_state.set_status(
                         Some("That file is not a Minecraft skin — pick a 64x64 PNG.".into()),
@@ -96,9 +103,14 @@ impl JavaClientView {
         .detach();
     }
 
+    /// Cancel, the close icon, Escape or the scrim: the creator fades out.
+    /// The draft stays until it has left the tree — the dialog shows it on
+    /// the way.
     fn close_skin_create(&mut self, cx: &mut Context<Self>) {
-        self.skin_state.draft = None;
-        cx.notify();
+        if self.travel_closing(SKIN_CREATE) {
+            return;
+        }
+        self.travel_close(SKIN_CREATE, cx);
     }
 
     fn submit_skin_create(&mut self, cx: &mut Context<Self>) {
@@ -117,6 +129,8 @@ impl JavaClientView {
             Ok(skin) => {
                 let upload_after = draft.upload_after;
                 self.skin_state.draft = None;
+                // Saved: the creator leaves at once.
+                self.travel_drop(SKIN_CREATE);
                 self.skin_state.saved.push(skin);
                 let index = self.skin_state.saved.len() - 1;
                 self.skin_state.select(SkinSelection::Saved(index), now);
@@ -158,6 +172,10 @@ impl JavaClientView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // Home again: the creator leaves the tree, and the draft with it.
+        if !self.travel_mounted(SKIN_CREATE) {
+            self.skin_state.draft = None;
+        }
         let input = self.ensure_skin_name_input(window, cx);
         let (yaw, walk_phase) = (self.skin_state.preview_yaw, self.skin_state.walk_phase);
         let Some(draft) = self.skin_state.draft.as_mut() else {
@@ -254,13 +272,11 @@ impl JavaClientView {
                 |el, error| el.child(error),
             );
 
-        MaterialDialog::new("java-skin-create-dialog")
+        let surface = MaterialDialog::new(SKIN_CREATE)
             .size(DialogSize::Medium)
             .width(440.0)
             .headline("Skin Creation")
             .close_button("Close")
-            .animation(DialogAnimation::SlideUp) // popups: allow — still opens the old way; the next round moves it onto the travel
-            .modal(true) // popups: allow — still opens the old way; the next round moves it onto the travel
             .content(dialog_content(body))
             .action(
                 material_button("java-skin-create-cancel", ButtonVariant::Text)
@@ -275,8 +291,18 @@ impl JavaClientView {
             )
             .on_dismiss(move |_window, cx| {
                 let _ = view.update(cx, |this, cx| this.close_skin_create(cx));
-            })
-            .into_any_element()
+            });
+        // The creator fades in and out on the spring (see `pick_skin_file`),
+        // the scrim with it. While it travels, a press on the scrim changes nothing.
+        self.travel_layer(
+            SKIN_CREATE,
+            self.now_ms(),
+            window,
+            440.0,
+            surface.into_any_element(),
+            |this, cx| this.close_skin_create(cx),
+            cx,
+        )
     }
 }
 

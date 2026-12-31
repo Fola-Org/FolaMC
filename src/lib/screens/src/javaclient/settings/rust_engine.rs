@@ -4,6 +4,9 @@ use super::*;
 use crate::launcher::rust::storage::{self, RustStorage, StorageDirs, StoredFolder, StoredKind};
 use folamc_ui_kit::gui::tokens::H_LIST_2LINE;
 
+/// The Remove Rust question's site on the travel registry.
+const RUST_REMOVE: &str = "java-set-rust-remove-dialog";
+
 /// The live state of Settings ▸ Rust engine.
 #[derive(Default)]
 pub(in crate::javaclient) struct RustUi {
@@ -220,6 +223,8 @@ impl JavaClientView {
         let Some(removal) = self.settings.rust.confirm.take() else {
             return;
         };
+        // The removal is under way: the question leaves at once.
+        self.travel_drop(RUST_REMOVE);
         let running = self.busy_rust_instances();
         let label = removal.label();
         let done = format!("Removed {label}.");
@@ -232,15 +237,37 @@ impl JavaClientView {
         id: String,
         removal: Removal,
         cx: &mut Context<Self>,
-    ) -> IconButton {
-        IconButton::new(id, button_icon("delete"), "Remove")
+    ) -> AnyElement {
+        let pressed = id.clone();
+        let pressed_again = pressed.clone();
+        let button = IconButton::new(id, button_icon("delete"), "Remove")
             .button_size(ButtonSize::ExtraSmall)
             .on_click(cx.listener(move |this, _, _, cx| {
                 if this.settings.rust.removing.is_none() {
                     this.settings.rust.confirm = Some(removal.clone());
-                    cx.notify();
+                    // Out of this very Remove button: an icon on the row's
+                    // card, which is what the window starts as.
+                    this.travel_open_keyed(
+                        RUST_REMOVE,
+                        &pressed_again,
+                        16.0,
+                        ColorRole::SURFACE_CONTAINER_HIGHEST,
+                        None,
+                        cx,
+                    );
                 }
-            }))
+            }));
+        keyed_trigger(&self.settings.confirm_buttons, pressed, button)
+    }
+
+    /// Cancel, Escape or the scrim: the question shrinks back into the Remove
+    /// button that asked for it. What waits for its answer stays until the
+    /// question has arrived — the dialog still names it on the way.
+    fn close_rust_remove_dialog(&mut self, cx: &mut Context<Self>) {
+        if self.travel_closing(RUST_REMOVE) {
+            return;
+        }
+        self.travel_close(RUST_REMOVE, cx);
     }
 
     fn rust_storage_row(
@@ -431,8 +458,13 @@ impl JavaClientView {
     /// The question before something of the Rust engine is removed.
     pub(in crate::javaclient) fn render_rust_remove_dialog(
         &mut self,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // Home again: the question leaves the tree, and nothing waits for its answer.
+        if !self.travel_mounted(RUST_REMOVE) {
+            self.settings.rust.close_dialog();
+        }
         let Some(removal) = self.settings.rust.confirm.clone() else {
             return div().into_any_element();
         };
@@ -445,22 +477,19 @@ impl JavaClientView {
         let cancel = material_button("java-set-rust-remove-cancel", ButtonVariant::Text)
             .child("Cancel")
             .on_click(cx.listener(|this, _, _, cx| {
-                this.settings.rust.close_dialog();
-                cx.notify();
+                this.close_rust_remove_dialog(cx);
             }));
         let confirm = material_button("java-set-rust-remove-confirm", ButtonVariant::Filled)
             .icon(button_icon("delete"))
             .child(if is_used { "Remove anyway" } else { "Remove" })
             .on_click(cx.listener(|this, _, _, cx| this.confirm_rust_removal(cx)));
         let view = cx.entity().downgrade();
-        MaterialDialog::new("java-set-rust-remove-dialog")
+        let surface = MaterialDialog::new(RUST_REMOVE)
             .size(DialogSize::Small)
             .width(460.0)
             .headline(if is_used { "Remove something in use?" } else { "Remove from this computer?" })
             .action(cancel)
             .action(confirm)
-            .animation(DialogAnimation::SlideUp) // popups: allow — still opens the old way; the next round moves it onto the travel
-            .modal(true) // popups: allow — still opens the old way; the next round moves it onto the travel
             .content(dialog_content(
                 div()
                     .flex()
@@ -474,12 +503,19 @@ impl JavaClientView {
                     .child(quiet_line(warning)),
             ))
             .on_dismiss(move |_window, cx| {
-                let _ = view.update(cx, |this, cx| {
-                    this.settings.rust.close_dialog();
-                    cx.notify();
-                });
-            })
-            .into_any_element()
+                let _ = view.update(cx, |this, cx| this.close_rust_remove_dialog(cx));
+            });
+        // The question grows out of the Remove button that asked for it and
+        // shrinks back into it; the scrim travels with it.
+        self.travel_layer(
+            RUST_REMOVE,
+            self.now_ms(),
+            window,
+            460.0,
+            surface.into_any_element(),
+            |this, cx| this.close_rust_remove_dialog(cx),
+            cx,
+        )
     }
 }
 

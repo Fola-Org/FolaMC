@@ -18,6 +18,7 @@
 
 use crate::scale::sx;
 use super::preparing::{m3_circular_download, m3_linear_indicator, provider_label};
+use super::dialogs::{Control, Face};
 use super::*;
 use crate::launcher::config;
 use crate::launcher::data::{CustomPalette, LauncherSettings};
@@ -40,6 +41,33 @@ mod rust_engine;
 const JAVA_DOWNLOADER_PROVIDERS: [&str; 3] = ["mojang", "adoptium", "azul"];
 /// The Java majors offered by the Java Downloader / Pinned Java search.
 const JAVA_MAJOR_CHOICES: [u32; 5] = [8, 11, 17, 21, 25];
+
+// ─── Confirm questions on the travel registry ────────────────────────────────
+
+/// The Remove Java question's site on the travel registry.
+const JAVA_REMOVE: &str = "java-set-manager-remove-dialog";
+/// The selection menu's Delete, one of the buttons that ask it.
+const JAVA_SELECTED_DELETE: &str = "java-set-selected-delete";
+/// The two Beta questions' sites on the travel registry.
+const BETA_JOIN: &str = "java-set-beta-confirm-dialog";
+const BETA_LEAVE: &str = "java-set-leave-beta-dialog";
+
+/// One of several buttons that open the same dialog — a Remove on every row
+/// — wrapped so the rect it rests at is recorded under `key` (its id): the
+/// dialog grows out of the one that was pressed, never out of another row's,
+/// which is all one slot for the site could say. The wrapper is exactly the
+/// button's size.
+fn keyed_trigger(
+    buttons: &KeyedRestingBounds,
+    key: String,
+    trigger: impl IntoElement,
+) -> AnyElement {
+    div()
+        .relative()
+        .child(trigger)
+        .child(keyed_bounds_recorder(Arc::clone(buttons), key))
+        .into_any_element()
+}
 
 // ─── Section ids ───────────────────────────────────────────────────────────
 
@@ -473,6 +501,10 @@ pub(super) struct SettingsState {
     pub java_removing: Option<(String, String)>,
     /// Provider + version(s) awaiting the remove-confirmation dialog.
     pub java_remove_confirm: Option<Vec<(String, String)>>,
+    /// Where each button that asks a confirm question — a row's Remove, the
+    /// selection menu's Delete, Remove Rust — rested, by id: the question
+    /// grows out of the one that was pressed (`keyed_trigger`).
+    pub confirm_buttons: KeyedRestingBounds,
     /// Whether the Java Downloader sub-page is open instead of Java Manager.
     pub java_tools_open: bool,
     /// Provider selected in Java Downloader.
@@ -615,6 +647,7 @@ impl SettingsState {
             java_install_progress: None,
             java_removing: None,
             java_remove_confirm: None,
+            confirm_buttons: Arc::default(),
             java_tools_open: false,
             java_downloader_provider: JAVA_DOWNLOADER_PROVIDERS[0].to_string(),
             java_installing_key: None,
@@ -2205,27 +2238,31 @@ impl JavaClientView {
         cx.notify();
     }
 
-    /// Open the remove-confirmation dialog for one managed runtime.
+    /// Open the remove-confirmation dialog for one managed runtime, out of
+    /// the row's Remove button (`remove` is its id).
     pub(super) fn ask_remove_settings_java(
         &mut self,
         provider: String,
         version: String,
+        remove: &str,
         cx: &mut Context<Self>,
     ) {
-        self.ask_remove_settings_java_list(vec![(provider, version)], cx);
+        self.ask_remove_settings_java_list(vec![(provider, version)], remove, cx);
     }
 
-    /// Floating-menu Delete: confirm every checked runtime.
+    /// Floating-menu Delete: confirm every checked runtime, out of that button.
     pub(super) fn ask_remove_checked_java(&mut self, cx: &mut Context<Self>) {
         let items: Vec<(String, String)> = self.settings.java_checked.iter().cloned().collect();
         if !items.is_empty() {
-            self.ask_remove_settings_java_list(items, cx);
+            self.ask_remove_settings_java_list(items, JAVA_SELECTED_DELETE, cx);
         }
     }
 
+    /// The question grows out of the button that asked for it (`pressed`).
     pub(super) fn ask_remove_settings_java_list(
         &mut self,
         items: Vec<(String, String)>,
+        pressed: &str,
         cx: &mut Context<Self>,
     ) {
         if items.is_empty()
@@ -2235,12 +2272,72 @@ impl JavaClientView {
             return;
         }
         self.settings.java_remove_confirm = Some(items);
+        // The selection menu's Delete is a tonal pill, and that is what the
+        // window shows again on the way back; a row's Remove is an icon on
+        // the row's card, which is what the window starts as.
+        let tonal = pressed == JAVA_SELECTED_DELETE;
+        self.travel_open_keyed(
+            JAVA_REMOVE,
+            pressed,
+            if tonal { 20.0 } else { 16.0 },
+            if tonal {
+                ColorRole::SECONDARY_CONTAINER
+            } else {
+                ColorRole::SURFACE_CONTAINER_HIGHEST
+            },
+            tonal.then(|| Face::Button {
+                id: "java-set-selected-delete-face",
+                variant: ButtonVariant::Tonal,
+                size: ButtonSize::Small,
+                icon: Some("delete"),
+                trailing: false,
+                label: "1. Delete".into(),
+                chip: None,
+            }),
+            cx,
+        );
+    }
+
+    /// [`Self::travel_open`] for a dialog that many buttons open — a Remove on
+    /// every row: the button that was pressed recorded its rect under its id
+    /// (`keyed_trigger`), and the dialog grows out of that one, never out of
+    /// another row's. One that never painted leaves it no origin: it fades in.
+    fn travel_open_keyed(
+        &mut self,
+        site: &'static str,
+        pressed: &str,
+        corner: f32,
+        ink: ColorRole,
+        face: Option<Face>,
+        cx: &mut Context<Self>,
+    ) {
+        let origin = self
+            .settings
+            .confirm_buttons
+            .lock()
+            .ok()
+            .and_then(|buttons| buttons.get(pressed).copied())
+            .map(|bounds| Control { bounds, corner, ink: color(ink), face });
+        let now = self.now_ms();
+        self.dialogs.travels.entry(site).or_default().show(now, origin);
         cx.notify();
     }
 
+    /// Whether `site`'s dialog is already on its way back into its trigger:
+    /// a press on the scrim, or its Cancel, then changes nothing — the way
+    /// back must not be sent off a second time (the spring would jump).
+    pub(super) fn travel_closing(&self, site: &str) -> bool {
+        self.dialogs.travels.get(site).is_some_and(|travel| travel.motion.closing)
+    }
+
+    /// Cancel, Escape or the scrim: the question shrinks back into the button
+    /// that asked for it. The runtimes stay asked for until it has arrived —
+    /// the dialog names them on the way.
     fn cancel_remove_settings_java(&mut self, cx: &mut Context<Self>) {
-        self.settings.java_remove_confirm = None;
-        cx.notify();
+        if self.travel_closing(JAVA_REMOVE) {
+            return;
+        }
+        self.travel_close(JAVA_REMOVE, cx);
     }
 
     /// Delete managed runtime folders + their `downloaded.json` entries.
@@ -2250,6 +2347,8 @@ impl JavaClientView {
         cx: &mut Context<Self>,
     ) {
         self.settings.java_remove_confirm = None;
+        // The removal is under way: the question leaves at once.
+        self.travel_drop(JAVA_REMOVE);
         if items.is_empty()
             || self.settings.java_removing.is_some()
             || self.settings.java_installing_provider.is_some()
@@ -4073,12 +4172,10 @@ impl JavaClientView {
                     .java_checked
                     .contains(&(provider.clone(), key.clone()));
 
-                let delete = IconButton::new(
-                    format!("java-set-managed-delete-{idx}"),
-                    button_icon("delete"),
-                    "Delete Java",
-                )
-                .button_size(ButtonSize::ExtraSmall);
+                let remove_id = format!("java-set-managed-delete-{idx}");
+                let pressed = remove_id.clone();
+                let delete = IconButton::new(remove_id.clone(), button_icon("delete"), "Delete Java")
+                    .button_size(ButtonSize::ExtraSmall);
                 let delete = if list_busy {
                     delete.disabled(true)
                 } else {
@@ -4086,7 +4183,7 @@ impl JavaClientView {
                         let provider = provider_for_click.clone();
                         let key = key_for_click.clone();
                         let _ = row_view.update(cx, |this, cx| {
-                            this.ask_remove_settings_java(provider, key, cx);
+                            this.ask_remove_settings_java(provider, key, &pressed, cx);
                         });
                     })
                 };
@@ -4141,7 +4238,11 @@ impl JavaClientView {
                                         .child(provider_label(&provider)),
                                 )
                                 .child(div().flex_1())
-                                .child(delete)
+                                .child(keyed_trigger(
+                                    &self.settings.confirm_buttons,
+                                    remove_id,
+                                    delete,
+                                ))
                                 .child(checkbox),
                         ),
                 );
@@ -4154,7 +4255,7 @@ impl JavaClientView {
             let animation =
                 gpui_kit::Animation::new(std::time::Duration::from_millis(token.duration_ms))
                     .with_easing(folamc_ui_kit::xml::motion::easing(token));
-            let mut delete_btn = material_button("java-set-selected-delete", ButtonVariant::Tonal)
+            let mut delete_btn = material_button(JAVA_SELECTED_DELETE, ButtonVariant::Tonal)
                 .button_size(ButtonSize::Small)
                 .icon(button_icon("delete"))
                 .child("1. Delete")
@@ -4212,7 +4313,11 @@ impl JavaClientView {
                                                 .child(format!("{checked_count} selected")),
                                         )
                                         .child(div().flex_1())
-                                        .child(delete_btn)
+                                        .child(keyed_trigger(
+                                            &self.settings.confirm_buttons,
+                                            JAVA_SELECTED_DELETE.into(),
+                                            delete_btn,
+                                        ))
                                         .child(duplicate_btn)
                                         .child(
                                             IconButton::new(
@@ -5068,15 +5173,17 @@ impl JavaClientView {
     /// Confirmation dialog for removing a managed Java runtime.
     pub(super) fn render_java_remove_dialog(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        // Home again: the question leaves the tree, and nothing is asked for.
+        if !self.travel_mounted(JAVA_REMOVE) {
+            self.settings.java_remove_confirm = None;
+        }
+        let Some(items) = self.settings.java_remove_confirm.clone() else {
+            return div().into_any_element();
+        };
         let view = cx.entity().downgrade();
-        let items = self
-            .settings
-            .java_remove_confirm
-            .clone()
-            .unwrap_or_default();
         let count = items.len();
         let title_line = if count == 1 {
             let (provider, version) = &items[0];
@@ -5109,7 +5216,7 @@ impl JavaClientView {
             }));
         }
 
-        MaterialDialog::new("java-set-manager-remove-dialog")
+        let surface = MaterialDialog::new(JAVA_REMOVE)
             .size(DialogSize::Small)
             .width(460.0)
             .headline(if count > 1 {
@@ -5119,8 +5226,6 @@ impl JavaClientView {
             })
             .action(cancel_btn)
             .action(remove_btn)
-            .animation(DialogAnimation::SlideUp) // popups: allow — still opens the old way; the next round moves it onto the travel
-            .modal(self.settings.java_remove_confirm.is_some())
             .content(dialog_content(
                 div()
                     .flex()
@@ -5153,7 +5258,18 @@ impl JavaClientView {
                         this.cancel_remove_settings_java(cx);
                     });
                 }
-            })
+            });
+        // The question grows out of the button that asked for it and shrinks
+        // back into it; the scrim travels with it.
+        self.travel_layer(
+            JAVA_REMOVE,
+            self.now_ms(),
+            window,
+            460.0,
+            surface.into_any_element(),
+            |this, cx| this.cancel_remove_settings_java(cx),
+            cx,
+        )
     }
 
     // ── Section: Minecraft installation ─────────────────────────────────────
@@ -6378,6 +6494,7 @@ impl JavaClientView {
     pub(super) fn cancel_beta_confirm(&mut self, cx: &mut Context<Self>) {
         self.settings.data.updater.beta_channel = false;
         self.settings.beta_confirm_open = false;
+        self.travel_close(BETA_JOIN, cx);
         let stay = if crate::version::is_beta() {
             "Beta declined — this Beta build stays on the Beta channel."
         } else {
@@ -6395,6 +6512,8 @@ impl JavaClientView {
     /// too).
     pub(super) fn accept_beta_confirm(&mut self, cx: &mut Context<Self>) {
         self.settings.beta_confirm_open = false;
+        // The install is under way: the question leaves at once.
+        self.travel_drop(BETA_JOIN);
         self.save_settings_status("Installing the latest Beta — the launcher will restart…", cx);
         self.install_channel_release(crate::launcher::update::UpdateChannel::Beta, cx);
     }
@@ -6404,6 +6523,7 @@ impl JavaClientView {
     pub(super) fn cancel_leave_beta_confirm(&mut self, cx: &mut Context<Self>) {
         self.settings.data.updater.beta_channel = true;
         self.settings.leave_beta_confirm_open = false;
+        self.travel_close(BETA_LEAVE, cx);
         self.save_settings_status("Staying on the Beta channel.", cx);
     }
 
@@ -6414,6 +6534,8 @@ impl JavaClientView {
     pub(super) fn accept_leave_beta_confirm(&mut self, cx: &mut Context<Self>) {
         self.settings.data.updater.beta_channel = false;
         self.settings.leave_beta_confirm_open = false;
+        // The install is under way: the question leaves at once.
+        self.travel_drop(BETA_LEAVE);
         self.save_settings_status("Leaving Beta — installing the latest Release…", cx);
         self.install_channel_release(crate::launcher::update::UpdateChannel::Release, cx);
     }
@@ -6423,7 +6545,7 @@ impl JavaClientView {
     /// a dismissed dialog) flips the switch back off.
     pub(super) fn render_beta_confirm_dialog(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let view = cx.entity().downgrade();
@@ -6473,14 +6595,12 @@ impl JavaClientView {
             ),
         };
 
-        MaterialDialog::new("java-set-beta-confirm-dialog")
+        let surface = MaterialDialog::new(BETA_JOIN)
             .size(DialogSize::Small)
             .width(460.0)
             .headline("Join the Beta channel?")
             .action(no_btn)
             .action(yes_btn)
-            .animation(DialogAnimation::SlideUp) // popups: allow — still opens the old way; the next round moves it onto the travel
-            .modal(self.settings.beta_confirm_open)
             .content(dialog_content(
                 div()
                     .flex()
@@ -6508,7 +6628,23 @@ impl JavaClientView {
                         }
                     });
                 }
-            })
+            });
+        // No control to grow out of (see the Get Beta Release switch): the
+        // question fades in and out on the spring, the scrim with it.
+        self.travel_layer(
+            BETA_JOIN,
+            self.now_ms(),
+            window,
+            460.0,
+            surface.into_any_element(),
+            |this, cx| {
+                if !this.settings.beta_confirm_open {
+                    return;
+                }
+                this.cancel_beta_confirm(cx);
+            },
+            cx,
+        )
     }
 
     /// The "Leave the Beta channel?" confirm dialog (a BETA build's Get
@@ -6516,7 +6652,7 @@ impl JavaClientView {
     /// over this Beta build; No (or a dismissed dialog) stays on Beta.
     pub(super) fn render_leave_beta_confirm_dialog(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let view = cx.entity().downgrade();
@@ -6545,14 +6681,12 @@ impl JavaClientView {
              Release channel from then on."
         );
 
-        MaterialDialog::new("java-set-leave-beta-dialog")
+        let surface = MaterialDialog::new(BETA_LEAVE)
             .size(DialogSize::Small)
             .width(460.0)
             .headline("Leave the Beta channel?")
             .action(no_btn)
             .action(yes_btn)
-            .animation(DialogAnimation::SlideUp) // popups: allow — still opens the old way; the next round moves it onto the travel
-            .modal(self.settings.leave_beta_confirm_open)
             .content(dialog_content(
                 div()
                     .flex()
@@ -6579,7 +6713,23 @@ impl JavaClientView {
                         }
                     });
                 }
-            })
+            });
+        // No control to grow out of (see the Get Beta Release switch): the
+        // question fades in and out on the spring, the scrim with it.
+        self.travel_layer(
+            BETA_LEAVE,
+            self.now_ms(),
+            window,
+            460.0,
+            surface.into_any_element(),
+            |this, cx| {
+                if !this.settings.leave_beta_confirm_open {
+                    return;
+                }
+                this.cancel_leave_beta_confirm(cx);
+            },
+            cx,
+        )
     }
 
     fn render_settings_update(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -6772,13 +6922,18 @@ impl JavaClientView {
                         this.save_settings_now(cx);
                         this.check_for_updates(cx);
                         this.settings.beta_confirm_open = true;
-                        cx.notify();
+                        // The switch that asks is a row of its own (label,
+                        // description and track), which no face can stand in
+                        // for on the way back: with no origin the question
+                        // fades in and out on the spring.
+                        this.travel_open(BETA_JOIN, 20.0, ColorRole::SURFACE, None, cx);
                     }
                 } else if crate::version::is_beta() {
                     // Leaving Beta swaps the running build for a Release
                     // one — a decision, not a preference flip.
                     this.settings.leave_beta_confirm_open = true;
-                    cx.notify();
+                    // As the join question above: no origin, a fade.
+                    this.travel_open(BETA_LEAVE, 20.0, ColorRole::SURFACE, None, cx);
                 } else {
                     this.settings.data.updater.beta_channel = false;
                     this.save_settings_status("Leaving Beta — installing the latest Release…", cx);
