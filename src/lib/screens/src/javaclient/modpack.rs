@@ -428,6 +428,9 @@ impl JavaClientView {
                 ModpackFormat::FmcPack => "fmcpack",
                 ModpackFormat::Zip => "zip",
                 ModpackFormat::FmcZip => "fmczip",
+                // An FTB pointer is imported, never exported; the arm only
+                // keeps the match whole.
+                ModpackFormat::FtbPack => "ftbpack",
             }
         );
         let home = crate::launcher::data::data_dir().unwrap_or_else(|_| PathBuf::from("."));

@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use crate::java::catalog::{http_download_client, CatalogKind, CatalogSource};
+use crate::java::ftb::{
+    ftb_pack_url_api, ftb_version_url_api, parse_ftb_versions, FTB_PACK_EXTENSION,
+};
 use crate::java::instances::InstanceConfig;
 use crate::rust::release::fetch::unless_cancelled;
 use serde::{Deserialize, Serialize};
@@ -120,9 +123,16 @@ pub fn fetch_mod_files_blocking(
                 let url = format!("https://api.curse.tools/v1/mods/{id}/files?pageSize=100");
                 Ok(parse_curseforge_files(&get_json(&client, &url).await?))
             }
-            // An FTB pack's versions come from its own page (java::ftb);
-            // the modpack part of the round fills this in.
-            CatalogSource::Ftb => Ok(ModFiles::default()),
+            // An FTB pack's versions ride on its own page (java::ftb), one
+            // file per version: the version's manifest, kept as a .ftbpack
+            // pointer at the manifest's own URL.
+            CatalogSource::Ftb => {
+                let pack_id = id
+                    .parse::<u64>()
+                    .map_err(|_| format!("The FTB pack's id \"{id}\" is not a number."))?;
+                let page = get_json(&client, &ftb_pack_url_api(pack_id)).await?;
+                Ok(parse_ftb_pack_files(&page, pack_id))
+            }
         }
     })
 }
@@ -222,6 +232,47 @@ fn parse_curseforge_files(value: &Value) -> ModFiles {
     // The API honours pageSize but has no explicit sort; keep the
     // provider order (newest first).
     finish_mod_files(out)
+}
+
+/// An FTB pack page's `versions` array — newest first already
+/// (`parse_ftb_versions`). A version's installable "file" is its manifest,
+/// kept as a `.ftbpack` pointer at the manifest's own URL; its targets
+/// name the one game version and the one loader it runs on.
+fn parse_ftb_pack_files(page: &Value, pack_id: u64) -> ModFiles {
+    let mut out = ModFiles::default();
+    for version in parse_ftb_versions(page) {
+        let targets = &version.targets;
+        let game_version = (!targets.game_version.is_empty()).then(|| targets.game_version.clone());
+        let loader_label = targets.loader_label();
+        let loader = (!loader_label.is_empty()).then(|| loader_label.to_string());
+        out.files.push(ModFile {
+            label: version.name.clone(),
+            filename: format!("{pack_id}-{}.{FTB_PACK_EXTENSION}", version.name),
+            url: ftb_version_url_api(pack_id, version.id),
+            // The pointer is a few KB; the files it lists are not counted.
+            size: 0,
+            game_versions: game_version.into_iter().collect(),
+            loaders: loader.into_iter().collect(),
+            date_published: epoch_seconds_rfc3339(version.updated),
+            downloads: 0,
+        });
+    }
+    finish_mod_files(out)
+}
+
+/// modpacks.ch writes a version's `updated` in epoch seconds; the pickers
+/// read RFC-3339, as the other two sources publish. Zero is the API's
+/// "not said", and an empty date is what the picker shows as none.
+fn epoch_seconds_rfc3339(seconds: u64) -> String {
+    let Ok(seconds) = i64::try_from(seconds) else {
+        return String::new();
+    };
+    if seconds == 0 {
+        return String::new();
+    }
+    chrono::DateTime::from_timestamp(seconds, 0)
+        .map(|dt| dt.to_rfc3339())
+        .unwrap_or_default()
 }
 
 /// Distinct the pickers' option lists off the files.
@@ -528,6 +579,77 @@ mod tests {
         assert_eq!(files.game_versions, vec!["1.21.4", "Java 21"]);
         assert_eq!(files.loaders, vec!["NeoForge"]);
         assert_eq!(files.files[0].label, "JEI 19.2 for 1.21.4");
+    }
+
+    const FTB_PACK: &str = include_str!("../../tests/fixtures/ftb/pack-126.json");
+    const FTB_FORGE_PACK: &str = include_str!("../../tests/fixtures/ftb/pack-forge-122.json");
+
+    #[test]
+    fn ftb_versions_become_pointer_files_newest_first() {
+        let page: Value = serde_json::from_str(FTB_PACK).unwrap();
+        let files = parse_ftb_pack_files(&page, 126);
+        assert_eq!(files.files.len(), 8);
+        let newest = &files.files[0];
+        assert_eq!(newest.label, "1.4.1");
+        assert_eq!(newest.filename, "126-1.4.1.ftbpack");
+        assert_eq!(
+            newest.url,
+            "https://api.modpacks.ch/public/modpack/126/12599"
+        );
+        assert_eq!(newest.size, 0);
+        assert_eq!(newest.downloads, 0);
+        // The version's targets name the game and the loader.
+        assert_eq!(newest.game_versions, ["1.21.1"]);
+        assert_eq!(newest.loaders, ["NeoForge"]);
+        assert_eq!(newest.date_published, "2024-11-08T22:54:23+00:00");
+        // Oldest last, and its URL is its own manifest's.
+        let oldest = &files.files[7];
+        assert_eq!(oldest.label, "1.0.0");
+        assert_eq!(oldest.filename, "126-1.0.0.ftbpack");
+        assert_eq!(
+            oldest.url,
+            "https://api.modpacks.ch/public/modpack/126/12482"
+        );
+        assert_eq!(oldest.date_published, "2024-09-14T19:53:14+00:00");
+        // Every version of this pack is the same game and loader, so the
+        // pickers offer one of each.
+        assert_eq!(files.game_versions, ["1.21.1"]);
+        assert_eq!(files.loaders, ["NeoForge"]);
+        assert_eq!(files.matching("1.21.1", "NeoForge").len(), 8);
+        assert!(files.matching("1.20.1", "Forge").is_empty());
+    }
+
+    #[test]
+    fn an_ftb_forge_pack_labels_its_loader_and_a_bare_version_lists_nothing() {
+        let page: Value = serde_json::from_str(FTB_FORGE_PACK).unwrap();
+        let files = parse_ftb_pack_files(&page, 122);
+        assert_eq!(files.files.len(), 3);
+        assert_eq!(files.files[0].label, "1.2.0");
+        assert_eq!(files.files[0].filename, "122-1.2.0.ftbpack");
+        assert_eq!(files.files[0].game_versions, ["1.20.1"]);
+        assert_eq!(files.files[0].loaders, ["Forge"]);
+        assert_eq!(files.game_versions, ["1.20.1"]);
+        assert_eq!(files.loaders, ["Forge"]);
+
+        // No targets and no date: no empty strings reach the pickers.
+        let bare = parse_ftb_pack_files(
+            &serde_json::json!({ "versions": [{ "id": 7, "name": "0.1" }] }),
+            9,
+        );
+        assert_eq!(bare.files[0].filename, "9-0.1.ftbpack");
+        assert_eq!(
+            bare.files[0].url,
+            "https://api.modpacks.ch/public/modpack/9/7"
+        );
+        assert!(bare.files[0].game_versions.is_empty());
+        assert!(bare.files[0].loaders.is_empty());
+        assert_eq!(bare.files[0].date_published, "");
+        assert!(bare.game_versions.is_empty());
+        assert!(bare.loaders.is_empty());
+        // A page with no versions at all is no files, not an error.
+        assert!(parse_ftb_pack_files(&serde_json::json!({ "id": 3 }), 3)
+            .files
+            .is_empty());
     }
 
     #[test]

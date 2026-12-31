@@ -1,5 +1,5 @@
 //! Modpack import + export for `.mrpack`, `.zip`, `.fmcpack` and
-//! `.fmczip`.
+//! `.fmczip`, and import of `.ftbpack`.
 //!
 //! | Format     | Layout |
 //! | :---      | :--- |
@@ -7,10 +7,13 @@
 //! | `.fmcpack` | FolaMC's own manifest pack — same layout as mrpack (`modrinth.index.json` + `overrides/`, no jars). |
 //! | `.zip`     | A bundled pack: everything (jars included) under `minecraft/` — the instance's own folder layout. |
 //! | `.fmczip`  | FolaMC's bundled pack — same as zip, plus the `fola.instance.json` marker so import restores the exact instance. |
+//! | `.ftbpack` | An FTB version's manifest, kept as the JSON it arrived as (`java::ftb`) — no archive at all; its `files[]` are the downloads, so nothing is bundled. |
 //!
-//! Export writes the same four shapes; import inspects whichever it is
+//! Export writes the first four shapes; import inspects whichever it is
 //! given and installs it into an instance folder (game dir =
-//! `<instance>/minecraft`).
+//! `<instance>/minecraft`). An `.ftbpack` is read as the manifest pack it
+//! is — the same download list as an mrpack — so it installs through the
+//! same door.
 
 use anyhow::{anyhow, bail, Context, Result};
 use flate2::read::DeflateDecoder;
@@ -23,16 +26,21 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+use crate::java::ftb::{ftb_file_path, parse_ftb_version, FtbVersionManifest, FTB_PACK_EXTENSION};
 use crate::java::instances::InstanceConfig;
 use crate::java::javamanager::{crc32, parse_zip_entries, safe_join, ZipEntry};
 
-/// The four supported modpack shapes.
+/// The supported modpack shapes: the four an export writes, and the FTB
+/// pointer an install keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModpackFormat {
     Mrpack,
     FmcPack,
     Zip,
     FmcZip,
+    /// An FTB version's manifest, kept as its own JSON: the file lists the
+    /// downloads and carries none of their bytes.
+    FtbPack,
 }
 
 impl ModpackFormat {
@@ -47,11 +55,13 @@ impl ModpackFormat {
             "fmcpack" => Some(Self::FmcPack),
             "fmczip" => Some(Self::FmcZip),
             "zip" => Some(Self::Zip),
+            FTB_PACK_EXTENSION => Some(Self::FtbPack),
             _ => None,
         }
     }
 
-    /// True when the jars ride inside the archive (zip / fmczip).
+    /// True when the jars ride inside the archive (zip / fmczip). A
+    /// manifest pack and an FTB pointer both fetch theirs instead.
     pub fn bundles_jars(self) -> bool {
         matches!(self, Self::Zip | Self::FmcZip)
     }
@@ -62,6 +72,7 @@ impl ModpackFormat {
             Self::FmcPack => "FMCPACK",
             Self::Zip => "ZIP",
             Self::FmcZip => "FMCZIP",
+            Self::FtbPack => FTB_PACK_EXTENSION,
         }
     }
 }
@@ -92,8 +103,8 @@ pub struct ModpackInfo {
     pub format: ModpackFormat,
     /// The archive's path (the import extracts from it).
     pub path: PathBuf,
-    /// Present for mrpack/fmcpack (and for a bundled export that carried
-    /// a `fola.instance.json`).
+    /// Present for mrpack/fmcpack and an ftbpack pointer (and for a
+    /// bundled export that carried a `fola.instance.json`).
     pub manifest: Option<ModpackManifest>,
     /// True when the archive carries its jars inside.
     pub bundles_jars: bool,
@@ -179,6 +190,11 @@ pub(crate) fn read_zip_entry(data: &[u8], entry: &ZipEntry) -> Result<Vec<u8>> {
 pub fn inspect_modpack_blocking(path: &Path) -> Result<ModpackInfo> {
     let format =
         ModpackFormat::from_path(path).ok_or_else(|| anyhow!("not a modpack file"))?;
+    // An FTB pointer is the version manifest's own JSON, not an archive:
+    // there are no entries to list, only the files it says to fetch.
+    if format == ModpackFormat::FtbPack {
+        return inspect_ftb_pack(path);
+    }
     let data = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     let parsed = parse_zip_entries(&data)?;
     anyhow::ensure!(!parsed.is_empty(), "the modpack archive is empty");
@@ -215,6 +231,63 @@ pub fn inspect_modpack_blocking(path: &Path) -> Result<ModpackInfo> {
         bail!("the {} has no modrinth.index.json manifest", format.label());
     }
     Ok(info)
+}
+
+/// A `.ftbpack` is not an archive: it is an FTB version manifest kept as
+/// the JSON it arrived as. It is read into the `ModpackInfo` an mrpack
+/// would have given — the version's client files as the manifest's
+/// downloads, nothing bundled, no entries — so the installer fetches them
+/// exactly as it fetches every manifest pack's.
+fn inspect_ftb_pack(path: &Path) -> Result<ModpackInfo> {
+    let raw = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    let value: Value = serde_json::from_slice(&raw)
+        .with_context(|| format!("{} is not an FTB version manifest", path.display()))?;
+    let version = parse_ftb_version(&value)?;
+    Ok(ftb_pack_info(path, &version))
+}
+
+/// The `ModpackInfo` for a parsed FTB version manifest.
+fn ftb_pack_info(path: &Path, version: &FtbVersionManifest) -> ModpackInfo {
+    let targets = &version.targets;
+    // The manifest names its version, never its pack, so the label can
+    // only say whose version it is.
+    let name = if version.name.is_empty() {
+        "FTB".to_string()
+    } else {
+        format!("FTB {}", version.name)
+    };
+    // A pack without a modloader target reads as Vanilla, the way an
+    // mrpack without a loader dependency does.
+    let loader = match targets.loader_label() {
+        "" => "Vanilla",
+        label => label,
+    };
+    ModpackInfo {
+        format: ModpackFormat::FtbPack,
+        path: path.to_path_buf(),
+        manifest: Some(ModpackManifest {
+            name,
+            version: version.name.clone(),
+            game_version: targets.game_version.clone(),
+            loader: loader.to_string(),
+            loader_version: targets.loader_version.clone(),
+            // The client files, paths as the game folder wants them. A file
+            // the API lists without a sha1 is fetched unverified.
+            downloads: version
+                .client_files()
+                .into_iter()
+                .map(|file| ModpackDownload {
+                    path: ftb_file_path(&file.path),
+                    url: Some(file.url.clone()),
+                    sha1: (!file.sha1.is_empty()).then(|| file.sha1.clone()),
+                    size: file.size,
+                })
+                .collect(),
+        }),
+        bundles_jars: false,
+        instance_cfg: None,
+        entries: Vec::new(),
+    }
 }
 
 /// Parse a modrinth.index.json into our manifest shape.
@@ -284,7 +357,9 @@ pub struct InstallReport {
 
 /// Install a modpack into an existing instance folder. The instance's
 /// game dir is `<instance>/minecraft` — mrpack `overrides/` map under it
-/// and manifest `files[]` paths land under it too.
+/// and manifest `files[]` paths land under it too. An FTB pointer has no
+/// entries to extract (the zip reader finds none in its JSON), so every
+/// file it installs comes through its manifest's downloads, sha1-checked.
 pub fn install_modpack_blocking(
     instance_dir: &Path,
     info: &ModpackInfo,
@@ -756,6 +831,12 @@ fn export_with_lookup(
     sections: &[ExportSection],
     lookup: ModUrlLookup,
 ) -> Result<ExportReport> {
+    // An ftbpack is a fetched FTB manifest, not a shape an instance
+    // exports; without this it would write an mrpack under that name.
+    anyhow::ensure!(
+        format != ModpackFormat::FtbPack,
+        "an FTB pack cannot be exported"
+    );
     let game_dir = instance_dir.join("minecraft");
     let mut entries: Vec<OutEntry> = Vec::new();
     let mut unlinked_mods: Vec<String> = Vec::new();
@@ -866,10 +947,164 @@ mod tests {
             Some(ModpackFormat::Zip)
         );
         assert_eq!(ModpackFormat::from_path(Path::new("pack.rar")), None);
+        assert_eq!(
+            ModpackFormat::from_path(Path::new("126-1.4.1.FTBPACK")),
+            Some(ModpackFormat::FtbPack)
+        );
+        assert_eq!(ModpackFormat::FtbPack.label(), "ftbpack");
         assert!(ModpackFormat::Mrpack.bundles_jars() == false);
         assert!(ModpackFormat::FmcPack.bundles_jars() == false);
         assert!(ModpackFormat::Zip.bundles_jars());
         assert!(ModpackFormat::FmcZip.bundles_jars());
+        assert!(ModpackFormat::FtbPack.bundles_jars() == false);
+    }
+
+    const FTB_VERSION: &str = include_str!("../../tests/fixtures/ftb/version-126-12482.json");
+
+    #[test]
+    fn an_ftb_pointer_inspects_into_a_manifest_pack() {
+        let dir = temp_dir("ftb");
+        let path = dir.join("x.ftbpack");
+        std::fs::write(&path, FTB_VERSION).unwrap();
+
+        let info = inspect_modpack_blocking(&path).unwrap();
+        assert_eq!(info.format, ModpackFormat::FtbPack);
+        assert!(!info.bundles_jars);
+        assert!(info.entries.is_empty());
+        assert!(info.instance_cfg.is_none());
+        assert_eq!(info.path, path);
+
+        let manifest = info.manifest.as_ref().unwrap();
+        // The manifest names its version, never its pack.
+        assert_eq!(manifest.name, "FTB 1.0.0");
+        assert_eq!(manifest.version, "1.0.0");
+        // The targets name the game and the loader, as an mrpack's
+        // dependencies would.
+        assert_eq!(manifest.game_version, "1.21.1");
+        assert_eq!(manifest.loader, "NeoForge");
+        assert_eq!(manifest.loader_version, "21.1.51");
+
+        // The four client files, paths as the game folder wants them: the
+        // directory entry and the server-only file are out, the optional
+        // file stays in.
+        let downloads = &manifest.downloads;
+        assert_eq!(downloads.len(), 4);
+        let paths: Vec<&str> = downloads.iter().map(|d| d.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "config/CoroUtil",
+                "config/Mekanism",
+                "config/Mekanism",
+                "mods/optional-thing-1.0.0.jar"
+            ]
+        );
+        assert_eq!(
+            downloads[0].url.as_deref(),
+            Some("https://dist.modpacks.ch/modpacks/0/FTB%20Flagship-1.0.0-alpha.4/config/CoroUtil/3bd7d98616d2c4ff4ee7c8e12257bf7e5891d955")
+        );
+        assert_eq!(
+            downloads[0].sha1.as_deref(),
+            Some("3bd7d98616d2c4ff4ee7c8e12257bf7e5891d955")
+        );
+        assert_eq!(downloads[0].size, 121);
+        assert_eq!(
+            downloads[1].sha1.as_deref(),
+            Some("1c9af754d1d7562b8852ce4c27cc407e72a1e8f1")
+        );
+        assert_eq!(downloads[1].size, 7819);
+        assert_eq!(
+            downloads[3].url.as_deref(),
+            Some("https://dist.modpacks.ch/modpacks/0/pack/mods/optional-thing-1.0.0.jar")
+        );
+        assert_eq!(
+            downloads[3].sha1.as_deref(),
+            Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+        );
+        assert_eq!(downloads[3].size, 2048);
+        assert!(!paths.contains(&"server.properties"));
+        assert!(downloads.iter().all(|d| !d.path.starts_with("./")));
+        assert!(downloads
+            .iter()
+            .all(|d| d.url.as_deref().is_some_and(|url| !url.is_empty())));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_ftb_pointer_that_is_not_a_manifest_is_refused() {
+        let dir = temp_dir("ftb-refused");
+        let inspect = |name: &str, body: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, body).unwrap();
+            match inspect_modpack_blocking(&path) {
+                Err(e) => e.to_string(),
+                Ok(_) => panic!("{name} is not a manifest and must not inspect"),
+            }
+        };
+        let error = inspect(
+            "error.ftbpack",
+            r#"{"status":"error","message":"Modpack id not valid."}"#,
+        );
+        assert!(error.contains("Modpack id not valid."), "{error}");
+        let no_id = inspect("no-id.ftbpack", r#"{"name":"1.0.0"}"#);
+        assert!(no_id.contains("no id"), "{no_id}");
+        let not_json = inspect("bytes.ftbpack", "PK\x03\x04 not a manifest at all");
+        assert!(
+            not_json.contains("is not an FTB version manifest"),
+            "{not_json}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_ftb_file_without_a_sha1_is_listed_unverified_and_targets_may_be_absent() {
+        let dir = temp_dir("ftb-nosha");
+        let path = dir.join("x.ftbpack");
+        let manifest = |doc: Value| {
+            std::fs::write(&path, doc.to_string()).unwrap();
+            inspect_modpack_blocking(&path).unwrap().manifest.unwrap()
+        };
+        let parsed = manifest(json!({
+            "id": 5, "parent": 9, "name": "0.2", "targets": [],
+            "files": [
+                { "path": "./mods/a.jar", "url": "https://x/a.jar", "sha1": "", "size": 5 },
+                { "path": "/mods//b.jar", "url": "https://x/b.jar", "sha1": "abc", "size": 6 },
+                { "path": "./mods/", "url": "", "sha1": "", "size": 0 }
+            ]
+        }));
+        assert_eq!(parsed.name, "FTB 0.2");
+        // No targets: no game version and no loader version, and the
+        // loader reads Vanilla as an mrpack's would.
+        assert_eq!(parsed.game_version, "");
+        assert_eq!(parsed.loader, "Vanilla");
+        assert_eq!(parsed.loader_version, "");
+        assert_eq!(parsed.downloads.len(), 2);
+        assert_eq!(parsed.downloads[0].path, "mods/a.jar");
+        assert_eq!(parsed.downloads[0].sha1, None);
+        assert_eq!(parsed.downloads[0].size, 5);
+        assert_eq!(parsed.downloads[1].path, "mods/b.jar");
+        assert_eq!(parsed.downloads[1].sha1.as_deref(), Some("abc"));
+        // A version with no name still gets a label.
+        assert_eq!(manifest(json!({"id": 6, "name": ""})).name, "FTB");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_ftb_pointer_is_not_an_export_shape() {
+        let dir = temp_dir("ftb-export");
+        let (instance, cfg) = sample_instance(&dir);
+        let dest = dir.join("pack.ftbpack");
+        let err = export_modpack_blocking(
+            &instance,
+            &cfg,
+            &dest,
+            ModpackFormat::FtbPack,
+            &MODS_AND_CONFIG,
+        )
+        .expect_err("an FTB pointer is not exported");
+        assert!(err.to_string().contains("cannot be exported"), "{err}");
+        assert!(!dest.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
