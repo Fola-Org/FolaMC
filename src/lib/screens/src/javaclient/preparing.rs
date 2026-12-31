@@ -2548,12 +2548,11 @@ pub(crate) fn stops_presses(el: Div) -> Div {
 /// - The popup's content is **carried by the window**. It is laid out once,
 ///   at its final size, and anchored to the side of the window that faces
 ///   the origin (top, bottom, left, right — or centred where the origin
-///   sits on the popup's axis), so the part of the popup nearest the
-///   origin is what the window shows first and the content slides into its
-///   place with the window. It fades in as the window lands
-///   and out over the last third, so it is visible for most of the way:
-///   the window is never an empty rectangle while it is big enough to
-///   read.
+///   sits on the popup's axis), so it is in place the moment the window
+///   arrives. It shows only as the window lands (the last 4% of the way)
+///   and is gone again before the window moves back: until then the window
+///   is smaller than the popup and of another shape, and would show the
+///   popup cut off beside a strip of window.
 /// - Optionally the **origin's own content** (`back`) is drawn at the
 ///   origin's place inside the window, shown while the window returns to
 ///   the origin: the Icon editor shrinking into the icon shows the icon
@@ -2562,8 +2561,8 @@ pub(crate) fn stops_presses(el: Div) -> Div {
 ///   way. It is a picture of the origin, and takes no press.
 ///
 /// The sheet over the carried content while it is not fully shown: the
-/// surface's last child before the corners, so it is painted over the
-/// content and heard first.
+/// window's last child, so it is painted over the content and heard
+/// first.
 fn press_guard() -> Div {
     div()
         .absolute()
@@ -4519,9 +4518,8 @@ mod travel_tests {
         assert_eq!(anchor(rect(380.0, 150.0, 440.0, 400.0), popup), (0.5, 0.5));
     }
 
-    /// The popup's content is visible for most of the travel — the window
-    /// is never an empty rectangle while it is big enough to read — and the
-    /// origin's content shows while the window returns to it.
+    /// The popup's content shows only as the window lands, and is gone
+    /// again before the window returns to the origin.
     #[test]
     fn the_content_shows_only_as_the_window_lands() {
         assert_eq!(content_opacity(0.0), 0.0, "the window is still the control");
