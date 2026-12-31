@@ -879,8 +879,8 @@ fn render_icon_preview(
     let hex = bg_hex & 0xFF_FFFF;
     let symbol_name = ICON_SYMBOLS[symbol_idx % ICON_SYMBOLS.len()];
     let mut el = div()
-        .size(px(size))
-        .rounded(px(radius))
+        .size(sx(size))
+        .rounded(sx(radius))
         .bg(hex_rgba(hex, 1.0))
         .overflow_hidden()
         .flex()
@@ -910,7 +910,7 @@ fn render_icon_preview(
         // Use a dark ink that stays legible over the bright icon palette.
         el = el.child(
             MaterialIcon::from(symbol(symbol_name))
-                .size(px(icon_size))
+                .size(sx(icon_size))
                 .color(rgba(0x211A2EFF)),
         );
     }
@@ -3455,7 +3455,13 @@ impl JavaClientView {
                 let icon = self.dialogs.icon_bg_hex() & 0xFF_FFFF;
                 (
                     container_transform(
-                        Travel::new(preview, rest, CREATE_ICON_CORNER, DIALOG_CORNER, editor)
+                        Travel::new(
+                            preview,
+                            rest,
+                            f32::from(sx(CREATE_ICON_CORNER)),
+                            DIALOG_CORNER,
+                            editor,
+                        )
                             .ink(hex_rgba(icon, 1.0), color(ColorRole::SURFACE_CONTAINER_HIGH))
                             .at(u)
                             .back(preview, self.create_icon_preview()),
