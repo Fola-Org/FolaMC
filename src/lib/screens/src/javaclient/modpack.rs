@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 use super::*;
+use super::dialogs::{tracked_surface, Control, DialogTravel, Face};
 use crate::launcher::java::modpack::{
     self, ExportSection, InstallReport, ModpackFormat,
 };
@@ -58,6 +59,9 @@ impl ModpackJob {
 /// The "Export Instance" popup's state.
 pub(super) struct ExportDialog {
     pub open: bool,
+    /// The popup's way in and out: out of the chevron of the instance
+    /// page's split button, back into it when closed (`DialogTravel`).
+    pub travel: DialogTravel,
     /// The instance being exported (rel path).
     pub rel: String,
     pub format: ModpackFormat,
@@ -71,6 +75,7 @@ impl ExportDialog {
     pub(super) fn new() -> Self {
         Self {
             open: false,
+            travel: DialogTravel::default(),
             rel: String::new(),
             format: ModpackFormat::FmcZip,
             sections: vec![
@@ -366,6 +371,20 @@ impl JavaClientView {
     /// dropdown).
     pub(super) fn open_export_dialog(&mut self, rel: &str, cx: &mut Context<Self>) {
         self.export_dialog.open = true;
+        // The popup grows out of the chevron of the split button whose
+        // menu item was picked: the menu's trigger, as the menu last
+        // recorded it. Nothing recorded is no origin — simply there.
+        let origin = self
+            .suck_menus
+            .get("java-details-action-menu")
+            .and_then(|menu| menu.trigger.lock().ok().and_then(|bounds| *bounds))
+            .map(|bounds| Control {
+                bounds,
+                corner: 28.0,
+                ink: color(ColorRole::PRIMARY),
+                face: Some(Face::Chevron),
+            });
+        self.export_dialog.travel.show(self.now_ms(), origin);
         self.export_dialog.rel = rel.to_string();
         self.export_dialog.error = None;
         self.export_dialog.busy = false;
@@ -616,8 +635,7 @@ impl JavaClientView {
                 material_button("java-export-cancel", ButtonVariant::Text)
                     .child("Cancel")
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.export_dialog.open = false;
-                        cx.notify();
+                        this.close_export_dialog(cx);
                     })),
             )
             .action(
@@ -630,21 +648,35 @@ impl JavaClientView {
                     })),
             )
             .on_dismiss(move |_window, cx| {
-                let _ = view.update(cx, |this, cx| {
-                    this.export_dialog.open = false;
-                    cx.notify();
-                });
+                let _ = view.update(cx, |this, cx| this.close_export_dialog(cx));
             });
-        let _ = window;
-        self.dialog_layer(
+        // The popup's rect is recorded whenever it is laid out; while the
+        // spring runs the window carries it out of the chevron, and at rest
+        // the plain layer draws it.
+        let rest = Arc::clone(&self.export_dialog.travel.rest);
+        let dialog = tracked_surface(dialog, "java-export-surface", Arc::clone(&rest));
+        let now = self.now_ms();
+        let (dialog, enter) = self
+            .export_dialog
+            .travel
+            .surface(now, window, 520.0, &rest, dialog);
+        self.dialog_layer_over(
             "java-export-dialog",
             dialog,
-            |this, cx| {
-                this.export_dialog.open = false;
-                cx.notify();
-            },
+            |this, cx| this.close_export_dialog(cx),
+            enter,
+            1.0,
             cx,
         )
+    }
+
+    /// Close the Export popup — its Cancel, the close icon, a press on the
+    /// scrim, Escape: it shrinks back into the chevron it came out of, and
+    /// stays mounted until the spring is home. A finished export leaves at
+    /// once instead.
+    pub(super) fn close_export_dialog(&mut self, cx: &mut Context<Self>) {
+        self.export_dialog.travel.hide(self.now_ms());
+        cx.notify();
     }
 }
 

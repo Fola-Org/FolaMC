@@ -2102,6 +2102,14 @@ impl JavaClientView {
         if update_was_open && !self.update_popup.motion.open {
             self.forget_update_popup();
         }
+        // The Export popup travels back into the chevron that opened it
+        // (modpack.rs); once it is there, it leaves the tree.
+        if self.export_dialog.travel.tick(now_ms) {
+            animating = true;
+        }
+        if self.export_dialog.open && !self.export_dialog.travel.motion.open {
+            self.export_dialog.open = false;
+        }
         // The Settings page's section-switch slide (sampled only while the
         // page is open and the spring is unsettled — settled frames request
         // nothing).
@@ -2434,7 +2442,7 @@ impl JavaClientView {
                     .leading(button_icon("tune"))
                     .on_click(move |_, _, cx| {
                         let _ = view.update(cx, |this, cx| {
-                            this.open_create_dialog(cx);
+                            this.open_create_dialog_from_home(cx);
                             this.set_create_page(dialogs::CreatePage::Custom, cx);
                         });
                     })
@@ -2479,7 +2487,7 @@ impl JavaClientView {
                 .on_toggle(cx.listener(|this, open: &bool, _, cx| {
                     this.set_suck_menu(Self::CREATE_MENU, *open, cx);
                 }))
-                .on_click(cx.listener(|this, _, _, cx| this.open_create_dialog(cx))),
+                .on_click(cx.listener(|this, _, _, cx| this.open_create_dialog_from_home(cx))),
             )
             // The chevron's rectangle, which the menu grows out of: the kit
             // gives the trailing segment a fixed width (56 at Medium) and
@@ -2498,7 +2506,12 @@ impl JavaClientView {
                 .right_0()
                 .h_full()
                 .w(rem(56.0)),
-            );
+            )
+            // The button's rect: the Create instance dialog grows out of it.
+            .child(keyed_bounds_recorder(
+                Arc::clone(&self.dialogs.home_button_bounds),
+                "create".to_string(),
+            ));
 
         let hero = div()
             .flex()
@@ -2588,6 +2601,7 @@ impl JavaClientView {
                     }),
             )
             .child(
+                div().relative().child(
                 material_button("java-import-launcher", ButtonVariant::Tonal)
                     .button_size(ButtonSize::Medium)
                     .icon(button_icon("download"))
@@ -2595,7 +2609,13 @@ impl JavaClientView {
                         Engine::Java => "Import from launcher",
                         Engine::Rust => "Import a modpack",
                     })
-                    .on_click(cx.listener(|this, _, _, cx| this.open_import_dialog(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.open_import_dialog_from_home(cx))),
+                )
+                // Its rect: the Import dialog grows out of it.
+                .child(keyed_bounds_recorder(
+                    Arc::clone(&self.dialogs.home_button_bounds),
+                    "import".to_string(),
+                )),
             );
 
         // QoL: JDK probe warning — dismissible, shows while no Java runtime
@@ -4059,14 +4079,13 @@ impl Render for JavaClientView {
         } else {
             div().into_any_element()
         };
-        let profile_editor_dialog = if self.profile_editor.motion.open {
         // The fullscreen build log covers the menu and the panel both.
         let rust_build_log = if shows_rust_job {
             self.render_rust_build_log(window, cx)
         } else {
             div().into_any_element()
         };
-        let profile_editor_dialog = if self.profile_editor.open {
+        let profile_editor_dialog = if self.profile_editor.motion.open {
             self.render_profile_editor(window, cx).into_any_element()
         } else {
             div().into_any_element()

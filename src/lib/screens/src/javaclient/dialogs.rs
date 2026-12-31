@@ -24,6 +24,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use super::preparing::{container_transform, unseen, Travel};
+use super::update_popup::PopupMotion;
 use super::*;
 use crate::launcher::java::catalog::{CatalogItem, CatalogSource};
 use crate::launcher::java::instances::{self, InstanceConfig};
@@ -136,13 +137,23 @@ impl AddAccountMethod {
 
 pub(super) struct JavaDialogs {
     pub create_open: bool,
+    /// The Create instance dialog's way in and out: out of the button that
+    /// opened it, back into it when closed (`DialogTravel`).
+    pub create_travel: DialogTravel,
+    /// The Home page's buttons that open a dialog, their rects by key: the
+    /// dialog grows out of the one that was clicked.
+    pub home_button_bounds: KeyedRestingBounds,
     pub page: CreatePage,
     pub page_t: M3Motion,
     pub import_open: bool,
+    /// The Import dialog's way in and out (`DialogTravel`).
+    pub import_travel: DialogTravel,
 
     /// The Add-account dialog: one menu entry per login method; the chosen
     /// method's form is hosted inside the dialog.
     pub add_account_open: bool,
+    /// The Add-account dialog's way in and out (`DialogTravel`).
+    pub add_account_travel: DialogTravel,
     pub add_account_method: AddAccountMethod,
 
     /// Ely.By sign-in form + offline profile name (dialog-owned inputs).
@@ -255,10 +266,14 @@ impl JavaDialogs {
     pub(super) fn new(now_ms: f64) -> Self {
         Self {
             create_open: false,
+            create_travel: DialogTravel::default(),
+            home_button_bounds: Arc::default(),
             page: CreatePage::Choose,
             page_t: M3Motion::spatial(1.0, now_ms),
             import_open: false,
+            import_travel: DialogTravel::default(),
             add_account_open: false,
+            add_account_travel: DialogTravel::default(),
             add_account_method: AddAccountMethod::Microsoft,
             ely_user_input: None,
             ely_pass_input: None,
@@ -334,6 +349,23 @@ impl JavaDialogs {
         let _ = self.icon_editor_t.sample(now_ms);
         if self.icon_editor_closing && self.icon_editor_t.is_settled() {
             self.icon_editor_closing = false;
+        }
+        // The Create, Import and Add-account dialogs travel on the bouncy
+        // spring — out of the button that opened them, and back into it;
+        // once one is back, it leaves the tree (its `open` flag goes here).
+        let mut moving = false;
+        for (travel, open) in [
+            (&mut self.create_travel, &mut self.create_open),
+            (&mut self.import_travel, &mut self.import_open),
+            (&mut self.add_account_travel, &mut self.add_account_open),
+        ] {
+            moving |= travel.tick(now_ms);
+            if !travel.motion.open {
+                *open = false;
+            }
+        }
+        if moving {
+            return true;
         }
         self.page_t.unsettled
             || self.version_panel_t.unsettled
@@ -606,6 +638,167 @@ fn install_button_face() -> AnyElement {
         .into_any_element()
 }
 
+/// One dialog's way in and out: the spring (`PopupMotion`), the control it
+/// grows out of, and its own rect. The dialog is mounted while
+/// `motion.open`; the client's tick (`JavaDialogs::tick`) drops it once the
+/// way back has settled.
+#[derive(Default)]
+pub(super) struct DialogTravel {
+    pub motion: PopupMotion,
+    /// None when no control opened the dialog (a key, a job): it is then
+    /// simply there, and simply gone.
+    pub origin: Option<Control>,
+    /// The dialog's own rect, recorded whenever it is laid out.
+    pub rest: RestingBounds,
+}
+
+/// The control a dialog grows out of: where it rested, its corner (in rems)
+/// and its container colour — what the window is where it starts — and its
+/// face, which the window shows again on the way back.
+#[derive(Clone)]
+pub(super) struct Control {
+    pub bounds: Bounds<Pixels>,
+    pub corner: f32,
+    pub ink: Rgba,
+    pub face: Option<Face>,
+}
+
+/// A control's face as the travel draws it (`Travel::back`): the kit's own
+/// component under an id of its own and with no click target — the real
+/// control is still on the page under the layer, and nothing else may carry
+/// its id.
+#[derive(Clone)]
+pub(super) enum Face {
+    Button {
+        id: &'static str,
+        variant: ButtonVariant,
+        size: ButtonSize,
+        icon: Option<&'static str>,
+        trailing: bool,
+        label: String,
+        /// The account trigger's status chip: its dot and its label.
+        chip: Option<(u32, String)>,
+    },
+    /// A split button whose menu is not open.
+    Split {
+        id: &'static str,
+        label: &'static str,
+        more: &'static str,
+        icon: &'static str,
+        variant: ButtonVariant,
+        size: ButtonSize,
+    },
+    /// The chevron segment of a filled split button.
+    Chevron,
+}
+
+impl Face {
+    fn draw(&self) -> AnyElement {
+        match self {
+            Self::Button { id, variant, size, icon, trailing, label, chip } => {
+                let mut button = material_button(*id, *variant).button_size(*size);
+                if let Some(icon) = icon {
+                    button = button.icon(button_icon(icon));
+                    if *trailing {
+                        button = button.icon_position(ButtonIconPosition::Trailing);
+                    }
+                }
+                let mut button = button.child(label.clone());
+                if let Some((dot, text)) = chip {
+                    button = button.child(status_chip(*dot, text));
+                }
+                button.into_any_element()
+            }
+            Self::Split { id, label, more, icon, variant, size } => SplitButton::new(*id, *label, *more)
+                .icon(button_icon(icon))
+                .variant(*variant)
+                .button_size(*size)
+                .into_any_element(),
+            Self::Chevron => div()
+                .size_full()
+                .rounded_tl(sx(16.0))
+                .rounded_bl(sx(16.0))
+                .rounded_tr(sx(28.0))
+                .rounded_br(sx(28.0))
+                .bg(color(ColorRole::PRIMARY))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(role_icon("expand_more", 24.0, ColorRole::ON_PRIMARY))
+                .into_any_element(),
+        }
+    }
+}
+
+impl Control {
+    /// A dialog seen through the window between this control and the
+    /// dialog's own rect (`to`), at the spring's raw value `u`.
+    fn travel(
+        &self,
+        to: Bounds<Pixels>,
+        u: f32,
+        window: &Window,
+        dialog: AnyElement,
+    ) -> AnyElement {
+        let corner = f32::from(rem(self.corner).to_pixels(window.rem_size()));
+        let mut travel = Travel::new(self.bounds, to, corner, DIALOG_CORNER, dialog)
+            .ink(self.ink, color(ColorRole::SURFACE_CONTAINER_HIGH));
+        if let Some(face) = &self.face {
+            travel = travel.back(self.bounds, face.draw());
+        }
+        container_transform(travel.at(u))
+    }
+}
+
+impl DialogTravel {
+    /// Mount the dialog and start its way out of `origin`.
+    pub(super) fn show(&mut self, now_ms: f64, origin: Option<Control>) {
+        self.origin = origin;
+        self.motion.show(now_ms);
+    }
+
+    /// Close: the window shrinks back into the control it came out of.
+    pub(super) fn hide(&mut self, now_ms: f64) {
+        self.motion.hide(now_ms);
+    }
+
+    /// The dialog leaves at once, its travel forgotten: a path that closes
+    /// on its own has no way back into the control.
+    pub(super) fn drop(&mut self) {
+        *self = Self::default();
+    }
+
+    /// True while the dialog moves or has just left the tree.
+    pub(super) fn tick(&mut self, now_ms: f64) -> bool {
+        self.motion.tick(now_ms)
+    }
+
+    /// The dialog's surface for its layer, and whether the layer's own
+    /// entrance plays: the plain dialog at rest, or with no control to come
+    /// out of; while the spring runs, the window that carries it. `rest` is
+    /// the dialog's recorded rect — its size from the first frame of a
+    /// travel, its whole rect once the plain layer has placed it.
+    pub(super) fn surface(
+        &mut self,
+        now_ms: f64,
+        window: &Window,
+        width: f32,
+        rest: &RestingBounds,
+        dialog: AnyElement,
+    ) -> (AnyElement, bool) {
+        let resting = !self.motion.closing && self.motion.is_settled();
+        match (self.origin.clone(), resting) {
+            (Some(control), false) => {
+                let recorded = rest.lock().ok().and_then(|recorded| *recorded);
+                let to = dialog_rest_rect(window, width, recorded);
+                let u = self.motion.at(now_ms);
+                (control.travel(to, u, window, dialog), false)
+            }
+            _ => (dialog, true),
+        }
+    }
+}
+
 /// The Create dialog's big icon preview: the rect the Icon editor's window
 /// grows out of.
 pub(super) const CREATE_ICON_SIZE: f32 = 80.0;
@@ -783,6 +976,87 @@ fn option_card(
 
 impl JavaClientView {
     pub(super) fn open_create_dialog(&mut self, cx: &mut Context<Self>) {
+        self.open_create_dialog_from(None, cx);
+    }
+
+    /// The Home page's button recorded under `key`, as a dialog's origin:
+    /// its rect, its corner and colour, and the face the travel shows on
+    /// the way back. None until the button has painted once.
+    fn home_control(
+        &self,
+        key: &str,
+        corner: f32,
+        ink: ColorRole,
+        face: Option<Face>,
+    ) -> Option<Control> {
+        let bounds = self
+            .dialogs
+            .home_button_bounds
+            .lock()
+            .ok()
+            .and_then(|buttons| buttons.get(key).copied())?;
+        Some(Control { bounds, corner, ink: color(ink), face })
+    }
+
+    /// The trigger of the menu that is open, as a dialog's origin. An
+    /// item's handler runs before the menu is dismissed, so the menu that
+    /// opened the dialog is still open here.
+    fn menu_control(&self, face: impl Fn(&'static str) -> Option<Face>) -> Option<Control> {
+        let (site, menu) = self.suck_menus.iter().find(|(_, menu)| menu.open)?;
+        let bounds = menu.trigger.lock().ok().and_then(|bounds| *bounds)?;
+        Some(Control {
+            bounds,
+            corner: 12.0,
+            ink: color(ColorRole::SECONDARY_CONTAINER),
+            face: face(site),
+        })
+    }
+
+    /// The Create instance dialog out of the Home page's Create instance
+    /// split button.
+    pub(super) fn open_create_dialog_from_home(&mut self, cx: &mut Context<Self>) {
+        let origin = self.home_control(
+            "create",
+            28.0,
+            ColorRole::PRIMARY,
+            Some(Face::Split {
+                id: "java-create-split-face",
+                label: "Create instance",
+                more: "More create options",
+                icon: "add",
+                variant: ButtonVariant::Filled,
+                size: ButtonSize::Medium,
+            }),
+        );
+        self.open_create_dialog_from(origin, cx);
+    }
+
+    /// The Import dialog out of the Home page's Import button.
+    pub(super) fn open_import_dialog_from_home(&mut self, cx: &mut Context<Self>) {
+        let origin = self.home_control(
+            "import",
+            16.0,
+            ColorRole::SECONDARY_CONTAINER,
+            Some(Face::Button {
+                id: "java-import-launcher-face",
+                variant: ButtonVariant::Tonal,
+                size: ButtonSize::Medium,
+                icon: Some("download"),
+                trailing: false,
+                label: "Import from launcher".into(),
+                chip: None,
+            }),
+        );
+        self.open_import_dialog_from(origin, cx);
+    }
+
+    /// The Create instance dialog, growing out of `origin` (None: simply
+    /// there — opened by the rail's button or the quick-create key).
+    pub(super) fn open_create_dialog_from(
+        &mut self,
+        origin: Option<Control>,
+        cx: &mut Context<Self>,
+    ) {
         if self.engine == Engine::Rust {
             // A new instance starts with the Minecraft version: the Horizon
             // build appears once it is chosen.
@@ -791,6 +1065,7 @@ impl JavaClientView {
         }
         let now = self.now_ms();
         self.dialogs.create_open = true;
+        self.dialogs.create_travel.show(now, origin);
         self.dialogs.page = CreatePage::Choose;
         self.dialogs.page_t = M3Motion::spatial(0.0, now);
         self.dialogs.page_t.set_target(1.0, now);
@@ -802,12 +1077,16 @@ impl JavaClientView {
         cx.notify();
     }
 
+    /// Close the Create instance dialog — its X, Cancel, a press on the
+    /// scrim, Escape: it shrinks back into the button it came out of, and
+    /// stays mounted until the spring is home (`JavaDialogs::tick`).
     pub(super) fn close_create_dialog(&mut self, cx: &mut Context<Self>) {
-        self.dialogs.create_open = false;
+        let now = self.now_ms();
         self.dialogs.version_picker_open = false;
         // The Create dialog is going too: there is nothing left for the
         // editor to shrink into, so it leaves with it.
-        self.dialogs.drop_icon_editor(self.now_ms());
+        self.dialogs.drop_icon_editor(now);
+        self.dialogs.create_travel.hide(now);
         cx.notify();
     }
 
@@ -824,22 +1103,41 @@ impl JavaClientView {
     }
 
     pub(super) fn open_import_dialog(&mut self, cx: &mut Context<Self>) {
+        self.open_import_dialog_from(None, cx);
+    }
+
+    /// The Import dialog, growing out of `origin`.
+    pub(super) fn open_import_dialog_from(
+        &mut self,
+        origin: Option<Control>,
+        cx: &mut Context<Self>,
+    ) {
         // Other launchers only have Java instances; Rust ones come as files.
         if self.engine == Engine::Rust {
             self.pick_modpack(cx);
             return;
         }
+        let now = self.now_ms();
         self.dialogs.import_open = true;
+        self.dialogs.import_travel.show(now, origin);
         self.dialogs.import_add_mode = false;
         self.dialogs.status = None;
         self.dialogs.status_error = false;
         cx.notify();
     }
 
+    /// Close the Import dialog: it shrinks back into the button it came out
+    /// of, and stays mounted until the spring is home.
     fn close_import_dialog(&mut self, cx: &mut Context<Self>) {
-        self.dialogs.import_open = false;
         self.dialogs.import_add_mode = false;
+        self.dialogs.import_travel.hide(self.now_ms());
         cx.notify();
+    }
+
+    /// The import is done: the dialog leaves at once, its travel forgotten.
+    fn drop_import_dialog(&mut self) {
+        self.dialogs.import_travel.drop();
+        self.dialogs.import_open = false;
     }
 
     /// Start the Microsoft device-code flow to add another account. Results
@@ -933,15 +1231,43 @@ impl JavaClientView {
         method: AddAccountMethod,
         cx: &mut Context<Self>,
     ) {
+        // The dialog grows out of the trigger of the menu whose item was
+        // picked: the top bar's account menu, or Settings ▸ Account's.
+        let status = crate::launcher::data::account_status();
+        let username =
+            crate::launcher::data::active_username().unwrap_or_else(|| "Not signed in".into());
+        let origin = self.menu_control(|site| match site {
+            "java-account" => Some(Face::Button {
+                id: "java-account-face",
+                variant: ButtonVariant::Tonal,
+                size: ButtonSize::Small,
+                icon: Some("account_circle"),
+                trailing: true,
+                label: username.clone(),
+                chip: Some((status.dot_hex(), status.label().to_string())),
+            }),
+            "java-set-add-account" => Some(Face::Button {
+                id: "java-set-add-account-face",
+                variant: ButtonVariant::Tonal,
+                size: ButtonSize::Small,
+                icon: Some("person_add"),
+                trailing: true,
+                label: "Add account".into(),
+                chip: None,
+            }),
+            _ => None,
+        });
         self.dialogs.add_account_open = true;
         self.dialogs.add_account_method = method;
         self.dialogs.status = None;
         self.dialogs.status_error = false;
+        self.dialogs.add_account_travel.show(self.now_ms(), origin);
         cx.notify();
     }
 
+    /// Close the Add-account dialog: it shrinks back into the menu's trigger.
     pub(super) fn close_add_account_dialog(&mut self, cx: &mut Context<Self>) {
-        self.dialogs.add_account_open = false;
+        self.dialogs.add_account_travel.hide(self.now_ms());
         cx.notify();
     }
 
@@ -1180,13 +1506,22 @@ impl JavaClientView {
             .on_dismiss(move |_window, cx| {
                 let _ = view.update(cx, |this, cx| this.close_add_account_dialog(cx));
             });
-        // The launcher's own dialog layer: the scrim fades in while the
-        // surface rises on the bouncy spring (the kit's modal, mounted
-        // already open, pops in without motion).
-        self.dialog_layer(
+        // The popup's rect is recorded whenever it is laid out; while the
+        // spring runs, the window carries it out of the menu's trigger, and
+        // at rest the plain layer draws it.
+        let rest = Arc::clone(&self.dialogs.add_account_travel.rest);
+        let dialog = tracked_surface(dialog, "java-add-account-surface", Arc::clone(&rest));
+        let now = self.now_ms();
+        let (dialog, enter) = self
+            .dialogs
+            .add_account_travel
+            .surface(now, window, 480.0, &rest, dialog);
+        self.dialog_layer_over(
             "java-add-account-dialog",
             dialog,
             |this, cx| this.close_add_account_dialog(cx),
+            enter,
+            1.0,
             cx,
         )
     }
@@ -2044,7 +2379,7 @@ impl JavaClientView {
                             false,
                             cx,
                         );
-                        this.close_import_dialog(cx);
+                        this.drop_import_dialog();
                     }
                     Err(e) => {
                         tracing::error!("Import failed: {e}");
@@ -2169,13 +2504,28 @@ impl JavaClientView {
             }
         };
 
-        // FolaMC's dialog layer: centered + the scrim fade / surface rise
-        // the kit modal never played (mounted already-open). See
-        // `dialog_layer` in preparing.rs.
-        self.dialog_layer(
+        // While the spring runs the window carries the dialog out of the
+        // button that opened it and back into it; at rest the plain layer
+        // draws it, with no second entrance (the same id). With no origin —
+        // the rail's button, the quick-create key — it is simply there.
+        let (surface, enter) = if self.destination_travel().is_some() {
+            (surface, true)
+        } else {
+            let now = self.now_ms();
+            let rest = Arc::clone(&self.dialogs.create_dialog_bounds);
+            self.dialogs
+                .create_travel
+                .surface(now, window, 560.0, &rest, surface)
+        };
+
+        // FolaMC's dialog layer (`dialog_layer` in preparing.rs): centered,
+        // the scrim fading in.
+        self.dialog_layer_over(
             "java-create-dialog",
             surface,
             |this, cx| this.close_create_dialog(cx),
+            enter,
+            1.0,
             cx,
         )
     }
@@ -3408,13 +3758,11 @@ impl JavaClientView {
         );
 
         let view_dialog = view;
-        MaterialDialog::new("java-import-dialog")
+        let dialog = MaterialDialog::new("java-import-dialog")
             .size(DialogSize::Medium)
             .width(560.0)
             .headline("Import instance")
             .close_button("Close")
-            .animation(DialogAnimation::SlideUp) // popups: allow — still opens the old way; the next round moves it onto the travel
-            .modal(self.dialogs.import_open)
             .content(dialog_content(body))
             .action(
                 material_button("java-import-back", ButtonVariant::Text)
@@ -3441,7 +3789,25 @@ impl JavaClientView {
             )
             .on_dismiss(move |_window, cx| {
                 let _ = view_dialog.update(cx, |this, cx| this.close_import_dialog(cx));
-            })
+            });
+        // The popup's rect is recorded whenever it is laid out; while the
+        // spring runs the window carries it out of the button that opened
+        // it, and at rest the plain layer draws it.
+        let rest = Arc::clone(&self.dialogs.import_travel.rest);
+        let dialog = tracked_surface(dialog, "java-import-surface", Arc::clone(&rest));
+        let now = self.now_ms();
+        let (dialog, enter) = self
+            .dialogs
+            .import_travel
+            .surface(now, window, 560.0, &rest, dialog);
+        self.dialog_layer_over(
+            "java-import-dialog",
+            dialog,
+            |this, cx| this.close_import_dialog(cx),
+            enter,
+            1.0,
+            cx,
+        )
     }
 
     /// Fullscreen game-version picker: every version
