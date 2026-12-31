@@ -3,7 +3,7 @@
 //! The page is a popup, not a whole screen: a Large dialog that grows out
 //! of the card's Install button on the bouncy spring and shrinks back into
 //! it when closed, while Discover stays mounted under it (`render_mod_page`;
-//! the travel itself is `preparing::container_transform`).
+//! the travel itself is `dialogs::install_travel`).
 //!
 //! The page loads the project's installable content from its provider
 //! (Modrinth / CurseForge): icon, name, author, tags, stats, description
@@ -21,8 +21,7 @@ use std::rc::Rc;
 use super::*;
 use crate::launcher::java::catalog::CatalogItem;
 use crate::launcher::java::modinstall::{self, InstalledOrigin, ModFile, ModFiles};
-use super::dialogs::{tracked_surface, DIALOG_CORNER, RestingBounds};
-use super::preparing::{container_transform, Travel};
+use super::dialogs::{dialog_rest_rect, install_travel, tracked_surface, RestingBounds};
 use super::rust_content::{scrolling, DIALOG_CHROME};
 use super::update_popup::PopupMotion;
 
@@ -1016,50 +1015,16 @@ impl JavaClientView {
         let (surface, enter) = match (resting, self.mod_page.origin) {
             (true, _) | (_, None) => (page, true),
             (false, Some(origin)) => {
-                let to = self.mod_page_rest_rect(window);
-                let corner = f32::from(rem(INSTALL_CORNER).to_pixels(window.rem_size()));
-                let travel = Travel::new(origin, to, corner, DIALOG_CORNER, page)
-                    // The window is the button at 0 and the popup at 1: the
-                    // tonal button's colour first, the popup's surface last,
-                    // so neither hand-over has a seam.
-                    .ink(
-                        color(ColorRole::SECONDARY_CONTAINER),
-                        color(ColorRole::SURFACE_CONTAINER_HIGH),
-                    )
-                    // The button's own face rides at its place in the window:
-                    // the window is still the button as it leaves, and is the
-                    // button again before it has arrived.
-                    .back(origin, install_button_face())
-                    .at(u);
-                (container_transform(travel), false)
+                let to = dialog_rest_rect(window, 720.0, self.recorded_rect());
+                (install_travel(origin, to, u, window, page), false)
             }
         };
         self.dialog_layer_over("java-mod-page", surface, Self::close_mod_page, enter, 1.0, cx)
     }
 
-    /// Where the popup rests: the Large dialog's width and the height
-    /// recorded inside it (the canvas has it from the first frame the popup
-    /// is laid out, before the plain layer ever shows it), centred in the
-    /// window exactly as the plain layer centres it. The very first frame
-    /// has no height yet and takes one that leaves the window its margins —
-    /// at that frame the window is still the button's size, so it is never
-    /// seen at that height.
-    fn mod_page_rest_rect(&self, window: &Window) -> Bounds<Pixels> {
-        let viewport = window.viewport_size();
-        let recorded = self.mod_page.rest_bounds.lock().ok().and_then(|b| *b);
-        let rem_px = |rems: f32| f32::from(rem(rems).to_pixels(window.rem_size()));
-        let width = rem_px(720.0);
-        let height = recorded.map_or(
-            (f32::from(viewport.height) - 200.0).max(0.0),
-            |rest| f32::from(rest.size.height),
-        );
-        Bounds::new(
-            point(
-                px((f32::from(viewport.width) - width) / 2.0),
-                px((f32::from(viewport.height) - height) / 2.0),
-            ),
-            size(px(width), px(height)),
-        )
+    /// The popup's rect as its canvas last recorded it.
+    fn recorded_rect(&self) -> Option<Bounds<Pixels>> {
+        self.mod_page.rest_bounds.lock().ok().and_then(|rest| *rest)
     }
 
     /// Close a project's popup — its Close, the close icon, a press on the
@@ -1079,27 +1044,6 @@ impl JavaClientView {
         self.mod_page.motion = PopupMotion::default();
         cx.notify();
     }
-}
-
-/// The corner of the Discover card's Install button: a small button is a
-/// 40 dp pill.
-const INSTALL_CORNER: f32 = 20.0;
-
-/// The Discover card's Install button as a travel draws it at the button's
-/// place inside the window (`Travel::back`): the same button, doing nothing.
-fn install_button_face() -> AnyElement {
-    div()
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            material_button("java-install-face", ButtonVariant::Tonal)
-                .button_size(ButtonSize::Small)
-                .icon(button_icon("add"))
-                .child("Install"),
-        )
-        .into_any_element()
 }
 
 // ─── The mod update check ───────────────────────────────────────────────────

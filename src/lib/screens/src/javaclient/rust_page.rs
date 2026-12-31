@@ -1,5 +1,7 @@
 //! The content page of a Horizon project, and where packs from Modrinth and
-//! CurseForge go in Rust mode.
+//! CurseForge go in Rust mode. The page is a popup: a Large dialog that
+//! grows out of the card's Install button on the bouncy spring and shrinks
+//! back into it when closed, over Discover (`dialogs::install_travel`).
 
 use crate::scale::sx;
 use super::rust_content::{
@@ -15,12 +17,28 @@ use crate::launcher::rust::content::{
 };
 use crate::launcher::rust::index::{ContentKind, Index, Project, Version, PREVIOUS_GAMES};
 use crate::launcher::rust::instances::dir_of;
+use super::dialogs::{dialog_rest_rect, install_travel, tracked_surface, RestingBounds};
+use super::update_popup::PopupMotion;
 
 pub(super) struct RustPage {
     pub id: String,
+    /// The popup's way in and out on the bouncy spring: 0 at the Install
+    /// button it grows out of, 1 in its own place, and back on close. The
+    /// popup stays mounted until the way back has played.
+    pub motion: PopupMotion,
+    /// Where the Install button that opened the popup rested, in window
+    /// coordinates: where the window grows from, and where it returns. None
+    /// when the button's rect was never recorded — the popup is then simply
+    /// there, with the plain entrance.
+    pub origin: Option<Bounds<Pixels>>,
+    /// The popup's own rect, recorded by a canvas whenever it is laid out:
+    /// its size while it travels (the window carries the popup, so its place
+    /// is not its resting one), the whole rect at rest.
+    pub rest_bounds: RestingBounds,
     /// Into the project's versions.
     version: usize,
-    menu_open: bool,
+    /// The version menu is open: it takes Escape itself.
+    pub menu_open: bool,
     picking: bool,
     error: Option<String>,
 }
@@ -107,6 +125,8 @@ fn blocked_everywhere(index: &Index, project: &Project, version: &Version) -> Op
 }
 
 impl JavaClientView {
+    /// Discover ▸ a Horizon project's Install opens its page as a popup out
+    /// of that very button.
     pub(super) fn open_rust_page(&mut self, id: String, cx: &mut Context<Self>) {
         let Some(loaded) = self.rust_content.index.clone() else {
             return;
@@ -116,13 +136,43 @@ impl JavaClientView {
         };
         let usable = |version: &Version| blocked_everywhere(&loaded.index, project, version).is_none();
         let version = project.versions.iter().position(usable).unwrap_or(0);
-        self.rust_content.page =
-            Some(RustPage { id, version, menu_open: false, picking: false, error: None });
+        // The button that was clicked painted its rect under the project's
+        // id a frame ago (`catalog_install_bounds`): the popup grows out of
+        // it. Nothing recorded for this project is no origin — the popup
+        // opens in place, never out of some other card's button.
+        let origin = self
+            .catalog_install_bounds
+            .lock()
+            .ok()
+            .and_then(|buttons| buttons.get(&id).copied());
+        // The window leaves the button on the bouncy spring: it grows a
+        // touch past the popup's rect, then settles back onto it.
+        let mut motion = PopupMotion::default();
+        motion.show(self.now_ms());
+        self.rust_content.page = Some(RustPage {
+            id,
+            motion,
+            origin,
+            rest_bounds: Arc::default(),
+            version,
+            menu_open: false,
+            picking: false,
+            error: None,
+        });
         cx.notify();
     }
 
-    fn close_rust_page(&mut self, cx: &mut Context<Self>) {
-        self.rust_content.page = None;
+    /// Close the project's popup — its Close, the close icon, a press on the
+    /// scrim, Escape: the window shrinks back into the Install button it
+    /// came out of. The popup stays mounted until the spring is home; the
+    /// client's motion tick then drops it. A path that closes the page on
+    /// its own (an install has started, the pack dialog takes over, the
+    /// engine changes) still drops it at once.
+    pub(super) fn close_rust_page(&mut self, cx: &mut Context<Self>) {
+        let now = self.now_ms();
+        if let Some(page) = self.rust_content.page.as_mut() {
+            page.motion.hide(now);
+        }
         cx.notify();
     }
 
@@ -229,14 +279,28 @@ impl JavaClientView {
         );
     }
 
+    /// The Horizon project's page: a Large dialog mounted from the first
+    /// frame of its travel out of the Install button until the travel back
+    /// has settled. While the travel runs it is seen through
+    /// `install_travel`, which lays it out at its final size, so when the
+    /// spring settles the plain layer takes over in the same place, with no
+    /// jump and no second entrance (the same id). At rest, or with no
+    /// origin, it is the plain layer's.
     pub(super) fn render_rust_page(
         &mut self,
+        window: &Window,
         room: Pixels,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let page = self.rust_content.page.as_ref()?;
+        let now = self.now_ms();
+        let page = self.rust_content.page.as_mut()?;
         let (id, picked, picking) = (page.id.clone(), page.version, page.picking);
         let page_error = page.error.clone();
+        // The popup's travel: where it grows from, its own rect's record,
+        // and where the spring is.
+        let (origin, rest_bounds) = (page.origin, Arc::clone(&page.rest_bounds));
+        let u = page.motion.at(now);
+        let resting = !page.motion.closing && page.motion.is_settled();
         let loaded = self.rust_content.index.clone()?;
         let project = loaded.index.project(&id)?;
         let version = project.versions.get(picked)?;
@@ -300,7 +364,30 @@ impl JavaClientView {
             .on_dismiss(move |_window, cx| {
                 let _ = view.update(cx, |this, cx| this.close_rust_page(cx));
             });
-        Some(self.dialog_layer("java-rust-page", dialog, |this, cx| this.close_rust_page(cx), cx))
+        // The popup's rect is recorded whenever it is laid out: its size
+        // from the first frame of a travel, its whole rect at rest.
+        let dialog = tracked_surface(dialog, "rust-page-surface", rest_bounds);
+        let (surface, enter) = match (resting, origin) {
+            (true, _) | (_, None) => (dialog, true),
+            (false, Some(origin)) => {
+                let recorded = self
+                    .rust_content
+                    .page
+                    .as_ref()
+                    .and_then(|page| page.rest_bounds.lock().ok())
+                    .and_then(|rest| *rest);
+                let to = dialog_rest_rect(window, 720.0, recorded);
+                (install_travel(origin, to, u, window, dialog), false)
+            }
+        };
+        Some(self.dialog_layer_over(
+            "java-rust-page",
+            surface,
+            |this, cx| this.close_rust_page(cx),
+            enter,
+            1.0,
+            cx,
+        ))
     }
 
     fn rust_page_header(&mut self, project: &Project) -> Div {

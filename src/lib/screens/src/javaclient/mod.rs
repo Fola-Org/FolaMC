@@ -2031,6 +2031,14 @@ impl JavaClientView {
         if self.mod_page.motion.tick(now_ms) {
             animating = true;
         }
+        // A Horizon project's popup travels the same way (rust_page.rs);
+        // once it is back in its Install button, it leaves the tree.
+        if self.rust_content.page.as_mut().is_some_and(|page| page.motion.tick(now_ms)) {
+            animating = true;
+        }
+        if self.rust_content.page.as_ref().is_some_and(|page| !page.motion.open) {
+            self.rust_content.page = None;
+        }
         // The Update popup rises and sinks on its own spring; out of the
         // tree, it drops what it held: the releases, the notes, a download.
         let update_was_open = self.update_popup.motion.open;
@@ -4094,6 +4102,13 @@ impl Render for JavaClientView {
                     let page = &this.mod_page;
                     if !page.gv_menu_open && !page.loader_menu_open && !page.file_menu_open {
                         this.close_mod_page(cx);
+                    }
+                } else if matches!(this.rust_content.page.as_ref(), Some(page) if page.motion.open)
+                {
+                    // A Horizon project's popup likewise; its version menu
+                    // takes the key itself first.
+                    if this.rust_content.page.as_ref().is_none_or(|page| !page.menu_open) {
+                        this.close_rust_page(cx);
                     }
                 } else if gallery_has_escape {
                     this.gallery

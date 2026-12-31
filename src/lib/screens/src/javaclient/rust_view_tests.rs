@@ -18,6 +18,7 @@ use super::rust_play::Started;
 use super::update_popup::DownloadState;
 use super::{engine, JavaClientView};
 use crate::launcher::java::catalog::CatalogItem;
+use crate::launcher::rust::index::{Index, IndexOrigin, LoadedIndex};
 use crate::launcher::rust::instances;
 use crate::nav::RootNav;
 use folamc_ui_kit::assets::Engine;
@@ -583,6 +584,69 @@ fn a_project_popup_grows_out_of_its_install_button_and_back_into_it(cx: &mut Tes
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(cx.debug_bounds("mod-page-surface").is_none(), "the popup left the tree");
+}
+
+/// A Horizon project opens the same way: a popup out of its Install button,
+/// over Discover, and Close shrinks it back into it before it leaves.
+#[gpui_kit::test]
+fn a_horizon_project_popup_grows_out_of_its_install_button_and_back_into_it(cx: &mut TestAppContext) {
+    let (view, cx) = open_rust(cx);
+    let index = Index::parse(
+        &serde_json::json!({
+            "schema": 1, "generated": "2026-12-27T00:00:00Z", "revoked": [],
+            "projects": [{
+                "id": "zoom", "kind": "mod", "name": "Zoom", "summary": "One line.",
+                "authors": ["Someone"], "license": "MIT", "source": "https://x",
+                "versions": [{
+                    "version": "1.0.0", "game": "26.4.1", "api": "0.2",
+                    "file": {"url": "https://x/z.hmod", "name": "z.hmod", "size": 1, "sha256": ""}
+                }]
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let install = Bounds::new(point(sx(860.0), sx(420.0)), size(sx(96.0), sx(40.0)));
+    view.update(cx, |view, cx| {
+        view.rust_content.index = Some(Arc::new(LoadedIndex {
+            index,
+            origin: IndexOrigin::Online,
+            checked_at: String::new(),
+        }));
+        view.catalog_install_bounds.lock().unwrap().insert("zoom".into(), install);
+        view.open_rust_page("zoom".into(), cx);
+    });
+    draw(cx);
+    view.read_with(cx, |view, _| {
+        let page = view.rust_content.page.as_ref().expect("the popup is up");
+        assert!(page.motion.open && !page.motion.closing, "on its way out of the button");
+        assert_eq!(page.origin, Some(install), "it grows out of the button that was clicked");
+    });
+    let first = cx.debug_bounds("dialog-reveal").expect("the window is on screen from the first frame");
+    assert!(cx.debug_bounds("java-client-rail").is_some(), "Discover stays mounted under the popup");
+    // It lands where the plain layer then shows it.
+    let mut last = first;
+    for _ in 0..200 {
+        draw(cx);
+        std::thread::sleep(Duration::from_millis(16));
+        if let Some(reveal) = cx.debug_bounds("dialog-reveal") {
+            last = reveal;
+        }
+    }
+    let rest = cx.debug_bounds("rust-page-surface").expect("the plain layer took over");
+    assert!(cx.debug_bounds("dialog-reveal").is_none(), "the travel is over");
+    let near = |a, b| f32::from(a - b).abs() <= 1.5;
+    assert!(near(last.origin.x, rest.origin.x) && near(last.size.height, rest.size.height), "{last:?} lands on {rest:?}");
+    // Close: still mounted while it shrinks back, gone once it is home.
+    view.update(cx, |view, cx| view.close_rust_page(cx));
+    assert!(view.read_with(cx, |view, _| view.rust_content.page.as_ref().is_some_and(|page| page.motion.closing)));
+    let give_up = Instant::now() + Duration::from_secs(5);
+    while view.read_with(cx, |view, _| view.rust_content.page.is_some()) {
+        assert!(Instant::now() < give_up, "the popup leaves once it is back in the button");
+        draw(cx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(cx.debug_bounds("rust-page-surface").is_none(), "the popup left the tree");
 }
 
 /// Create instance and Choose a destination are one window with two

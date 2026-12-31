@@ -264,7 +264,7 @@ impl JavaClientView {
     ) -> Vec<AnyElement> {
         let room = window.viewport_size().height - DIALOG_CHROME;
         let mut layers = Vec::new();
-        layers.extend(self.render_rust_page(room, cx));
+        layers.extend(self.render_rust_page(window, room, cx));
         layers.extend(self.render_rust_updates(room, cx));
         layers.extend(self.render_rust_pack(room, cx));
         layers.extend(self.render_rust_task(cx));

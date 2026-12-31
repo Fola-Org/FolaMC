@@ -12,6 +12,9 @@
 //! icon and shrinks back into it (`container_transform`) — taking the
 //! icon's colour at the icon and showing the icon inside it on the way
 //! back — instead of a kit modal sliding up over it.
+//! icon and shrinks back into it (`reveal_between`), instead of a kit modal
+//! sliding up over it. A Discover project's popup grows the same way out of
+//! the card's Install button (`install_travel`, for both engines).
 
 use crate::scale::sx;
 use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
@@ -21,6 +24,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use super::preparing::{container_transform, unseen, Travel};
+use super::preparing::{container_transform, reveal_between, Travel};
 use super::*;
 use crate::launcher::java::catalog::{CatalogItem, CatalogSource};
 use crate::launcher::java::instances::{self, InstanceConfig};
@@ -524,6 +528,84 @@ pub(super) fn tracked_surface(
 /// dialog's size: what a window that grows into one of its dialogs rounds
 /// to.
 pub(super) const DIALOG_CORNER: f32 = 28.0;
+
+/// The corner of a Discover card's Install button: a small button is a
+/// 40 dp pill.
+const INSTALL_CORNER: f32 = 20.0;
+
+/// Where a dialog rests in the window before the plain layer has laid it
+/// out there — what a window growing out of a control travels to. The width
+/// is the dialog's own (`width` in rems). The height is the one the canvas
+/// inside the dialog recorded: while the window carries the dialog its
+/// place is not its resting one, but its size is exact, and the canvas has
+/// it from the first frame the dialog is laid out. Until then the height
+/// leaves the window 100 px above and below — a frame at which the window
+/// is still the control's size, so that height is never seen. Centred, as
+/// the plain layer centres a dialog.
+pub(super) fn dialog_rest_rect(
+    window: &Window,
+    width: f32,
+    recorded: Option<Bounds<Pixels>>,
+) -> Bounds<Pixels> {
+    let viewport = window.viewport_size();
+    let width = f32::from(rem(width).to_pixels(window.rem_size()));
+    let height = recorded.map_or(f32::from(viewport.height) - 200.0, |rest| {
+        f32::from(rest.size.height)
+    });
+    Bounds::new(
+        point(
+            px((f32::from(viewport.width) - width) / 2.0),
+            px((f32::from(viewport.height) - height.max(0.0)) / 2.0),
+        ),
+        size(px(width), px(height.max(0.0))),
+    )
+}
+
+/// A dialog's surface (`dialog`, already wrapped by [`tracked_surface`])
+/// seen through the window that grows out of a Discover card's Install
+/// button (`origin`) into the dialog's own rect (`to`), placed at the
+/// spring's raw value `u`: the button at 0, the dialog at 1.
+pub(super) fn install_travel(
+    origin: Bounds<Pixels>,
+    to: Bounds<Pixels>,
+    u: f32,
+    window: &Window,
+    dialog: AnyElement,
+) -> AnyElement {
+    let corner = f32::from(rem(INSTALL_CORNER).to_pixels(window.rem_size()));
+    container_transform(
+        Travel::new(origin, to, corner, DIALOG_CORNER, dialog)
+            // The window is the button at 0 and the popup at 1: the tonal
+            // button's colour first, the popup's surface last, so neither
+            // hand-over has a seam.
+            .ink(
+                color(ColorRole::SECONDARY_CONTAINER),
+                color(ColorRole::SURFACE_CONTAINER_HIGH),
+            )
+            // The button's own face rides at its place in the window: the
+            // window is still the button as it leaves, and is the button
+            // again before it has arrived.
+            .back(origin, install_button_face())
+            .at(u),
+    )
+}
+
+/// The Discover card's Install button as a travel draws it at the button's
+/// place inside the window (`Travel::back`): the same button, doing nothing.
+fn install_button_face() -> AnyElement {
+    div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            material_button("java-install-face", ButtonVariant::Tonal)
+                .button_size(ButtonSize::Small)
+                .icon(button_icon("add"))
+                .child("Install"),
+        )
+        .into_any_element()
+}
 
 /// The Create dialog's big icon preview: the rect the Icon editor's window
 /// grows out of.
