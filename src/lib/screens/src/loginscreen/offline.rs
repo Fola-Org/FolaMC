@@ -154,7 +154,7 @@ fn status_line(status: &Status) -> AnyElement {
         .flex_row()
         .items_center()
         .gap(sx(8.0))
-        .child(role_icon("error", f32::from(sx(16.0)), ColorRole::ERROR))
+        .child(role_icon("error", 16.0, ColorRole::ERROR))
         .child(
             m3_type(div().min_w_0(), TypeRole::BodySmall)
                 .text_color(color(ColorRole::ERROR))
@@ -227,7 +227,7 @@ impl Render for OfflineLogin {
                     .flex_row()
                     .items_center()
                     .gap(sx(10.0))
-                    .child(role_icon("cloud_off", f32::from(sx(28.0)), ColorRole::PRIMARY))
+                    .child(role_icon("cloud_off", 28.0, ColorRole::PRIMARY))
                     .child(
                         m3_type(div(), TypeRole::HeadlineSmall)
                             .text_size(sx(28.0))

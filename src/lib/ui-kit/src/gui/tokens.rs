@@ -45,9 +45,9 @@ pub const R_CARD: f32 = 20.0;
 /// M3 list-item containers (the lists spec's own-container rows).
 pub const R_LIST: f32 = 16.0;
 
-/// Token corner radius (px) as `Pixels`.
+/// Token corner radius (design px) as `Pixels`, following the UI's scale.
 pub fn radius(v: f32) -> Pixels {
-    px(v)
+    crate::scale::sx(v)
 }
 
 // ─── M3 list metrics (m3.material.io/components/lists/specs) ───────────────
@@ -60,3 +60,21 @@ pub const H_LIST_2LINE: f32 = 64.0;
 /// separated-container look of the spec's contained-list demos (use as the
 /// gap of the list's column and, for `uniform_list`, the extra row height).
 pub const LIST_ROW_GAP: f32 = 4.0;
+
+#[cfg(test)]
+mod tests {
+    // Explicit imports, no glob: under `gpui_kit::*` GPUI's `test`
+    // attribute macro shadows the built-in one.
+    use super::{radius, R_CARD};
+    use gpui_kit::px;
+
+    #[test]
+    fn a_card_corner_follows_the_ui_scale() {
+        let before = crate::scale::ui_scale();
+        crate::scale::set_ui_scale(0.75);
+        assert_eq!(radius(R_CARD), px(15.0));
+        crate::scale::set_ui_scale(1.0);
+        assert_eq!(radius(R_CARD), px(20.0));
+        crate::scale::set_ui_scale(before);
+    }
+}

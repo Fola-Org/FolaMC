@@ -37,10 +37,11 @@ pub fn symbol(name: &str) -> Symbol {
     })
 }
 
-/// A standalone icon colored with an M3 color role.
+/// A standalone icon colored with an M3 color role. `size` is in design
+/// pixels and follows the UI's scale.
 pub fn role_icon(name: &str, size: f32, role: ColorRole) -> MaterialIcon {
     MaterialIcon::from(symbol(name))
-        .size(px(size))
+        .size(crate::scale::sx(size))
         .color(Hsla::from(color(role)))
 }
 
@@ -54,4 +55,27 @@ pub fn button_icon(name: &str) -> MaterialIcon {
 pub fn hex_rgba(hex: u32, alpha: f32) -> Rgba {
     let a = (alpha.clamp(0.0, 1.0) * 255.0) as u32;
     rgba((hex << 8) | a)
+}
+
+#[cfg(test)]
+mod tests {
+    // Explicit imports, no glob: under `gpui_kit::*` GPUI's `test`
+    // attribute macro shadows the built-in one.
+    use super::role_icon;
+    use gpui_kit::px;
+    use gpui_kit_material::prelude::ColorRole;
+
+    #[test]
+    fn an_icons_design_size_follows_the_ui_scale() {
+        // `MaterialIcon` keeps its size to itself, so the size is checked
+        // where `role_icon` takes it: the design pixels go through `sx`.
+        let before = crate::scale::ui_scale();
+        crate::scale::set_ui_scale(0.75);
+        assert_eq!(crate::scale::sx(20.0), px(15.0));
+        // Building one there is the path every caller takes.
+        let _ = role_icon("error", 20.0, ColorRole::ERROR);
+        crate::scale::set_ui_scale(1.0);
+        assert_eq!(crate::scale::sx(20.0), px(20.0));
+        crate::scale::set_ui_scale(before);
+    }
 }

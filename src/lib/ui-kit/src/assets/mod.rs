@@ -80,26 +80,27 @@ pub fn launcher_icon_uri(window_width: f32, scale: f32) -> Option<String> {
     None
 }
 
-/// Launcher icon image sized to `icon_size`, loading `assets/Try2hardx/launcher.png`
-/// (or size-folder fallback), with a monogram fallback when no image exists.
+/// Launcher icon image sized to `icon_size` design pixels (following the UI's
+/// scale), loading `assets/Try2hardx/launcher.png` (or size-folder fallback),
+/// with a monogram fallback when no image exists.
 pub fn launcher_icon(icon_size: f32, window_width: f32, scale: f32) -> AnyElement {
     if let Some(path) = launcher_icon_uri(window_width, scale) {
         img(SharedString::from(path))
-            .w(px(icon_size))
-            .h(px(icon_size))
+            .w(crate::scale::sx(icon_size))
+            .h(crate::scale::sx(icon_size))
             .into_any_element()
     } else {
         div()
-            .w(px(icon_size))
-            .h(px(icon_size))
-            .rounded(px(icon_size * 0.28))
+            .w(crate::scale::sx(icon_size))
+            .h(crate::scale::sx(icon_size))
+            .rounded(crate::scale::sx(icon_size * 0.28))
             .bg(rgba(0x28418FFF))
             .flex()
             .items_center()
             .justify_center()
             .child(
                 div()
-                    .text_size(px(icon_size * 0.46))
+                    .text_size(crate::scale::sx(icon_size * 0.46))
                     .text_color(rgba(0xB4C5FFFF))
                     .child("D"),
             )
