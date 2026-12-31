@@ -617,7 +617,17 @@ fn a_horizon_project_popup_grows_out_of_its_install_button_and_back_into_it(cx: 
                 "authors": ["Someone"], "license": "MIT", "source": "https://x",
                 "versions": [{
                     "version": "1.0.0", "game": "26.4.1", "api": "0.2",
-                    "file": {"url": "https://x/z.hmod", "name": "z.hmod", "size": 1, "sha256": ""}
+                    "file": {
+                        // What the index reader accepts (parse.rs): the file
+                        // lives at the registry's own release of the project's
+                        // version, and has a SHA-256. With an empty hash and an
+                        // address of its own the version was skipped, the
+                        // project with it, and `open_rust_page` found nothing
+                        // to open: "the popup is up" failed on the first frame.
+                        "url": "https://github.com/horizon-rust/horizon-mods/releases/download/zoom-1.0.0/z.hmod",
+                        "name": "z.hmod", "size": 1,
+                        "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                    }
                 }]
             }]
         })
