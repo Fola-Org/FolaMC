@@ -188,7 +188,7 @@ impl Render for MicrosoftLogin {
             .child(
                 div()
                     .w_full()
-                    .mt(px(8.0 + code_slide))
+                    .mt(sx(8.0 + code_slide))
                     .bg(rgba_hex(0x5B5FC7, 0.16))
                     .rounded(sx(16.0))
                     .p(sx(18.0))

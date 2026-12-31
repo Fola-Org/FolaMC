@@ -40,21 +40,22 @@ pub enum LoginScreen {
     Offline,
 }
 
-/// The Microsoft four-square logo mark (Fluent brand colors).
+/// The Microsoft four-square logo mark (Fluent brand colors). `size` is
+/// design pixels; the UI's scale applies to the mark, its gap and cells.
 pub(crate) fn ms_logo(size: f32) -> Div {
     let gap = size * 0.08;
     let cell = (size - gap) / 2.0;
-    let square = |hex: u32| div().size(px(cell)).bg(rgba_hex(hex, 1.0));
+    let square = |hex: u32| div().size(sx(cell)).bg(rgba_hex(hex, 1.0));
     div()
-        .size(px(size))
+        .size(sx(size))
         .flex()
         .flex_col()
-        .gap(px(gap))
+        .gap(sx(gap))
         .child(
             div()
                 .flex()
                 .flex_row()
-                .gap(px(gap))
+                .gap(sx(gap))
                 .child(square(0xF25022))
                 .child(square(0x7FBA00)),
         )
@@ -62,14 +63,15 @@ pub(crate) fn ms_logo(size: f32) -> Div {
             div()
                 .flex()
                 .flex_row()
-                .gap(px(gap))
+                .gap(sx(gap))
                 .child(square(0x00A4EF))
                 .child(square(0xFFB900)),
         )
 }
 
 /// Decorative M3 Expressive shapes in Microsoft purple, painted behind the
-/// login card content (low-alpha, non-interactive).
+/// login card content (low-alpha, non-interactive). Their sizes are design
+/// pixels, drawn in the UI's scale.
 pub(crate) fn login_shape_deco() -> impl IntoElement {
     use gpui_kit_material::shapes::{ShapeFrame, ShapeKind};
 
@@ -77,6 +79,7 @@ pub(crate) fn login_shape_deco() -> impl IntoElement {
         canvas(
             |_, _, _| {},
             |bounds, _, window, _| {
+                let scale = crate::scale::ui_scale();
                 // Top-right cookie.
                 let mut center = bounds.center();
                 center.x = center.x + bounds.size.width * 0.5 - sx(46.0);
@@ -85,7 +88,7 @@ pub(crate) fn login_shape_deco() -> impl IntoElement {
                     rotation_degrees: 18.0,
                     ..ShapeFrame::still(ShapeKind::Cookie12Sided)
                 };
-                if let Some(path) = frame.path(center, 92.0) {
+                if let Some(path) = frame.path(center, 92.0 * scale) {
                     window.paint_path(path, rgba_hex(0x7A5AF8, 0.16));
                 }
                 // Bottom-left clover.
@@ -96,7 +99,7 @@ pub(crate) fn login_shape_deco() -> impl IntoElement {
                     rotation_degrees: -12.0,
                     ..ShapeFrame::still(ShapeKind::Clover4Leaf)
                 };
-                if let Some(path) = frame.path(center, 72.0) {
+                if let Some(path) = frame.path(center, 72.0 * scale) {
                     window.paint_path(path, rgba_hex(0xCFC6FF, 0.12));
                 }
             },
@@ -447,10 +450,10 @@ impl Render for LoginView {
 
         let mut card = div()
             .w(sx(560.0))
-            .h(px(card_h))
+            .h(sx(card_h))
             .relative()
             .overflow_hidden()
-            .rounded(px(card_radius))
+            .rounded(sx(card_radius))
             .bg(card_bg)
             .border_1()
             .border_color(color(ColorRole::OUTLINE_VARIANT))
@@ -473,7 +476,7 @@ impl Render for LoginView {
                         .inset_0()
                         .p(sx(32.0))
                         .opacity((1.0 - p).max(0.0))
-                        .mt(px(old_slide))
+                        .mt(sx(old_slide))
                         .child(old_content),
                 )
                 .child(
@@ -482,7 +485,7 @@ impl Render for LoginView {
                         .inset_0()
                         .p(sx(32.0))
                         .opacity(p)
-                        .mt(px(new_slide))
+                        .mt(sx(new_slide))
                         .child(new_content),
                 );
         } else {
@@ -500,5 +503,40 @@ impl Render for LoginView {
             // same-black page.
             .bg(page_wash)
             .child(card)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Explicit imports, no glob: under `gpui_kit::*` GPUI's `test`
+    // attribute macro shadows the built-in one.
+    use super::{screen_height, LoginScreen};
+    use crate::scale::{set_ui_scale, sx, ui_scale};
+    use gpui_kit::px;
+
+    /// The design heights, in design pixels: the welcome card is the
+    /// documented 460 — 516 only in a build made with the switch on, where
+    /// it carries a third pill.
+    #[test]
+    fn every_page_has_its_design_height() {
+        let welcome = if crate::env_switch_on() { 516.0 } else { 460.0 };
+        assert_eq!(screen_height(LoginScreen::Welcome), welcome);
+        assert_eq!(screen_height(LoginScreen::Microsoft), 640.0);
+        assert_eq!(screen_height(LoginScreen::Offline), 420.0);
+    }
+
+    /// The card is drawn in the UI's scale: at three quarters the welcome
+    /// card is 345 px (387 with the third pill), the Microsoft card 480
+    /// and the offline card 315.
+    #[test]
+    fn the_card_height_follows_the_ui_scale() {
+        let before = ui_scale();
+        set_ui_scale(0.75);
+        let welcome = if crate::env_switch_on() { 387.0 } else { 345.0 };
+        assert_eq!(sx(screen_height(LoginScreen::Welcome)), px(welcome));
+        assert_eq!(sx(screen_height(LoginScreen::Microsoft)), px(480.0));
+        assert_eq!(sx(screen_height(LoginScreen::Offline)), px(315.0));
+        assert_eq!(sx(460.0), px(345.0));
+        set_ui_scale(before);
     }
 }
