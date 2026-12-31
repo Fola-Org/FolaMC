@@ -20,6 +20,30 @@ use super::dialogs::{RestingBounds, bounds_recorder};
 use super::preparing::{Travel, container_transform, content_opacity, window_at};
 use super::*;
 
+/// The corner the window rounds to at the menu: the expressive menu's own,
+/// which the kit draws in rems, so it follows the UI's scale with it.
+fn menu_corner(rem_size: Pixels) -> f32 {
+    f32::from(rem(MENU_CORNER).to_pixels(rem_size))
+}
+
+/// The menu's surface colour: the kit menu's container in its Standard
+/// style, which every menu here is drawn in.
+fn menu_surface() -> Rgba {
+    color(ColorRole::SURFACE_CONTAINER_LOW)
+}
+
+/// The corner the window starts with: the trigger's own — a round one is
+/// half the trigger's smaller side.
+fn trigger_corner(trigger: Bounds<Pixels>) -> f32 {
+    f32::from(trigger.size.width.min(trigger.size.height)) / 2.0
+}
+
+/// The travelling window's corner at `u`, between the trigger's and the
+/// menu's.
+pub(super) fn window_corner(trigger: Bounds<Pixels>, menu_corner: f32, u: f32) -> f32 {
+    window_at(trigger, trigger, trigger_corner(trigger), menu_corner, u).radius
+}
+
 /// Which of a menu's horizontal edges lines up with the trigger's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MenuAlign {
@@ -297,10 +321,13 @@ fn suck_layer(
                 let _ = view.update(cx, |this, cx| this.dismiss_suck_menu(site, cx));
             }
         });
+    // The surface paints no background of its own: the window is the menu's
+    // surface colour (`ink_to`, the kit menu's own container) and rounds its
+    // corners over what it carries (`corner_wedges`), so the menu keeps its
+    // shape from the first frame of the travel to the last. A background
+    // here was a square-edged box over the window's corners for the way.
     let surface = div()
         .relative()
-        .rounded(sx(MENU_CORNER))
-        .bg(color(ColorRole::SURFACE_CONTAINER))
         .flex()
         .flex_row()
         .items_start()
@@ -312,10 +339,8 @@ fn suck_layer(
         // not do this — the items are its children, painted above it and
         // heard first — so a sheet over them keeps the press from them.
         .when(u <= ITEM_PRESS_AT, |surface| surface.child(press_guard()));
-    // The window starts with the trigger's own corner: a round one is half
-    // the trigger's smaller side.
-    let radius_from = f32::from(trigger.size.width.min(trigger.size.height)) / 2.0;
-    let rect = window_at(trigger, to, radius_from, MENU_CORNER, u);
+    let corner = menu_corner(rem_size);
+    let rect = window_at(trigger, to, trigger_corner(trigger), corner, u);
     // The menu's shadow, under the window and following it: a shadow is
     // painted outside its box, and the window clips at its own edge. It
     // comes in with the menu's content.
@@ -362,12 +387,15 @@ fn suck_layer(
                 .top(px(rect.y))
                 .w(px(rect.w))
                 .h(px(rect.h))
-                .rounded(px(rect.radius))
+                .rounded(px(window_corner(trigger, corner, u)))
                 .shadow(shadow),
         )
         .child(container_transform(
-            Travel::new(trigger, to, radius_from, MENU_CORNER, surface.into_any_element())
-                .ink(menu.origin.ink, color(ColorRole::SURFACE_CONTAINER))
+            Travel::new(trigger, to, trigger_corner(trigger), menu_corner(rem_size), surface.into_any_element())
+                // The kit menu's own container (its Standard style): the
+                // window is that colour at rest, so there is no seam where
+                // the menu's rounded groups end and the window begins.
+                .ink(menu.origin.ink, menu_surface())
                 .at(u),
         ))
         .into_any_element()
@@ -590,7 +618,7 @@ impl JavaClientView {
 
 #[cfg(test)]
 mod tests {
-    use super::{MENU_EDGE, MenuAlign, menu_rest};
+    use super::{MENU_CORNER, MENU_EDGE, MenuAlign, menu_rest, trigger_corner, window_corner};
     use gpui_kit::{Bounds, Pixels, Size, point, px, size};
 
     fn menu() -> Size<Pixels> {
@@ -608,6 +636,19 @@ mod tests {
     fn at(bounds: Bounds<Pixels>, x: f32, y: f32, w: f32, h: f32) -> bool {
         let (o, s) = (bounds.origin, bounds.size);
         (f32::from(o.x), f32::from(o.y), f32::from(s.width), f32::from(s.height)) == (x, y, w, h)
+    }
+
+    /// The window's corner is the trigger's at the start and the menu's at
+    /// the end, between on the way, and never negative past the trigger.
+    #[test]
+    fn the_window_keeps_a_round_corner_all_the_way() {
+        let trigger = Bounds::new(point(px(100.0), px(200.0)), size(px(48.0), px(40.0)));
+        assert_eq!(trigger_corner(trigger), 20.0);
+        assert_eq!(window_corner(trigger, MENU_CORNER, 0.0), 20.0);
+        assert_eq!(window_corner(trigger, MENU_CORNER, 1.0), MENU_CORNER);
+        assert_eq!(window_corner(trigger, MENU_CORNER, 0.5), 18.0);
+        let sliver = Bounds::new(point(px(0.0), px(0.0)), size(px(4.0), px(4.0)));
+        assert_eq!(window_corner(sliver, MENU_CORNER, -0.2), 0.0);
     }
 
     #[test]
