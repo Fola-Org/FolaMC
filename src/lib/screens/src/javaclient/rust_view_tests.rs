@@ -518,28 +518,71 @@ fn a_job_in_the_pill_wakes_the_client_only_when_it_moved(cx: &mut TestAppContext
     assert!(!asked.join().unwrap());
 }
 
+/// A Discover project opens as a popup, not a page: Discover stays on
+/// screen beneath it, the popup grows out of the Install button that was
+/// clicked, and Close shrinks it back into that button — leaving only once
+/// it is home.
 #[gpui_kit::test]
-fn a_project_page_takes_the_window_over_and_gives_it_back(cx: &mut TestAppContext) {
+fn a_project_popup_grows_out_of_its_install_button_and_back_into_it(cx: &mut TestAppContext) {
     let (view, cx) = open_rust(cx);
+    // What the card's canvas records: its Install button's rect.
+    let install = Bounds::new(point(sx(860.0), sx(420.0)), size(sx(96.0), sx(40.0)));
     let item = Rc::new(CatalogItem { id: "zoom".into(), title: "Zoom".into(), ..empty_item() });
-    view.update(cx, |view, cx| view.open_mod_page(item, cx));
+    view.update(cx, |view, cx| {
+        view.catalog_install_bounds.lock().unwrap().insert("zoom".into(), install);
+        view.open_mod_page(item, cx);
+    });
     draw(cx);
     view.read_with(cx, |view, _| {
-        let page = &view.mod_page.motion;
-        assert!(page.open && !page.closing, "the page is up, in its own right");
+        let page = &view.mod_page;
+        assert!(page.motion.open && !page.motion.closing, "the popup is up, on its way out of the button");
+        assert_eq!(page.origin, Some(install), "it grows out of the button that was clicked");
     });
-    // Back: on its way out it is still mounted (Discover is not yet), and
-    // it leaves once its exit has played.
-    view.update(cx, |view, cx| {
-        view.close_mod_page(cx);
-        assert!(view.mod_page.motion.open && view.mod_page.motion.closing);
-    });
+    // Follow the window: it starts as the button and its origin stays on
+    // the line from the button's to the popup's rect, at the spring's
+    // value, until the plain layer takes over where it arrived.
+    let near = |a, b| f32::from(a - b).abs() <= 1.5;
+    let first = cx.debug_bounds("dialog-reveal").expect("the window is on screen from the first frame");
+    assert!(f32::from(first.size.width - install.size.width) < f32::from(sx(720.0) - install.size.width) / 4.0, "{first:?} starts as the button {install:?}");
+    let (mut checked, mut last) = (0, first);
+    for _ in 0..200 {
+        draw(cx);
+        std::thread::sleep(Duration::from_millis(16));
+        assert!(cx.debug_bounds("java-client-rail").is_some(), "Discover stays mounted under the popup");
+        let Some(reveal) = cx.debug_bounds("dialog-reveal") else {
+            break;
+        };
+        let (u, height) = view.update(cx, |view, _| {
+            let rest = *view.mod_page.rest_bounds.lock().unwrap();
+            (view.mod_page.motion.at(view.now_ms()), rest.map(|rest| rest.size.height))
+        });
+        if (0.1..0.9).contains(&u) {
+            let height = height.expect("the popup is laid out while it travels");
+            let expected = point(
+                install.origin.x + (sx(190.0) - install.origin.x) * u,
+                install.origin.y + ((sx(720.0) - height) / 2.0 - install.origin.y) * u,
+            );
+            assert!(near(reveal.origin.x, expected.x) && near(reveal.origin.y, expected.y), "u {u}: the window {reveal:?} is off its place {expected:?}");
+            checked += 1;
+        }
+        last = reveal;
+    }
+    assert!(checked >= 3, "the growth was followed mid-flight ({checked} frames)");
+    let rest = cx.debug_bounds("mod-page-surface").expect("the plain layer took over");
+    assert!(cx.debug_bounds("dialog-reveal").is_none(), "the travel is over");
+    assert!(near(last.origin.x, rest.origin.x) && near(last.origin.y, rest.origin.y) && near(last.size.height, rest.size.height), "{last:?} lands on {rest:?}");
+    assert!(near(rest.origin.x, (sx(1100.0) - rest.size.width) / 2.0), "the popup rests centred: {rest:?}");
+    // Close: the popup is still mounted while it shrinks back, Discover is
+    // under it the whole way, and it leaves once it is back in the button.
+    view.update(cx, |view, cx| view.close_mod_page(cx));
+    assert!(view.read_with(cx, |view, _| view.mod_page.motion.open && view.mod_page.motion.closing));
     let give_up = Instant::now() + Duration::from_secs(5);
     while view.read_with(cx, |view, _| view.mod_page.motion.open) {
-        assert!(Instant::now() < give_up, "the page leaves once its exit has played");
+        assert!(Instant::now() < give_up, "the popup leaves once it is back in the button");
         draw(cx);
         std::thread::sleep(Duration::from_millis(20));
     }
+    assert!(cx.debug_bounds("mod-page-surface").is_none(), "the popup left the tree");
 }
 
 /// Create instance and Choose a destination are one window with two

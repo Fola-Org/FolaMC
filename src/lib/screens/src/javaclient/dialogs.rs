@@ -475,6 +475,33 @@ pub(super) fn bounds_recorder(slot: RestingBounds) -> AnyElement {
     .into_any_element()
 }
 
+/// Where each of many things rested when it was last painted, by key: the
+/// Discover cards' Install buttons share one of these. A canvas in each
+/// button records its own rect under the row's id, so the project's popup
+/// grows out of the button that was clicked — not whichever one painted
+/// last, which is all a single [`RestingBounds`] could say.
+pub(super) type KeyedRestingBounds = Arc<Mutex<HashMap<String, Bounds<Pixels>>>>;
+
+/// [`bounds_recorder`] for a [`KeyedRestingBounds`] slot: what it is painted
+/// over is recorded under `key`.
+pub(super) fn keyed_bounds_recorder(slots: KeyedRestingBounds, key: String) -> AnyElement {
+    canvas(
+        move |bounds, _, _| {
+            let mut slots = slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            match slots.get_mut(&key) {
+                Some(recorded) => *recorded = bounds,
+                None => {
+                    slots.insert(key, bounds);
+                }
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
+}
+
 /// A dialog surface that records where it rests: the wrapper is exactly
 /// the surface's size, so the canvas inside records the surface's own
 /// bounds at its own place — laid out at rest by the plain layer, or at

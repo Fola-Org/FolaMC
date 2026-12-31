@@ -1,12 +1,14 @@
 //! Pages that take the whole window over from the launcher.
 //!
-//! The Settings page set the rule, and the Update page and a Discover
-//! project's page follow it: while the page is up, the launcher beneath it
-//! is **unmounted**. Covered is not enough — anything left mounted behind
-//! an overlay still takes clicks and scrolls (the "Create instance was
-//! still clickable inside Settings" bug). A page slides in from the right on
-//! the emphasized spatial spring as it opens and back out as it closes, and
-//! the launcher mounts again once the exit has played.
+//! The Settings page set the rule, and the Update page follows it: while
+//! the page is up, the launcher beneath it is **unmounted**. Covered is not
+//! enough — anything left mounted behind an overlay still takes clicks and
+//! scrolls (the "Create instance was still clickable inside Settings" bug).
+//! A page slides in from the right on the emphasized spatial spring as it
+//! opens and back out as it closes, and the launcher mounts again once the
+//! exit has played. A Discover project is not one of these any more: it is
+//! a popup that travels out of its Install button, over the launcher
+//! (`modpage`).
 //!
 //! [`PageMotion`] holds where one page is on that way; [`back_arrow`] and
 //! [`frame`] give the pages one look: the top row with its back arrow, the

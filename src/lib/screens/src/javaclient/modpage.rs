@@ -1,5 +1,10 @@
 //! The mod page: what opens when a Discover mod's Install is clicked.
 //!
+//! The page is a popup, not a whole screen: a Large dialog that grows out
+//! of the card's Install button on the bouncy spring and shrinks back into
+//! it when closed, while Discover stays mounted under it (`render_mod_page`;
+//! the travel itself is `preparing::container_transform`).
+//!
 //! The page loads the project's installable content from its provider
 //! (Modrinth / CurseForge): icon, name, author, tags, stats, description
 //! and — the part the install flow needs — the version pickers (game
@@ -16,6 +21,10 @@ use std::rc::Rc;
 use super::*;
 use crate::launcher::java::catalog::CatalogItem;
 use crate::launcher::java::modinstall::{self, InstalledOrigin, ModFile, ModFiles};
+use super::dialogs::{tracked_surface, DIALOG_CORNER, RestingBounds};
+use super::preparing::{container_transform, Travel};
+use super::rust_content::{scrolling, DIALOG_CHROME};
+use super::update_popup::PopupMotion;
 
 fn java_instance_dir(rel: &str) -> anyhow::Result<PathBuf> {
     anyhow::ensure!(!rel.is_empty(), "no instance selected");
@@ -62,8 +71,20 @@ impl UpdateCheck {
 
 /// The mod page's state.
 pub(super) struct ModPage {
-    /// The page's way in and out (see `page`): mounted while `open`.
-    pub motion: PageMotion,
+    /// The popup's way in and out on the bouncy spring: 0 at the Install
+    /// button it grows out of, 1 in its own place, and back on close. It
+    /// stays mounted until the way back has played.
+    pub motion: PopupMotion,
+    /// Where the Install button that opened the popup rested, in window
+    /// coordinates: where the window grows from, and where it returns. None
+    /// when the button's rect was never recorded — the popup is then simply
+    /// there, with the plain entrance.
+    pub origin: Option<Bounds<Pixels>>,
+    /// The popup's own rect, recorded by a canvas whenever it is laid out.
+    /// While it travels only the size is trusted (the window carries the
+    /// popup, so its place is not its resting one); the plain layer records
+    /// the whole rect at rest.
+    pub rest_bounds: RestingBounds,
     pub item: Rc<CatalogItem>,
     /// The provider's file list (None while loading).
     pub files: Option<ModFiles>,
@@ -107,7 +128,9 @@ pub(super) fn empty_item() -> CatalogItem {
 impl ModPage {
     pub(super) fn new() -> Self {
         Self {
-            motion: PageMotion::default(),
+            motion: PopupMotion::default(),
+            origin: None,
+            rest_bounds: Arc::default(),
             item: Rc::new(empty_item()),
             files: None,
             error: None,
@@ -163,15 +186,27 @@ impl ModPage {
 }
 
 impl JavaClientView {
-    /// Discover ▸ a mod's Install opens the mod page (modpacks keep the
-    /// create-instance flow until the modpack import lands).
+    /// Discover ▸ a project's Install opens the mod page as a popup out of
+    /// that very button (modpacks keep the create-instance flow until the
+    /// modpack import lands).
     pub(super) fn open_mod_page(&mut self, item: Rc<CatalogItem>, cx: &mut Context<Self>) {
         if let Some(url) = item.icon_url.clone() {
             self.icon_path_for(&url);
         }
+        // The button that was clicked painted its rect under the project's
+        // id a frame ago (`catalog_install_bounds`): the popup grows out of
+        // it. Nothing recorded for this project is no origin — the popup
+        // opens in place, never out of some other card's button.
+        let origin = self
+            .catalog_install_bounds
+            .lock()
+            .ok()
+            .and_then(|buttons| buttons.get(&item.id).copied());
         let now = self.now_ms();
         self.mod_page = ModPage {
-            motion: PageMotion::default(),
+            motion: PopupMotion::default(),
+            origin,
+            rest_bounds: Arc::default(),
             item,
             files: None,
             error: None,
@@ -184,8 +219,8 @@ impl JavaClientView {
             picking: false,
             busy: None,
         };
-        // Discover unmounts while the project's page is up; it slides in
-        // from the right.
+        // The window leaves the button on the bouncy spring: it grows a
+        // touch past the popup's rect, then settles back onto it.
         self.mod_page.motion.show(now);
         cx.notify();
 
@@ -333,7 +368,10 @@ impl JavaClientView {
                                 cfg,
                                 modpack: Some(dest),
                             });
-                        this.close_mod_page(cx);
+                        // An install has started: the popup leaves at once,
+                        // with no way back into the button — the destination
+                        // dialog takes its place.
+                        this.drop_mod_page(cx);
                         this.open_destination_dialog(cx);
                         cx.notify();
                     }
@@ -393,7 +431,9 @@ impl JavaClientView {
                 this.mod_page.busy = None;
                 match result {
                     Ok(dest) => {
-                        this.close_mod_page(cx);
+                        // The install has started: the popup leaves at
+                        // once, with no way back into the button.
+                        this.drop_mod_page(cx);
                         this.refresh_instances();
                         this.rescan_open_details();
                         this.set_notice(
@@ -418,7 +458,17 @@ impl JavaClientView {
     }
 
     /// The mod page: header (icon / name / author / tags / stats), the
-    /// description, the version pickers and the install step.
+    /// description, the version pickers and the install step — a Large
+    /// dialog. It is mounted from the first frame of its travel out of the
+    /// Install button until the travel back has settled. While the travel
+    /// runs it is seen through `container_transform`, which lays it out at
+    /// its final size, so when the spring settles the plain layer takes over
+    /// in the same place, with no jump and no second entrance (the same id).
+    /// The launcher stays mounted beneath: the layer's scrim keeps it from
+    /// taking clicks and scrolls.
+    ///
+    /// It used to be a page that took the whole window over and slid in
+    /// from the right, with Discover unmounted under it.
     pub(super) fn render_mod_page(
         &mut self,
         window: &mut Window,
@@ -892,111 +942,164 @@ impl JavaClientView {
             (None, false) => "Install into instance".to_string(),
         };
 
-        // The page's top row names the project beside its back arrow; the
-        // one action of the step that shows sits at the right.
-        let primary: Option<AnyElement> = if picking_now {
-            Some(
-                material_button("java-mod-page-back", ButtonVariant::Tonal)
-                    .icon(button_icon("arrow_back"))
-                    .child("Versions")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.mod_page.picking = false;
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            )
+        // The dialog's one main action is the step that shows: back to the
+        // versions from the instance list, or the install step itself.
+        let primary: AnyElement = if picking_now {
+            material_button("java-mod-page-back", ButtonVariant::Tonal)
+                .icon(button_icon("arrow_back"))
+                .child("Versions")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.mod_page.picking = false;
+                    cx.notify();
+                }))
+                .into_any_element()
         } else if item.kind == crate::launcher::java::catalog::CatalogKind::Modpack {
             // Modpacks do not install into an existing instance: the
             // button downloads the picked pack and opens the destination
             // (group) dialog — the create flow handles the rest.
-            Some(
-                material_button("java-mod-page-install-pack", ButtonVariant::Filled)
-                    .icon(button_icon(if can_install { "download" } else { "block" }))
-                    .child(match self.mod_page.busy.as_deref() {
-                        Some(busy) => busy.to_string(),
-                        None => "Install into a group…".to_string(),
-                    })
-                    .when(!can_install, |b| b.disabled(true))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.install_modpack_from_page(cx);
-                    }))
-                    .into_any_element(),
-            )
+            material_button("java-mod-page-install-pack", ButtonVariant::Filled)
+                .icon(button_icon(if can_install { "download" } else { "block" }))
+                .child(match self.mod_page.busy.as_deref() {
+                    Some(busy) => busy.to_string(),
+                    None => "Install into a group…".to_string(),
+                })
+                .when(!can_install, |b| b.disabled(true))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.install_modpack_from_page(cx);
+                }))
+                .into_any_element()
         } else {
-            Some(
-                material_button("java-mod-page-install", ButtonVariant::Filled)
-                    .icon(button_icon(if can_install { "download" } else { "block" }))
-                    .child(install_label)
-                    .when(!can_install, |b| b.disabled(true))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.mod_page.picking = true;
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            )
+            material_button("java-mod-page-install", ButtonVariant::Filled)
+                .icon(button_icon(if can_install { "download" } else { "block" }))
+                .child(install_label)
+                .when(!can_install, |b| b.disabled(true))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.mod_page.picking = true;
+                    cx.notify();
+                }))
+                .into_any_element()
         };
 
-        let now = self.now_ms();
-        let at = self.mod_page.motion.at(now);
-        let top = div()
-            .w_full()
-            .h(sx(72.0))
-            .flex_shrink_0()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(rem(12.0))
-            .px(rem(24.0))
-            .child(super::page::back_arrow(
-                "java-mod-page-close",
-                "Back to Discover",
-                self.mod_page.motion.back_pressed,
-                |this| &mut this.mod_page.motion,
-                |this, cx| this.close_mod_page(cx),
-                cx,
-            ))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(
-                        m3_type(div(), TypeRole::TitleLarge)
-                            .text_color(color(ColorRole::ON_SURFACE))
-                            .truncate()
-                            .child(item.title.clone()),
-                    ),
+        // The body scrolls once it outgrows the window; the headline and
+        // the actions stay reachable.
+        let room = window.viewport_size().height - DIALOG_CHROME;
+        let dialog_view = view.clone();
+        let dialog = MaterialDialog::new("java-mod-page")
+            .size(DialogSize::Large)
+            .headline(item.title.clone())
+            .close_button("Close")
+            .content(scrolling("java-mod-page-scroll", room, content))
+            .action(
+                material_button("java-mod-page-close", ButtonVariant::Text)
+                    .child("Close")
+                    .on_click(cx.listener(|this, _, _, cx| this.close_mod_page(cx))),
             )
-            .children(primary);
-
-        // The body scrolls as one; the column stays as wide as the dialog
-        // was, so the pickers and the file list keep their measure.
-        let body = smooth_scroll_list("java-mod-page-body")
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .px(rem(28.0))
-            .py(rem(20.0))
-            .child(
-                div()
-                    .w_full()
-                    .max_w(sx(720.0))
-                    .mx_auto()
-                    .flex()
-                    .flex_col()
-                    .gap(rem(14.0))
-                    .child(content),
-            );
-        let _ = window;
-        super::page::frame(at, top, body)
+            .action(primary)
+            .on_dismiss(move |_window, cx| {
+                let _ = dialog_view.update(cx, |this, cx| this.close_mod_page(cx));
+            });
+        // The popup's rect is recorded whenever it is laid out: its size
+        // from the first frame of a travel, its whole rect at rest.
+        let page = tracked_surface(
+            dialog,
+            "mod-page-surface",
+            Arc::clone(&self.mod_page.rest_bounds),
+        );
+        // At rest the popup is the plain layer's. Otherwise it is seen
+        // through the window between the Install button's rect and its own,
+        // placed by the spring's raw value: it grows a touch past the popup
+        // as it lands, and a touch past the button on the way back. With no
+        // origin — the button's rect was never recorded — there is nothing
+        // to grow out of, and the popup takes the plain entrance.
+        let u = self.mod_page.motion.at(self.now_ms());
+        let resting = !self.mod_page.motion.closing && self.mod_page.motion.is_settled();
+        let (surface, enter) = match (resting, self.mod_page.origin) {
+            (true, _) | (_, None) => (page, true),
+            (false, Some(origin)) => {
+                let to = self.mod_page_rest_rect(window);
+                let corner = f32::from(rem(INSTALL_CORNER).to_pixels(window.rem_size()));
+                let travel = Travel::new(origin, to, corner, DIALOG_CORNER, page)
+                    // The window is the button at 0 and the popup at 1: the
+                    // tonal button's colour first, the popup's surface last,
+                    // so neither hand-over has a seam.
+                    .ink(
+                        color(ColorRole::SECONDARY_CONTAINER),
+                        color(ColorRole::SURFACE_CONTAINER_HIGH),
+                    )
+                    // The button's own face rides at its place in the window:
+                    // the window is still the button as it leaves, and is the
+                    // button again before it has arrived.
+                    .back(origin, install_button_face())
+                    .at(u);
+                (container_transform(travel), false)
+            }
+        };
+        self.dialog_layer_over("java-mod-page", surface, Self::close_mod_page, enter, 1.0, cx)
     }
 
-    /// Close a project's page: it slides out, and Discover is back.
+    /// Where the popup rests: the Large dialog's width and the height
+    /// recorded inside it (the canvas has it from the first frame the popup
+    /// is laid out, before the plain layer ever shows it), centred in the
+    /// window exactly as the plain layer centres it. The very first frame
+    /// has no height yet and takes one that leaves the window its margins —
+    /// at that frame the window is still the button's size, so it is never
+    /// seen at that height.
+    fn mod_page_rest_rect(&self, window: &Window) -> Bounds<Pixels> {
+        let viewport = window.viewport_size();
+        let recorded = self.mod_page.rest_bounds.lock().ok().and_then(|b| *b);
+        let rem_px = |rems: f32| f32::from(rem(rems).to_pixels(window.rem_size()));
+        let width = rem_px(720.0);
+        let height = recorded.map_or(
+            (f32::from(viewport.height) - 200.0).max(0.0),
+            |rest| f32::from(rest.size.height),
+        );
+        Bounds::new(
+            point(
+                px((f32::from(viewport.width) - width) / 2.0),
+                px((f32::from(viewport.height) - height) / 2.0),
+            ),
+            size(px(width), px(height)),
+        )
+    }
+
+    /// Close a project's popup — its Close, the close icon, a press on the
+    /// scrim, Escape: the window shrinks back into the Install button it
+    /// came out of. The popup stays mounted until the spring is home
+    /// (`PopupMotion::tick` unmounts it); Discover was under it all along.
     pub(super) fn close_mod_page(&mut self, cx: &mut Context<Self>) {
         let now = self.now_ms();
         self.mod_page.motion.hide(now);
         cx.notify();
     }
+
+    /// The popup leaves at once, its travel forgotten: a path that closes
+    /// on its own — an install has started — has no way back into the
+    /// button. The next opening grows out of its own button again.
+    pub(super) fn drop_mod_page(&mut self, cx: &mut Context<Self>) {
+        self.mod_page.motion = PopupMotion::default();
+        cx.notify();
+    }
+}
+
+/// The corner of the Discover card's Install button: a small button is a
+/// 40 dp pill.
+const INSTALL_CORNER: f32 = 20.0;
+
+/// The Discover card's Install button as a travel draws it at the button's
+/// place inside the window (`Travel::back`): the same button, doing nothing.
+fn install_button_face() -> AnyElement {
+    div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            material_button("java-install-face", ButtonVariant::Tonal)
+                .button_size(ButtonSize::Small)
+                .icon(button_icon("add"))
+                .child("Install"),
+        )
+        .into_any_element()
 }
 
 // ─── The mod update check ───────────────────────────────────────────────────

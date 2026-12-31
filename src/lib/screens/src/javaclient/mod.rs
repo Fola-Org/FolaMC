@@ -62,6 +62,7 @@ mod server_process;
 pub(crate) mod servers;
 mod skins;
 use dialogs::{AddAccountMethod, JavaDialogs, RestingBounds};
+use dialogs::{keyed_bounds_recorder, AddAccountMethod, JavaDialogs, KeyedRestingBounds};
 use launch::{Launches, LiveGame, ProfileEditor};
 use modpack::{ExportDialog, ModpackJob};
 use modpage::{ModPage, UpdateCheck};
@@ -350,6 +351,17 @@ pub(super) enum RowTarget {
     Catalog(Rc<CatalogItem>),
     /// A project id of Horizon's index.
     Horizon(String),
+}
+
+impl RowTarget {
+    /// The project's id in its index: what the card's Install button
+    /// records its rect under (see `catalog_install_bounds`).
+    fn id(&self) -> &str {
+        match self {
+            Self::Catalog(item) => &item.id,
+            Self::Horizon(id) => id,
+        }
+    }
 }
 
 /// Precomputed display model for one catalog card row (perf/2): everything
@@ -645,6 +657,10 @@ pub struct JavaClientView {
     /// the Build Status panel grows out of this rectangle and shrinks back
     /// into it.
     job_build_button_bounds: RestingBounds,
+    /// The Discover cards' Install buttons' rects, recorded at paint under
+    /// the row's id: a project's popup grows out of the button that opened
+    /// it, and shrinks back into it.
+    catalog_install_bounds: KeyedRestingBounds,
     /// What the last frame showed of the console on screen: the line
     /// count it drew. The slow clock compares the console's count against
     /// it and wakes the client for a frame when a line arrived.
@@ -694,7 +710,12 @@ pub struct JavaClientView {
 /// sit at fixed distances from the card's top and bottom, and a 140px action
 /// column whose Install button can never shift between cards (the source
 /// label is truncated to a single line, so the group height is constant).
-fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientView>) -> AnyElement {
+fn catalog_card(
+    row: &CatalogRowVm,
+    index: usize,
+    view: WeakEntity<JavaClientView>,
+    install_bounds: &KeyedRestingBounds,
+) -> AnyElement {
     let target = row.target.clone();
     // Picture 4: the card wears a palette generated from its own logo —
     // the dominant icon color tints the surface (a translucent wash over
@@ -785,27 +806,38 @@ fn catalog_card(row: &CatalogRowVm, index: usize, view: WeakEntity<JavaClientVie
         .w(sx(140.0))
         .flex_shrink_0()
         .child(
-            // perf/2: short stable element ids instead of long format!
-            // strings including source/kind/id per frame.
-            material_button(format!("java-install-{index}"), ButtonVariant::Tonal)
-                .button_size(ButtonSize::Small)
-                .icon(button_icon("add"))
-                .child("Install")
-                .on_click(move |_, _, cx| {
-                    let target = target.clone();
-                    let _ = view.update(cx, |this, cx| {
-                        // EVERY kind opens the content page (project
-                        // details + version pickers from the provider).
-                        // Modpacks used to install instantly; they now
-                        // pick a version here and choose the destination
-                        // group in the next step, exactly like mods pick
-                        // an instance.
-                        match target {
-                            RowTarget::Catalog(item) => this.open_mod_page(item, cx),
-                            RowTarget::Horizon(id) => this.open_rust_page(id, cx),
-                        }
-                    });
-                }),
+            // The button in a wrapper of its own size, so the canvas in it
+            // records the button's rect — not the column's.
+            div()
+                .relative()
+                .child(
+                    // perf/2: short stable element ids instead of long
+                    // format! strings including source/kind/id per frame.
+                    material_button(format!("java-install-{index}"), ButtonVariant::Tonal)
+                        .button_size(ButtonSize::Small)
+                        .icon(button_icon("add"))
+                        .child("Install")
+                        .on_click(move |_, _, cx| {
+                            let target = target.clone();
+                            let _ = view.update(cx, |this, cx| {
+                                // EVERY kind opens the content page (project
+                                // details + version pickers from the
+                                // provider). Modpacks used to install
+                                // instantly; they now pick a version here and
+                                // choose the destination group in the next
+                                // step, exactly like mods pick an instance.
+                                match target {
+                                    RowTarget::Catalog(item) => this.open_mod_page(item, cx),
+                                    RowTarget::Horizon(id) => this.open_rust_page(id, cx),
+                                }
+                            });
+                        }),
+                )
+                // The button's rect, as the popup that opens from it travels.
+                .child(keyed_bounds_recorder(
+                    Arc::clone(install_bounds),
+                    row.target.id().to_string(),
+                )),
         )
         .child(
             m3_type(div(), TypeRole::LabelSmall)
@@ -1179,6 +1211,7 @@ impl JavaClientView {
             job_dialog_bounds: Arc::default(),
             job_pill_bounds: Arc::default(),
             job_build_button_bounds: Arc::default(),
+            catalog_install_bounds: Arc::default(),
             console_seen: None,
             // The Home hero + footer land bouncy (M3E expressive damping
             // 0.65): a visible overshoot, not just a settle.
@@ -1987,13 +2020,16 @@ impl JavaClientView {
                 animating = true;
             }
         }
-        // The pages that take the window over (Settings, a Discover
-        // project's page) slide on their own springs; a page whose exit
-        // has played unmounts here, and the launcher mounts again.
-        for page in [&mut self.settings.motion, &mut self.mod_page.motion] {
-            if page.tick(now_ms) {
-                animating = true;
-            }
+        // The Settings page slides on its own spring; a page whose exit has
+        // played unmounts here, and the launcher mounts again.
+        if self.settings.motion.tick(now_ms) {
+            animating = true;
+        }
+        // A Discover project's popup travels on the bouncy spring — out of
+        // its Install button, and back into it when closed; once it is home,
+        // it leaves the tree (see `update_popup::PopupMotion`).
+        if self.mod_page.motion.tick(now_ms) {
+            animating = true;
         }
         // The Update popup rises and sinks on its own spring; out of the
         // tree, it drops what it held: the releases, the notes, a download.
@@ -2968,6 +3004,7 @@ impl JavaClientView {
                       _cx: &mut Context<JavaClientView>| {
                     let view = _cx.entity().downgrade();
                     let now = this.now_ms();
+                    let install_bounds = Arc::clone(&this.catalog_install_bounds);
                     range
                         .map(|index| {
                             let row = this.discover_rows[index].clone();
@@ -2982,7 +3019,7 @@ impl JavaClientView {
                                 // LIST_ROW_GAP), the same separated-
                                 // container look as every other list.
                                 .h(sx(154.0))
-                                .child(catalog_card(&row, index, view.clone()))
+                                .child(catalog_card(&row, index, view.clone(), &install_bounds))
                                 .into_any_element()
                         })
                         .collect()
@@ -3709,11 +3746,10 @@ impl Render for JavaClientView {
         // page, and pointer events fell through to them. When they close,
         // the launcher UI mounts right back.
         let chrome_destroyed = self.settings.motion.open
-            // A Discover project's page is a page of its own too (`page`):
-            // the launcher beneath it unmounts. The Update popup is not a
-            // page — it floats over the launcher, which stays mounted and
-            // is kept from taking clicks by the popup's occluding layer.
-            || self.mod_page.motion.open
+            // A Discover project's popup is not a page: the launcher stays
+            // mounted under it — the popup travels out of the Install button
+            // on screen, and the layer's scrim keeps the launcher from
+            // taking clicks. The Update popup floats the same way.
             || self.dialogs.version_picker_open
             || (self.console_fullscreen && self.open_instance.is_some());
         let (topbar, rail, center): (AnyElement, AnyElement, AnyElement) = if chrome_destroyed {
@@ -3846,6 +3882,10 @@ impl Render for JavaClientView {
         } else {
             div().into_any_element()
         };
+        // A Discover project's popup, opened by a card's Install button:
+        // mounted from the first frame of its travel out of the button until
+        // the travel back has settled (`modpage.rs`), over the launcher,
+        // which stays mounted beneath it.
         let mod_page = if self.mod_page.motion.open {
             self.render_mod_page(window, cx)
         } else {
@@ -4044,6 +4084,16 @@ impl Render for JavaClientView {
                     // instance is being created.
                     if !this.dialogs.creating {
                         this.close_destination_dialog(cx);
+                    }
+                } else if this.mod_page.motion.open {
+                    // A Discover project's popup is one of these layers as
+                    // well: Escape shrinks it back into its Install button,
+                    // as its Close does. A version menu it has open takes
+                    // the key itself first (key listeners run before the
+                    // menu's own binding).
+                    let page = &this.mod_page;
+                    if !page.gv_menu_open && !page.loader_menu_open && !page.file_menu_open {
+                        this.close_mod_page(cx);
                     }
                 } else if gallery_has_escape {
                     this.gallery

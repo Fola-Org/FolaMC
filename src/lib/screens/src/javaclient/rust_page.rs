@@ -513,7 +513,9 @@ impl JavaClientView {
             },
             move |this, result, cx| match result {
                 Ok(pack) => {
-                    this.close_mod_page(cx);
+                    // The pack is in: the popup leaves at once, with no way
+                    // back into the button.
+                    this.drop_mod_page(cx);
                     let hint = match pack.enabled {
                         Some(false) => " Turn it on in the instance's page.",
                         _ => "",

@@ -52,6 +52,10 @@ impl Page {
 /// same way as it closes. The spring settles past 1.0 on the way in, and
 /// the surface is placed by the raw value, so the overshoot shows.
 ///
+/// A popup that grows out of a control on screen (a Discover project, out
+/// of the Install button that opened it) rides the same spring: 0 at the
+/// control, 1 at the popup's own rect, and the same way back.
+///
 /// The popup stays mounted while [`Self::open`]; the frame loop ticks it
 /// (see [`Self::tick`]) and the caller drops what it held once it has
 /// left the tree.
@@ -72,6 +76,12 @@ impl PopupMotion {
         let mut rise = M3Motion::bouncy(0.0, now_ms);
         rise.set_target(1.0, now_ms);
         self.rise = Some(rise);
+    }
+
+    /// True while the spring is at rest: the popup is in place, or home and
+    /// about to leave the tree. Nothing has started it yet is rest too.
+    pub(super) fn is_settled(&self) -> bool {
+        self.rise.as_ref().is_none_or(M3Motion::is_settled)
     }
 
     /// Start the popup's way out. The tick unmounts it once the spring

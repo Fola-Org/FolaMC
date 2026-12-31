@@ -18,7 +18,7 @@ pub(super) const COMING_SOON: &str = "Coming in 0.1.3";
 /// The index is rebuilt hourly; a list this old is checked again.
 const STALE_MS: f64 = 600_000.0;
 /// The height a dialog needs besides its content: title, buttons, margins.
-const DIALOG_CHROME: Pixels = px(240.0);
+pub(super) const DIALOG_CHROME: Pixels = px(240.0);
 
 pub(super) struct RustContent {
     pub provider: Provider,
@@ -241,7 +241,7 @@ impl JavaClientView {
     /// have an instance with the same folder name.
     pub(super) fn close_content_dialogs(&mut self) {
         // At once: the tab beneath changes with the engine.
-        self.mod_page.motion = PageMotion::default();
+        self.mod_page.motion = super::update_popup::PopupMotion::default();
         self.update_check.open = false;
         self.export_dialog.open = false;
         let state = &mut self.rust_content;
