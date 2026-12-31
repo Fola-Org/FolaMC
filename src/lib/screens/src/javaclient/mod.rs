@@ -140,7 +140,7 @@ pub(super) fn nav_transition(id: &'static str, child: impl IntoElement, dir: f32
         .with_animation(id, anim, move |el, d| {
             // Unclamped d: the slide overshoots ~2px past its rest point
             // and settles — a little life instead of a linear stop.
-            el.opacity(d.clamp(0.0, 1.0)).ml(px(dir * 24.0 * (1.0 - d)))
+            el.opacity(d.clamp(0.0, 1.0)).ml(sx(dir * 24.0 * (1.0 - d)))
         })
         .child(child)
         .into_any_element()
@@ -2519,7 +2519,7 @@ impl JavaClientView {
             // a dead gap below the Servers destination.
             .h_full()
             .with_animation("java-rail-enter", anim, |el, delta| {
-                el.ml(px(-8.0 * (1.0 - delta.clamp(0.0, 1.0))))
+                el.ml(sx(-8.0 * (1.0 - delta.clamp(0.0, 1.0))))
                     .opacity(delta.clamp(0.0, 1.0))
             })
             .child(menu)
@@ -2627,7 +2627,7 @@ impl JavaClientView {
             .flex()
             .flex_col()
             .items_center()
-            .mt(px(14.0 * (1.0 - p_hero)))
+            .mt(sx(14.0 * (1.0 - p_hero)))
             .opacity((0.35 + 0.65 * hero_p).clamp(0.0, 1.0))
             .child(
                 div()
@@ -2700,7 +2700,7 @@ impl JavaClientView {
             .items_center()
             .gap(rem(8.0))
             .pb(rem(22.0))
-            .mt(px(12.0 * (1.0 - p_footer)))
+            .mt(sx(12.0 * (1.0 - p_footer)))
             .opacity((0.35 + 0.65 * footer_p).clamp(0.0, 1.0))
             .child(
                 m3_type(div(), TypeRole::BodyMedium)
@@ -2748,7 +2748,7 @@ impl JavaClientView {
                     .with_animation("java-jdk-warning-enter", animation, |el, delta| {
                         // Expressive entrance: slide up 10pt + fade, with
                         // the token's overshoot acting as the bounce.
-                        el.mt(px(10.0 * (1.0 - delta)))
+                        el.mt(sx(10.0 * (1.0 - delta)))
                             .opacity(delta.clamp(0.0, 1.0))
                     })
                     .child(
@@ -2832,7 +2832,7 @@ impl JavaClientView {
                         .rounded(sx(16.0))
                         .w(sx(196.0))
                         .flex_shrink_0()
-                        .mt(px(card_slide))
+                        .mt(sx(card_slide))
                         .opacity(card_opacity)
                         .child(
                             div()
@@ -3296,7 +3296,7 @@ impl JavaClientView {
                         // settles back.
                         el.opacity(delta.clamp(0.0, 1.0))
                             .relative()
-                            .top(px(10.0 * (1.0 - delta)))
+                            .top(sx(10.0 * (1.0 - delta)))
                     },
                 )
                 .child(
@@ -3741,7 +3741,7 @@ impl JavaClientView {
                     .items_center()
                     .justify_center()
                     .child(
-                        div().opacity(p).mt(px(12.0 * (1.0 - p))).child(
+                        div().opacity(p).mt(sx(12.0 * (1.0 - p))).child(
                             MaterialCard::new(
                                 format!("java-placeholder-{now}"),
                                 CardVariant::Filled,
@@ -3851,7 +3851,7 @@ impl JavaClientView {
                         div()
                             .with_animation(anim_id, anim, move |el, delta| {
                                 let d = delta.clamp(0.0, 1.0);
-                                el.ml(px(-24.0 * (1.0 - d)))
+                                el.ml(sx(-24.0 * (1.0 - d)))
                                     .opacity(d.clamp(0.0, 1.0) * 0.98)
                             })
                             .child(
