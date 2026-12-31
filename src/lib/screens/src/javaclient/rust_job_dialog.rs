@@ -7,7 +7,8 @@ use crate::scale::sx;
 use super::dialogs::{bounds_recorder, RestingBounds};
 use super::preparing::{container_transform, stops_presses, window_at, Travel};
 use super::rust_job::{
-    build_panel_target, step_rows_at, ActivityKind, JobKind, JobPhase, JobProgress, JobStep, Question, RustJob,
+    build_failed, build_panel_target, compiler_line, step_rows_at, ActivityKind, JobKind, JobPhase,
+    JobProgress, JobStep, Question, RustJob,
 };
 use super::*;
 use gpui_kit::component::scroll::ScrollableElement;
@@ -16,6 +17,11 @@ use gpui_kit::component::scroll::ScrollableElement;
 /// How close the log's scroll position must be to the bottom to keep
 /// following new lines (GPUI's scroll offset is negative going down).
 const BUILD_LOG_FOLLOW_SLACK: Pixels = px(24.0);
+/// The closest the fullscreen build log comes to the window's edge.
+const LOG_FULL_MARGIN: f32 = 24.0;
+/// When none of the builder's lines reads like the compiler's, the failed
+/// menu shows this many of its last lines instead.
+const FAILED_LOG_FALLBACK: usize = 30;
 /// Width of the Build Status panel.
 const SPLIT_PANEL_WIDTH: f32 = 440.0;
 /// How many build log lines the panel lays out; the newest ones.
@@ -46,8 +52,11 @@ impl JavaClientView {
             return div().into_any_element();
         };
         let question = job.link.question().filter(|_| job.running);
+        // A build that failed is said so, and shows the compiler's lines.
+        let failed = build_failed(job);
         let (headline, body) = match &question {
             Some(question) => (question.title.to_string(), question_body(question)),
+            None if failed => ("Build failed".to_string(), failed_body(job, window.viewport_size())),
             None => (job_title(job), job_body(job, now_ms)),
         };
         let is_running = job.running;
@@ -64,12 +73,19 @@ impl JavaClientView {
         // start of its travel, or answer "no" to a question that is still
         // on its way up.
         let close = |this: &mut JavaClientView, cx: &mut Context<JavaClientView>| {
+            // The fullscreen log is over the menu, and the menu keeps the
+            // keyboard: its Escape arrives here, and is the log's.
+            if this.rust_job.as_ref().is_some_and(|job| job.log_full.value > 0.01) {
+                this.close_rust_build_log(cx);
+                return;
+            }
             if this.rust_job.as_ref().is_some_and(|job| job.phase == JobPhase::Open) {
                 this.close_rust_job(cx);
             }
         };
         let dialog_bounds = Arc::clone(&self.job_dialog_bounds);
         let build_button_bounds = Arc::clone(&self.job_build_button_bounds);
+        let log_button_bounds = Arc::clone(&self.job_log_button_bounds);
         let viewport = window.viewport_size();
         let mut dialog = MaterialDialog::new("rust-job-dialog")
             .size(DialogSize::Medium)
@@ -131,15 +147,41 @@ impl JavaClientView {
             None => {
                 // A job that stopped keeps its panel if it was open: the
                 // journal is how the player reads what went wrong.
+                let mut stopped = dialog;
                 if show_build {
-                    dialog = dialog.action(build_action(
+                    stopped = stopped.action(build_action(
                         "rust-job-build",
                         "Hide build",
                         build_button_bounds,
                         cx,
                     ));
                 }
-                dialog
+                if failed {
+                    // Five actions do not fit the menu's row. With the panel
+                    // open its own Copy is at hand, so the menu's Copy log
+                    // steps aside for Hide build.
+                    if !show_build {
+                        stopped = stopped.action(text_action(
+                            "rust-job-copy-log",
+                            "Copy log",
+                            cx,
+                            copy_build_log,
+                        ));
+                    }
+                    stopped = stopped.action(
+                        div()
+                            .relative()
+                            .child(text_action(
+                                "rust-job-show-log",
+                                "Show log",
+                                cx,
+                                Self::open_rust_build_log,
+                            ))
+                            // The fullscreen log grows out of this button.
+                            .child(bounds_recorder(log_button_bounds)),
+                    );
+                }
+                stopped
                     .action(text_action("rust-job-close", "Close", cx, Self::close_rust_job))
                     .action(
                         material_button("rust-job-retry", ButtonVariant::Filled)
@@ -336,6 +378,204 @@ impl JavaClientView {
         self.dialog_layer_beside("rust-build-status", surface, Self::close_rust_build, false, 0.0, kept, cx)
     }
 
+    /// Show the whole builder output, grown out of the button that was
+    /// pressed. A travel already under way is left to finish.
+    pub(super) fn open_rust_build_log(&mut self, cx: &mut Context<Self>) {
+        let now = self.now_ms();
+        if let Some(job) = self.rust_job.as_mut() {
+            if job.log_full.is_settled() {
+                job.log_full.set_target(1.0, now);
+            }
+        }
+        // A newly opened log starts at the latest compiler line.
+        self.rust_log_full_scroll = ScrollHandle::new();
+        self.rust_log_full_seen = 0;
+        cx.notify();
+    }
+
+    /// Close the fullscreen log: it shrinks back into its button. While it
+    /// travels — in or out — a press changes nothing, so a double press
+    /// cannot turn the window around mid-flight.
+    pub(super) fn close_rust_build_log(&mut self, cx: &mut Context<Self>) {
+        let now = self.now_ms();
+        if let Some(job) = self.rust_job.as_mut() {
+            if job.log_full.is_settled() && job.log_full.value > 0.5 {
+                job.log_full.set_target(0.0, now);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The fullscreen build log in a window of its own over the menu and
+    /// the panel, grown out of the button that showed it and shrunk back
+    /// into it on the bouncy spring. It is mounted while it travels and
+    /// while it rests open; a job that is gone takes it along. Its layer
+    /// takes every press in the window: a press outside the log closes the
+    /// log alone.
+    pub(super) fn render_rust_build_log(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(job) = self.rust_job.as_ref().filter(|job| job.log_full.value > 0.01) else {
+            return div().into_any_element();
+        };
+        let u = job.log_full.value;
+        let rest = log_full_rest(window.viewport_size());
+        let log = div()
+            .relative()
+            .debug_selector(|| "rust-build-log-fullscreen-surface".into())
+            .child(self.build_log_view(cx))
+            .into_any_element();
+        let Some(button) = self.job_log_button_bounds.lock().ok().and_then(|b| *b) else {
+            // The button was never laid out: nothing to grow out of, so the
+            // log is simply at its place.
+            let surface = stops_presses(div())
+                .absolute()
+                .left(rest.origin.x)
+                .top(rest.origin.y)
+                .w(rest.size.width)
+                .h(rest.size.height)
+                .child(log);
+            return self.dialog_layer_over(
+                "rust-build-log-fullscreen",
+                surface,
+                Self::close_rust_build_log,
+                false,
+                1.0,
+                cx,
+            );
+        };
+        // The button's corner is the hover pill's; the log's is the card's.
+        let surface = container_transform(Travel::new(button, rest, f32::from(sx(20.0)), 28.0, log).at(u));
+        self.dialog_layer_over(
+            "rust-build-log-fullscreen",
+            surface,
+            Self::close_rust_build_log,
+            false,
+            1.0,
+            cx,
+        )
+    }
+
+    /// The fullscreen log's content: its title with Copy and Close, the live
+    /// status line, and every line the builder has kept — all of them, not
+    /// the panel's newest hundred — following the newest unless the player
+    /// scrolled up to read earlier ones.
+    fn build_log_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let (lines, count, name, status, status_role) = {
+            let Some(job) = self.rust_job.as_ref() else {
+                return div().into_any_element();
+            };
+            let progress = job.link.progress();
+            let lines: Vec<String> = progress.lines.iter().cloned().collect();
+            let status = build_status_line(job, &progress);
+            (lines, progress.line_count, job.name.clone(), status, status_ink(job, &progress))
+        };
+        // Follow new lines unless the player scrolled up to read earlier ones.
+        let scroll = &self.rust_log_full_scroll;
+        let at_bottom = scroll.offset().y <= BUILD_LOG_FOLLOW_SLACK - scroll.max_offset().y;
+        if count != self.rust_log_full_seen && (at_bottom || self.rust_log_full_seen == 0) {
+            scroll.scroll_to_bottom();
+        }
+        self.rust_log_full_seen = count;
+
+        let mut log = div().flex().flex_col().gap(sx(2.0));
+        if lines.is_empty() {
+            log = log.child(
+                m3_type(div(), TypeRole::BodySmall)
+                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                    .child("Waiting for the builder's first line…"),
+            );
+        } else {
+            for line in &lines {
+                log = log.child(
+                    m3_type(div(), TypeRole::BodySmall)
+                        .font_family(if cfg!(windows) { "Consolas" } else { "monospace" })
+                        .text_color(color(ColorRole::ON_SURFACE))
+                        .child(line.clone()),
+                );
+            }
+        }
+        let scroll = self.rust_log_full_scroll.clone();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap(rem(10.0))
+            .p(rem(20.0))
+            .rounded(sx(28.0))
+            .bg(color(ColorRole::SURFACE_CONTAINER_HIGH))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(rem(10.0))
+                    .child(role_icon("terminal", 20.0, ColorRole::PRIMARY))
+                    .child(
+                        m3_type(div().min_w_0(), TypeRole::TitleMedium)
+                            .text_color(color(ColorRole::ON_SURFACE))
+                            .child(format!("Build output \u{2014} {name}")),
+                    )
+                    .child(div().flex_1())
+                    // The whole builder output, not only what is on
+                    // screen: a copy is for a bug report.
+                    .child(
+                        IconButton::new(
+                            "rust-job-log-full-copy",
+                            button_icon("content_copy"),
+                            "Copy the builder output",
+                        )
+                        .button_size(ButtonSize::Small)
+                        .on_click(cx.listener(|this, _, _, cx| copy_build_log(this, cx))),
+                    )
+                    .child(
+                        IconButton::new(
+                            "rust-job-log-full-close",
+                            button_icon("close"),
+                            "Close the fullscreen build log",
+                        )
+                        .button_size(ButtonSize::Small)
+                        .on_click(cx.listener(|this, _, _, cx| this.close_rust_build_log(cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(rem(8.0))
+                    .child(
+                        div()
+                            .size(sx(8.0))
+                            .rounded_full()
+                            .bg(color(status_role))
+                            .flex_shrink_0(),
+                    )
+                    .child(
+                        m3_type(div().min_w_0(), TypeRole::BodySmall)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .child(status),
+                    ),
+            )
+            .child(
+                div()
+                    .id("rust-job-log-full")
+                    .debug_selector(|| "rust-job-log-full-pane".into())
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .rounded(sx(18.0))
+                    .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
+                    .p(rem(12.0))
+                    .overflow_y_scroll()
+                    .track_scroll(&scroll)
+                    .child(log),
+            )
+            .into_any_element()
+    }
+
     /// The Material 3 card that is the Build Status panel: its title with
     /// Copy, Fullscreen and Close; then the live status line; then the
     /// journal — everything the launcher did for this job, each line
@@ -506,16 +746,23 @@ impl JavaClientView {
                                     cx.write_to_clipboard(ClipboardItem::new_string(output));
                                 })),
                             )
-                            // The fullscreen build log is not built yet;
-                            // until it is, the button only answers its press.
+                            // The fullscreen build log grows out of this
+                            // button: the wrapper is exactly its size, so
+                            // the canvas inside records the button's
+                            // rectangle wherever the panel is laid out.
                             .child(
-                                IconButton::new(
-                                    "rust-job-build-fullscreen",
-                                    button_icon("fullscreen"),
-                                    "Show the build log fullscreen",
-                                )
-                                .button_size(ButtonSize::Small)
-                                .on_click(cx.listener(|_, _, _, cx| cx.notify())),
+                                div()
+                                    .relative()
+                                    .child(
+                                        IconButton::new(
+                                            "rust-job-build-fullscreen",
+                                            button_icon("fullscreen"),
+                                            "Show the build log fullscreen",
+                                        )
+                                        .button_size(ButtonSize::Small)
+                                        .on_click(cx.listener(|this, _, _, cx| this.open_rust_build_log(cx))),
+                                    )
+                                    .child(bounds_recorder(Arc::clone(&self.job_log_button_bounds))),
                             )
                             .child(
                                 IconButton::new(
@@ -737,6 +984,90 @@ mod tests {
         let rest = build_panel_rest(rect(700.0, 40.0, 480.0, 200.0), panel, size(px(1100.0), px(1200.0)));
         assert!(near(rest.origin.x, 1100.0 - BUILD_PANEL_MARGIN - SPLIT_PANEL_WIDTH), "{rest:?}");
     }
+}
+
+/// The whole builder output on the clipboard, oldest line first.
+fn copy_build_log(this: &mut JavaClientView, cx: &mut Context<JavaClientView>) {
+    let output = this
+        .rust_job
+        .as_ref()
+        .map(|job| {
+            job.link
+                .progress()
+                .lines
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default();
+    cx.write_to_clipboard(ClipboardItem::new_string(output));
+}
+
+/// Where the fullscreen build log rests: the window, less a margin all
+/// round, so its Close is always inside the window.
+fn log_full_rest(viewport: Size<Pixels>) -> Bounds<Pixels> {
+    let inner = |edge: Pixels| px((f32::from(edge) - LOG_FULL_MARGIN * 2.0).max(0.0));
+    centred(size(inner(viewport.width), inner(viewport.height)), viewport)
+}
+
+/// The body of a failed build's menu: the first line of the error, then the
+/// compiler's lines — what it complained about, and where — or the builder's
+/// last lines when none of them reads that way, in a pane the window can
+/// hold however short it is.
+fn failed_body(job: &RustJob, viewport: Size<Pixels>) -> Div {
+    let progress = job.link.progress();
+    let mut lines: Vec<String> =
+        progress.lines.iter().filter(|line| compiler_line(line)).cloned().collect();
+    if lines.is_empty() {
+        lines = progress.lines.iter().rev().take(FAILED_LOG_FALLBACK).rev().cloned().collect();
+    }
+    let first = job.error.as_deref().and_then(|error| error.lines().next()).unwrap_or_default();
+    let cap = px((f32::from(viewport.height) - 400.0).max(160.0));
+    let mut log = div().flex().flex_col().gap(sx(2.0));
+    if lines.is_empty() {
+        log = log.child(
+            m3_type(div(), TypeRole::BodySmall)
+                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                .child("The builder said nothing before it stopped."),
+        );
+    } else {
+        for line in &lines {
+            log = log.child(
+                m3_type(div(), TypeRole::BodySmall)
+                    .font_family(if cfg!(windows) { "Consolas" } else { "monospace" })
+                    .text_color(color(ColorRole::ON_SURFACE))
+                    .child(line.clone()),
+            );
+        }
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap(rem(14.0))
+        .child(
+            m3_type(div(), TypeRole::LabelLarge)
+                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                .child(job.name.clone()),
+        )
+        .child(
+            m3_type(div(), TypeRole::BodyMedium)
+                .text_color(color(ColorRole::ERROR))
+                .child(first.to_string()),
+        )
+        .child(
+            div()
+                .id("rust-job-failed-log")
+                .max_h(cap)
+                .overflow_y_scrollbar()
+                .p(rem(12.0))
+                .rounded(sx(18.0))
+                .bg(color(ColorRole::SURFACE_CONTAINER_HIGHEST))
+                .flex()
+                .flex_col()
+                .gap(rem(8.0))
+                .child(log),
+        )
 }
 
 fn job_title(job: &RustJob) -> String {

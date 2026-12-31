@@ -15,14 +15,14 @@ use gpui_kit_material::prelude::*;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::mpsc::{self, TryRecvError};
+use std::sync::mpsc::{TryRecvError, self};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::launcher::java::catalog::{
     self, CatalogCache, CatalogItem, CatalogKind, CatalogSource, FetchJob, FetchOutcome,
 };
-use crate::launcher::java::instances::{self, InstanceConfig};
+use crate::launcher::java::instances::{InstanceConfig, self};
 use crate::nav::RootNav;
 use folamc_ui_kit::assets::Engine;
 use std::ops::Range;
@@ -61,14 +61,14 @@ mod skin_create;
 mod server_process;
 pub(crate) mod servers;
 mod skins;
-use dialogs::{keyed_bounds_recorder, AddAccountMethod, JavaDialogs, KeyedRestingBounds, RestingBounds};
+use dialogs::{AddAccountMethod, JavaDialogs, KeyedRestingBounds, RestingBounds, keyed_bounds_recorder};
 mod suck_menu;
 use launch::{Launches, LiveGame, ProfileEditor};
 use modpack::{ExportDialog, ModpackJob};
 use modpage::{ModPage, UpdateCheck};
 use rust_content::RustContent;
 use page::PageMotion;
-use rust_job::{build_panel_target, JobPhase, RustJob};
+use rust_job::{JobPhase, RustJob, build_panel_target};
 use folamc_ui_kit::scale::sx;
 use settings::SettingsState;
 use skin3d::SkinTexture;
@@ -671,6 +671,10 @@ pub struct JavaClientView {
     /// how many entries the last frame showed (to follow new ones).
     rust_activity_scroll: ScrollHandle,
     rust_activity_seen: usize,
+    /// The fullscreen build log's scroll: where it is, and how many lines
+    /// the last frame showed (to follow new ones).
+    rust_log_full_scroll: ScrollHandle,
+    rust_log_full_seen: u64,
     /// The Status Menu's resting rectangle, recorded wherever it is laid
     /// out: the window that carries it into the top bar's pill, and out of
     /// it again, travels between the pill and this.
@@ -682,6 +686,10 @@ pub struct JavaClientView {
     /// the Build Status panel grows out of this rectangle and shrinks back
     /// into it.
     job_build_button_bounds: RestingBounds,
+    /// The button the fullscreen build log grows out of and shrinks back
+    /// into, recorded at paint: the panel's Fullscreen, or the failed
+    /// menu's Show log — whichever was painted last.
+    job_log_button_bounds: RestingBounds,
     /// The Discover cards' Install buttons' rects, recorded at paint under
     /// the row's id: a project's popup grows out of the button that opened
     /// it, and shrinks back into it.
@@ -1214,6 +1222,8 @@ impl JavaClientView {
             rust_activity_scroll: ScrollHandle::new(),
             rust_activity_seen: 0,
             rust_build_seen: 0,
+            rust_log_full_scroll: ScrollHandle::new(),
+            rust_log_full_seen: 0,
             profile_editor: ProfileEditor::new(),
             mod_page: ModPage::new(),
             rust_content: RustContent::new(),
@@ -1235,6 +1245,7 @@ impl JavaClientView {
             job_dialog_bounds: Arc::default(),
             job_pill_bounds: Arc::default(),
             job_build_button_bounds: Arc::default(),
+            job_log_button_bounds: Arc::default(),
             catalog_install_bounds: Arc::default(),
             console_seen: None,
             // The Home hero + footer land bouncy (M3E expressive damping
@@ -1958,6 +1969,11 @@ impl JavaClientView {
             job.build_panel.set_target(build_panel_target(job.show_build, job.phase), now);
             let _ = job.build_panel.sample(now);
             if !job.build_panel.is_settled() {
+                animating = true;
+            }
+            // The fullscreen build log travels on its own spring, in or out.
+            let _ = job.log_full.sample(now);
+            if !job.log_full.is_settled() {
                 animating = true;
             }
             if matches!(job.phase, JobPhase::Sinking | JobPhase::Rising) {
@@ -4044,6 +4060,13 @@ impl Render for JavaClientView {
             div().into_any_element()
         };
         let profile_editor_dialog = if self.profile_editor.motion.open {
+        // The fullscreen build log covers the menu and the panel both.
+        let rust_build_log = if shows_rust_job {
+            self.render_rust_build_log(window, cx)
+        } else {
+            div().into_any_element()
+        };
+        let profile_editor_dialog = if self.profile_editor.open {
             self.render_profile_editor(window, cx).into_any_element()
         } else {
             div().into_any_element()
@@ -4153,6 +4176,14 @@ impl Render for JavaClientView {
                     cx.stop_propagation();
                     return;
                 }
+                // The fullscreen build log is the topmost of the Rust job's
+                // windows: Escape shrinks it back into its button, and the
+                // key stops there — the Status Menu under it stays.
+                if this.rust_job.as_ref().is_some_and(|job| job.log_full.value > 0.01) {
+                    this.close_rust_build_log(cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 // The Icon editor is FolaMC's own layer, so Escape is read
                 // here: the editor shrinks back into the Create dialog's
                 // icon, like its Cancel.
@@ -4240,6 +4271,7 @@ impl Render for JavaClientView {
             .child(launching_dialog)
             .child(rust_job_dialog)
             .child(rust_build_status)
+            .child(rust_build_log)
             .child(profile_editor_dialog)
             .children(rust_dialogs)
             .child(update_check_dialog)

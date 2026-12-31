@@ -496,6 +496,12 @@ pub(super) struct RustJob {
     /// appearing, and lands past its resting place before it springs back
     /// (the bounce). Its target follows [`build_panel_target`].
     pub build_panel: M3Motion,
+    /// The fullscreen build log's travel: 0 in the button that shows it (the
+    /// panel's Fullscreen, or the failed menu's Show log), 1 filling the
+    /// window, on the bouncy spring — the log grows out of the button and
+    /// shrinks back into it. Unlike the panel's, its target is the player's
+    /// alone: nothing else moves it.
+    pub log_full: M3Motion,
     /// The link's revision at the last frame: a new one means something
     /// changed and a frame is worth asking for.
     pub seen_revision: u64,
@@ -515,6 +521,7 @@ impl RustJob {
             told: false,
             show_build: false,
             build_panel: M3Motion::bouncy(0.0, now_ms),
+            log_full: M3Motion::bouncy(0.0, now_ms),
             seen_revision: 0,
         }
     }
@@ -566,6 +573,35 @@ impl RustJob {
     }
 }
 
+/// What an error says when the builder is what failed. The launcher wraps
+/// the builder's last words in its own message, so the text is what tells
+/// a failed build from a download that stopped.
+const BUILD_ERROR_WORDS: [&str; 5] = ["cargo", "rustc", "error[", "error:", "build failed"];
+
+/// Whether the job stopped because its build did: it failed while the
+/// native step ran, or — for a job that builds — its error names the
+/// builder. A download or a Java manager that failed says something else,
+/// and keeps the step's own telling of it.
+pub(super) fn build_failed(job: &RustJob) -> bool {
+    let Some(error) = job.error.as_deref().filter(|_| !job.running) else {
+        return false;
+    };
+    if job.link.summary().step == JobStep::Native {
+        return true;
+    }
+    job.involves_build() && names_build(error)
+}
+
+/// The builder's lines that matter: what it complained about, and where.
+pub(super) fn compiler_line(line: &str) -> bool {
+    line.contains("error") || line.contains("warning:") || line.contains("-->") || line.contains('^')
+}
+
+fn names_build(error: &str) -> bool {
+    let lower = error.to_lowercase();
+    BUILD_ERROR_WORDS.iter().any(|word| lower.contains(word))
+}
+
 /// Where the Build Status panel's spring is headed: at its place beside the
 /// Status Menu only while the player asked for it *and* the menu is at
 /// rest. So a menu that sinks into the pill with the panel open takes the
@@ -584,8 +620,8 @@ pub(super) fn build_panel_target(show_build: bool, phase: JobPhase) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        build_panel_target, step_rows, JobKind, JobLink, JobPhase, JobProgress, JobStep, Question,
-        RustJob, BUILD_LOG_LINES,
+        build_failed, build_panel_target, compiler_line, step_rows, JobKind, JobLink, JobPhase,
+        JobProgress, JobStep, Question, RustJob, BUILD_LOG_LINES,
     };
     use crate::javaclient::preparing::StepStatus;
     use std::sync::Arc;
@@ -808,6 +844,55 @@ mod tests {
         }
         assert!(low < -0.005, "the panel tucks a touch past closed on its way out: {low}");
         assert!(job.build_panel.value.abs() < 0.01, "it rests hidden: {}", job.build_panel.value);
+    }
+
+    /// A job that stopped on its native step failed at the build, whatever
+    /// the words; the compiler's lines are what the popup shows.
+    #[test]
+    fn a_native_step_error_is_a_failed_build() {
+        let mut job = RustJob::new(JobKind::Play, "pack", "Pack", 0.0);
+        job.link.enter(JobStep::Native);
+        job.link.push_line("error[E0432]: unresolved import `crate::foo`");
+        job.running = false;
+        job.error = Some("The native build stopped (exit code 101)".into());
+        assert!(build_failed(&job));
+        assert!(compiler_line("error[E0432]: unresolved import `crate::foo`"));
+        assert!(compiler_line("  --> src/lib.rs:12:5"));
+        assert!(compiler_line("   |     use crate::foo;"));
+    }
+
+    /// A job that does not build, or one that failed before it got to the
+    /// build, is not a failed build: the step says what went wrong.
+    #[test]
+    fn a_download_error_is_not_a_failed_build() {
+        let mut job = RustJob::new(JobKind::Play, "pack", "Pack", 0.0);
+        job.link.enter(JobStep::Engine);
+        job.running = false;
+        job.error = Some("Could not download Horizon: connection reset".into());
+        assert!(!build_failed(&job));
+
+        let mut prepare = RustJob::new(JobKind::Prepare, "pack", "Pack", 0.0);
+        prepare.link.enter(JobStep::Java);
+        prepare.running = false;
+        prepare.error = Some("No Java 21 runtime was found".into());
+        assert!(!build_failed(&prepare));
+    }
+
+    /// A Java manager's failure is not the builder's, though a Play job
+    /// builds; a still-running job has not failed at all.
+    #[test]
+    fn a_java_manager_failure_is_not_a_failed_build() {
+        let mut job = RustJob::new(JobKind::Play, "pack", "Pack", 0.0);
+        job.link.enter(JobStep::Java);
+        job.running = false;
+        job.error = Some("The Java manager could not install Java 21".into());
+        assert!(!build_failed(&job));
+
+        job.error = Some("rustc exited with a signal".into());
+        assert!(build_failed(&job), "an error that names the builder is the build's");
+        job.running = true;
+        assert!(!build_failed(&job));
+        assert!(!compiler_line("   Compiling horizon v1.0.0"));
     }
 
     /// The journal says what the launcher did: each step as it opens and
