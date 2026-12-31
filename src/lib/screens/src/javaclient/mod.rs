@@ -2065,6 +2065,12 @@ impl JavaClientView {
         if self.mod_page.motion.tick(now_ms) {
             animating = true;
         }
+        // The Edit instance dialog travels the same way — out of the Play
+        // split button's chevron, and back into it when closed; once it is
+        // home, it leaves the tree.
+        if self.profile_editor.motion.tick(now_ms) {
+            animating = true;
+        }
         // A Horizon project's popup travels the same way (rust_page.rs);
         // once it is back in its Install button, it leaves the tree.
         if self.rust_content.page.as_mut().is_some_and(|page| page.motion.tick(now_ms)) {
@@ -4015,7 +4021,7 @@ impl Render for JavaClientView {
         } else {
             div().into_any_element()
         };
-        let profile_editor_dialog = if self.profile_editor.open {
+        let profile_editor_dialog = if self.profile_editor.motion.open {
             self.render_profile_editor(window, cx).into_any_element()
         } else {
             div().into_any_element()
@@ -4154,6 +4160,12 @@ impl Render for JavaClientView {
                     if this.rust_content.page.as_ref().is_none_or(|page| !page.menu_open) {
                         this.close_rust_page(cx);
                     }
+                } else if this.profile_editor.motion.open && !this.profile_editor.motion.closing {
+                    // The Edit instance dialog is one of these layers too:
+                    // Escape shrinks it back into the chevron, as its Cancel
+                    // does. A loader menu it has open takes the key itself
+                    // first (above).
+                    this.close_profile_editor(cx);
                 } else if gallery_has_escape {
                     this.gallery
                         .update(cx, |gallery, cx| gallery.escape(window, cx));

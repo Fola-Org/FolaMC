@@ -23,6 +23,8 @@ use std::sync::{Arc, Mutex};
 use super::*;
 use crate::launcher::java::assets::ProgressHandle;
 use crate::launcher::java::launch::{self, LaunchProfile, LAUNCHER_ICON_PRESETS};
+use super::dialogs::{dialog_rest_rect, install_travel, tracked_surface, RestingBounds};
+use super::update_popup::PopupMotion;
 
 /// The console keeps at most this many lines per running game.
 const CONSOLE_LINE_CAP: usize = 1000;
@@ -365,6 +367,14 @@ pub(super) struct ProfileEditor {
     /// The Horizon version, for a Rust instance: it has no other fields than
     /// this, its icon and its name.
     pub rust_version: Option<String>,
+    /// The dialog's way in and out (`PopupMotion`): mounted while `open`.
+    pub motion: PopupMotion,
+    /// The chevron the dialog grows out of, and shrinks back into: the Play
+    /// split button's, as its menu's site last painted it. Opened another
+    /// way, there is none and the dialog takes the plain entrance.
+    pub origin: Option<Bounds<Pixels>>,
+    /// The dialog's own rect, as its canvas last recorded it.
+    pub rest_bounds: RestingBounds,
 }
 
 impl ProfileEditor {
@@ -386,7 +396,18 @@ impl ProfileEditor {
             error: None,
             saving: false,
             rust_version: None,
+            motion: PopupMotion::default(),
+            origin: None,
+            rest_bounds: Arc::default(),
         }
+    }
+
+    /// The editor leaves at once — a save — its travel forgotten: nothing
+    /// travels back into the chevron, and the next opening grows out of it
+    /// again.
+    pub(super) fn leave(&mut self) {
+        self.open = false;
+        self.motion = PopupMotion::default();
     }
 }
 
@@ -1104,6 +1125,11 @@ impl JavaClientView {
     ) {
         if self.engine == Engine::Rust {
             self.open_rust_editor(rel, window, cx);
+            // The Rust editor is the same dialog: it rides the same spring
+            // out of the same chevron.
+            self.profile_editor.origin = self.details_chevron_rect();
+            self.profile_editor.motion.show(self.now_ms());
+            cx.notify();
             return;
         }
         let Some(base) = crate::launcher::config::java_instances_dir().ok() else {
@@ -1113,6 +1139,10 @@ impl JavaClientView {
         let Some(det) = self.open_instance.clone() else {
             return;
         };
+        // The dialog grows out of the chevron whose menu opened it. Opened
+        // another way (no chevron has painted yet) there is nothing to grow
+        // out of, and the dialog takes the plain entrance.
+        let origin = self.details_chevron_rect();
         let profile = match launch::load_or_init_profile(&dir, &det.cfg) {
             Ok(profile) => profile,
             Err(e) => {
@@ -1153,7 +1183,31 @@ impl JavaClientView {
             error: None,
             saving: false,
             rust_version: None,
+            motion: PopupMotion::default(),
+            origin,
+            rest_bounds: Arc::default(),
         };
+        // The window leaves the chevron on the bouncy spring: it grows a
+        // touch past the dialog's rect, then settles back onto it.
+        self.profile_editor.motion.show(self.now_ms());
+        cx.notify();
+    }
+
+    /// The Play split button's chevron, as its action menu's site last
+    /// painted it: what the Edit instance dialog grows out of.
+    fn details_chevron_rect(&self) -> Option<Bounds<Pixels>> {
+        self.suck_menus
+            .get("java-details-action-menu")
+            .and_then(|menu| menu.trigger.lock().ok().and_then(|rect| *rect))
+    }
+
+    /// Close the editor — its Cancel, the close icon, a press on the scrim,
+    /// Escape: the window shrinks back into the chevron it came out of. The
+    /// editor stays mounted until the spring is home (`PopupMotion::tick`).
+    pub(super) fn close_profile_editor(&mut self, cx: &mut Context<Self>) {
+        let now = self.now_ms();
+        self.profile_editor.open = false;
+        self.profile_editor.motion.hide(now);
         cx.notify();
     }
 
@@ -1320,7 +1374,7 @@ impl JavaClientView {
                 this.profile_editor.saving = false;
                 match result {
                     Ok(()) => {
-                        this.profile_editor.open = false;
+                        this.profile_editor.leave();
                         this.refresh_instances();
                         this.rescan_open_details();
                         this.set_notice(
@@ -1629,13 +1683,18 @@ impl JavaClientView {
                         .flex_row()
                         .items_center()
                         .gap(rem(8.0))
-                        .child(
+                        // The field takes what is left of the row and may
+                        // shrink below its text: a long path scrolls inside
+                        // the field instead of widening the row past the
+                        // dialog (whose overflow-hidden used to clip the
+                        // Browse button away). The button keeps its width.
+                        .child(div().flex_1().min_w_0().child(
                             TextField::new(SharedString::from(id), &input)
                                 .label("")
                                 .w_full()
                                 .variant(TextFieldVariant::Outlined)
                                 .shape(TextFieldShape::Rounded),
-                        )
+                        ))
                         .child(
                             material_button(
                                 SharedString::from(format!("{id}-browse")),
@@ -1643,6 +1702,7 @@ impl JavaClientView {
                             )
                             .icon(button_icon("folder_open"))
                             .child("Browse")
+                            .flex_shrink_0()
                             .on_click(move |_, _, cx| {
                                 let _ = field_view.update(cx, |this, cx| {
                                     this.profile_editor_pick_path(field, cx);
@@ -1662,7 +1722,8 @@ impl JavaClientView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(rem(8.0))
+                    // One gap between a section's label row and its field.
+                    .gap(rem(6.0))
                     .child(
                         div()
                             .flex()
@@ -1719,9 +1780,11 @@ impl JavaClientView {
                                     .child("NAME"),
                             ),
                     )
+                    // The row's own label names the field; the field carries
+                    // none, so nothing floats on its border.
                     .child(
                         TextField::new("java-profile-name", &name_input)
-                            .label("The instance's name")
+                            .label("")
                             .w_full()
                             .variant(TextFieldVariant::Outlined)
                             .shape(TextFieldShape::Rounded),
@@ -1816,14 +1879,13 @@ impl JavaClientView {
         // list uses), capped to the window height less the dialog's own
         // chrome (headline + actions + margins), so every field stays
         // reachable by scrolling instead of being cut off.
+        // Large (720 wide): the four path rows — a field and its Browse
+        // button — have room beside each other; Medium's 560 clipped the
+        // button. The dialog is drawn at rest by the plain layer, and while
+        // it travels through the window that grows out of the chevron.
         let scroll_cap = (f32::from(window.bounds().size.height) - 300.0).max(320.0);
         let dialog = MaterialDialog::new("java-profile-editor")
-            .size(DialogSize::Medium)
-            .width(560.0)
-            // The popup enters like every other dialog (it used to pop in
-            // dead — "no animation") — rises 24dp on the expressive
-            // curve.
-            .animation(DialogAnimation::SlideUp) // popups: allow — still opens the old way; the next round moves it onto the travel
+            .size(DialogSize::Large)
             .headline("Edit instance")
             .close_button("Close")
             .content(dialog_content(
@@ -1835,8 +1897,7 @@ impl JavaClientView {
                 material_button("java-profile-cancel", ButtonVariant::Text)
                     .child("Cancel")
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.profile_editor.open = false;
-                        cx.notify();
+                        this.close_profile_editor(cx);
                     })),
             )
             .action(
@@ -1852,18 +1913,40 @@ impl JavaClientView {
                     })),
             )
             .on_dismiss(move |_window, cx| {
-                let _ = view.update(cx, |this, cx| {
-                    this.profile_editor.open = false;
-                    cx.notify();
-                });
+                let _ = view.update(cx, |this, cx| this.close_profile_editor(cx));
             });
-        self.dialog_layer(
+        // The dialog's rect is recorded whenever it is laid out: its size
+        // from the first frame of a travel, its whole rect at rest.
+        let rest_bounds = Arc::clone(&self.profile_editor.rest_bounds);
+        let dialog = tracked_surface(dialog, "java-profile-editor-surface", rest_bounds);
+        // At rest the dialog is the plain layer's. Otherwise it is seen
+        // through the window between the chevron's rect and its own, placed
+        // by the spring's raw value (it grows a touch past the dialog as it
+        // lands, and a touch past the chevron on the way back). With no
+        // origin there is nothing to grow out of, and it takes the plain
+        // entrance.
+        let u = self.profile_editor.motion.at(self.now_ms());
+        let resting =
+            !self.profile_editor.motion.closing && self.profile_editor.motion.is_settled();
+        let (surface, enter) = match (resting, self.profile_editor.origin) {
+            (true, _) | (_, None) => (dialog, true),
+            (false, Some(origin)) => {
+                let recorded = self
+                    .profile_editor
+                    .rest_bounds
+                    .lock()
+                    .ok()
+                    .and_then(|rest| *rest);
+                let to = dialog_rest_rect(window, 720.0, recorded);
+                (install_travel(origin, to, u, window, dialog), false)
+            }
+        };
+        self.dialog_layer_over(
             "java-profile-editor",
-            dialog,
-            |this, cx| {
-                this.profile_editor.open = false;
-                cx.notify();
-            },
+            surface,
+            Self::close_profile_editor,
+            enter,
+            1.0,
             cx,
         )
     }

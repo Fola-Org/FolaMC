@@ -104,7 +104,7 @@ impl JavaClientView {
         let saved = rust_instances::update(&editor.rel, |cfg| edit.apply(cfg));
         match saved {
             Ok(()) => {
-                self.profile_editor.open = false;
+                self.profile_editor.leave();
                 self.refresh_instances();
                 self.set_notice("Instance updated.", false, cx);
             }
