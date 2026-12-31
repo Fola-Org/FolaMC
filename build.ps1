@@ -86,7 +86,7 @@ $Root = $PSScriptRoot
 Set-Location $Root
 
 $BinName   = 'folamc'
-$CrateBin  = 'dayz-horizon-m3'
+$CrateBin  = 'folamc'
 $OsNames   = @('windows', 'linux', 'macos', 'android')
 
 # Console helpers — defined BEFORE their first call (the version-identity
@@ -342,7 +342,7 @@ function Choose-AndroidFlags {
 
 function Build-Launcher([string]$Os) {
     # The desktop release is a family, not one file: the launcher
-    # (dayz-horizon-m3), the updater helper (folamc-updater) and the
+    # (folamc), the updater helper (folamc-updater) and the
     # installer wizard (folamc-installer). A plain `cargo build` in the
     # workspace root only builds the ROOT crate — which is why the
     # release .zip used to carry a lone folamc.exe — so --workspace is

@@ -9,7 +9,7 @@
 //! `<data folder>/logs/launcher.log`.
 //!
 //! Default filter:
-//!   `warn,dayz_horizon_m3=info,launcher_core=info,folamc_screens=info` —
+//!   `warn,folamc=info,launcher_core=info,folamc_screens=info` —
 //!   INFO/WARN/ERROR from the launcher's own three crates (this binary and
 //!   its two libraries), plus any WARN/ERROR from gpui/wgpu/etc. The
 //!   libraries' DEBUG lines and the UI's chatter are dropped.
@@ -116,13 +116,13 @@ fn log_tag() -> Option<LogTag> {
 /// The filter the launcher starts with: everything else at WARN, the
 /// launcher's own three crates (this binary and its two libraries — the
 /// launcher's INFO lines live in all of them) at INFO.
-const DEFAULT_FILTER: &str = "warn,dayz_horizon_m3=info,launcher_core=info,folamc_screens=info";
+const DEFAULT_FILTER: &str = "warn,folamc=info,launcher_core=info,folamc_screens=info";
 
 /// `warn` for everyone else and the launcher's three crates at `level`.
 /// The level tags below are built from it so verbose and trace raise all
 /// three together, never the binary alone.
 fn launcher_at(level: &str) -> String {
-    format!("warn,dayz_horizon_m3={level},launcher_core={level},folamc_screens={level}")
+    format!("warn,folamc={level},launcher_core={level},folamc_screens={level}")
 }
 
 /// Composes the filter: `RUST_LOG` first, then the tag, then Settings ▸
@@ -437,7 +437,7 @@ mod tests {
     fn the_default_filter_covers_the_libraries_the_launcher_logs_from() {
         assert_eq!(
             DEFAULT_FILTER,
-            "warn,dayz_horizon_m3=info,launcher_core=info,folamc_screens=info"
+            "warn,folamc=info,launcher_core=info,folamc_screens=info"
         );
     }
 
@@ -461,7 +461,7 @@ mod tests {
         for (value, level) in [("verbose", "debug"), ("trace", "trace")] {
             let picked = log_tag_from(tag(value), None);
             let filter = filter_from(None, &picked, false);
-            for name in ["dayz_horizon_m3", "launcher_core", "folamc_screens"] {
+            for name in ["folamc", "launcher_core", "folamc_screens"] {
                 assert!(
                     filter.split(',').any(|directive| directive == format!("{name}={level}")),
                     "{value} must cover {name}: {filter}"

@@ -40,7 +40,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [package]
-name = "dayz-horizon-m3"
+name = "folamc"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -51,7 +51,7 @@ description = "Material 3 Expressive Minecraft launcher"
 readme = "README.md"
 
 [[bin]]
-name = "dayz-horizon-m3"
+name = "folamc"
 path = "src/main.rs"
 
 [features]

@@ -86,7 +86,7 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 
 BIN_NAME=folamc
-CRATE_BIN=dayz-horizon-m3
+CRATE_BIN=folamc
 OS_NAMES=(windows linux macos android)
 ANDROID_ABIS="${FOLAMC_ANDROID_ABIS:-aarch64-linux-android armv7-linux-androideabi x86_64-linux-android}"
 # R8 jar (bundles D8). 8.1.56 is the version Android's own docs recommend
@@ -345,7 +345,7 @@ launcher_bin_path() {
 build_launcher() {
     local os="$1" triple=""
     # The desktop release is a family, not one file: the launcher
-    # (dayz-horizon-m3), the updater helper (folamc-updater) and the
+    # (folamc), the updater helper (folamc-updater) and the
     # installer wizard (folamc-installer). A plain `cargo build` in the
     # workspace root only builds the ROOT crate — which is why the
     # release .zip used to carry a lone folamc.exe — so --workspace is

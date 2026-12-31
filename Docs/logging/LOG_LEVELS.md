@@ -31,8 +31,8 @@ and the Update page's "last check".
 Examples:
 
 ```
-[2026-12-31 14:41:22] [INFO   ] [dayz_horizon_m3] : Starting FolaMC launcher v0.1.0
-[2026-12-31 14:41:22] [INFO   ] [dayz_horizon_m3] : Data folder ready: /home/daisy/.local/share/folamc
+[2026-12-31 14:41:22] [INFO   ] [folamc] : Starting FolaMC launcher v0.1.0
+[2026-12-31 14:41:22] [INFO   ] [folamc] : Data folder ready: /home/daisy/.local/share/folamc
 [2026-12-31 14:41:22] [INFO   ] [microsoft] : Device code received: user_code=GQGYLQTR
 [2026-12-31 14:41:23] [DETAIL ] [microsoft] : Microsoft token detail: access_token_len=1234 refresh_token_present=true expires_in=3600s
 [2026-12-31 14:41:23] [BACKEND] [auth] : POST /consumers/oauth2/v2.0/token status=200 OK
@@ -72,7 +72,7 @@ Rules of thumb:
 ## Controlling verbosity
 
 The filter names the launcher's three crates — the binary
-(`dayz_horizon_m3`) and its two libraries (`launcher_core`,
+(`folamc`) and its two libraries (`launcher_core`,
 `folamc_screens`) — so a level set for "the launcher" covers every line it
 writes, whichever crate the line lives in. Everything else (gpui, wgpu,
 winit, …) stays at WARN unless a tag says otherwise.
@@ -83,7 +83,7 @@ line; `FOLAMC_LOG` wins when both are set):
 
 | Value | Effect |
 | :--- | :--- |
-| *(unset)* | Default — `warn,dayz_horizon_m3=info,launcher_core=info,folamc_screens=info`: the launcher's `[INFO]`, `[WARN]`, `[ERROR]` |
+| *(unset)* | Default — `warn,folamc=info,launcher_core=info,folamc_screens=info`: the launcher's `[INFO]`, `[WARN]`, `[ERROR]` |
 | `verbose` / `debug` / `DETAIL` | The three crates at debug — also shows `[DETAIL]` lines |
 | `trace` / `all` / `BACKEND` | The three crates at trace — shows everything, including `[BACKEND]` |
 | `everything` | `trace` — every crate at trace (gpui, wgpu, winit, …) |
@@ -99,16 +99,16 @@ Settings ▸ Advanced ▸ Verbose launcher logging has the same effect as
 
 ```bash
 # Default — what happened, warnings, failures
-cargo run -p dayz-horizon-m3
+cargo run -p folamc
 
 # Verbose — include [DETAIL]
-FOLAMC_LOG=verbose cargo run -p dayz-horizon-m3
+FOLAMC_LOG=verbose cargo run -p folamc
 
 # Trace — include [BACKEND] HTTP steps
-FOLAMC_LOG=trace cargo run -p dayz-horizon-m3
+FOLAMC_LOG=trace cargo run -p folamc
 
 # Fine-grained — only auth module at trace
-FOLAMC_LOG="info,launcher_core::auth=trace" cargo run -p dayz-horizon-m3
+FOLAMC_LOG="info,launcher_core::auth=trace" cargo run -p folamc
 ```
 
 ## Code conventions
