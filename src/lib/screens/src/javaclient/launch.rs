@@ -1351,6 +1351,10 @@ impl JavaClientView {
         self.apply_profile_editor_pending(window, cx);
 
         let view = cx.entity().downgrade();
+        // The menus that grow out of the editor's triggers are drawn while
+        // `editor` holds its share of the view, so they take the menus' share
+        // directly (`suck_menu::dropdown`).
+        let suck_now = self.now_ms();
         let editor = &self.profile_editor;
         let file_stem = editor
             .rel
@@ -1448,7 +1452,6 @@ impl JavaClientView {
         let log_input = editor.log_input.clone().unwrap();
         let loader_input = editor.loader_input.clone().unwrap();
         let loader_label_now = editor.loader.clone();
-        let loader_menu_open = editor.loader_menu_open;
 
         // The MODLOADER row: how modloaders work here — the loader jar +
         // companion libraries sit under the LWJGL root, and the loader's
@@ -1554,25 +1557,19 @@ impl JavaClientView {
                     .items_center()
                     .gap(rem(8.0))
                     .child(
-                        MenuPopup::new(
+                        suck_menu::dropdown(
+                            &mut self.suck_menus,
+                            suck_now,
                             "java-profile-loader",
+                            suck_menu::SuckOrigin::tonal(),
                             menu_trigger(
                                 "java-profile-loader-trigger",
                                 loader_label_now.clone(),
                                 "expand_more",
                             ),
                             loader_menu,
-                        )
-                        .open(loader_menu_open)
-                        .on_open_change({
-                            let view = view.clone();
-                            move |open: &bool, _, cx| {
-                                let _ = view.update(cx, |this, cx| {
-                                    this.profile_editor.loader_menu_open = *open;
-                                    cx.notify();
-                                });
-                            }
-                        }),
+                            cx,
+                        ),
                     )
                     .child(
                         div()
@@ -1732,7 +1729,16 @@ impl JavaClientView {
             );
         let is_rust = rust_version.is_some();
         let body = match rust_version {
-            Some(version) => body.child(self.render_rust_version_row(&version, cx)),
+            Some(version) => {
+                let choices = self.dialogs.rust.choices_all("");
+                body.child(Self::render_rust_version_row(
+                    choices,
+                    &mut self.suck_menus,
+                    suck_now,
+                    &version,
+                    cx,
+                ))
+            }
             None => body
                 .child(path_field(
                     "java-profile-jar",

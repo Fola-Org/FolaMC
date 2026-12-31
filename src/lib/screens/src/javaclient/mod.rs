@@ -61,8 +61,8 @@ mod skin_create;
 mod server_process;
 pub(crate) mod servers;
 mod skins;
-use dialogs::{AddAccountMethod, JavaDialogs, RestingBounds};
-use dialogs::{keyed_bounds_recorder, AddAccountMethod, JavaDialogs, KeyedRestingBounds};
+use dialogs::{keyed_bounds_recorder, AddAccountMethod, JavaDialogs, KeyedRestingBounds, RestingBounds};
+mod suck_menu;
 use launch::{Launches, LiveGame, ProfileEditor};
 use modpack::{ExportDialog, ModpackJob};
 use modpage::{ModPage, UpdateCheck};
@@ -674,9 +674,9 @@ pub struct JavaClientView {
     // The modpack import job + the Export Instance popup.
     modpack_job: ModpackJob,
     export_dialog: ExportDialog,
-    /// The details header's Play split-button dropdown menu is open
-    /// (Build / Customise / Export).
-    play_menu_open: bool,
+    /// The menus that grow out of their triggers (see `suck_menu`), one per
+    /// site and made the first time the site is drawn or pressed.
+    suck_menus: HashMap<&'static str, suck_menu::SuckMenu>,
     /// When the console's Copy button last fired — the button wears
     /// "Copied" for ~1.6s after (its click receipt; no toast host here).
     console_copied_ms: Option<f64>,
@@ -1196,7 +1196,7 @@ impl JavaClientView {
             update_check: UpdateCheck::new(),
             modpack_job: ModpackJob::new(),
             export_dialog: ExportDialog::new(),
-            play_menu_open: false,
+            suck_menus: HashMap::new(),
             console_copied_ms: None,
             console_fullscreen: false,
             gallery: Self::new_gallery(engine::from_settings(stored.engine.as_deref()), cx),
@@ -1955,6 +1955,14 @@ impl JavaClientView {
         if self.tick_tile_drag(now_ms) {
             animating = true;
         }
+        // The menus that grow out of their triggers are on the frame clock
+        // while they travel (either way); at rest, or away, they ask for
+        // nothing.
+        for menu in self.suck_menus.values_mut() {
+            if menu.settle(now_ms) {
+                animating = true;
+            }
+        }
         // A host creation in flight keeps the frame loop alive so the
         // wavy progress indicator travels while the engine downloads.
         if self.server_creating.is_some() {
@@ -2285,13 +2293,13 @@ impl JavaClientView {
                         let account_trigger =
                             menu_trigger("java-account", username.clone(), "account_circle")
                                 .child(status_chip(status.dot_hex(), status.label()));
-                        preparing::menu_enter(
-                            "java-account-menu-enter",
-                            MenuPopup::new("java-account-popup", account_trigger, account_menu)
-                                .open(self.open_menu == Some("java-account-popup"))
-                                .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-                                    this.set_menu_open("java-account-popup", *open, cx);
-                                })),
+                        // The menu grows out of the trigger (see `suck_menu`).
+                        self.suck_dropdown(
+                            "java-account",
+                            suck_menu::SuckOrigin::tonal(),
+                            account_trigger,
+                            account_menu,
+                            cx,
                         )
                     })
                     .child(
@@ -4081,6 +4089,14 @@ impl Render for JavaClientView {
                 if ev.keystroke.key != "escape" {
                     return;
                 }
+                // A menu that grew out of its trigger is the topmost thing
+                // the client drew, so Escape is its alone: it sinks back
+                // into its trigger, and the key stops there — the dialog
+                // under it stays open.
+                if this.escape_suck_menu(cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 // The Icon editor is FolaMC's own layer, so Escape is read
                 // here: the editor shrinks back into the Create dialog's
                 // icon, like its Cancel.
@@ -4176,6 +4192,9 @@ impl Render for JavaClientView {
                 self.render_instance_overlays(window, cx)
             })
             .child(version_picker)
+            // The menus that grow out of their triggers: above every dialog
+            // (one may open from inside one), under the notifications.
+            .children(self.render_suck_layers(window, cx))
             // Video 7: the notification stack — on top of EVERYTHING (the
             // fullscreen picker included), pinned to the window's top-left
             // corner, slide-in + swipe/fade-away per card.

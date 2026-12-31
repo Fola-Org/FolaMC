@@ -24,7 +24,6 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use super::preparing::{container_transform, unseen, Travel};
-use super::preparing::{container_transform, reveal_between, Travel};
 use super::*;
 use crate::launcher::java::catalog::{CatalogItem, CatalogSource};
 use crate::launcher::java::instances::{self, InstanceConfig};
@@ -2799,17 +2798,16 @@ impl JavaClientView {
                             });
                         })
                 }));
-            let lv_popup = MenuPopup::new("java-loader-version-popup", lv_trigger, lv_menu)
-                // Picture 3: the dropdown must sit ABOVE its trigger, aligned
-                // with the trigger's end edge (the green box) — not flipped
-                // up-left over the instance-name field (the red box). The
-                // trigger sits at the bottom of the dialog, so a bottom
-                // anchor pins the menu above it on every size.
-                .anchor(Anchor::BottomRight)
-                .open(self.open_menu == Some("java-loader-version-popup"))
-                .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-                    this.set_menu_open("java-loader-version-popup", *open, cx);
-                }));
+            // Picture 3: the picker sits ABOVE its trigger, on the trigger's
+            // end edge — the trigger is at the bottom of the dialog. It grows
+            // out of the field (`suck_menu`).
+            let lv_popup = self.suck_dropdown(
+                "java-loader-version",
+                suck_menu::SuckOrigin::field(),
+                lv_trigger,
+                lv_menu,
+                cx,
+            );
             div()
                 .flex()
                 .flex_col()

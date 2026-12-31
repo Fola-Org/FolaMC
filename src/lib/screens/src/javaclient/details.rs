@@ -699,6 +699,10 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> anyhow::Result<()> {
 
 // ─── Rendering ───────────────────────────────────────────────────────────────
 
+/// The details header's action menu (Repair / Customise / Export), which
+/// grows out of the Play split button's chevron (`suck_menu`).
+const DETAILS_MENU: &str = "java-details-action-menu";
+
 /// The popup id of the active tab's Add-more menu (controlled through
 /// `open_menu`, like every other dropdown).
 const fn add_more_popup_id(tab: DetailTab) -> &'static str {
@@ -801,29 +805,60 @@ impl JavaClientView {
         // borrowed for the header rows below.
         let main_prepared = cfg.prepared;
         let main_cfg = cfg.clone();
-        let play_action = SplitButton::new(
-            "java-details-play",
-            main_label,
-            "Repair, customise or export this instance",
-        )
-        .icon(button_icon(main_icon))
-        .menu(action_menu)
-        .variant(ButtonVariant::Filled)
-        .button_size(ButtonSize::Medium)
-        .open(self.play_menu_open)
-        .on_toggle(cx.listener(|this, open: &bool, _, cx| {
-            this.play_menu_open = *open;
-            cx.notify();
-        }))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            if main_prepared {
-                this.start_launch(&rel_for_main, cx);
-            } else {
-                // Same prepare flow as the Repair menu item — the main
-                // segment is the shortcut for it.
-                this.prepare_new_instance(rel_for_main.clone(), &main_cfg, cx);
-            }
-        }));
+        // The kit's split button with no menu of its own: the chevron
+        // segment still reports its press, and turns round while the menu
+        // is open, and the menu itself grows out of it (`suck_menu`) —
+        // the kit's popup would only slide it down from its top edge.
+        let chevron_slot = self.suck_trigger_slot(DETAILS_MENU, cx);
+        self.suck_menu_content(
+            DETAILS_MENU,
+            suck_menu::SuckOrigin::filled(),
+            action_menu,
+            cx,
+        );
+        let play_action = div()
+            .relative()
+            .child(
+                SplitButton::new(
+                    "java-details-play",
+                    main_label,
+                    "Repair, customise or export this instance",
+                )
+                .icon(button_icon(main_icon))
+                .variant(ButtonVariant::Filled)
+                .button_size(ButtonSize::Medium)
+                .open(self.suck_menu_open(DETAILS_MENU))
+                .on_toggle(cx.listener(|this, open: &bool, _, cx| {
+                    this.set_suck_menu(DETAILS_MENU, *open, cx);
+                }))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if main_prepared {
+                        this.start_launch(&rel_for_main, cx);
+                    } else {
+                        // Same prepare flow as the Repair menu item — the
+                        // main segment is the shortcut for it.
+                        this.prepare_new_instance(rel_for_main.clone(), &main_cfg, cx);
+                    }
+                })),
+            )
+            // The chevron's rectangle, which the menu grows out of: the kit
+            // gives the trailing segment a fixed width (56 at Medium) and
+            // puts it last in the row, so a canvas over that much of the
+            // row's end is the segment itself.
+            .child(
+                canvas(
+                    move |bounds, _, _| {
+                        *chevron_slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            Some(bounds);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .right_0()
+                .h_full()
+                .w(rem(56.0)),
+            );
         let group_label = match det.rel.split_once('/') {
             Some((group, _)) => format!("in {group}"),
             None => "No group".to_string(),

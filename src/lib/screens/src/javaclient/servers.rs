@@ -978,12 +978,13 @@ impl JavaClientView {
                             cx.notify();
                         }))
                 }));
-            let mc_popup = MenuPopup::new("java-server-mc-version-popup", mc_trigger, mc_menu)
-                .anchor(Anchor::BottomRight)
-                .open(self.open_menu == Some("java-server-mc-version-popup"))
-                .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-                    this.set_menu_open("java-server-mc-version-popup", *open, cx);
-                }));
+            let mc_popup = self.suck_dropdown(
+                "java-server-mc-version",
+                suck_menu::SuckOrigin::field(),
+                mc_trigger,
+                mc_menu,
+                cx,
+            );
 
             // The modloader version outlined-select (Modded/Hybrid only).
             let loader_section = if wizard.software.takes_loader() {
@@ -1027,13 +1028,13 @@ impl JavaClientView {
                                 cx.notify();
                             }))
                     }));
-                let lv_popup =
-                    MenuPopup::new("java-server-loader-version-popup", lv_trigger, lv_menu)
-                        .anchor(Anchor::BottomRight)
-                        .open(self.open_menu == Some("java-server-loader-version-popup"))
-                        .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-                            this.set_menu_open("java-server-loader-version-popup", *open, cx);
-                        }));
+                let lv_popup = self.suck_dropdown(
+                    "java-server-loader-version",
+                    suck_menu::SuckOrigin::field(),
+                    lv_trigger,
+                    lv_menu,
+                    cx,
+                );
                 Some(
                     div()
                         .flex()

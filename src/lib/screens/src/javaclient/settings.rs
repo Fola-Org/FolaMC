@@ -3108,17 +3108,13 @@ impl JavaClientView {
             add_items
         };
         let add_menu = MaterialMenu::new("java-set-add-account-menu").items(add_items);
-        let add_body = div().w_full().flex().flex_row().child(
-            MenuPopup::new(
-                "java-set-add-account-popup",
-                menu_trigger("java-set-add-account", "Add account", "person_add"),
-                add_menu,
-            )
-            .open(self.open_menu == Some("java-set-add-account-popup"))
-            .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-                this.set_menu_open("java-set-add-account-popup", *open, cx);
-            })),
-        );
+        let add_body = div().w_full().flex().flex_row().child(self.suck_dropdown(
+            "java-set-add-account",
+            suck_menu::SuckOrigin::tonal(),
+            menu_trigger("java-set-add-account", "Add account", "person_add"),
+            add_menu,
+            cx,
+        ));
         let add_block = block_card(
             "java-set-add-account-block",
             "person_add",
@@ -5194,15 +5190,13 @@ impl JavaClientView {
                         });
                     })
             }));
-        let download_popup = MenuPopup::new(
-            "java-set-jar-download-popup",
+        let download_popup = div().flex().flex_row().child(self.suck_dropdown(
+            "java-set-jar-download",
+            suck_menu::SuckOrigin::tonal(),
             download_trigger,
             download_menu,
-        )
-        .open(self.open_menu == Some("java-set-jar-download-popup"))
-        .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-            this.set_menu_open("java-set-jar-download-popup", *open, cx);
-        }));
+            cx,
+        ));
         let no_manifest = releases.is_empty();
 
         let jars_body = div()
@@ -5479,17 +5473,19 @@ impl JavaClientView {
                     })
             }),
         );
-        let perm_popup = MenuPopup::new("java-set-permgen-popup", perm_trigger, perm_menu)
-            .open(self.open_menu == Some("java-set-permgen-popup"))
-            .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-                this.set_menu_open("java-set-permgen-popup", *open, cx);
-            }));
+        let perm_popup = self.suck_dropdown(
+            "java-set-permgen",
+            suck_menu::SuckOrigin::outlined(),
+            perm_trigger,
+            perm_menu,
+            cx,
+        );
         let perm_block = block_card(
             "java-set-permgen-block",
             "history",
             "PermGen",
             "Only for legacy Java 8 setups (-XX:PermSize); modern JVMs use the default.",
-            div().w_full().child(perm_popup),
+            div().w_full().flex().flex_row().child(perm_popup),
         );
 
         // Window size.

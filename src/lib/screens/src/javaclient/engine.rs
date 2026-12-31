@@ -171,7 +171,7 @@ impl JavaClientView {
         self.open_instance = None;
         self.console_fullscreen = false;
         self.close_content_dialogs();
-        self.play_menu_open = false;
+        self.dismiss_suck_menus();
         self.dropdown_open = false;
         self.open_menu = None;
         self.open_tile_menu_slug = None;

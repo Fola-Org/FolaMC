@@ -436,12 +436,11 @@ impl JavaClientView {
     /// (the newest Horizon build that plays that game version) rises into
     /// place on the fast spatial spring — once for every newly chosen
     /// game version, so the engine visibly follows the game.
-    pub(super) fn render_rust_version_control(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_rust_version_control(&mut self, cx: &mut Context<Self>) -> Div {
         let rust = &self.dialogs.rust;
         let minecraft = rust.minecraft_label();
         let versions = rust.minecraft_choices();
         let chosen = rust.minecraft.clone();
-        let open = rust.minecraft_menu_open;
         let view = cx.entity().downgrade();
         let waiting = rust.step() == VersionStep::Minecraft;
 
@@ -500,19 +499,15 @@ impl JavaClientView {
                 )
                 .into_any_element()
         } else {
-            MenuPopup::new(
-                "java-minecraft-menu",
+            self.suck_dropdown(
+                "java-minecraft",
+                suck_menu::SuckOrigin::field(),
                 game_trigger,
                 MaterialMenu::new("java-minecraft-menu-items")
                     .width(232.0)
                     .items(items),
+                cx,
             )
-            .open(open)
-            .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-                this.dialogs.rust.minecraft_menu_open = *open;
-                cx.notify();
-            }))
-            .into_any_element()
         };
 
         // The engine's choice rises in each time a game version is chosen

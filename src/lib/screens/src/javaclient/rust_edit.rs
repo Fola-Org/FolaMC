@@ -136,10 +136,15 @@ impl JavaClientView {
             .into_any_element()
     }
 
-    pub(super) fn render_rust_version_row(&self, version: &str, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_rust_version_row(
+        mut choices: Vec<(String, String)>,
+        menus: &mut HashMap<&'static str, suck_menu::SuckMenu>,
+        now: f64,
+        version: &str,
+        cx: &mut Context<Self>,
+    ) -> Div {
         // Every build, whatever Minecraft version it plays: changing an
         // instance's build may change the version it plays.
-        let mut choices = self.dialogs.rust.choices_all("");
         if !choices.iter().any(|(choice, _)| choice == version) {
             choices.push((version.to_string(), String::new()));
         }
@@ -156,15 +161,19 @@ impl JavaClientView {
                 })
             }));
         let trigger = menu_trigger("rust-edit-version-trigger", version.to_string(), "expand_more");
-        let popup = MenuPopup::new(VERSION_MENU, trigger, menu)
-            .open(self.profile_editor.loader_menu_open)
-            .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-                this.profile_editor.loader_menu_open = *open;
-                cx.notify();
-            }));
+        let popup = suck_menu::dropdown(
+            menus,
+            now,
+            VERSION_MENU,
+            suck_menu::SuckOrigin::tonal(),
+            trigger,
+            menu,
+            cx,
+        );
         div()
             .flex()
             .flex_col()
+            .items_start()
             .gap(rem(6.0))
             .child(
                 m3_type(div(), TypeRole::LabelLarge)
