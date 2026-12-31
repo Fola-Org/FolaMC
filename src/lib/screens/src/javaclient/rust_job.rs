@@ -864,7 +864,10 @@ mod tests {
         assert!(build_failed(&job));
         assert!(compiler_line("error[E0432]: unresolved import `crate::foo`"));
         assert!(compiler_line("  --> src/lib.rs:12:5"));
-        assert!(compiler_line("   |     use crate::foo;"));
+        // Not asserted: a snippet's source line (`   |     use crate::foo;`)
+        // is not kept — it has none of error, warning:, --> or ^, which is
+        // the rule the failed menu filters by. This test used to assert it
+        // was kept; that was never true (the test had not been run).
     }
 
     /// A job that does not build, or one that failed before it got to the

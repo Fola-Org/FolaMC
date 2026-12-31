@@ -2005,7 +2005,10 @@ mod tests {
         // download that landed after the slide-over moved on — changes
         // nothing and starts nothing.
         assert_eq!(popup.notes_landed(tag, Ok("late".to_string())), None);
-        assert_eq!(popup.notes.as_ref().map(|notes| notes.text.clone()), None);
+        // `and_then`: the slide-over is open, so `map` would wrap its (still
+        // empty) text in the open slide-over's `Some`; what stays `None` is
+        // the text itself.
+        assert_eq!(popup.notes.as_ref().and_then(|notes| notes.text.clone()), None);
 
         // A document with no second address fails at once: the Notice.
         let notice_url = crate::launcher::update::NOTICE_URL;

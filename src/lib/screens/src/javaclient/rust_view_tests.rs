@@ -513,6 +513,19 @@ fn a_job_in_the_pill_wakes_the_client_only_when_it_moved(cx: &mut TestAppContext
         view.close_rust_job(cx);
     });
     draw(cx);
+    // The popup travels into the pill before the job sits there. Since
+    // f5daa9c1 it stays mounted while it sinks and the travelling frames
+    // draw it, so the slow clock leaves a sinking job alone; one draw used
+    // to be enough here, when a closing popup left the screen at once.
+    for _ in 0..80 {
+        draw(cx);
+        std::thread::sleep(Duration::from_millis(16));
+        let landed = view.read_with(cx, |view, _| view.rust_job.as_ref().unwrap().phase == JobPhase::Background);
+        if landed {
+            break;
+        }
+    }
+    view.read_with(cx, |view, _| assert_eq!(view.rust_job.as_ref().unwrap().phase, JobPhase::Background));
     // Steady progress in the pill: the slow clock finds nothing to draw.
     assert!(!view.update(cx, |view, cx| view.slow_tick(cx)));
     // A new build line, then: one frame.
@@ -1524,25 +1537,52 @@ fn swatches_clicked_in_quick_succession_land_on_the_last_one(cx: &mut TestAppCon
         cx.simulate_click(bounds.center(), Modifiers::none());
     };
 
-    // The paint has no palette yet in a test: the first swatch is painted
-    // at once and its chain ends on the same frame.
+    // The paint has no palette yet in a test of its own: the first swatch is
+    // painted at once and its chain ends on the same frame. Under the whole
+    // suite the paint is not always empty when this test starts, and the
+    // swatch is then a blend like any other — so the clock is moved past it
+    // before the paint is read, which costs nothing when there was no blend.
     click(cx, "java-set-theme-swatch-0");
     frame(cx);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    for _ in 0..4 {
+        frame(cx);
+    }
     let first = scheme_of(cx);
     assert_eq!(gpui_kit_material::theme::scheme(), first);
 
     // A second swatch starts a blend there; a third lands while it is in
     // flight — the frame that used to start a second, fighting chain.
+    // The fourth swatch's scheme, as a click on it paints it at rest.
+    let fourth = view.read_with(cx, |view, _| {
+        let mut settings = view.settings.data.clone();
+        settings.appearance.theme = super::settings::THEME_CHOICES[4].1.to_ascii_lowercase();
+        super::settings::theme_scheme_of(&settings)
+    });
     click(cx, "java-set-theme-swatch-4");
     frame(cx);
     cx.executor().advance_clock(Duration::from_millis(30));
     frame(cx);
     click(cx, "java-set-theme-swatch-7");
     let third = scheme_of(cx);
-    assert_eq!(gpui_kit_material::theme::scheme(), first, "the blend has only started");
+    // The kit's blend runs on the clock, so 30 ms in the paint has left the
+    // first swatch's colours and not arrived at the fourth's: the third click
+    // lands mid-flight. A click only stores its target, so its own paint is
+    // a frame away. (This read "the blend has only started" and asserted the
+    // paint was still exactly the first's; the kit had moved it a fifth of
+    // the way by then, as its curve says.)
+    let paint = gpui_kit_material::theme::scheme();
+    assert_ne!(paint, first, "the blend has left the first swatch's paint");
+    assert_ne!(paint, fourth, "the blend has not arrived at the fourth's");
+    assert_ne!(paint, third, "the third click's own paint is a frame away");
 
     // Past the transition: the paint is the third swatch's, and the chain
-    // has ended (a further frame steps nothing).
+    // has ended (a further frame steps nothing). The kit restarts the blend's
+    // clock on the frame that first steps toward a new target, and the test
+    // clock moves only when told — so the time is advanced after that frame.
+    // (It used to be advanced before it: the blend toward the third click
+    // then restarted from zero on the next frame and never moved.)
+    frame(cx);
     cx.executor().advance_clock(Duration::from_secs(2));
     for _ in 0..4 {
         frame(cx);

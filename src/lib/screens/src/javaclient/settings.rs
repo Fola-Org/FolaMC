@@ -7210,8 +7210,13 @@ mod tests {
         driver.request(FakePaint::B, || scheduled += 1);
         assert_eq!(scheduled, 1, "no second frame chain");
         let mut ticks = 0;
-        while driver.tick(|target| paint.advance(target)) {
+        // Every tick is one frame of the blend, the arriving one included:
+        // the kit reports the blend settled on the frame it lands, and that
+        // tick is the one that ends the chain — so it is counted here too.
+        while {
             ticks += 1;
+            driver.tick(|target| paint.advance(target))
+        } {
             assert!(ticks < 20, "the chain must settle");
         }
         assert_eq!(paint.current, f32::from(FakePaint::B), "the paint lands on the latest target");
@@ -7261,8 +7266,11 @@ mod tests {
         while tick(&mut driver, &mut builds, &mut landed, &mut frames) {}
         assert_eq!(builds, 4, "one build per frame, none after the chain settled");
         assert_eq!(landed, Some(request_of("#ffffff").scheme()), "the paint ends on the last point");
-        // The next frame's point is a build of its own.
+        // The next frame's point is a build of its own: a fresh chain, whose
+        // blend starts over — the kit's clock restarts with a new target, as
+        // `FakePaint`'s does — so the four frames count from its first.
         driver.request(request_of("#ff0000"), || ());
+        frames = 0;
         assert!(tick(&mut driver, &mut builds, &mut landed, &mut frames));
         assert_eq!(builds, 5);
         assert_eq!(landed, Some(request_of("#ff0000").scheme()));
