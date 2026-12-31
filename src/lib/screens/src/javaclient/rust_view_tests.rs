@@ -567,6 +567,25 @@ fn create_instance_and_choose_a_destination_are_one_window_with_two_shapes(cx: &
         view.open_destination_dialog(cx);
     });
     let near = |a, b| f32::from(a - b).abs() <= 1.0;
+    // The picker has never been laid out: the first frame lays it out where
+    // the plain layer puts it, unseen, and records where it rests — the rect
+    // the window grows towards. There is no window yet; the Create dialog is
+    // still drawn by its own layer.
+    draw(cx);
+    assert!(
+        cx.debug_bounds("dialog-reveal").is_none(),
+        "no window before the picker's rect is known"
+    );
+    assert!(
+        cx.debug_bounds("java-create-surface").is_some(),
+        "the Create dialog is its own layer's until the window runs"
+    );
+    view.read_with(cx, |view, _| {
+        assert!(
+            view.dialogs.destination_bounds.lock().unwrap().is_some(),
+            "the picker's rect is recorded by the first frame"
+        );
+    });
     // Follows the window while it is on screen: its origin must stay on the
     // line between the Create dialog's rect and the picker's, at the
     // spring's value. Returns how many mid-flight frames were checked and

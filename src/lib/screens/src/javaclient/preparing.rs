@@ -2370,7 +2370,7 @@ pub(crate) fn stops_presses(el: Div) -> Div {
 ///   the origin: the Icon editor shrinking into the icon shows the icon
 ///   again before the window has arrived, and the destination picker
 ///   shrinking into Create instance shows Create instance's fields on the
-///   way.
+///   way. It is a picture of the origin, and takes no press.
 ///
 /// The caller must mount the result in a box that spans the window — the
 /// window places itself against its parent — and must not wrap it in any
@@ -2424,7 +2424,14 @@ pub(crate) fn container_transform(travel: Travel) -> AnyElement {
                     .w(bounds.size.width)
                     .h(bounds.size.height)
                     .opacity(back_opacity(u))
-                    .child(content),
+                    .child(content)
+                    // The origin's content is a picture of what the window
+                    // has left, not the control itself: the window's press
+                    // handling runs only after a child has had the event, so
+                    // a cover over the picture takes the press first and the
+                    // picture's buttons never do. The popup's content is
+                    // painted after it and keeps its own presses.
+                    .child(div().absolute().inset_0().occlude()),
             )
         })
         .child(
@@ -2508,7 +2515,10 @@ impl Travel {
     }
 
     /// The origin's own content, drawn at `bounds` inside the window while
-    /// the window returns to it.
+    /// the window returns to it — a picture of the origin, taking no press.
+    /// Nothing else on screen may carry its ids in the same frame: give it
+    /// the origin's looks without its click target, or keep the origin's
+    /// own layer from drawing it meanwhile.
     pub fn back(mut self, bounds: Bounds<Pixels>, content: AnyElement) -> Self {
         self.back = Some(Back { bounds, content });
         self

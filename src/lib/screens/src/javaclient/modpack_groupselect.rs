@@ -16,8 +16,10 @@
 use crate::scale::sx;
 use gpui_kit::component::input::InputState;
 
-use super::dialogs::{hover_text_button, stagger_in, status_line, tracked_surface, DIALOG_CORNER};
-use super::preparing::reveal_between;
+use super::dialogs::{
+    hover_text_button, stagger_in, status_line, tracked_surface, CreatePage, DIALOG_CORNER,
+};
+use super::preparing::{container_transform, unseen, Travel};
 use super::*;
 use crate::launcher::java::instances::InstanceConfig;
 
@@ -37,8 +39,9 @@ pub(super) struct DestinationPending {
 pub(super) struct ModpackGroupSelect {
     /// The picker is mounted: open, or on its way back into the Create
     /// instance dialog (`closing`). It is the same window as that dialog in
-    /// its other shape, so mounted is not the same as visible: the Create
-    /// dialog stays mounted under it and fades with the travel.
+    /// its other shape, so mounted is not the same as visible: while the
+    /// window travels, the Create dialog is drawn inside it and its own
+    /// layer keeps only the scrim.
     pub open: bool,
     /// Cancel: the window is shrinking back into the Create instance
     /// dialog. The picker keeps what it shows until it has arrived.
@@ -93,6 +96,9 @@ impl ModpackGroupSelect {
 
     /// Where the one window is while the picker is open for `engine`: the
     /// travel's value (0 at the Create dialog's rect, 1 at the picker's).
+    /// The Create dialog's layer reads it for how much of the dialog shows
+    /// beneath the picker at rest; whether the window is on the move is
+    /// `JavaClientView::destination_travel`.
     pub(super) fn travel_for(&self, engine: Engine) -> Option<f32> {
         self.is_open_for(engine).then_some(self.t.value)
     }
@@ -157,11 +163,33 @@ impl JavaClientView {
 
     /// Cancel the group select (Cancel, the scrim, Escape): the pending
     /// creation is dropped and the one window shrinks back into the Create
-    /// instance dialog, which is still mounted underneath.
+    /// instance dialog, which is drawn inside it on the way.
     pub(super) fn close_destination_dialog(&mut self, cx: &mut Context<Self>) {
         let now = self.now_ms();
         self.dialogs.group_select.shrink(now);
         cx.notify();
+    }
+
+    /// The one window is travelling between the Create instance dialog and
+    /// the picker, and where it is (0 at the Create dialog's rect, 1 at the
+    /// picker's). The picker is open for this engine, its spring is on the
+    /// move, and its rect is known — the frame before that only lays the
+    /// picker out. `None` at either end, where the plain layers draw both
+    /// dialogs, and on the Choose page, whose dialog stays in its layer
+    /// (see `render_modpack_groupselect`): the Create dialog's layer asks
+    /// this, and keeps only its scrim while the window carries the dialog.
+    pub(super) fn destination_travel(&self) -> Option<f32> {
+        let select = &self.dialogs.group_select;
+        let laid_out = self
+            .dialogs
+            .destination_bounds
+            .lock()
+            .ok()
+            .and_then(|bounds| *bounds)
+            .is_some();
+        let custom = self.dialogs.page == CreatePage::Custom;
+        (select.is_open_for(self.engine) && !select.t.is_settled() && laid_out && custom)
+            .then_some(select.t.value)
     }
 
     /// Pick an existing group (None = No group) as the destination.
@@ -495,43 +523,50 @@ impl JavaClientView {
                     .child("Creating..."),
             );
         }
-        // The picker's rect is recorded whenever it is laid out: at rest, or
-        // from the first frame of a travel (reveal_between lays its content
-        // out exactly where the plain layer puts it).
+        // The picker's rect is recorded whenever it is laid out: at rest, by
+        // the frame before a travel (`unseen`), and by the travel itself.
         let picker = tracked_surface(
             dialog,
             "destination-surface",
             Arc::clone(&self.dialogs.destination_bounds),
         );
         // This is the Create instance dialog's window in its other shape.
-        // At rest the picker is the plain layer's; while the spring runs it
-        // is seen through the window between the Create dialog's rect and
-        // its own, placed by the spring's raw value (it grows a touch past
-        // the picker as it lands, and a touch inside the Create dialog on
-        // the way back). On the first opening the picker has never been
-        // laid out: that frame is a window the size of the Create dialog
-        // that lays the picker out and records where it rests, and the
-        // travel runs from the next frame.
+        // At rest the picker is the plain layer's; while the spring runs the
+        // window carries it between the Create dialog's rect and its own,
+        // placed by the spring's raw value (it grows a touch past the
+        // picker as it lands, and a touch inside the Create dialog on the
+        // way back). While the Create instance dialog is on screen, the
+        // window carries that dialog too, at its own rect (`back`): shown
+        // again as the window shrinks into it, so its fields are back well
+        // before the window arrives, and gone once the window has left it —
+        // the picker's content cross-fades with it inside the one window.
+        // The dialog's own layer draws nothing of it meanwhile (the same
+        // ids twice in a frame), only the scrim. On the first opening the
+        // picker has never been laid out: that frame lays it out where the
+        // plain layer puts it, unseen, and records where it rests; the
+        // window runs from the next frame.
         let u = self.dialogs.group_select.t.value;
         let (create, rest) = (
             self.dialogs.create_dialog_bounds.lock().ok().and_then(|b| *b),
             self.dialogs.destination_bounds.lock().ok().and_then(|b| *b),
         );
         let resting = !self.dialogs.group_select.closing && self.dialogs.group_select.t.is_settled();
-        let (surface, enter) = match (resting, create) {
-            (true, _) | (_, None) => (picker, true),
-            (false, Some(create)) => (
-                reveal_between(
-                    create,
-                    rest.unwrap_or(create),
-                    u,
-                    window.viewport_size(),
-                    DIALOG_CORNER,
-                    DIALOG_CORNER,
-                    picker,
-                ),
-                false,
-            ),
+        let (surface, enter) = match (resting, create, rest) {
+            (true, _, _) | (false, None, _) => (picker, true),
+            (false, Some(_), None) => (unseen(picker), false),
+            (false, Some(create), Some(rest)) => {
+                let mut travel =
+                    Travel::new(create, rest, DIALOG_CORNER, DIALOG_CORNER, picker).at(u);
+                // The Custom page only: its fields have no entrance
+                // animation. The Choose page's cards enter through one whose
+                // state belongs to their place in the tree, so moved into
+                // the window and back they would play again each time —
+                // there the dialog stays in its layer, as before.
+                if self.dialogs.create_dialog_shown() && self.dialogs.page == CreatePage::Custom {
+                    travel = travel.back(create, self.create_dialog_element(window, cx));
+                }
+                (container_transform(travel), false)
+            }
         };
         // One scrim, constant: the Create instance dialog's layer beneath
         // carries it, this layer only takes the click. A click on it

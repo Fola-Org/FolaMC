@@ -3796,8 +3796,10 @@ impl Render for JavaClientView {
         // the create flow and must not fight it for the modal layer).
         // The §3.1 destination dialog is different: it is this same window
         // in its other shape, so the Create instance dialog stays mounted
-        // under it and fades with the travel (mounted is not visible).
-        let create_dialog = if self.dialogs.create_open && !self.dialogs.version_picker_open {
+        // under it — while the window travels its layer keeps the scrim and
+        // the window carries the dialog, and at the travel's end the layer
+        // draws it faded out (mounted is not visible).
+        let create_dialog = if self.dialogs.create_dialog_shown() {
             self.render_create_dialog(window, cx).into_any_element()
         } else {
             div().into_any_element()

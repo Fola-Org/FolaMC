@@ -346,6 +346,15 @@ impl JavaDialogs {
         self.icon_editor_open || self.icon_editor_closing
     }
 
+    /// The Create instance dialog is mounted: open, and not put away for
+    /// the fullscreen version picker. The root mounts its layer on this, and
+    /// the destination picker's window carries the dialog's content only
+    /// while it does — a dialog that is not on screen has nothing to come
+    /// back to.
+    pub(super) fn create_dialog_shown(&self) -> bool {
+        self.create_open && !self.version_picker_open
+    }
+
     /// The editor leaves at once, its travel forgotten (the Create dialog
     /// it grows out of is closing under it): the next opening starts from
     /// the icon again.
@@ -1945,11 +1954,17 @@ impl JavaClientView {
         self.dialogs.tick(now_ms)
     }
 
-    pub(super) fn render_create_dialog(
+    /// The Create instance dialog's surface: the kit dialog on the page it
+    /// is on, wrapped so that its rect is recorded (`tracked_surface`). Its
+    /// layer draws it (`render_create_dialog`), and so does the destination
+    /// picker's window on its way back into it
+    /// (`render_modpack_groupselect`) — the same element, so the pixels do
+    /// not change when the window hands the dialog back to its layer.
+    pub(super) fn create_dialog_element(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> AnyElement {
         let view = cx.entity().downgrade();
         let page = self.dialogs.page;
         let body = match page {
@@ -2011,21 +2026,39 @@ impl JavaClientView {
                         })),
                 );
         }
-        let surface = tracked_surface(
+        tracked_surface(
             dialog,
             "java-create-surface",
             Arc::clone(&self.dialogs.create_dialog_bounds),
-        );
-        // Mounted is not visible. While Choose a destination is open or
-        // travelling the two are one window changing shape
-        // (`render_modpack_groupselect`): the window is seen through the
-        // picker's layer, and this surface fades as it grows into the
-        // picker and comes back as it shrinks — so it never sticks out
-        // from behind the travelling window at full strength, and never
-        // unmounts to replay its rise on the way back.
-        let surface: AnyElement = match self.dialogs.group_select.travel_for(self.engine) {
-            Some(u) => div().opacity((1.0 - u).clamp(0.0, 1.0)).child(surface).into_any_element(),
-            None => surface,
+        )
+    }
+
+    /// The Create instance dialog's layer.
+    pub(super) fn render_create_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        // Mounted is not visible. While Choose a destination travels, the
+        // two are one window changing shape (`render_modpack_groupselect`)
+        // and the Create instance dialog is drawn only inside that window:
+        // built twice in one frame — here and in the window — its fields and
+        // buttons would carry the same ids. This layer keeps the scrim (the
+        // picker's layer draws none of its own). At rest the dialog is this
+        // layer's again: plainly with the picker closed, and under the open
+        // picker at the travel's end opacity — nothing, since mounted is not
+        // visible — so it never sticks out from behind the picker at full
+        // strength, and never unmounts to replay its rise.
+        let surface: AnyElement = if self.destination_travel().is_some() {
+            div().into_any_element()
+        } else {
+            let surface = self.create_dialog_element(window, cx);
+            match self.dialogs.group_select.travel_for(self.engine) {
+                Some(u) => {
+                    div().opacity((1.0 - u).clamp(0.0, 1.0)).child(surface).into_any_element()
+                }
+                None => surface,
+            }
         };
 
         // FolaMC's dialog layer: centered + the scrim fade / surface rise
