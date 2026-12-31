@@ -18,7 +18,7 @@
 //! shimmer before the first byte lands, and the kit's SlideUp entrance.
 
 use crate::scale::sx;
-use super::dialogs::{DIALOG_CORNER, Face, resting_rect};
+use super::dialogs::{DIALOG_CORNER, Face};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -2463,7 +2463,12 @@ impl JavaClientView {
         // must not swallow the scrim's clicks, so it stops nothing itself:
         // the surface stops the press where it is (`reveal_between` does,
         // and so must any other surface given here). A plain surface is
-        // centred in it exactly as the entering layer centres it.
+        // centred in it exactly as the entering layer centres it — by the
+        // surface's own size, which is why a surface at rest must be a box
+        // its content sizes (`tracked_surface`), never an absolute one: an
+        // absolute child gives the entering wrapper no size, and the wrapper
+        // centres a 0×0 point with the surface hung off it to the right and
+        // down.
         let spans_window = !enter;
         // The layer's mount fade plays for a scrim of one shade only. The
         // animation element stays in the tree either way — the same id at
@@ -3143,22 +3148,18 @@ impl JavaClientView {
         }
         // The dialog's size is recorded whenever it is laid out; where it
         // rests is that size centred in the window (`resting_rect`), the
-        // plain layer's rule — never a place a travel laid it at.
+        // plain layer's rule — never a place a travel laid it at. The
+        // wrapper is exactly the dialog's size, as `tracked_surface`'s is,
+        // with the recorder absolute inside it: the plain layer centres the
+        // wrapper by the dialog's real size, and the carried box lays the
+        // dialog out at its top-left, where the travel's rect has it.
         let rest = Arc::clone(&self.dialogs.preparing_bounds);
         let viewport = window.viewport_size();
         let tracked = div()
             .relative()
             .debug_selector(|| "java-preparing-surface".into())
             .child(dialog)
-            .child(canvas(
-                move |bounds, _, _| {
-                    *rest.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        Some(resting_rect(bounds.size, viewport));
-                },
-                |_, _, _, _| {},
-            ))
-            .absolute()
-            .inset_0()
+            .child(super::dialogs::resting_bounds_recorder(rest, viewport))
             .into_any_element();
         // At rest the dialog is the plain layer's. While it travels it is
         // seen through the window between the top bar's pill and its own

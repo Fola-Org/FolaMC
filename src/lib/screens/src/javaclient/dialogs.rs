@@ -524,6 +524,32 @@ pub(super) fn bounds_recorder(slot: RestingBounds) -> AnyElement {
     .into_any_element()
 }
 
+/// [`bounds_recorder`] for a surface the plain layer centres — the Preparing
+/// dialog, the Rust job's Status Menu: it records where a surface of the size
+/// it measures *rests*, centred in `viewport` ([`resting_rect`]), never where
+/// it was laid out this frame. A travel carries the surface at an offset, and
+/// a rect recorded mid-flight would become the next frame's target: the
+/// window would drift towards the pill and the hand-over would jump. Like
+/// every recorder it is absolute, filling the box it is put in — so that box
+/// must be exactly the surface's size ([`tracked_surface`]). Put in a box
+/// that is absolute itself (`inset_0` inside the plain layer's centred
+/// wrapper) it measured nothing: the wrapper had no in-flow child to size
+/// it, so it was a 0×0 point at the window's centre, the surface was laid
+/// out from that point towards the bottom-right (the owner's off-centre
+/// Preparing dialog), and the window travelled to a dot at the centre.
+pub(super) fn resting_bounds_recorder(slot: RestingBounds, viewport: Size<Pixels>) -> AnyElement {
+    canvas(
+        move |bounds, _, _| {
+            *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some(resting_rect(bounds.size, viewport));
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
+}
+
 /// Where each of many things rested when it was last painted, by key: the
 /// Discover cards' Install buttons share one of these. A canvas in each
 /// button records its own rect under the row's id, so the project's popup

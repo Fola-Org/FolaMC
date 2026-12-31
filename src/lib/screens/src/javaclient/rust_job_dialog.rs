@@ -4,7 +4,7 @@
 //! own output.
 
 use crate::scale::sx;
-use super::dialogs::{bounds_recorder, resting_rect, RestingBounds};
+use super::dialogs::{bounds_recorder, resting_bounds_recorder, resting_rect, RestingBounds};
 use super::preparing::{Scrim, container_transform, stops_presses, window_at, Travel};
 use super::rust_job::{
     build_failed, build_panel_target, compiler_line, step_rows_at, ActivityKind, JobKind, JobPhase,
@@ -191,30 +191,27 @@ impl JavaClientView {
                     )
             }
         };
-        // The wrapper is exactly the menu's size, so the canvas inside
-        // measures it — and records where the menu *rests*, which is another
-        // thing: the plain layer centres the menu, so its resting rectangle
-        // follows from its size alone. The canvas must not record where the
-        // menu was laid out this frame, because on its way the window
-        // carries it at an offset, and a rectangle recorded mid-flight would
-        // become the next frame's target — the window would drift towards
-        // the pill and the hand-over would jump. Measuring on every frame
-        // the menu is mounted keeps the target true to the menu as it is
-        // now: one whose content changed while it sat in the pill (a
-        // question) comes back towards the place it will really land.
+        // The wrapper is exactly the menu's size, as `tracked_surface`'s is,
+        // so the canvas inside measures it — and records where the menu
+        // *rests*, which is another thing: the plain layer centres the menu,
+        // so its resting rectangle follows from its size alone. The canvas
+        // must not record where the menu was laid out this frame, because on
+        // its way the window carries it at an offset, and a rectangle
+        // recorded mid-flight would become the next frame's target — the
+        // window would drift towards the pill and the hand-over would jump.
+        // Measuring on every frame the menu is mounted keeps the target true
+        // to the menu as it is now: one whose content changed while it sat in
+        // the pill (a question) comes back towards the place it will really
+        // land. The canvas is absolute inside the wrapper, never the wrapper
+        // absolute itself: in the plain layer that left the wrapper with
+        // nothing to size it — a 0×0 point at the window's centre, the menu
+        // laid out from it towards the bottom-right and the window travelling
+        // to a dot.
         let tracked = div()
             .relative()
             .debug_selector(|| "rust-job-surface".into())
             .child(dialog)
-            .child(canvas(
-                move |bounds, _, _| {
-                    *dialog_bounds.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        Some(resting_rect(bounds.size, viewport));
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .inset_0());
+            .child(resting_bounds_recorder(dialog_bounds, viewport));
         let tracked: AnyElement = tracked.into_any_element();
         // The layer's own entrance stays out of the travel (the travel is
         // the motion), and the scrim travels with the window: full under

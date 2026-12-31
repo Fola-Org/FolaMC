@@ -316,6 +316,24 @@ fn a_click_on_the_pill_sucks_the_popup_out_of_it_and_it_lands_in_place(cx: &mut 
             && near(travelling.size.height, resting.size.height),
         "the popup's last travelling bounds {travelling:?} are its resting bounds {resting:?}: no jump"
     );
+    // Resting is centred by the popup's real size, the plain layer's rule.
+    // The surface used to be absolute inside the layer's centred wrapper,
+    // which gave the wrapper nothing to size it: a 0×0 point at the window's
+    // centre with the popup hung off it towards the bottom-right, and a
+    // window that travelled to that dot instead of the popup.
+    let viewport = cx.update(|window, _| window.viewport_size());
+    assert!(
+        f32::from(resting.size.width) > 100.0 && f32::from(resting.size.height) > 100.0,
+        "the popup has its own size: {resting:?}"
+    );
+    assert!(
+        near(resting.origin.x, px((f32::from(viewport.width) - f32::from(resting.size.width)) / 2.0))
+            && near(
+                resting.origin.y,
+                px((f32::from(viewport.height) - f32::from(resting.size.height)) / 2.0)
+            ),
+        "the popup rests centred in the window: {resting:?} in {viewport:?}"
+    );
     // Closing it again sinks it back: the popup's own window leaves the
     // popup's bounds for the pill, carrying the popup's content.
     view.update(cx, |view, cx| view.close_rust_job(cx));
