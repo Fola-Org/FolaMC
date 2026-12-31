@@ -964,6 +964,66 @@ pub fn dominant_icon_color(path: &std::path::Path) -> Option<u32> {
     Some((r << 16) | (g << 8) | b)
 }
 
+/// Whether a failed status is worth another attempt. A 4xx is the
+/// server's verdict on the request itself — the CurseForge mirror refused
+/// the same oversized page three times over — so it is returned at once;
+/// 408 and 429 ask for the request again, and a 5xx is the server's own
+/// trouble, which a retry may outlive.
+fn retryable_status(status: reqwest::StatusCode) -> bool {
+    !status.is_client_error()
+        || status == reqwest::StatusCode::REQUEST_TIMEOUT
+        || status == reqwest::StatusCode::TOO_MANY_REQUESTS
+}
+
+/// The reason a JSON error body carries, for the error line after the
+/// status. An `errors` object (field -> messages) names each field —
+/// `PageSize: The field PageSize must be between 1 and 50.` — with several
+/// fields or messages joined by "; "; otherwise a `title` or `message`
+/// string is taken as it is. `None` when the body is not JSON or says
+/// nothing of the kind, and the status stands alone.
+fn status_reason(body: &[u8]) -> Option<String> {
+    let value = serde_json::from_slice::<Value>(body).ok()?;
+    let field_errors = value
+        .get("errors")
+        .and_then(|v| v.as_object())
+        .into_iter()
+        .flat_map(|fields| fields.iter())
+        .flat_map(|(field, messages)| {
+            error_messages(messages)
+                .into_iter()
+                .map(move |message| format!("{field}: {}", message.trim()))
+        })
+        .collect::<Vec<_>>();
+    if !field_errors.is_empty() {
+        return Some(field_errors.join("; "));
+    }
+    ["title", "message"]
+        .into_iter()
+        .filter_map(|key| value.get(key).and_then(|v| v.as_str()))
+        .map(str::trim)
+        .find(|text| !text.is_empty())
+        .map(str::to_string)
+}
+
+/// The messages one `errors` entry carries: the usual array of strings, or
+/// a lone string.
+fn error_messages(entry: &Value) -> Vec<&str> {
+    entry
+        .as_array()
+        .map(|list| list.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_else(|| entry.as_str().into_iter().collect())
+}
+
+/// The error line for a refused request: the status, then — where the body
+/// carries one — the server's reason after an em dash
+/// (`HTTP 400 Bad Request — PageSize: The field PageSize must be between 1 and 50.`).
+fn http_error(status: reqwest::StatusCode, body: &[u8]) -> String {
+    match status_reason(body) {
+        Some(reason) => format!("HTTP {status} — {reason}"),
+        None => format!("HTTP {status}"),
+    }
+}
+
 async fn get_json(
     client: &reqwest::Client,
     url: &str,
@@ -974,31 +1034,42 @@ async fn get_json(
     // search endpoints at once, then a clean retry works). Read the body
     // as raw bytes and parse locally — a truncated stream surfaces as a
     // plain read error that the retry loop absorbs instead of reqwest's
-    // opaque decoder error — and try 3 times with linear backoff.
+    // opaque decoder error — and try 3 times with linear backoff. A 4xx
+    // the server will give again is not retried (see retryable_status),
+    // and its body's reason stays in the error.
     let mut last_err = String::new();
     for attempt in 0..3u32 {
-        let outcome = async {
+        // A failed attempt carries the status it stopped at, so the loop
+        // can tell a verdict from trouble worth another try.
+        let outcome: Result<Value, (String, Option<reqwest::StatusCode>)> = async {
             let response = client
                 .get(url)
                 .query(query)
                 .send()
                 .await
-                .map_err(|e| format!("request failed: {e}"))?;
+                .map_err(|e| (format!("request failed: {e}"), None))?;
             let status = response.status();
             if !status.is_success() {
-                return Err(format!("HTTP {status}"));
+                // The body names the cause where the API writes one (the
+                // mirror says which field it refused); a body that is not
+                // JSON, or cannot be read, leaves the status alone.
+                let body = response.bytes().await.unwrap_or_default();
+                return Err((http_error(status, &body), Some(status)));
             }
             let body = response
                 .bytes()
                 .await
-                .map_err(|e| format!("reading body: {e}"))?;
-            serde_json::from_slice::<Value>(&body).map_err(|e| format!("invalid JSON: {e}"))
+                .map_err(|e| (format!("reading body: {e}"), None))?;
+            serde_json::from_slice::<Value>(&body).map_err(|e| (format!("invalid JSON: {e}"), None))
         }
         .await;
         match outcome {
             Ok(v) => return Ok(v),
-            Err(e) => {
-                last_err = e;
+            Err((error, status)) => {
+                if status.is_some_and(|s| !retryable_status(s)) {
+                    return Err(error);
+                }
+                last_err = error;
                 if attempt < 2 {
                     tokio::time::sleep(Duration::from_millis(400 * (attempt as u64 + 1))).await;
                 }
@@ -1041,6 +1112,8 @@ pub struct LiveSearchResult {
 /// Query the live project index for `query`. Modrinth is asked with its
 /// relevance index (so the `Relevance` sort keeps the API's ranking) and
 /// up to `limit` hits; the UI applies the other sort orders locally.
+/// CurseForge's mirror serves fifty hits at most per page, so its hits are
+/// asked for page by page (see [`curseforge_search_pages`]).
 pub fn search_live_blocking(
     source: CatalogSource,
     kind: CatalogKind,
@@ -1059,7 +1132,9 @@ pub fn search_live_blocking(
         .enable_all()
         .build()
         .map_err(|e| e.to_string())?;
-    let value = rt.block_on(async {
+    // Each source's arm parses what it fetched — CurseForge reads its
+    // pages one after another — and hands back (items, total).
+    let fetched: Result<(Vec<CatalogItem>, usize), String> = rt.block_on(async {
         let client = client().map_err(|e| e.to_string())?;
         match source {
             CatalogSource::Modrinth => {
@@ -1070,7 +1145,7 @@ pub fn search_live_blocking(
                     CatalogKind::ResourcePack => "resourcepack",
                     CatalogKind::DataPack => "datapack",
                 };
-                get_json(
+                let value = get_json(
                     &client,
                     "https://api.modrinth.com/v2/search",
                     &[
@@ -1080,7 +1155,10 @@ pub fn search_live_blocking(
                         ("facets", format!("[[\"project_type:{project_type}\"]]")),
                     ],
                 )
-                .await
+                .await?;
+                let items = parse_modrinth(&value, kind);
+                let total = live_search_total(&value, items.len());
+                Ok((items, total))
             }
             CatalogSource::CurseForge => {
                 let class_id = match kind {
@@ -1090,30 +1168,32 @@ pub fn search_live_blocking(
                     CatalogKind::ResourcePack => "12",
                     CatalogKind::DataPack => "6945",
                 };
-                get_json(
-                    &client,
-                    // The mirror moved: /v1/cf/... now answers with an
-                    // https→http→https redirect bounce — the canonical
-                    // /v1/... path responds directly.
-                    "https://api.curse.tools/v1/mods/search",
-                    &[
-                        ("gameId", "432".to_string()),
-                        ("classId", class_id.to_string()),
-                        ("searchFilter", query.to_string()),
-                        ("sortField", "2".to_string()),
-                        ("sortOrder", "desc".to_string()),
-                        ("pageSize", limit.to_string()),
-                    ],
-                )
-                .await
+                let mut pages = Vec::new();
+                for (index, page_size) in curseforge_search_pages(limit) {
+                    let value = get_json(
+                        &client,
+                        // The mirror moved: /v1/cf/... now answers with an
+                        // https→http→https redirect bounce — the canonical
+                        // /v1/... path responds directly.
+                        "https://api.curse.tools/v1/mods/search",
+                        &[
+                            ("gameId", "432".to_string()),
+                            ("classId", class_id.to_string()),
+                            ("searchFilter", query.to_string()),
+                            ("sortField", "2".to_string()),
+                            ("sortOrder", "desc".to_string()),
+                            ("pageSize", page_size.to_string()),
+                            ("index", index.to_string()),
+                        ],
+                    )
+                    .await?;
+                    pages.push(value);
+                }
+                Ok(merge_curseforge_pages(&pages, kind, limit))
             }
         }
-    })?;
-    let items = match source {
-        CatalogSource::Modrinth => parse_modrinth(&value, kind),
-        CatalogSource::CurseForge => parse_curseforge(&value, kind),
-    };
-    let total = live_search_total(&value, items.len());
+    });
+    let (items, total) = fetched?;
     Ok(LiveSearchResult {
         total: total.max(items.len()),
         items,
@@ -1135,6 +1215,46 @@ fn live_search_total(value: &Value, parsed: usize) -> usize {
         })
         .map(|n| n as usize)
         .unwrap_or(parsed)
+}
+
+/// The largest page CurseForge's mirror serves: it answers a larger
+/// `pageSize` with a 400, "The field PageSize must be between 1 and 50.".
+const CURSEFORGE_PAGE_SIZE: usize = 50;
+
+/// The pages a CurseForge search for `limit` hits is asked as, in order:
+/// `(index, pageSize)` — fifty at a time, the last page only as large as
+/// what is left (100 -> 0..50 and 50..100, 37 -> one page of 37, 0 ->
+/// none). The mirror's `index` is a 0-based offset into the results.
+fn curseforge_search_pages(limit: usize) -> Vec<(usize, usize)> {
+    (0..limit)
+        .step_by(CURSEFORGE_PAGE_SIZE)
+        .map(|index| (index, CURSEFORGE_PAGE_SIZE.min(limit - index)))
+        .collect()
+}
+
+/// The live answer from CurseForge search pages in the order they were
+/// fetched: every page's projects with each id kept once, at most `limit`
+/// of them, and the total the first page reports (the parsed count when it
+/// reports none).
+fn merge_curseforge_pages(
+    pages: &[Value],
+    kind: CatalogKind,
+    limit: usize,
+) -> (Vec<CatalogItem>, usize) {
+    let mut items = Vec::new();
+    let mut seen = HashSet::new();
+    for page in pages {
+        for item in parse_curseforge(page, kind) {
+            if seen.insert(item.id.clone()) {
+                items.push(item);
+            }
+        }
+    }
+    items.truncate(limit);
+    let total = pages
+        .first()
+        .map_or(0, |first| live_search_total(first, items.len()));
+    (items, total)
 }
 
 fn run_modrinth(kind: CatalogKind) -> Result<FetchOutcome, String> {
@@ -1410,6 +1530,12 @@ mod tests {
         assert_eq!(items[0].author, "mezz");
         assert_eq!(items[0].source, CatalogSource::CurseForge);
         assert_eq!(live_search_total(&value, items.len()), 987);
+        // One page on its own is already the live search's answer.
+        let (merged, total) =
+            merge_curseforge_pages(std::slice::from_ref(&value), CatalogKind::Mod, 100);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].id, "238222");
+        assert_eq!(total, 987);
     }
 
     #[test]
@@ -1417,6 +1543,181 @@ mod tests {
         assert_eq!(live_search_total(&json!({}), 7), 7);
         let modrinth = json!({ "hits": [], "total_hits": 2 });
         assert_eq!(live_search_total(&modrinth, 5).max(5), 5);
+    }
+
+    #[test]
+    fn curseforge_search_pages_cover_the_limit_in_fifties() {
+        assert_eq!(curseforge_search_pages(100), vec![(0, 50), (50, 50)]);
+        assert_eq!(
+            curseforge_search_pages(120),
+            vec![(0, 50), (50, 50), (100, 20)]
+        );
+        assert_eq!(curseforge_search_pages(37), vec![(0, 37)]);
+        assert_eq!(curseforge_search_pages(50), vec![(0, 50)]);
+        assert_eq!(curseforge_search_pages(51), vec![(0, 50), (50, 1)]);
+        assert!(curseforge_search_pages(0).is_empty());
+        // Every page stays within what the mirror serves, and together
+        // they cover exactly the limit, in order from the first result.
+        for limit in [1, 49, 50, 51, 100, 120, 1000] {
+            let pages = curseforge_search_pages(limit);
+            assert!(
+                pages.iter().all(|&(_, size)| size >= 1 && size <= 50),
+                "{limit}"
+            );
+            assert_eq!(
+                pages.iter().map(|&(_, size)| size).sum::<usize>(),
+                limit,
+                "{limit}"
+            );
+            assert_eq!(pages.first().map(|&(index, _)| index), Some(0), "{limit}");
+            assert!(
+                pages.windows(2).all(|pair| pair[0].0 < pair[1].0),
+                "{limit}"
+            );
+        }
+    }
+
+    #[test]
+    fn curseforge_pages_merge_in_order_with_each_id_once_and_the_first_pages_total() {
+        let page = |ids: &[u64], total: u64| {
+            json!({
+                "data": ids
+                    .iter()
+                    .map(|id| json!({ "id": id, "name": format!("Project {id}") }))
+                    .collect::<Vec<_>>(),
+                "pagination": {
+                    "index": 0, "pageSize": 50, "resultCount": ids.len(), "totalCount": total
+                }
+            })
+        };
+        // The second page repeats one project of the first: the order of
+        // the pages is kept and the repeat is dropped.
+        let first = page(&[1, 2, 3], 646);
+        let second = page(&[3, 4, 5], 646);
+        let (items, total) = merge_curseforge_pages(&[first, second], CatalogKind::Shader, 100);
+        let ids: Vec<&str> = items.iter().map(|item| item.id.as_str()).collect();
+        assert_eq!(ids, ["1", "2", "3", "4", "5"]);
+        assert_eq!(total, 646);
+        assert!(items.iter().all(
+            |item| item.source == CatalogSource::CurseForge && item.kind == CatalogKind::Shader
+        ));
+        // At most `limit` of them.
+        let (items, _) = merge_curseforge_pages(
+            &[page(&[1, 2, 3], 5), page(&[4, 5], 5)],
+            CatalogKind::Mod,
+            4,
+        );
+        assert_eq!(items.len(), 4);
+        // A first page that reports no total falls back to the parsed count.
+        let bare = json!({ "data": [{ "id": 1, "name": "A" }, { "id": 2, "name": "B" }] });
+        let (items, total) = merge_curseforge_pages(&[bare, page(&[3], 9)], CatalogKind::Mod, 100);
+        assert_eq!((items.len(), total), (3, 3));
+        // No page asked for, nothing reported.
+        let (items, total) = merge_curseforge_pages(&[], CatalogKind::Mod, 100);
+        assert!(items.is_empty());
+        assert_eq!(total, 0);
+    }
+
+    #[test]
+    fn status_reason_keeps_the_mirrors_reason_for_its_400() {
+        // The body the mirror answers a page of a hundred with — it also
+        // carries a generic title, which the field's own reason replaces.
+        let body = concat!(
+            r#"{"errors":{"PageSize":["The field PageSize must be between 1 and 50."]},"#,
+            r#""type":"https://tools.ietf.org/html/rfc9110#section-15.5.1","#,
+            r#""title":"One or more validation errors occurred.","status":400,"traceId":"00-8"}"#
+        );
+        assert_eq!(
+            status_reason(body.as_bytes()).as_deref(),
+            Some("PageSize: The field PageSize must be between 1 and 50.")
+        );
+        // The whole error line, as get_json reports it — and the bare
+        // status when the body says nothing (an HTML interstitial here).
+        assert_eq!(
+            http_error(reqwest::StatusCode::BAD_REQUEST, body.as_bytes()),
+            "HTTP 400 Bad Request — PageSize: The field PageSize must be between 1 and 50."
+        );
+        assert_eq!(
+            http_error(reqwest::StatusCode::NOT_FOUND, b"<html>Not Found</html>"),
+            "HTTP 404 Not Found"
+        );
+    }
+
+    #[test]
+    fn status_reason_joins_several_fields_and_falls_back_to_title_or_message() {
+        let several = concat!(
+            r#"{"errors":{"PageSize":["The field PageSize must be between 1 and 50."],"#,
+            r#""index":["The value must be 0 or more.","The value must be 10000 or less."]}}"#
+        );
+        assert_eq!(
+            status_reason(several.as_bytes()).as_deref(),
+            Some(
+                "PageSize: The field PageSize must be between 1 and 50.; \
+                 index: The value must be 0 or more.; index: The value must be 10000 or less."
+            )
+        );
+        assert_eq!(
+            status_reason(br#"{"title":"Not Found"}"#).as_deref(),
+            Some("Not Found")
+        );
+        assert_eq!(
+            status_reason(br#"{"message":"Too many requests"}"#).as_deref(),
+            Some("Too many requests")
+        );
+        // Both present: the title names the document, the errors name the cause.
+        assert_eq!(
+            status_reason(
+                br#"{"title":"One or more validation errors occurred.","errors":{"a":["b"]}}"#
+            )
+            .as_deref(),
+            Some("a: b")
+        );
+    }
+
+    #[test]
+    fn status_reason_is_none_without_a_readable_body() {
+        // A Cloudflare interstitial, an empty body, JSON without a reason,
+        // and an errors object whose messages are not strings.
+        assert_eq!(
+            status_reason(b"<html><title>Just a moment...</title></html>"),
+            None
+        );
+        assert_eq!(status_reason(b""), None);
+        assert_eq!(status_reason(br#"{"status":400}"#), None);
+        assert_eq!(
+            status_reason(br#"{"errors":{"PageSize":[7]},"title":" "}"#),
+            None
+        );
+        assert_eq!(status_reason(br#"{"errors":"nope"}"#), None);
+        assert_eq!(status_reason(br#"[1,2,3]"#), None);
+    }
+
+    #[test]
+    fn a_4xx_is_final_unless_it_asks_again() {
+        use reqwest::StatusCode;
+        // Verdicts on the request: returned at once, not asked three times.
+        for status in [
+            StatusCode::BAD_REQUEST,
+            StatusCode::UNAUTHORIZED,
+            StatusCode::FORBIDDEN,
+            StatusCode::NOT_FOUND,
+            StatusCode::CONFLICT,
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ] {
+            assert!(!retryable_status(status), "{status}");
+        }
+        // "Ask again" and the server's own trouble keep the retries.
+        for status in [
+            StatusCode::REQUEST_TIMEOUT,
+            StatusCode::TOO_MANY_REQUESTS,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::BAD_GATEWAY,
+            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::GATEWAY_TIMEOUT,
+            StatusCode::HTTP_VERSION_NOT_SUPPORTED,
+        ] {
+            assert!(retryable_status(status), "{status}");
+        }
     }
 }
 
