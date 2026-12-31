@@ -28,7 +28,9 @@ pub struct RootView {
     screen: RootScreen,
     prev_screen: RootScreen,
     transitioning: bool,
-    transition_timer: f32,
+    /// When the running morph began; it ends 0.85 s after this, however
+    /// long the launcher was idle before it.
+    transition_started: std::time::Instant,
     transition_gen: u64,
     morph_id: Option<&'static str>,
     morph_initialized: bool,
@@ -41,7 +43,6 @@ pub struct RootView {
     splash_content_primed: bool,
     /// The startup screen, deserialized from `startupscreen.xml`.
     splash_xml: folamc_ui_kit::xml::XmlScreen,
-    last_frame_time: std::time::Instant,
 }
 
 impl RootView {
@@ -154,7 +155,7 @@ impl RootView {
             screen,
             prev_screen: screen,
             transitioning: false,
-            transition_timer: 0.0,
+            transition_started: std::time::Instant::now(),
             transition_gen: 0,
             morph_id: None,
             morph_initialized: false,
@@ -167,7 +168,6 @@ impl RootView {
             splash_content_primed: false,
             splash_xml: folamc_ui_kit::xml::XmlScreen::parse(include_str!("startupscreen.xml",))
                 .unwrap_or_default(),
-            last_frame_time: std::time::Instant::now(),
         }
     }
 
@@ -186,15 +186,7 @@ impl RootView {
         // animation starts 2 times"). Ending the splash here runs the
         // morph exactly once.
         self.splash_active = false;
-        self.prev_screen = self.screen;
-        self.screen = RootScreen::ModeSelect;
-        self.transitioning = true;
-        self.transition_timer = 0.85;
-        self.transition_gen = self.transition_gen.wrapping_add(1);
-        let leaked: &'static str =
-            Box::leak(format!("root-morph-{}", self.transition_gen).into_boxed_str());
-        self.morph_id = Some(leaked);
-        self.morph_initialized = false;
+        self.begin_transition(self.screen, RootScreen::ModeSelect);
 
         if self.mode_select.is_none() {
             let this = cx.entity().downgrade();
@@ -202,10 +194,38 @@ impl RootView {
             self.mode_select = Some(cx.new(|cx| ModeSelectView::new(nav, cx)));
         }
         crate::launcher::discord::set_activity(crate::launcher::discord::Activity::mode_select());
+        self.transition_started = std::time::Instant::now();
         cx.notify();
     }
 
-    /// Return to the login screen (used by Logout).
+    /// Leave the screen for `to`. Only the pairs a render branch draws
+    /// morph — Login→ModeSelect, ModeSelect→JavaClient and
+    /// JavaClient→ModeSelect; any other pair (Logout's JavaClient→Login)
+    /// switches at once instead of blocking navigation for a morph that
+    /// never shows. True when a morph runs.
+    fn begin_transition(&mut self, from: RootScreen, to: RootScreen) -> bool {
+        let drawn = matches!(
+            (from, to),
+            (RootScreen::Login, RootScreen::ModeSelect)
+                | (RootScreen::ModeSelect, RootScreen::JavaClient)
+                | (RootScreen::JavaClient, RootScreen::ModeSelect)
+        );
+        self.prev_screen = from;
+        self.screen = to;
+        self.transitioning = drawn;
+        self.morph_id = None;
+        self.morph_initialized = false;
+        if drawn {
+            self.transition_gen = self.transition_gen.wrapping_add(1);
+            self.morph_id = Some(Box::leak(
+                format!("root-morph-{}", self.transition_gen).into_boxed_str(),
+            ));
+        }
+        drawn
+    }
+
+    /// Return to the login screen (used by Logout): no morph is drawn for
+    /// it, so the switch is at once.
     pub fn open_login(&mut self, cx: &mut Context<Self>) {
         if self.transitioning || self.screen == RootScreen::Login {
             return;
@@ -214,21 +234,14 @@ impl RootView {
         // always beats the fade-out.
         self.splash_active = false;
         crate::launcher::discord::set_activity(crate::launcher::discord::Activity::login());
-        self.prev_screen = self.screen;
-        self.screen = RootScreen::Login;
-        self.transitioning = true;
-        self.transition_timer = 0.85;
-        self.transition_gen = self.transition_gen.wrapping_add(1);
-        let leaked: &'static str =
-            Box::leak(format!("root-morph-{}", self.transition_gen).into_boxed_str());
-        self.morph_id = Some(leaked);
-        self.morph_initialized = false;
+        self.begin_transition(self.screen, RootScreen::Login);
         // Recreate the login view (it was dropped when leaving Login).
         if self.login.is_none() {
             let this = cx.entity().downgrade();
             let nav = Self::nav_handle(&this);
             self.login = Some(cx.new(|cx| LoginView::new(nav, cx)));
         }
+        self.transition_started = std::time::Instant::now();
         cx.notify();
     }
 
@@ -241,15 +254,7 @@ impl RootView {
         // can land while the returning user's first screen is still
         // fading in under the splash).
         self.splash_active = false;
-        self.prev_screen = self.screen;
-        self.screen = RootScreen::JavaClient;
-        self.transitioning = true;
-        self.transition_timer = 0.85;
-        self.transition_gen = self.transition_gen.wrapping_add(1);
-        let leaked: &'static str =
-            Box::leak(format!("root-morph-{}", self.transition_gen).into_boxed_str());
-        self.morph_id = Some(leaked);
-        self.morph_initialized = false;
+        self.begin_transition(self.screen, RootScreen::JavaClient);
         if self.java_client.is_none() {
             let this = cx.entity().downgrade();
             let nav = Self::nav_handle(&this);
@@ -262,6 +267,7 @@ impl RootView {
                 view.sync_discord_presence();
             });
         }
+        self.transition_started = std::time::Instant::now();
         cx.notify();
     }
 }
@@ -275,10 +281,6 @@ impl Drop for RootView {
 
 impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let frame_now = std::time::Instant::now();
-        let dt = frame_now.duration_since(self.last_frame_time).as_secs_f32();
-        self.last_frame_time = frame_now;
-
         if self.splash_active {
             let now_ms = self.splash_started.elapsed().as_secs_f64() * 1000.0;
 
@@ -348,7 +350,8 @@ impl Render for RootView {
                 .relative()
                 .overflow_hidden()
                 .bg(color(ColorRole::SURFACE))
-                .child(div().absolute().inset_0().child(splash))
+                // Occludes: the splash takes every click while it is up.
+                .child(div().absolute().inset_0().occlude().child(splash))
                 .child(
                     div()
                         .absolute()
@@ -360,9 +363,11 @@ impl Render for RootView {
                 .into_any_element();
         }
 
+        // The morph runs its 0.85 s from the moment it began (`transition_started`), not
+        // from the last frame drawn: after an idle launcher that gap used to end a
+        // transition on its very first frame.
         if self.transitioning {
-            self.transition_timer -= dt;
-            if self.transition_timer <= 0.0 {
+            if self.transition_started.elapsed().as_secs_f32() >= 0.85 {
                 self.transitioning = false;
                 self.morph_id = None;
                 self.morph_initialized = false;
@@ -436,6 +441,9 @@ impl Render for RootView {
                                 }),
                         ),
                 )
+                // Nothing under the morph is pressed until it has ended: the layers
+                // take no clicks while they are invisible.
+                .child(div().absolute().inset_0().occlude())
                 .into_any_element();
         }
 
@@ -579,6 +587,9 @@ impl Render for RootView {
                 .child(veil)
                 .child(old_layer)
                 .child(new_layer)
+                // Nothing under the morph is pressed until it has ended: the layers
+                // take no clicks while they are invisible.
+                .child(div().absolute().inset_0().occlude())
                 .into_any_element();
         }
 
