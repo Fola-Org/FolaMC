@@ -3786,7 +3786,7 @@ impl JavaClientView {
                     MaterialCard::new(format!("java-import-row-{i}"), CardVariant::Filled)
                         .rounded(radius(R_LIST))
                         .w_full()
-                        .h(px(H_LIST_1LINE))
+                        .h(sx(H_LIST_1LINE))
                         .child(
                             div()
                                 .w_full()
@@ -4048,7 +4048,7 @@ impl JavaClientView {
                                 .rounded(radius(R_LIST))
                                 .selected(selected)
                                 .w_full()
-                                .h(px(H_LIST_1LINE))
+                                .h(sx(H_LIST_1LINE))
                                 .accessibility_label(ver.clone())
                                 .on_click(move |_, window, cx| {
                                     let ver = ver.clone();
@@ -4098,7 +4098,7 @@ impl JavaClientView {
                         .map(|card| {
                             // uniform_list rows have no gap support: fixed
                             // height = 48dp row + the 4px spec sliver.
-                            div().h(px(H_LIST_1LINE + LIST_ROW_GAP)).child(card).into_any_element()
+                            div().h(sx(H_LIST_1LINE + LIST_ROW_GAP)).child(card).into_any_element()
                         })
                         .collect()
                 },
