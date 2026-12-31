@@ -1248,6 +1248,7 @@ pub fn search_live_blocking(
                     CatalogKind::DataPack => "6945",
                 };
                 let mut pages = Vec::new();
+                let mut fetched = 0usize;
                 for (index, page_size) in curseforge_search_pages(limit) {
                     let value = get_json(
                         &client,
@@ -1266,7 +1267,19 @@ pub fn search_live_blocking(
                         ],
                     )
                     .await?;
+                    let arrived = value
+                        .get("data")
+                        .and_then(Value::as_array)
+                        .map_or(0, Vec::len);
+                    let reported = live_search_total(&value, 0);
                     pages.push(value);
+                    fetched += arrived;
+                    // The first page says how many results there are; once
+                    // they are all in hand — or the limit is — the pages
+                    // that are left are not asked for.
+                    if !curseforge_more_pages(limit, reported, fetched, arrived, page_size) {
+                        break;
+                    }
                 }
                 Ok(merge_curseforge_pages(&pages, kind, limit))
             }
@@ -1312,6 +1325,23 @@ fn curseforge_search_pages(limit: usize) -> Vec<(usize, usize)> {
         .step_by(CURSEFORGE_PAGE_SIZE)
         .map(|index| (index, CURSEFORGE_PAGE_SIZE.min(limit - index)))
         .collect()
+}
+
+/// Whether a CurseForge search should ask for the page after the one that
+/// just arrived: not once the limit is reached, not when the page came back
+/// shorter than it was asked for (the last page), and not when the total
+/// the server reports is already in hand — a query with a handful of hits
+/// costs one request, not two.
+fn curseforge_more_pages(
+    limit: usize,
+    reported_total: usize,
+    fetched: usize,
+    last_page_len: usize,
+    last_page_size: usize,
+) -> bool {
+    fetched < limit
+        && last_page_len >= last_page_size
+        && !(reported_total > 0 && fetched >= reported_total)
 }
 
 /// The live answer from CurseForge search pages in the order they were
@@ -1671,6 +1701,20 @@ mod tests {
                 "{limit}"
             );
         }
+    }
+
+    #[test]
+    fn a_curseforge_search_stops_at_the_page_it_needs() {
+        // A full page under the limit: ask for the next one.
+        assert!(curseforge_more_pages(100, 646, 50, 50, 50));
+        // The limit is reached.
+        assert!(!curseforge_more_pages(100, 646, 100, 50, 50));
+        // The total the server reported is already in hand.
+        assert!(!curseforge_more_pages(100, 40, 40, 40, 50));
+        // The page came back short: there is no next page.
+        assert!(!curseforge_more_pages(100, 0, 12, 12, 50));
+        // A server that reports no total still stops on a short page.
+        assert!(!curseforge_more_pages(100, 0, 0, 0, 50));
     }
 
     #[test]
