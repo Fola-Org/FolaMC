@@ -2612,21 +2612,6 @@ pub(crate) fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
     Rgba { r: lerp(a.r, b.r), g: lerp(a.g, b.g), b: lerp(a.b, b.b), a: lerp(a.a, b.a) }
 }
 
-/// [`container_transform`] for a window that takes the popup's surface
-/// colour at both ends and shows the popup alone: the first travel shape,
-/// kept for callers that have not yet given their origin a colour.
-pub(crate) fn reveal_between(
-    from: Bounds<Pixels>,
-    to: Bounds<Pixels>,
-    u: f32,
-    _viewport: Size<Pixels>,
-    radius_from: f32,
-    radius_to: f32,
-    content: AnyElement,
-) -> AnyElement {
-    container_transform(Travel::new(from, to, radius_from, radius_to, content).at(u))
-}
-
 /// A popup laid out where the plain layer puts it and shown as nothing:
 /// the frame before a travel, while the popup has never been laid out and
 /// the window has no rect of its own to grow towards. Mounted like this
@@ -2637,20 +2622,6 @@ pub(crate) fn reveal_between(
 /// and it would jump to its place when the plain layer took over.
 pub(crate) fn unseen(surface: impl IntoElement) -> AnyElement {
     div().opacity(0.0).child(surface).into_any_element()
-}
-
-pub(super) fn menu_enter(id: impl Into<ElementId>, child: impl IntoElement) -> AnyElement {
-    let anim = gpui_kit::Animation::new(std::time::Duration::from_millis(240)).with_easing(
-        folamc_ui_kit::xml::motion::easing(folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL),
-    );
-    div()
-        .with_animation(id, anim, |el, d| {
-            // Unclamped d: the bouncy bezier overshoots past 1.0, so the
-            // menu drops past its rest offset and springs back.
-            el.opacity(d.clamp(0.0, 1.0)).mt(px(-6.0 * (1.0 - d)))
-        })
-        .child(child)
-        .into_any_element()
 }
 
 // ─── Context menus (anchored at the pointer) ───────────────────────────────

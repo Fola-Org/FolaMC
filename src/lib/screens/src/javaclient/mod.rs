@@ -207,6 +207,19 @@ const SPATIAL_DAMP: f32 = 0.80;
 /// tokens (0.65), so entrances land with a visible jelly overshoot.
 const BOUNCY_DAMP: f32 = 0.65;
 
+/// Whether the system asks for reduced motion, read at the start of every
+/// frame of the launcher's view. When it is on, every spring lands on its
+/// target the moment it is retargeted: a popup is simply there and simply
+/// gone, at the same bounds — the one switch for every travel and entrance
+/// built on [`M3Motion`].
+static REDUCE_MOTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Record the system's reduced-motion setting for this frame. The
+/// launcher's root view calls it before anything else.
+pub(super) fn set_reduce_motion(on: bool) {
+    REDUCE_MOTION.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Analytical unit-mass damped spring. The built-in Material components own
 /// all of their own motion; this small spring gives the hero blocks and skin
 /// preview the same expressive overshoot on first paint.
@@ -254,6 +267,19 @@ impl M3Motion {
     }
 
     pub(super) fn set_target(&mut self, target: f32, now_ms: f64) {
+        if REDUCE_MOTION.load(std::sync::atomic::Ordering::Relaxed) {
+            // Reduced motion: no travel at all — the spring rests on the
+            // target from this moment, so whatever follows it mounts or
+            // unmounts at once.
+            self.from = target;
+            self.to = target;
+            self.vel0 = 0.0;
+            self.start_ms = now_ms;
+            self.value = target;
+            self.velocity = 0.0;
+            self.unsettled = false;
+            return;
+        }
         if (self.to - target).abs() > 0.0005 {
             self.from = self.value;
             self.vel0 = self.velocity;
@@ -3640,6 +3666,8 @@ impl JavaClientView {
 
 impl Render for JavaClientView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // First, before any spring is retargeted this frame.
+        set_reduce_motion(cx.reduce_motion());
         let now_ms = self.now_ms();
 
         let animating = self.tick_motions(now_ms) | self.tick_ui_scale(now_ms, window, cx);
@@ -4219,5 +4247,31 @@ impl Drop for JavaClientView {
             drop(guard);
         }
         self.icon_queue.1.notify_all();
+    }
+}
+
+#[cfg(test)]
+mod reduce_motion_tests {
+    // No `use super::*` — see version.rs for why.
+    use super::{set_reduce_motion, M3Motion};
+
+    /// With reduced motion on, a spring rests on its new target the moment
+    /// it is retargeted; with it off, it travels.
+    #[test]
+    fn a_spring_lands_at_once_under_reduced_motion() {
+        set_reduce_motion(true);
+        let mut motion = M3Motion::bouncy(0.0, 0.0);
+        motion.set_target(1.0, 16.0);
+        assert!(motion.is_settled(), "no travel to wait for");
+        assert_eq!(motion.sample(16.0), 1.0, "already at the target");
+        assert_eq!(motion.sample(10_000.0), 1.0, "and it stays there");
+        motion.set_target(0.0, 20_000.0);
+        assert!(motion.is_settled());
+        assert_eq!(motion.sample(20_000.0), 0.0);
+        set_reduce_motion(false);
+        let mut motion = M3Motion::bouncy(0.0, 0.0);
+        motion.set_target(1.0, 0.0);
+        assert!(!motion.is_settled(), "with motion on, the spring travels");
+        assert_eq!(motion.sample(0.0), 0.0, "from where it was");
     }
 }
