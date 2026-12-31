@@ -92,7 +92,8 @@ impl PopupMotion {
         }
         self.closing = true;
         if let Some(rise) = self.rise.as_mut() {
-            rise.set_target(0.0, now_ms);
+            // The way back starts at once (`M3Motion::depart`).
+            rise.depart(0.0, now_ms);
         }
     }
 

@@ -125,7 +125,8 @@ impl ModpackGroupSelect {
         }
         self.closing = true;
         self.error = None;
-        self.t.set_target(0.0, now_ms);
+        // The way back starts at once (`M3Motion::depart`).
+        self.t.depart(0.0, now_ms);
     }
 
     /// Advance the travel. `true` while the window is still moving (a

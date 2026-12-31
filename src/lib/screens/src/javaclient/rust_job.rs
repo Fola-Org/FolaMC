@@ -545,7 +545,13 @@ impl RustJob {
         } else {
             M3Motion::bouncy(start, now_ms)
         };
-        self.phase_t.set_target(if to_pill { 1.0 } else { 0.0 }, now_ms);
+        if to_pill {
+            // The sink starts at once (`M3Motion::depart`); the rise is an
+            // entrance and leaves rest as one.
+            self.phase_t.depart(1.0, now_ms);
+        } else {
+            self.phase_t.set_target(0.0, now_ms);
+        }
     }
 
     /// Advance the phase by its travel. `true` when the popup's phase

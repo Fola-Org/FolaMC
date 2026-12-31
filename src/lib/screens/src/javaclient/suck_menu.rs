@@ -192,7 +192,8 @@ impl SuckMenu {
     /// mounted until the window has arrived.
     pub fn hide(&mut self, now_ms: f64) {
         self.open = false;
-        self.t.set_target(0.0, now_ms);
+        // The way back starts at once (`M3Motion::depart`).
+        self.t.depart(0.0, now_ms);
     }
 
     /// An item was chosen, or the site is gone: no travel back — the menu

@@ -206,6 +206,9 @@ const SPATIAL_DAMP: f32 = 0.80;
 /// The M3E *bouncy* tier: one damping step springier than the spatial
 /// tokens (0.65), so entrances land with a visible jelly overshoot.
 const BOUNCY_DAMP: f32 = 0.65;
+/// How hard a spring going home starts toward its target ([`M3Motion::depart`]):
+/// this share of the spring's natural speed, times the distance left.
+const DEPART_PUSH: f32 = 0.5;
 
 /// Whether the system asks for reduced motion, read at the start of every
 /// frame of the launcher's view. When it is on, every spring lands on its
@@ -287,6 +290,23 @@ impl M3Motion {
             self.start_ms = now_ms;
             self.unsettled = true;
         }
+    }
+
+    /// Send the spring to `target` the way a popup goes home: with a start
+    /// toward it, so the first frame already moves. A spring leaving rest
+    /// barely moves for its first frames — 4 % after one frame, 30 % after
+    /// 50 ms — which read as a close that waited before it sucked in. The
+    /// start is half the speed the spring would have had halfway, in the
+    /// direction of the target; the overshoot past it stays a bounce (a
+    /// touch past 1.0's −7 %, not a lurch). Reduced motion rests at once as
+    /// everywhere.
+    pub(super) fn depart(&mut self, target: f32, now_ms: f64) {
+        self.set_target(target, now_ms);
+        if !self.unsettled {
+            return;
+        }
+        let away = self.from - self.to;
+        self.vel0 -= away.signum() * DEPART_PUSH * self.stiffness.sqrt() * away.abs();
     }
 
     pub(super) fn sample(&mut self, now_ms: f64) -> f32 {
@@ -4524,5 +4544,37 @@ mod reduce_motion_tests {
         motion.set_target(1.0, 0.0);
         assert!(!motion.is_settled(), "with motion on, the spring travels");
         assert_eq!(motion.sample(0.0), 0.0, "from where it was");
+    }
+
+    /// A popup going home moves on its first frame. A spring leaving rest
+    /// has moved 4 % after one frame and 30 % after 50 ms; sent with
+    /// `depart` it has moved about a sixth and a half, and lands sooner —
+    /// with the same small bounce past the control, not a lurch.
+    #[test]
+    fn the_way_back_starts_at_once() {
+        set_reduce_motion(false);
+        let mut eased = M3Motion::bouncy(1.0, 0.0);
+        eased.set_target(0.0, 0.0);
+        let mut pushed = M3Motion::bouncy(1.0, 0.0);
+        pushed.depart(0.0, 0.0);
+        let frame = 16.0;
+        assert!(pushed.sample(frame) < eased.sample(frame) - 0.08);
+        let (eased_50, pushed_50) = (eased.sample(50.0), pushed.sample(50.0));
+        assert!(eased_50 > 0.65 && eased_50 < 0.75, "leaving rest: {eased_50}");
+        assert!(pushed_50 < 0.5 && pushed_50 > 0.4, "with the start: {pushed_50}");
+        // Home sooner, and past it only a little.
+        let mut lowest = 1.0f32;
+        for t in 60..400 {
+            lowest = lowest.min(pushed.sample(f64::from(t)));
+        }
+        assert!(lowest < -0.05 && lowest > -0.12, "the bounce past the control: {lowest}");
+        assert!(pushed.is_settled(), "and it comes to rest");
+        // Reduced motion: at the target on the spot, as everywhere.
+        set_reduce_motion(true);
+        let mut still = M3Motion::bouncy(1.0, 0.0);
+        still.depart(0.0, 0.0);
+        assert!(still.is_settled());
+        assert_eq!(still.sample(0.0), 0.0);
+        set_reduce_motion(false);
     }
 }

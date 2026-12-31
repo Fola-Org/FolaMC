@@ -1978,7 +1978,7 @@ impl JavaClientView {
         }
         self.dialogs.icon_editor_open = false;
         self.dialogs.icon_editor_closing = true;
-        self.dialogs.icon_editor_t.set_target(0.0, self.now_ms());
+        self.dialogs.icon_editor_t.depart(0.0, self.now_ms());
         cx.notify();
     }
 

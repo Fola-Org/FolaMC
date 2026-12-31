@@ -417,7 +417,8 @@ impl JavaClientView {
         let now = self.now_ms();
         if let Some(job) = self.rust_job.as_mut() {
             if job.log_full.is_settled() && job.log_full.value > 0.5 {
-                job.log_full.set_target(0.0, now);
+                // The way back starts at once (`M3Motion::depart`).
+                job.log_full.depart(0.0, now);
             }
         }
         cx.notify();
