@@ -6,6 +6,7 @@
 //! - `modrinth_modpacks.json`   (Modrinth modpack search)
 //! - `curseforge_mod.json`      (CurseForge mod search via curse.tools mirror)
 //! - `curseforge_modpack.json`  (CurseForge modpack search via curse.tools mirror)
+//! - `ftb_modpacks.json`        (every FTB pack page — the index the local search reads)
 
 use anyhow::{Context, Result};
 use serde_json::Value;
@@ -33,6 +34,13 @@ pub const CURSEFORGE_RESOURCE_PACKS_FILE: &str = "curseforge_resource_packs.json
 pub const MODRINTH_DATA_PACKS_FILE: &str = "modrinth_data_packs.json";
 /// CurseForge's Data Packs class (6945), top-50 by downloads.
 pub const CURSEFORGE_DATA_PACKS_FILE: &str = "curseforge_data_packs.json";
+/// FTB's index: every pack page, fetched once and searched locally (the
+/// API has no search endpoint). Its shape is
+/// `{"indexed_at": <epoch ms>, "packs": [<pack pages>]}` — see `java::ftb`.
+pub const FTB_MODPACKS_FILE: &str = "ftb_modpacks.json";
+/// How long the FTB index stays fresh; a search made after this fetches it
+/// again (and keeps searching the stale copy if that fetch fails).
+pub const FTB_INDEX_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 pub const FABRIC_LOADER_FILE: &str = "fabric_loader.json";
 pub const QUILT_LOADER_FILE: &str = "quilt_loader.json";
 pub const NEOFORGE_FILE: &str = "neoforge_versions.json";
@@ -175,6 +183,8 @@ pub struct CatalogCache {
     pub curseforge_resource_packs: Vec<CatalogItem>,
     pub modrinth_data_packs: Vec<CatalogItem>,
     pub curseforge_data_packs: Vec<CatalogItem>,
+    /// FTB's packs, parsed out of the index (`FTB_MODPACKS_FILE`).
+    pub ftb_modpacks: Vec<CatalogItem>,
     /// Modloader versions (Fabric / Quilt / NeoForge / Forge), cached from
     /// each loader's metadata API.
     pub loader_versions: LoaderVersions,
@@ -246,8 +256,8 @@ impl CatalogCache {
             }
             (CatalogSource::Modrinth, CatalogKind::DataPack) => &self.modrinth_data_packs,
             (CatalogSource::CurseForge, CatalogKind::DataPack) => &self.curseforge_data_packs,
-            // FTB's packs arrive with the index (the next part); until then
-            // the source has nothing cached.
+            (CatalogSource::Ftb, CatalogKind::Modpack) => &self.ftb_modpacks,
+            // FTB publishes modpacks only: its other tabs have nothing cached.
             (CatalogSource::Ftb, _) => &[],
         }
     }
@@ -264,6 +274,7 @@ impl CatalogCache {
             .chain(self.curseforge_resource_packs.iter())
             .chain(self.modrinth_data_packs.iter())
             .chain(self.curseforge_data_packs.iter())
+            .chain(self.ftb_modpacks.iter())
     }
 
     /// Search across every cached project. Returns `(top_matches, total)`.
@@ -338,10 +349,13 @@ pub enum FetchJob {
     CurseForgeDataPacks,
     /// All four loader version lists (Fabric / Quilt / NeoForge / Forge).
     LoaderVersions,
+    /// FTB's whole index: every pack page, fetched once and cached
+    /// (`java::ftb`). One job for the source — the API has no search.
+    FtbModpacks,
 }
 
 impl FetchJob {
-    pub const ALL: [FetchJob; 12] = [
+    pub const ALL: [FetchJob; 13] = [
         FetchJob::Minecraft,
         FetchJob::ModrinthMods,
         FetchJob::ModrinthModpacks,
@@ -354,6 +368,7 @@ impl FetchJob {
         FetchJob::ModrinthDataPacks,
         FetchJob::CurseForgeDataPacks,
         FetchJob::LoaderVersions,
+        FetchJob::FtbModpacks,
     ];
 }
 
@@ -371,6 +386,7 @@ pub enum FetchOutcome {
     ModrinthDataPacks(Vec<CatalogItem>),
     CurseForgeDataPacks(Vec<CatalogItem>),
     LoaderVersions(LoaderVersions),
+    FtbModpacks(Vec<CatalogItem>),
 }
 
 fn html_file(name: &str) -> Result<std::path::PathBuf> {
@@ -379,7 +395,9 @@ fn html_file(name: &str) -> Result<std::path::PathBuf> {
     Ok(dir.join(name))
 }
 
-fn read_json(name: &str) -> Option<Value> {
+/// A cached catalog document by file name; `None` when it is missing or
+/// not JSON. The FTB index reads through here too (`java::ftb`).
+pub(crate) fn read_json(name: &str) -> Option<Value> {
     let path = html_file(name).ok()?;
     let raw = std::fs::read_to_string(path).ok()?;
     serde_json::from_str(&raw).ok()
@@ -390,7 +408,9 @@ fn read_text(name: &str) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
-fn write_json(name: &str, value: &Value) -> Result<()> {
+/// Write a cached catalog document by file name (pretty, newline-terminated).
+/// The FTB index is written through here too (`java::ftb`).
+pub(crate) fn write_json(name: &str, value: &Value) -> Result<()> {
     let path = html_file(name)?;
     let pretty = serde_json::to_string_pretty(value)?;
     std::fs::write(&path, format!("{pretty}\n"))
@@ -708,6 +728,11 @@ pub fn load_cached() -> CatalogCache {
     }
     if let Some(v) = read_json(CURSEFORGE_DATA_PACKS_FILE) {
         cache.curseforge_data_packs = parse_curseforge(&v, CatalogKind::DataPack);
+    }
+    // FTB's cache is an index of raw pack pages; each one parses the way
+    // the fetch parsed it, and a page that no longer parses is dropped.
+    if let Some((pages, _)) = super::ftb::load_ftb_index() {
+        cache.ftb_modpacks = super::ftb::parse_ftb_packs(&pages);
     }
     if let Some(v) = read_json(FABRIC_LOADER_FILE) {
         cache.loader_versions.fabric = parse_loader_list(&v);
@@ -1057,7 +1082,9 @@ fn http_error(status: reqwest::StatusCode, body: &[u8]) -> String {
     }
 }
 
-async fn get_json(
+/// One catalog GET as JSON, retried. Shared by every catalog fetch
+/// (including FTB's index — `java::ftb`).
+pub(crate) async fn get_json(
     client: &reqwest::Client,
     url: &str,
     query: &[(&str, String)],
@@ -1147,6 +1174,10 @@ pub struct LiveSearchResult {
 /// up to `limit` hits; the UI applies the other sort orders locally.
 /// CurseForge's mirror serves fifty hits at most per page, so its hits are
 /// asked for page by page (see [`curseforge_search_pages`]).
+/// FTB has no search endpoint: its modpacks are searched in the local
+/// index (`java::ftb::search_ftb_blocking`) — on the calling worker thread,
+/// since that search blocks and may refresh the index on a runtime of its
+/// own. FTB's other kinds answer empty.
 pub fn search_live_blocking(
     source: CatalogSource,
     kind: CatalogKind,
@@ -1161,6 +1192,21 @@ pub fn search_live_blocking(
         });
     }
     let limit = limit.clamp(1, 100);
+    // FTB answers here, before the runtime below is built: its search is
+    // blocking and builds its own runtime to refresh the index, which
+    // cannot start from inside another.
+    if source == CatalogSource::Ftb {
+        return if kind == CatalogKind::Modpack {
+            // The sort only orders an empty query, which returned above.
+            super::ftb::search_ftb_blocking(query, limit, super::ftb::FtbSort::Plays)
+                .map_err(|e| e.to_string())
+        } else {
+            Ok(LiveSearchResult {
+                items: Vec::new(),
+                total: 0,
+            })
+        };
+    }
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -1224,8 +1270,8 @@ pub fn search_live_blocking(
                 }
                 Ok(merge_curseforge_pages(&pages, kind, limit))
             }
-            // FTB has no search endpoint; the next part searches the
-            // local index here. Until then the source answers nothing.
+            // FTB answered before the runtime was built; the arm keeps the
+            // match exhaustive.
             CatalogSource::Ftb => Ok((Vec::new(), 0)),
         }
     });
@@ -1372,6 +1418,19 @@ fn run_curseforge(kind: CatalogKind) -> Result<FetchOutcome, String> {
     })
 }
 
+/// Fetch FTB's index — every pack page — and keep it as one cache file.
+/// The API has no search, so this one job is the whole source: Discover
+/// reads the cache it writes. A pack page that fails is skipped inside the
+/// fetch (see `java::ftb::fetch_ftb_index`); a pack list that never
+/// arrives, a run that outlives its 90 s, or a cache that cannot be
+/// written fails the job.
+fn run_ftb_modpacks() -> Result<FetchOutcome, String> {
+    let pages = super::ftb::fetch_ftb_index().map_err(|e| e.to_string())?;
+    super::ftb::write_ftb_index(&pages).map_err(|e| e.to_string())?;
+    let items = super::ftb::parse_ftb_packs(&pages);
+    Ok(FetchOutcome::FtbModpacks(items))
+}
+
 /// Run one fetch job on the calling worker thread and send it to the UI.
 pub fn run_job(job: FetchJob) -> Result<FetchOutcome, String> {
     match job {
@@ -1387,6 +1446,7 @@ pub fn run_job(job: FetchJob) -> Result<FetchOutcome, String> {
         FetchJob::ModrinthDataPacks => run_modrinth(CatalogKind::DataPack),
         FetchJob::CurseForgeDataPacks => run_curseforge(CatalogKind::DataPack),
         FetchJob::LoaderVersions => run_loader_versions(),
+        FetchJob::FtbModpacks => run_ftb_modpacks(),
     }
 }
 

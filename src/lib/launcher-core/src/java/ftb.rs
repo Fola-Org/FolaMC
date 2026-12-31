@@ -10,18 +10,27 @@
 //! | `GET /public/modpack/{id}/{version}` | a version manifest: `files[]` with `url`/`sha1`/`path`, and `targets` |
 //!
 //! There is no search endpoint, so FTB search is a local index over the
-//! pack pages (see `search_ftb_blocking`). Each version carries its
-//! `targets` — the game, the modloader and the Java runtime it wants —
-//! which is how a pack names its game version and loader.
+//! pack pages: every page is fetched once, kept as one file under the
+//! catalog's data folder and searched in memory (see `search_ftb_blocking`).
+//! Each version carries its `targets` — the game, the modloader and the
+//! Java runtime it wants — which is how a pack names its game version and
+//! loader.
 //!
-//! This module is the pure half: the constants and the parsers. The
-//! fetching and the cache live in the same file, below the parsers, so a
-//! fixture can pin every field without the network.
+//! The pure half comes first — the constants and the parsers, which a
+//! fixture pins field by field without the network. Below them lives the
+//! index: the fetch (every pack page, eight at a time, in one 90 s run),
+//! the cache file it is kept as, and the local search over it.
 
 use anyhow::{bail, Context, Result};
+use futures_util::future::join_all;
 use serde_json::Value;
+use std::cmp::Ordering;
+use std::time::Duration;
 
-use super::catalog::{CatalogItem, CatalogKind, CatalogSource};
+use super::catalog::{
+    self, CatalogItem, CatalogKind, CatalogSource, LiveSearchResult, FTB_INDEX_MAX_AGE,
+    FTB_MODPACKS_FILE,
+};
 
 /// The public API's base URL.
 pub const FTB_API: &str = "https://api.modpacks.ch/public";
@@ -377,6 +386,273 @@ fn epoch_seconds_field(value: &Value, key: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Every page that parses as a public pack, as catalog items; the rest
+/// (a private pack, an error document) is left out.
+pub fn parse_ftb_packs(pages: &[Value]) -> Vec<CatalogItem> {
+    pages.iter().filter_map(parse_ftb_pack).collect()
+}
+
+// ─── The index ─────────────────────────────────────────────────────────────
+//
+// The API has no search, so the launcher keeps every pack page in one
+// file under the catalog's data folder and searches that. Building it is
+// one run: the pack list, then every page, eight at a time.
+
+/// How many pack pages are asked for at once. The API is public and
+/// key-less; eight at a time finishes its ninety-odd packs in a dozen
+/// rounds without pressing on it.
+const PAGES_AT_ONCE: usize = 8;
+
+/// The whole run — the pack list and every page — gives up after this, so
+/// a connection that stalls never holds the startup fetch (or a search
+/// refreshing the index) for longer.
+const INDEX_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// Every pack page, in the API's order. The pack list has to arrive; a
+/// page that does not — a failed request, a private pack, an error
+/// document — is left out with a warning, because one missing pack must
+/// not cost the launcher the other ninety.
+pub async fn fetch_ftb_index_with(client: &reqwest::Client, base: &str) -> Result<Vec<Value>> {
+    let run = async {
+        let list = catalog::get_json(client, &format!("{base}/modpack/all"), &[])
+            .await
+            .map_err(anyhow::Error::msg)
+            .context("the FTB pack list could not be fetched")?;
+        let ids = parse_ftb_all(&list);
+        let mut pages = Vec::with_capacity(ids.len());
+        for chunk in ids.chunks(PAGES_AT_ONCE) {
+            let fetched = join_all(chunk.iter().map(|id| async move {
+                let page = catalog::get_json(client, &format!("{base}/modpack/{id}"), &[]).await;
+                (*id, page)
+            }))
+            .await;
+            for (id, outcome) in fetched {
+                // Only a page that parses as a public pack is kept.
+                let kept = outcome.and_then(|page| match parse_ftb_pack(&page) {
+                    Some(_) => Ok(page),
+                    None => Err("the page is private or not a pack".to_string()),
+                });
+                match kept {
+                    Ok(page) => pages.push(page),
+                    Err(reason) => {
+                        tracing::warn!("FTB pack {id} left out of the index: {reason}")
+                    }
+                }
+            }
+        }
+        Ok(pages)
+    };
+    match tokio::time::timeout(INDEX_TIMEOUT, run).await {
+        Ok(pages) => pages,
+        Err(_) => bail!(
+            "the FTB index did not finish in {} s",
+            INDEX_TIMEOUT.as_secs()
+        ),
+    }
+}
+
+/// The live index from modpacks.ch: every pack page. Blocking, on a
+/// runtime of its own — call it from a worker thread.
+pub fn fetch_ftb_index() -> Result<Vec<Value>> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("building the FTB index runtime")?;
+    rt.block_on(async {
+        let client = catalog::http_client()?;
+        fetch_ftb_index_with(&client, FTB_API).await
+    })
+}
+
+/// The cached index: its pack pages and the moment they were indexed
+/// (epoch ms). `None` when no index has been written yet, or the file is
+/// not one — a search then fetches a fresh index instead.
+pub fn load_ftb_index() -> Option<(Vec<Value>, u64)> {
+    let value = catalog::read_json(FTB_MODPACKS_FILE)?;
+    let pages = value.get("packs")?.as_array()?.clone();
+    let indexed_at = value
+        .get("indexed_at")
+        .and_then(Value::as_u64)
+        // A file without a stamp counts as the oldest there is.
+        .unwrap_or(0);
+    Some((pages, indexed_at))
+}
+
+/// Keep `pages` as the index, stamped with the current time.
+pub fn write_ftb_index(pages: &[Value]) -> Result<()> {
+    let value = serde_json::json!({
+        "indexed_at": now_ms(),
+        "packs": pages,
+    });
+    catalog::write_json(FTB_MODPACKS_FILE, &value)
+}
+
+/// Whether an index indexed at `indexed_at` (epoch ms) is older than
+/// [`FTB_INDEX_MAX_AGE`] at `now`. A stamp from the future — the clock
+/// moved back — counts as fresh.
+fn ftb_index_is_stale(indexed_at: u64, now: u64) -> bool {
+    now.saturating_sub(indexed_at) > FTB_INDEX_MAX_AGE.as_millis() as u64
+}
+
+fn now_ms() -> u64 {
+    u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or(0)
+}
+
+/// The index a search reads. A fresh cache is the index; a missing or
+/// stale one is fetched again and becomes the new cache. When that fetch
+/// fails, a stale cache is still searched (with a warning — an offline
+/// launcher keeps listing its packs); with no cache at all, the fetch's
+/// error is the search's.
+fn ftb_index_to_search() -> Result<(Vec<Value>, u64)> {
+    match load_ftb_index() {
+        Some(cached) if !ftb_index_is_stale(cached.1, now_ms()) => Ok(cached),
+        cached => match fetch_ftb_index() {
+            Ok(pages) => {
+                // The pages are in hand either way; a cache that cannot be
+                // written only costs the next search a fresh fetch.
+                if let Err(err) = write_ftb_index(&pages) {
+                    tracing::warn!("the FTB index could not be cached: {err:#}");
+                }
+                Ok((pages, now_ms()))
+            }
+            Err(err) => match cached {
+                Some(stale) => {
+                    tracing::warn!(
+                        "the FTB index could not be refreshed; searching the stale one: {err:#}"
+                    );
+                    Ok(stale)
+                }
+                None => {
+                    Err(err.context("FTB's pack index is not cached yet and could not be fetched"))
+                }
+            },
+        },
+    }
+}
+
+/// The order an empty FTB query lists the packs in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FtbSort {
+    /// Most installed first.
+    Installs,
+    /// Most played first.
+    Plays,
+    /// Most recently updated first.
+    Updated,
+    /// By name.
+    Name,
+}
+
+/// Search FTB's packs in the local index. Blocking, and meant for a worker
+/// thread: a missing or day-old index is fetched again here.
+///
+/// A pack matches when every word of the query is found somewhere on its
+/// page, and the packs are returned best first: each word scores 4 at the
+/// start of the pack's name, 2 elsewhere in the name, 1 in a tag or an
+/// author and 0 in the synopsis alone, the scores are summed, and equal
+/// scores go by plays, then name. An empty query lists every pack in
+/// `sort` order instead. `total` counts the matches before `limit`
+/// truncates them.
+pub fn search_ftb_blocking(query: &str, limit: usize, sort: FtbSort) -> Result<LiveSearchResult> {
+    let (pages, _) = ftb_index_to_search()?;
+    let words = ftb_words(query);
+    let mut ranked = rank_ftb_packs(&pages, &words);
+    // A query has ranked the packs; only the plain listing follows the sort.
+    if words.is_empty() {
+        ranked.sort_by(|a, b| ftb_sort_cmp(&a.2, &b.2, sort));
+    }
+    let total = ranked.len();
+    let items = ranked
+        .into_iter()
+        .take(limit)
+        .map(|(_, _, item)| item)
+        .collect();
+    Ok(LiveSearchResult { items, total })
+}
+
+/// The query's words, lowercased; the index is searched for each of them.
+fn ftb_words(query: &str) -> Vec<String> {
+    query
+        .split_whitespace()
+        .map(|word| word.to_lowercase())
+        .collect()
+}
+
+/// The packs matching every word, best first — `search_ftb_blocking` has
+/// the score. The tuple is `(score, plays, item)`; `plays` breaks ties.
+/// With no words every public pack is returned, scored 0.
+fn rank_ftb_packs(pages: &[Value], words: &[String]) -> Vec<(u64, u64, CatalogItem)> {
+    let mut ranked: Vec<(u64, u64, CatalogItem)> = pages
+        .iter()
+        .filter_map(parse_ftb_pack)
+        .filter_map(|item| {
+            let mut score = 0;
+            for word in words {
+                score += ftb_word_score(&item, word)?;
+            }
+            Some((score, item.follows, item))
+        })
+        .collect();
+    ranked.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| ftb_name_cmp(&a.2.title, &b.2.title))
+    });
+    ranked
+}
+
+/// Where a word matches a pack, as its score: the start of the name, the
+/// name, a tag or an author, the synopsis — the best match alone counts.
+/// `None` when the word matches nowhere.
+fn ftb_word_score(item: &CatalogItem, word: &str) -> Option<u64> {
+    let name = item.title.to_lowercase();
+    if name.starts_with(word) {
+        return Some(4);
+    }
+    if name.contains(word) {
+        return Some(2);
+    }
+    if item
+        .categories
+        .iter()
+        .any(|tag| tag.to_lowercase().contains(word))
+        || item.author.to_lowercase().contains(word)
+    {
+        return Some(1);
+    }
+    item.description.to_lowercase().contains(word).then_some(0)
+}
+
+/// Names in list order: case-insensitively, then exactly, so two names
+/// that differ only in case still have a stable order.
+fn ftb_name_cmp(a: &str, b: &str) -> Ordering {
+    a.to_lowercase()
+        .cmp(&b.to_lowercase())
+        .then_with(|| a.cmp(b))
+}
+
+/// The order `sort` lists two packs in; every order but `Name` falls back
+/// to the name.
+fn ftb_sort_cmp(a: &CatalogItem, b: &CatalogItem, sort: FtbSort) -> Ordering {
+    let by_name = || ftb_name_cmp(&a.title, &b.title);
+    match sort {
+        FtbSort::Installs => b.downloads.cmp(&a.downloads).then_with(by_name),
+        FtbSort::Plays => b.follows.cmp(&a.follows).then_with(by_name),
+        FtbSort::Updated => ftb_updated_ts(&b.updated_at)
+            .cmp(&ftb_updated_ts(&a.updated_at))
+            .then_with(by_name),
+        FtbSort::Name => ftb_name_cmp(&a.title, &b.title),
+    }
+}
+
+/// An RFC-3339 date as epoch seconds; a date the source left empty (or
+/// wrote oddly) sorts as the oldest.
+fn ftb_updated_ts(rfc3339: &str) -> i64 {
+    chrono::DateTime::parse_from_rfc3339(rfc3339)
+        .map(|date| date.timestamp())
+        .unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -540,5 +816,197 @@ mod tests {
             ftb_pack_page(126),
             "https://www.feed-the-beast.com/modpacks/126"
         );
+    }
+
+    // ── The index's search ──
+
+    /// The fixture's page under another name and play count: packs that
+    /// differ only where the ranking looks.
+    fn pack_named(name: &str, plays: u64) -> Value {
+        let mut page: Value = serde_json::from_str(PACK).unwrap();
+        page["name"] = json!(name);
+        page["plays"] = json!(plays);
+        page
+    }
+
+    fn three_packs() -> Vec<Value> {
+        vec![
+            pack_named("FTB Inter Actions", 100),
+            // The most played of the three: only its name can keep it last.
+            pack_named("Sky Factory 5", 900),
+            pack_named("FTB Presents Direwolf20 1.21", 300),
+        ]
+    }
+
+    fn words(query: &str) -> Vec<String> {
+        ftb_words(query)
+    }
+
+    fn titles(ranked: &[(u64, u64, CatalogItem)]) -> Vec<&str> {
+        ranked
+            .iter()
+            .map(|(_, _, item)| item.title.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn the_query_ftb_ranks_the_ftb_packs_above_sky_factory() {
+        let ranked = rank_ftb_packs(&three_packs(), &words("ftb"));
+        assert_eq!(
+            titles(&ranked),
+            [
+                "FTB Presents Direwolf20 1.21",
+                "FTB Inter Actions",
+                "Sky Factory 5"
+            ]
+        );
+        // Both FTB names start with the word; the more played one leads.
+        assert_eq!((ranked[0].0, ranked[0].1), (4, 300));
+        assert_eq!((ranked[1].0, ranked[1].1), (4, 100));
+        // Sky Factory matches only through the fixture's "FTB" tag, and
+        // its plays cannot lift a tag above a name.
+        assert_eq!((ranked[2].0, ranked[2].1), (1, 900));
+    }
+
+    #[test]
+    fn a_name_that_starts_with_the_word_outranks_one_that_merely_contains_it() {
+        let pages = vec![
+            pack_named("Sky Factory 5 FTB", 900),
+            pack_named("FTB Inter Actions", 100),
+        ];
+        let ranked = rank_ftb_packs(&pages, &words("FTB"));
+        assert_eq!(titles(&ranked), ["FTB Inter Actions", "Sky Factory 5 FTB"]);
+        assert_eq!(ranked[0].0, 4);
+        assert_eq!(ranked[1].0, 2);
+    }
+
+    #[test]
+    fn one_word_matches_through_the_name_and_another_through_a_tag() {
+        let ranked = rank_ftb_packs(&three_packs(), &words("Sky  NeoForge"));
+        assert_eq!(titles(&ranked), ["Sky Factory 5"]);
+        assert_eq!(ranked[0].0, 4 + 1);
+    }
+
+    #[test]
+    fn a_word_that_matches_nowhere_leaves_no_pack() {
+        assert!(rank_ftb_packs(&three_packs(), &words("sky zilch")).is_empty());
+        assert!(rank_ftb_packs(&three_packs(), &words("zilch")).is_empty());
+    }
+
+    #[test]
+    fn the_synopsis_and_an_author_match_without_outranking_a_name() {
+        // "direwolf" is in every page's synopsis (the fixture's) and in
+        // one name; the synopsis-only packs go by plays.
+        let ranked = rank_ftb_packs(&three_packs(), &words("direwolf"));
+        assert_eq!(
+            titles(&ranked),
+            [
+                "FTB Presents Direwolf20 1.21",
+                "Sky Factory 5",
+                "FTB Inter Actions"
+            ]
+        );
+        assert_eq!(ranked[0].0, 2);
+        assert_eq!((ranked[1].0, ranked[1].1), (0, 900));
+        assert_eq!((ranked[2].0, ranked[2].1), (0, 100));
+        // Every page's author is "FTB Team": a tag-level match all round.
+        let ranked = rank_ftb_packs(&three_packs(), &words("team"));
+        assert_eq!(
+            titles(&ranked),
+            [
+                "Sky Factory 5",
+                "FTB Presents Direwolf20 1.21",
+                "FTB Inter Actions"
+            ]
+        );
+        assert!(ranked.iter().all(|(score, _, _)| *score == 1));
+    }
+
+    #[test]
+    fn an_empty_query_ranks_every_pack_by_plays() {
+        let ranked = rank_ftb_packs(&three_packs(), &[]);
+        assert_eq!(
+            titles(&ranked),
+            [
+                "Sky Factory 5",
+                "FTB Presents Direwolf20 1.21",
+                "FTB Inter Actions"
+            ]
+        );
+        assert!(ranked.iter().all(|(score, _, _)| *score == 0));
+        // A private page is never a result.
+        let mut pages = three_packs();
+        let mut private = pack_named("FTB Private Pack", 9_000);
+        private["private"] = json!(true);
+        pages.push(private);
+        assert_eq!(rank_ftb_packs(&pages, &words("private")).len(), 0);
+    }
+
+    #[test]
+    fn the_sort_orders_the_listing() {
+        let mut pages = three_packs();
+        // One pack updated a day later than the fixture's date.
+        pages[2]["updated"] = json!(pages[2]["updated"].as_u64().unwrap() + 86_400);
+        let mut items = parse_ftb_packs(&pages);
+
+        items.sort_by(|a, b| ftb_sort_cmp(a, b, FtbSort::Name));
+        assert_eq!(
+            titles_of(&items),
+            [
+                "FTB Inter Actions",
+                "FTB Presents Direwolf20 1.21",
+                "Sky Factory 5"
+            ]
+        );
+        // Every page has the fixture's installs: a tie, broken by name.
+        items.sort_by(|a, b| ftb_sort_cmp(a, b, FtbSort::Installs));
+        assert_eq!(
+            titles_of(&items),
+            [
+                "FTB Inter Actions",
+                "FTB Presents Direwolf20 1.21",
+                "Sky Factory 5"
+            ]
+        );
+        items.sort_by(|a, b| ftb_sort_cmp(a, b, FtbSort::Plays));
+        assert_eq!(
+            titles_of(&items),
+            [
+                "Sky Factory 5",
+                "FTB Presents Direwolf20 1.21",
+                "FTB Inter Actions"
+            ]
+        );
+        items.sort_by(|a, b| ftb_sort_cmp(a, b, FtbSort::Updated));
+        assert_eq!(
+            titles_of(&items),
+            [
+                "FTB Presents Direwolf20 1.21",
+                "FTB Inter Actions",
+                "Sky Factory 5"
+            ]
+        );
+    }
+
+    fn titles_of(items: &[CatalogItem]) -> Vec<&str> {
+        items.iter().map(|item| item.title.as_str()).collect()
+    }
+
+    #[test]
+    fn the_query_splits_into_lowercased_words() {
+        assert_eq!(ftb_words("  Sky   Factory\t5 "), ["sky", "factory", "5"]);
+        assert!(ftb_words(" \n\t ").is_empty());
+    }
+
+    #[test]
+    fn an_index_a_day_old_is_stale() {
+        let hour = 60 * 60 * 1000;
+        let now = 1_800_000_000_000;
+        assert!(!ftb_index_is_stale(now - 23 * hour, now));
+        assert!(ftb_index_is_stale(now - 25 * hour, now));
+        assert!(!ftb_index_is_stale(now, now));
+        // A stamp ahead of the clock (the clock moved back) is not stale.
+        assert!(!ftb_index_is_stale(now + hour, now));
+        assert_eq!(FTB_INDEX_MAX_AGE.as_secs(), 24 * 60 * 60);
     }
 }

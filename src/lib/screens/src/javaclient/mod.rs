@@ -546,6 +546,7 @@ pub struct JavaClientView {
     loading_mr_modpacks: bool,
     loading_cf_mods: bool,
     loading_cf_modpacks: bool,
+    loading_ftb_modpacks: bool,
     loading_mr_shaders: bool,
     loading_cf_shaders: bool,
     loading_mr_resource_packs: bool,
@@ -1159,6 +1160,7 @@ impl JavaClientView {
             loading_mr_modpacks: false,
             loading_cf_mods: false,
             loading_cf_modpacks: false,
+            loading_ftb_modpacks: false,
             loading_mr_shaders: false,
             loading_cf_shaders: false,
             loading_mr_resource_packs: false,
@@ -1569,8 +1571,8 @@ impl JavaClientView {
             }
             (CatalogSource::Modrinth, CatalogKind::DataPack) => self.loading_mr_datapacks,
             (CatalogSource::CurseForge, CatalogKind::DataPack) => self.loading_cf_datapacks,
-            // FTB's index arrives with one job (the Discover part of the
-            // round gives it a flag); until then nothing is loading.
+            (CatalogSource::Ftb, CatalogKind::Modpack) => self.loading_ftb_modpacks,
+            // FTB publishes modpacks only: nothing loads on its other tabs.
             (CatalogSource::Ftb, _) => false,
         }
     }
@@ -1676,6 +1678,10 @@ impl JavaClientView {
                 self.loading_cf_modpacks = false;
                 self.catalog.curseforge_modpacks = items;
             }
+            Ok(FetchOutcome::FtbModpacks(items)) => {
+                self.loading_ftb_modpacks = false;
+                self.catalog.ftb_modpacks = items;
+            }
             Ok(FetchOutcome::ModrinthShaders(items)) => {
                 self.loading_mr_shaders = false;
                 self.catalog.modrinth_shaders = items;
@@ -1720,6 +1726,7 @@ impl JavaClientView {
                     FetchJob::CurseForgeMods => self.loading_cf_mods = false,
                     FetchJob::CurseForgeModpacks => self.loading_cf_modpacks = false,
                     FetchJob::LoaderVersions => self.loading_loaders = false,
+                    FetchJob::FtbModpacks => self.loading_ftb_modpacks = false,
                 }
                 let label = match job {
                     FetchJob::Minecraft => "Minecraft versions",
@@ -1734,6 +1741,7 @@ impl JavaClientView {
                     FetchJob::ModrinthDataPacks => "Modrinth data packs",
                     FetchJob::CurseForgeDataPacks => "CurseForge data packs",
                     FetchJob::LoaderVersions => "Loader versions",
+                    FetchJob::FtbModpacks => "FTB modpacks",
                 };
                 self.fetch_errors.push(format!("{label}: {error}"));
             }
