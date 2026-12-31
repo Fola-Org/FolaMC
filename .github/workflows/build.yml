@@ -452,6 +452,7 @@ jobs:
           # and the VersionID the updater compares.
           FOLAMC_VERSION: ${{ needs.version_identity.outputs.folamc_version }}
           FOLAMC_VERID: ${{ needs.version_identity.outputs.folamc_verid }}
+          BUILD_OFFLINE: ${{ vars.BUILD_OFFLINE }}
 
       - name: Verify the release payload
         shell: pwsh
@@ -577,6 +578,7 @@ jobs:
           # and the VersionID the updater compares.
           FOLAMC_VERSION: ${{ needs.version_identity.outputs.folamc_version }}
           FOLAMC_VERID: ${{ needs.version_identity.outputs.folamc_verid }}
+          BUILD_OFFLINE: ${{ vars.BUILD_OFFLINE }}
 
       - name: Verify the release payload
         shell: pwsh
@@ -703,6 +705,7 @@ jobs:
           # and the VersionID the updater compares.
           FOLAMC_VERSION: ${{ needs.version_identity.outputs.folamc_version }}
           FOLAMC_VERID: ${{ needs.version_identity.outputs.folamc_verid }}
+          BUILD_OFFLINE: ${{ vars.BUILD_OFFLINE }}
 
       - name: Verify the release payload
         # INSTALLER_NAME is the job-level env: this shell's
@@ -829,6 +832,7 @@ jobs:
           # and the VersionID the updater compares.
           FOLAMC_VERSION: ${{ needs.version_identity.outputs.folamc_version }}
           FOLAMC_VERID: ${{ needs.version_identity.outputs.folamc_verid }}
+          BUILD_OFFLINE: ${{ vars.BUILD_OFFLINE }}
 
       - name: Verify the release payload
         # INSTALLER_NAME is the job-level env: this shell's
@@ -953,6 +957,7 @@ jobs:
           # and the VersionID the updater compares.
           FOLAMC_VERSION: ${{ needs.version_identity.outputs.folamc_version }}
           FOLAMC_VERID: ${{ needs.version_identity.outputs.folamc_verid }}
+          BUILD_OFFLINE: ${{ vars.BUILD_OFFLINE }}
 
       - name: Verify the release payload
         # INSTALLER_NAME is the job-level env: this shell's
@@ -1030,6 +1035,7 @@ jobs:
           FOLAMC_VERID: ${{ needs.version_identity.outputs.folamc_verid }}
           FOLAMC_ANDROID_ABIS: ${{ inputs.android_abis }}
           FOLAMC_ANDROID_CLEAN_TARGET: '1'
+          BUILD_OFFLINE: ${{ vars.BUILD_OFFLINE }}
 
       - name: Upload the .apk
         uses: actions/upload-artifact@v4

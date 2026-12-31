@@ -19,4 +19,14 @@ fn main() {
     if let Ok(value) = std::env::var("FOLAMC_VERID") {
         println!("cargo:rustc-env=FOLAMC_VERID={value}");
     }
+
+    // One more variable read through `option_env!` (lib.rs's
+    // `env_switch_on`), under the same rule: unset, or set to anything but
+    // exactly "1", means off. The value is always one of "1" or "0" — never
+    // left out — so turning the variable on or off changes this script's
+    // output and a warm cache rebuilds the crate instead of shipping the
+    // other build.
+    println!("cargo:rerun-if-env-changed=BUILD_OFFLINE");
+    let on = matches!(std::env::var("BUILD_OFFLINE"), Ok(value) if value == "1");
+    println!("cargo:rustc-env=BUILD_OFFLINE={}", u8::from(on));
 }
