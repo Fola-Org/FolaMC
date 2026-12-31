@@ -3894,7 +3894,7 @@ impl JavaClientView {
                     })),
                 );
             let row = if shift != 0.0 {
-                div().mt(px(shift)).child(banner)
+                div().mt(sx(shift)).child(banner)
             } else {
                 div().child(banner)
             };
@@ -4201,10 +4201,10 @@ impl JavaClientView {
             Some(
                 div()
                     .absolute()
-                    .left(px(x - 120.0))
-                    .top(px(y - 28.0))
+                    .left(px(x - f32::from(sx(120.0))))
+                    .top(px(y - f32::from(sx(28.0))))
                     .w(sx(240.0))
-                    .h(px(BANNER_ROW_H))
+                    .h(sx(BANNER_ROW_H))
                     .flex()
                     .flex_row()
                     .items_center()
@@ -4350,8 +4350,8 @@ impl JavaClientView {
         );
         div()
             .absolute()
-            .left(px(x - 98.0))
-            .top(px(y - 44.0))
+            .left(px(x - f32::from(sx(98.0))))
+            .top(px(y - f32::from(sx(44.0))))
             .opacity(opacity.clamp(0.0, 1.0))
             .child(
                 div()
