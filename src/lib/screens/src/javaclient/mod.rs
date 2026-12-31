@@ -61,13 +61,13 @@ mod skin_create;
 mod server_process;
 pub(crate) mod servers;
 mod skins;
-use dialogs::{AddAccountMethod, JavaDialogs};
+use dialogs::{AddAccountMethod, JavaDialogs, RestingBounds};
 use launch::{Launches, LiveGame, ProfileEditor};
 use modpack::{ExportDialog, ModpackJob};
 use modpage::{ModPage, UpdateCheck};
 use rust_content::RustContent;
 use page::PageMotion;
-use rust_job::{JobPhase, RustJob};
+use rust_job::{build_panel_target, JobPhase, RustJob};
 use folamc_ui_kit::scale::sx;
 use settings::SettingsState;
 use skin3d::SkinTexture;
@@ -634,11 +634,17 @@ pub struct JavaClientView {
     /// how many entries the last frame showed (to follow new ones).
     rust_activity_scroll: ScrollHandle,
     rust_activity_seen: usize,
-    /// The job popup's bounds, recorded at paint: its ghost starts here
-    /// when "Continue in background" sinks it into the top bar's pill.
+    /// The Status Menu's resting rectangle, recorded wherever it is laid
+    /// out: the window that carries it into the top bar's pill, and out of
+    /// it again, travels between the pill and this.
     job_dialog_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
-    /// The top-bar pill's bounds, recorded at paint: the ghost lands here.
+    /// The top-bar pill's bounds, recorded at paint: the menu's window lands
+    /// exactly here.
     job_pill_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
+    /// The Status Menu's Show build / Hide build action, recorded at paint:
+    /// the Build Status panel grows out of this rectangle and shrinks back
+    /// into it.
+    job_build_button_bounds: RestingBounds,
     /// What the last frame showed of the console on screen: the line
     /// count it drew. The slow clock compares the console's count against
     /// it and wakes the client for a frame when a line arrived.
@@ -1172,6 +1178,7 @@ impl JavaClientView {
             instances_bg: home_bg::HomeBackground::new(0x5EED_BEEF & 0xFFFF, now),
             job_dialog_bounds: Arc::default(),
             job_pill_bounds: Arc::default(),
+            job_build_button_bounds: Arc::default(),
             console_seen: None,
             // The Home hero + footer land bouncy (M3E expressive damping
             // 0.65): a visible overshoot, not just a settle.
@@ -1885,10 +1892,13 @@ impl JavaClientView {
             animating = true;
         }
         // The Rust job's popup: its travel between the dialog and the top
-        // bar's pill (sinking, rising), and the Build Status panel's reveal.
+        // bar's pill (sinking, rising), and the Build Status panel's travel
+        // out of its button — open only beside a menu at rest, so the two
+        // windows travel together into the pill and the panel comes out
+        // again only once the menu has landed.
         if let Some(job) = self.rust_job.as_mut() {
             let now = now_ms;
-            job.build_panel.set_target(if job.show_build { 1.0 } else { 0.0 }, now);
+            job.build_panel.set_target(build_panel_target(job.show_build, job.phase), now);
             let _ = job.build_panel.sample(now);
             if !job.build_panel.is_settled() {
                 animating = true;
@@ -3912,6 +3922,13 @@ impl Render for JavaClientView {
         } else {
             div().into_any_element()
         };
+        // The Build Status panel is a window of its own, over the menu's
+        // layer and beside the menu itself: shown only while the menu is.
+        let rust_build_status = if shows_rust_job {
+            self.render_rust_build_status(window, cx)
+        } else {
+            div().into_any_element()
+        };
         let profile_editor_dialog = if self.profile_editor.open {
             self.render_profile_editor(window, cx).into_any_element()
         } else {
@@ -4077,9 +4094,7 @@ impl Render for JavaClientView {
             .child(java_picker_dialog)
             .child(launching_dialog)
             .child(rust_job_dialog)
-            // The popup's ghost while it travels between the dialog and
-            // the top bar's pill (above the page, under the notifications).
-            .child(self.render_rust_job_ghost())
+            .child(rust_build_status)
             .child(profile_editor_dialog)
             .children(rust_dialogs)
             .child(update_check_dialog)

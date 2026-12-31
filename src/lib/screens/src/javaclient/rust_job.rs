@@ -455,13 +455,13 @@ impl JobLink {
 /// Where the job's popup is.
 ///
 /// "Continue in background" does not just hide the popup: it *sinks* into
-/// the top bar's pill (a ghost of the popup travels to the pill's bounds on
-/// the spatial spring). A click on the pill *raises* it back: the popup is
-/// mounted at once, at its own place and size, and revealed through a
-/// window that grows from the pill's bounds to the popup's on the bouncy
-/// spring (see `rising_surface`) — one motion, with no late mount and no
-/// second entrance. The popup is mounted while [`JobPhase::Open`] and
-/// while it rises.
+/// the top bar's pill. The popup stays mounted both ways and travels itself,
+/// seen through a window that is the pill at one end and the popup at the
+/// other (see `travelling_menu`): it shrinks into the pill carrying its
+/// content, and a click on the pill grows it back out on the bouncy spring
+/// — one motion each way, with no late mount and no second entrance. The
+/// popup is mounted while it sinks and while it rises as well as while
+/// [`JobPhase::Open`]; only in the pill is it gone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum JobPhase {
     Open,
@@ -490,9 +490,11 @@ pub(super) struct RustJob {
     pub told: bool,
     /// Whether the Build Status panel is asked for beside the Status Menu.
     pub show_build: bool,
-    /// The Build Status panel's reveal: 0 hidden, 1 shown, on the bouncy
-    /// spring — the panel pushes in and out instead of appearing, and
-    /// lands past its resting width before it springs back (the bounce).
+    /// The Build Status panel's travel: 0 in the Show build button, 1 at
+    /// its place beside the Status Menu, on the bouncy spring — the panel
+    /// grows out of the button and shrinks back into it instead of
+    /// appearing, and lands past its resting place before it springs back
+    /// (the bounce). Its target follows [`build_panel_target`].
     pub build_panel: M3Motion,
     /// The link's revision at the last frame: a new one means something
     /// changed and a frame is worth asking for.
@@ -517,9 +519,10 @@ impl RustJob {
         }
     }
 
-    /// The popup is mounted: open, or on its way up out of the pill.
+    /// The popup is mounted: open, and on its way to or from the pill — it
+    /// travels itself both ways, so it is never swapped for a stand-in.
     pub(super) fn dialog_shown(&self) -> bool {
-        matches!(self.phase, JobPhase::Open | JobPhase::Rising)
+        matches!(self.phase, JobPhase::Open | JobPhase::Sinking | JobPhase::Rising)
     }
 
     /// Start the travel to the pill (`to_pill`) or back (`to_dialog`).
@@ -528,7 +531,7 @@ impl RustJob {
         // The spring starts where the popup is: at its own bounds when
         // sinking, at the pill's when rising. The sink is the smooth
         // spatial spring; the rise is the bouncy one, so the window that
-        // reveals the popup grows a touch past the popup and springs back.
+        // carries the popup grows a touch past it and springs back.
         let start = if to_pill { 0.0 } else { 1.0 };
         self.phase_t = if to_pill {
             M3Motion::spatial(start, now_ms)
@@ -557,23 +560,32 @@ impl RustJob {
         }
     }
 
-    /// Whether the popup's ghost is on screen: only while it sinks (while
-    /// it rises, the mounted popup itself is what travels).
-    pub(super) fn ghost_shown(&self) -> bool {
-        self.phase == JobPhase::Sinking
-    }
-
     /// This job has a native/Horizon build step whose output can be shown.
     pub(super) fn involves_build(&self) -> bool {
         self.kind == JobKind::Play || self.link.summary().step == JobStep::Native
     }
 }
 
+/// Where the Build Status panel's spring is headed: at its place beside the
+/// Status Menu only while the player asked for it *and* the menu is at
+/// rest. So a menu that sinks into the pill with the panel open takes the
+/// panel with it — the panel travels back into its button at the same time
+/// — and a menu that rises with the panel still asked for grows the panel
+/// out of its button only once it has landed: never out of a button that is
+/// itself still on its way up.
+pub(super) fn build_panel_target(show_build: bool, phase: JobPhase) -> f32 {
+    if show_build && phase == JobPhase::Open {
+        1.0
+    } else {
+        0.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        step_rows, JobKind, JobLink, JobPhase, JobProgress, JobStep, Question, RustJob,
-        BUILD_LOG_LINES,
+        build_panel_target, step_rows, JobKind, JobLink, JobPhase, JobProgress, JobStep, Question,
+        RustJob, BUILD_LOG_LINES,
     };
     use crate::javaclient::preparing::StepStatus;
     use std::sync::Arc;
@@ -685,30 +697,28 @@ mod tests {
     }
 
     /// The popup's travel: closing a running job sinks it into the top
-    /// bar's pill (a ghost travels there while the popup is unmounted),
-    /// and a click on the pill raises it — the popup is mounted from the
-    /// first frame of the rise, on a bouncy spring that overshoots, and
-    /// no ghost is drawn.
+    /// bar's pill — the popup itself travels, mounted all the way and
+    /// carrying its content — and a click on the pill raises it, mounted
+    /// from the first frame on a bouncy spring that overshoots.
     #[test]
     fn a_closed_popup_sinks_into_the_pill_and_a_click_raises_it() {
         let mut job = RustJob::new(JobKind::Play, "pack", "Pack", 0.0);
-        assert!(job.dialog_shown() && !job.ghost_shown());
+        assert!(job.dialog_shown());
 
         job.travel(true, 0.0);
         assert_eq!(job.phase, JobPhase::Sinking);
-        assert!(!job.dialog_shown() && job.ghost_shown());
+        assert!(job.dialog_shown(), "the popup itself sinks: it stays mounted while it travels");
         let mid = job.phase_t.sample(60.0);
-        assert!(mid > 0.0 && mid < 1.0, "mid-flight the ghost is between the two: {mid}");
+        assert!(mid > 0.0 && mid < 1.0, "mid-flight the popup is between the two: {mid}");
         let mut now = 0.0;
         land(&mut job, &mut now, "the sink never landed");
         assert_eq!(job.phase, JobPhase::Background);
-        assert!(!job.ghost_shown());
+        assert!(!job.dialog_shown(), "in the pill the popup is gone: the pill shows the job");
         assert!(job.running, "the job itself runs on in the pill");
 
         job.travel(false, now);
         assert_eq!(job.phase, JobPhase::Rising);
         assert!(job.dialog_shown(), "the popup is mounted from the first frame of the rise");
-        assert!(!job.ghost_shown());
         // The rise overshoots: the spring travels past its rest (below 0)
         // before it settles, which is the bounce.
         let mut lowest = 1.0f32;
@@ -719,7 +729,62 @@ mod tests {
         assert!(lowest < -0.01, "the rise bounces past its rest: {lowest}");
         land(&mut job, &mut now, "the rise never came home");
         assert_eq!(job.phase, JobPhase::Open);
-        assert!(job.dialog_shown() && !job.ghost_shown());
+        assert!(job.dialog_shown());
+    }
+
+    /// The Build Status panel's target is 1 only beside a menu at rest:
+    /// asked for or not, a menu that is on its way to or from the pill (or
+    /// in it) keeps the panel in its button.
+    #[test]
+    fn the_build_panel_opens_only_beside_a_menu_at_rest() {
+        let every = [JobPhase::Open, JobPhase::Sinking, JobPhase::Background, JobPhase::Rising];
+
+        assert_eq!(build_panel_target(true, JobPhase::Open), 1.0);
+        for phase in every {
+            assert_eq!(build_panel_target(false, phase), 0.0, "not asked for: {phase:?}");
+            if phase != JobPhase::Open {
+                assert_eq!(build_panel_target(true, phase), 0.0, "asked for, but the menu is not at rest: {phase:?}");
+            }
+        }
+    }
+
+    /// The panel follows the rule through a whole round trip on its
+    /// spring. Open beside the menu, it is back in its button by the time
+    /// the menu has landed in the pill; it stays there all through the rise;
+    /// and it comes out again only once the menu is home.
+    #[test]
+    fn the_build_panel_sinks_with_the_menu_and_comes_out_once_it_has_landed() {
+        let mut job = RustJob::new(JobKind::Play, "pack", "Pack", 0.0);
+        job.show_build = true;
+        let mut now = 0.0;
+        let step = |job: &mut RustJob, now: &mut f64, ms: usize| {
+            for _ in 0..ms {
+                *now += 16.0;
+                job.build_panel.set_target(build_panel_target(job.show_build, job.phase), *now);
+                let _ = job.build_panel.sample(*now);
+                job.settle(*now);
+            }
+        };
+        step(&mut job, &mut now, 60);
+        assert!(job.build_panel.value > 0.99, "open beside the menu at rest: {}", job.build_panel.value);
+
+        // The menu sinks with the panel open: both travel at once.
+        job.travel(true, now);
+        step(&mut job, &mut now, 4);
+        let sinking = job.build_panel.value;
+        assert!(sinking < 0.99 && sinking > 0.0, "the panel is on its way in while the menu sinks: {sinking}");
+        step(&mut job, &mut now, 60);
+        assert_eq!(job.phase, JobPhase::Background);
+        assert!(job.build_panel.value.abs() < 0.01, "back in its button: {}", job.build_panel.value);
+
+        // All through the rise the panel stays in its button, though asked for.
+        job.travel(false, now);
+        step(&mut job, &mut now, 8);
+        assert_eq!(job.phase, JobPhase::Rising, "still rising after eight frames");
+        assert!(job.build_panel.value.abs() < 0.01, "the panel waits for the menu to land: {}", job.build_panel.value);
+        step(&mut job, &mut now, 60);
+        assert_eq!(job.phase, JobPhase::Open);
+        assert!(job.build_panel.value > 0.99, "then it grows out of its button: {}", job.build_panel.value);
     }
 
     /// The Build Status panel bounces: shown, its reveal travels past its

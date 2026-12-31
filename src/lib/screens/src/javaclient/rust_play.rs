@@ -516,8 +516,10 @@ impl JavaClientView {
             self.rust_job = None;
         } else if let Some(question) = job.link.question() {
             job.link.answer(&question, false);
-        } else {
-            // Not just hidden: the popup sinks into the top bar's pill.
+        } else if job.phase == JobPhase::Open {
+            // Not just hidden: the popup sinks into the top bar's pill. One
+            // already on its way is left to its travel — sinking it again
+            // would send it back to its own bounds first.
             job.travel(true, now_ms);
         }
         cx.notify();

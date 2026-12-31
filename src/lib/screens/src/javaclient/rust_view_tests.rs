@@ -103,10 +103,10 @@ fn a_hidden_job_comes_back_with_its_question(cx: &mut TestAppContext) {
         view.rust_job = Some(job);
         view.close_rust_job(cx);
         // Closing a running job sinks its popup into the pill: it is on its
-        // way there, no longer mounted, and still running.
+        // way there — still mounted, travelling itself — and still running.
         let job = view.rust_job.as_ref().unwrap();
         assert_eq!(job.phase, JobPhase::Sinking, "it runs on, sinking into the pill");
-        assert!(!job.dialog_shown());
+        assert!(job.dialog_shown(), "the popup itself travels into the pill");
         assert!(job.running);
     });
     let worker = link.clone();
@@ -230,9 +230,11 @@ fn a_popup_rises_out_of_the_pill_mounted_from_the_first_frame(cx: &mut TestAppCo
 /// The suck-out. A click on the pill grows the popup out of the pill's own
 /// rect, and the rise lands where the plain layer puts the popup — the
 /// popup's last travelling bounds are its resting bounds, so the hand-over
-/// has no jump — even when the popup's content changed while it sat in the
-/// pill (here the Build Status panel was asked for). Closing it sinks it
-/// back in.
+/// has no jump — even when the Build Status panel was asked for while the
+/// popup sat in the pill: the popup comes back on its own, at its own
+/// width, and the panel grows out of its button only once the popup has
+/// landed. Closing it sinks it back the same way, the popup itself
+/// travelling into the pill.
 #[gpui_kit::test]
 fn a_click_on_the_pill_sucks_the_popup_out_of_it_and_it_lands_in_place(cx: &mut TestAppContext) {
     let (view, cx) = open_rust(cx);
@@ -246,11 +248,13 @@ fn a_click_on_the_pill_sucks_the_popup_out_of_it_and_it_lands_in_place(cx: &mut 
     }
     let (sunk, pill) = view.read_with(cx, |view, _| {
         assert_eq!(view.rust_job.as_ref().unwrap().phase, JobPhase::Background);
-        (*view.job_dialog_bounds.lock().unwrap(), *view.job_pill_bounds.lock().unwrap())
+        (
+            *view.job_dialog_bounds.lock().unwrap(),
+            *view.job_pill_bounds.lock().unwrap(),
+        )
     });
     let (sunk, pill) = (sunk.expect("the popup was painted"), pill.expect("the pill was painted"));
-    // The Build Status panel is asked for while the popup sits in the pill:
-    // the popup that comes back is wider than the one that sank.
+    // The Build Status panel is asked for while the popup sits in the pill.
     view.update(cx, |view, cx| view.toggle_rust_build(cx));
     for _ in 0..80 {
         draw(cx);
@@ -269,7 +273,14 @@ fn a_click_on_the_pill_sucks_the_popup_out_of_it_and_it_lands_in_place(cx: &mut 
     let target = target.expect("the popup is laid out on the first frame");
     let reveal = cx.debug_bounds("dialog-reveal").expect("the window is on screen from the first frame");
     assert!(u < 0.25, "the first frame is still at the pill: u {u}");
-    assert!(f32::from(target.size.width) > f32::from(sunk.size.width) + 200.0, "the popup came back with its panel: {target:?} against {sunk:?}");
+    assert!(
+        near(target.size.width, sunk.size.width),
+        "the popup comes back on its own width: {target:?} against {sunk:?}"
+    );
+    assert!(
+        cx.debug_bounds("rust-build-status-surface").is_none(),
+        "asked for or not, the panel waits for the popup to land"
+    );
     let at = point(
         pill.origin.x + (target.origin.x - pill.origin.x) * u,
         pill.origin.y + (target.origin.y - pill.origin.y) * u,
@@ -304,22 +315,34 @@ fn a_click_on_the_pill_sucks_the_popup_out_of_it_and_it_lands_in_place(cx: &mut 
             && near(travelling.size.height, resting.size.height),
         "the popup's last travelling bounds {travelling:?} are its resting bounds {resting:?}: no jump"
     );
-    // Closing it again sinks it back: the ghost leaves the popup's bounds.
+    // Closing it again sinks it back: the popup's own window leaves the
+    // popup's bounds for the pill, carrying the popup's content.
     view.update(cx, |view, cx| view.close_rust_job(cx));
     draw(cx);
-    assert!(cx.debug_bounds("dialog-reveal").is_none(), "no window while it sinks");
-    let u = view.read_with(cx, |view, _| view.rust_job.as_ref().unwrap().phase_t.value.clamp(0.0, 1.0));
-    let ghost = cx.debug_bounds("rust-job-ghost").expect("the ghost is on screen from the first frame of the sink");
+    let u = view.read_with(cx, |view, _| {
+        let job = view.rust_job.as_ref().unwrap();
+        assert!(job.dialog_shown(), "the popup stays mounted while it sinks");
+        job.phase_t.value.clamp(0.0, 1.0)
+    });
+    let window = cx.debug_bounds("dialog-reveal").expect("the popup's window is on screen from the first frame of the sink");
+    assert!(
+        near(window.size.width, resting.size.width) && near(window.size.height, resting.size.height),
+        "the window starts as the popup: {window:?} against {resting:?} (u {u})"
+    );
     let at = point(
         resting.origin.x + (pill.origin.x - resting.origin.x) * u,
         resting.origin.y + (pill.origin.y - resting.origin.y) * u,
     );
-    assert!(near(ghost.origin.x, at.x) && near(ghost.origin.y, at.y), "the ghost {ghost:?} leaves the popup (u {u})");
+    assert!(near(window.origin.x, at.x) && near(window.origin.y, at.y), "the window {window:?} leaves the popup (u {u})");
     for _ in 0..80 {
         draw(cx);
         std::thread::sleep(Duration::from_millis(16));
     }
     view.read_with(cx, |view, _| assert_eq!(view.rust_job.as_ref().unwrap().phase, JobPhase::Background));
+    assert!(
+        cx.debug_bounds("dialog-reveal").is_none() && cx.debug_bounds("rust-job-surface").is_none(),
+        "in the pill nothing of the popup is on screen"
+    );
 }
 
 /// The Icon editor grows out of the Create dialog's big icon and shrinks

@@ -2232,6 +2232,28 @@ impl JavaClientView {
         shade: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.dialog_layer_beside(enter_id, surface, close, enter, shade, None, cx)
+    }
+
+    /// [`Self::dialog_layer_over`] for a layer over another of FolaMC's
+    /// dialog layers *which stays in use* — the Build Status panel over the
+    /// Status Menu, two windows the player can both press. `kept` is the
+    /// other dialog's window this frame: a press inside it is left to the
+    /// dialog beneath (this layer neither takes it nor closes on it), and
+    /// this layer's root does not block what lies under it, so the dialog
+    /// beneath keeps its presses and its hover. Without `kept` the layer is
+    /// exactly [`Self::dialog_layer_over`]: it takes every press in the
+    /// window, and nothing under it is reached.
+    pub(super) fn dialog_layer_beside(
+        &self,
+        enter_id: &'static str,
+        surface: impl IntoElement,
+        close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        enter: bool,
+        shade: f32,
+        kept: Option<Bounds<Pixels>>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         // Scrim fade: the fast-effects token, like the kit's overlay fade.
         let fade_token = folamc_ui_kit::xml::motion::EXPRESSIVE_FAST_EFFECTS;
         let fade = gpui_kit::Animation::new(std::time::Duration::from_millis(
@@ -2244,14 +2266,18 @@ impl JavaClientView {
         );
         // The press is the scrim's alone: a layer stacked on another of
         // these layers cancels itself, never the dialog under it (the kit's
-        // scrim stops the press the same way).
+        // scrim stops the press the same way). Except a press on a dialog
+        // the layer keeps: that one is the dialog's own, and is left to it.
         let scrim = div()
             .absolute()
             .size_full()
             .top_0()
             .left_0()
             .bg(color(ColorRole::SCRIM).opacity(0.32 * shade.clamp(0.0, 1.0)))
-            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                if kept.is_some_and(|kept| kept.contains(&ev.position)) {
+                    return;
+                }
                 cx.stop_propagation();
                 close(this, cx);
             }));
@@ -2274,7 +2300,11 @@ impl JavaClientView {
             .flex()
             .items_center()
             .justify_center()
-            .occlude()
+            // An occluding root ends every hit test under it, the kept
+            // dialog's own window included, so a layer that keeps that
+            // dialog usable goes without one. What lies under the dialog
+            // beneath is still blocked: by that dialog's own layer.
+            .when(kept.is_none(), |el| el.occlude())
             .with_animation(
                 SharedString::from(format!("{enter_id}-fade").leak()),
                 fade,

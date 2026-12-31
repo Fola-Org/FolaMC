@@ -1,10 +1,14 @@
 //! The popup of a Rust job: the steps with Cancel, a question, or what went
-//! wrong with Retry. While a build-capable job is running, its Status Menu can
-//! sit beside a live Build Status panel with the builder's own output.
+//! wrong with Retry — the Status Menu — and, in a window of its own beside
+//! it, the Build Status panel with the launcher's journal and the builder's
+//! own output.
 
 use crate::scale::sx;
-use super::rust_job::{step_rows_at, ActivityKind, JobKind, JobPhase, JobProgress, JobStep, Question, RustJob};
-use super::preparing::{reveal_between, stops_presses};
+use super::dialogs::{bounds_recorder, RestingBounds};
+use super::preparing::{container_transform, stops_presses, window_at, Travel};
+use super::rust_job::{
+    build_panel_target, step_rows_at, ActivityKind, JobKind, JobPhase, JobProgress, JobStep, Question, RustJob,
+};
 use super::*;
 use gpui_kit::component::scroll::ScrollableElement;
 
@@ -12,16 +16,26 @@ use gpui_kit::component::scroll::ScrollableElement;
 /// How close the log's scroll position must be to the bottom to keep
 /// following new lines (GPUI's scroll offset is negative going down).
 const BUILD_LOG_FOLLOW_SLACK: Pixels = px(24.0);
-/// Width of each panel in the side-by-side build view.
+/// Width of the Build Status panel.
 const SPLIT_PANEL_WIDTH: f32 = 440.0;
-/// How far the Build Status panel travels as it pushes in from the right.
-const BUILD_PANEL_TRAVEL: f32 = 48.0;
 /// How many build log lines the panel lays out; the newest ones.
 const BUILD_LOG_SHOWN: usize = 100;
 /// The Build Status panel is taller than the Status Menu beside it.
 const BUILD_PANEL_HEIGHT: f32 = 520.0;
+/// The air between the Build Status panel and the Status Menu, beside it or
+/// under it.
+const BUILD_PANEL_GAP: f32 = 18.0;
+/// The closest the Build Status panel comes to the window's edge.
+const BUILD_PANEL_MARGIN: f32 = 16.0;
+/// The Status Menu's width.
+const MENU_WIDTH: f32 = 480.0;
 
 impl JavaClientView {
+    /// The Status Menu, on its own. At rest it is the plain layer's; on its
+    /// way to or from the top bar's pill it is drawn through the travelling
+    /// window (`travelling_menu`), scrim and all. The Build Status panel is
+    /// a window of its own (`render_rust_build_status`): the menu only says
+    /// where it rests and which button it comes out of.
     pub(super) fn render_rust_job_dialog(
         &mut self,
         window: &mut Window,
@@ -38,32 +52,34 @@ impl JavaClientView {
         };
         let is_running = job.running;
         let is_cancelling = job.link.is_cancelled();
-        // On its way up out of the pill the popup is revealed through a
-        // window that grows from the pill's bounds (see `rising_surface`).
-        let rising = job.phase == JobPhase::Rising;
-        // The panel is asked for (`show_build`) and reveals on the bouncy
-        // spring: while the spring is between its ends the panel is on its
-        // way in or out, so it stays mounted until it has fully left. The
-        // spring's raw value places the panel — it travels past its resting
-        // width as it lands (the bounce) and a touch past closed on its way
-        // out — and only its fade is held between 0 and 1.
-        let build_t = job.build_panel.value;
-        let build_fade = build_t.clamp(0.0, 1.0);
         let show_build = job.show_build;
-        let panel_mounted = show_build || build_t > 0.01;
+        let phase = job.phase;
+        // Where the menu is on its way between the pill and its own place,
+        // read off the phase's spring: 0 at the pill, 1 at the menu. It is
+        // the same number both ways, so the sink is the rise run backwards.
+        let travel = 1.0 - job.phase_t.value;
         let view = cx.entity().downgrade();
-        // Where the popup is: its ghost starts from these bounds when the
-        // popup sinks into the top bar's pill.
+        // Closing the menu means something only at rest. While it travels, a
+        // press on the scrim (or on its Close) would send it back to the
+        // start of its travel, or answer "no" to a question that is still
+        // on its way up.
+        let close = |this: &mut JavaClientView, cx: &mut Context<JavaClientView>| {
+            if this.rust_job.as_ref().is_some_and(|job| job.phase == JobPhase::Open) {
+                this.close_rust_job(cx);
+            }
+        };
         let dialog_bounds = Arc::clone(&self.job_dialog_bounds);
+        let build_button_bounds = Arc::clone(&self.job_build_button_bounds);
+        let viewport = window.viewport_size();
         let mut dialog = MaterialDialog::new("rust-job-dialog")
             .size(DialogSize::Medium)
-            .width(if panel_mounted { SPLIT_PANEL_WIDTH } else { 480.0 })
+            .width(MENU_WIDTH)
             .headline(headline)
             .close_button("Close")
             .content(dialog_content(body))
             .dismiss_on_scrim(!is_running)
             .on_dismiss(move |_, cx| {
-                let _ = view.update(cx, |this, cx| this.close_rust_job(cx));
+                let _ = view.update(cx, |this, cx| close(this, cx));
             });
         dialog = match question {
             Some(question) => dialog
@@ -82,46 +98,45 @@ impl JavaClientView {
                 // The Build Status panel is for every job: its journal says
                 // what the launcher did, and the builder's output joins it
                 // when the job builds.
-                dialog = dialog.action(text_action(
+                dialog.action(build_action(
                     "rust-job-build",
                     if show_build { "Hide build" } else { "Show build" },
+                    build_button_bounds,
                     cx,
-                    Self::toggle_rust_build,
-                ));
-                dialog
-                    // Sinks the popup into the top bar's pill; the job itself
-                    // keeps running there.
-                    .action(text_action(
-                        "rust-job-background",
-                        if job.kind == JobKind::Prepare {
-                            "Download in background"
-                        } else {
-                            "Continue in background"
-                        },
-                        cx,
-                        Self::close_rust_job,
-                    ))
-                    .action(text_action(
-                        "rust-job-cancel",
-                        if is_cancelling { "Cancelling…" } else { "Cancel" },
-                        cx,
-                        |this, cx| {
-                            if let Some(job) = &this.rust_job {
-                                job.link.cancel();
-                            }
-                            cx.notify();
-                        },
-                    ))
+                ))
+                // Sinks the menu into the top bar's pill, carrying its
+                // content; the job itself keeps running there.
+                .action(text_action(
+                    "rust-job-background",
+                    if job.kind == JobKind::Prepare {
+                        "Download in background"
+                    } else {
+                        "Continue in background"
+                    },
+                    cx,
+                    Self::close_rust_job,
+                ))
+                .action(text_action(
+                    "rust-job-cancel",
+                    if is_cancelling { "Cancelling…" } else { "Cancel" },
+                    cx,
+                    |this, cx| {
+                        if let Some(job) = &this.rust_job {
+                            job.link.cancel();
+                        }
+                        cx.notify();
+                    },
+                ))
             }
             None => {
                 // A job that stopped keeps its panel if it was open: the
                 // journal is how the player reads what went wrong.
                 if show_build {
-                    dialog = dialog.action(text_action(
+                    dialog = dialog.action(build_action(
                         "rust-job-build",
                         "Hide build",
+                        build_button_bounds,
                         cx,
-                        Self::toggle_rust_build,
                     ));
                 }
                 dialog
@@ -134,106 +149,95 @@ impl JavaClientView {
                     )
             }
         };
-        let surface = if panel_mounted {
-            // The Build Status panel pushes in from the right: its width
-            // grows on the spring (the Status Menu is pushed left by the
-            // same amount), its content slides the last stretch, and it
-            // fades up — never a one-frame appear.
-            let panel = div()
-                .w(px((SPLIT_PANEL_WIDTH * build_t).max(0.0)))
-                .overflow_hidden()
-                .opacity(build_fade)
-                .ml(px((18.0 * build_t).max(0.0)))
-                .child(
-                    div()
-                        .w(px(SPLIT_PANEL_WIDTH))
-                        .ml(px(BUILD_PANEL_TRAVEL * (1.0 - build_t)))
-                        .child(self.build_status_panel()),
-                );
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .child(dialog)
-                .child(panel)
-                .into_any_element()
-        } else {
-            dialog.into_any_element()
-        };
-        // The wrapper is exactly the surface's size, so the canvas inside
-        // records the popup's bounds at its own place: the sinking ghost
-        // starts from them, and the rising window grows towards them. It
-        // records whenever the popup itself is mounted — open, or rising,
-        // where the popup sits exactly where the plain layer puts it (see
-        // `reveal_between`) — and never while the ghost travels. So the
-        // window grows towards the popup as it is now, even when its
-        // content changed while it sat in the pill (a question, the Build
-        // Status panel), and the hand-over has no jump.
+        // The wrapper is exactly the menu's size, so the canvas inside
+        // measures it — and records where the menu *rests*, which is another
+        // thing: the plain layer centres the menu, so its resting rectangle
+        // follows from its size alone. The canvas must not record where the
+        // menu was laid out this frame, because on its way the window
+        // carries it at an offset, and a rectangle recorded mid-flight would
+        // become the next frame's target — the window would drift towards
+        // the pill and the hand-over would jump. Measuring on every frame
+        // the menu is mounted keeps the target true to the menu as it is
+        // now: one whose content changed while it sat in the pill (a
+        // question) comes back towards the place it will really land.
         let tracked = div()
             .relative()
             .debug_selector(|| "rust-job-surface".into())
-            .child(surface)
+            .child(dialog)
             .child(canvas(
                 move |bounds, _, _| {
                     *dialog_bounds.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        Some(bounds);
+                        Some(centred(bounds.size, viewport));
                 },
                 |_, _, _, _| {},
             )
             .absolute()
             .inset_0());
         let tracked: AnyElement = tracked.into_any_element();
-        // The layer's own entrance stays out of the reveal (the reveal is
-        // the motion).
-        let surface = if rising {
-            self.rising_surface(tracked, window.viewport_size())
+        // The layer's own entrance stays out of the travel (the travel is
+        // the motion), and the scrim travels with the window: full under
+        // the menu at rest, gone when the window is the pill.
+        let (surface, enter, shade) = if matches!(phase, JobPhase::Sinking | JobPhase::Rising) {
+            (self.travelling_menu(tracked, travel), false, travel.clamp(0.0, 1.0))
         } else {
-            tracked
+            (tracked, true, 1.0)
         };
-        self.dialog_layer_with("rust-job-dialog", surface, Self::close_rust_job, !rising, cx)
+        self.dialog_layer_over("rust-job-dialog", surface, close, enter, shade, cx)
     }
 
-    /// The popup on its way out of the pill. The popup is laid out once,
-    /// at its own place and size; what travels is the window it is seen
-    /// through, which grows from the pill's bounds to the popup's on the
-    /// bouncy spring (its corners rounding from the pill's to the
-    /// popup's), carrying the popup's surface colour and edge. The popup's
-    /// content fades in over the last stretch of the travel, so the window
-    /// reads as the pill unfolding into the popup, not as a dialog sliding
-    /// down from the top bar. When the spring settles the window is the
-    /// popup's own bounds and the plain layer takes over without a seam.
-    fn rising_surface(&self, popup: AnyElement, viewport: Size<Pixels>) -> AnyElement {
-        let Some(job) = self.rust_job.as_ref() else {
-            return stops_presses(div()).child(popup).into_any_element();
-        };
-        let (dialog, pill) = match (
-            self.job_dialog_bounds.lock().ok().and_then(|b| *b),
-            self.job_pill_bounds.lock().ok().and_then(|b| *b),
-        ) {
-            (Some(dialog), Some(pill)) => (dialog, pill),
-            // Never drawn at its own bounds in this session: nothing to
-            // grow towards; the popup is simply there (a plain surface, so
+    /// The two ends of the Status Menu's travel: the top bar's pill, and
+    /// the menu's own resting rectangle. Neither is known before it has
+    /// been laid out once.
+    fn menu_travel(&self) -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
+        let menu = self.job_dialog_bounds.lock().ok().and_then(|b| *b)?;
+        let pill = self.job_pill_bounds.lock().ok().and_then(|b| *b)?;
+        Some((pill, menu))
+    }
+
+    /// The Status Menu on its way between the pill and its own place, drawn
+    /// through the window that is the pill at `u = 0` — its bounds, its
+    /// corner, its colour — and the menu at `u = 1`, carrying the menu's
+    /// content: the part nearest the pill shows first, the content fades
+    /// out over the last third of the way into the pill and in over the
+    /// first third of the way out. So the menu is never swapped for a blank
+    /// stand-in, and neither hand-over has a seam: the pill's window takes
+    /// over from the pill, and the plain layer takes over from a window
+    /// that is already the menu. The pill's corner is scaled with the UI;
+    /// the kit dialog's is a fixed 28 px.
+    fn travelling_menu(&self, menu: AnyElement, u: f32) -> AnyElement {
+        match self.menu_travel() {
+            Some((pill, menu_bounds)) => container_transform(
+                Travel::new(pill, menu_bounds, f32::from(sx(18.0)), 28.0, menu)
+                    .at(u)
+                    .ink(color(ColorRole::SECONDARY_CONTAINER), color(ColorRole::SURFACE_CONTAINER_HIGH)),
+            ),
+            // Never laid out at either end in this session: nothing to
+            // travel between; the menu is simply there (a plain surface, so
             // it stops its own presses).
-            _ => return stops_presses(div()).child(popup).into_any_element(),
-        };
-        // The spring's raw value, turned into the travel (0 at the pill, 1
-        // at the popup): it goes past 1 as it lands (the bounce), and the
-        // window grows a touch past the popup then. The pill's corner is
-        // scaled with the UI; the kit dialog's is a fixed 28 px.
-        let u = 1.0 - job.phase_t.value;
-        reveal_between(
-            pill,
-            dialog,
-            u,
-            viewport,
-            f32::from(sx(18.0)),
-            28.0,
-            stops_presses(div()).child(popup).into_any_element(),
-        )
+            None => stops_presses(div()).child(menu).into_any_element(),
+        }
     }
 
-    /// Toggle the right-hand Build Status panel for the active job. The
-    /// panel's spring (`build_panel`) follows this target in the tick.
+    /// The Status Menu's window this frame: what the player sees of the
+    /// menu, at rest or on its way.
+    fn menu_window(&self) -> Option<Bounds<Pixels>> {
+        let (pill, menu) = self.menu_travel()?;
+        let Some(job) = self.rust_job.as_ref() else {
+            return Some(menu);
+        };
+        if !matches!(job.phase, JobPhase::Sinking | JobPhase::Rising) {
+            return Some(menu);
+        }
+        let rect = window_at(pill, menu, f32::from(sx(18.0)), 28.0, 1.0 - job.phase_t.value);
+        Some(Bounds {
+            origin: point(px(rect.x), px(rect.y)),
+            size: size(px(rect.w), px(rect.h)),
+        })
+    }
+
+    /// Show or hide the Build Status panel for the active job. The panel's
+    /// spring (`build_panel`) follows the result in the tick — beside a
+    /// menu at rest, that is (`build_panel_target`).
     pub(super) fn toggle_rust_build(&mut self, cx: &mut Context<Self>) {
         let opened = self
             .rust_job
@@ -252,68 +256,94 @@ impl JavaClientView {
         cx.notify();
     }
 
-    /// The popup's ghost while it sinks into the top bar's pill: a surface
-    /// that moves, shrinks and rounds from the popup's bounds to the
-    /// pill's on the spatial spring. It keeps the popup's colour until the
-    /// last stretch, then fades into the pill; the scrim fades with it.
-    /// (On the way back up the mounted popup itself travels — see
-    /// `rising_surface`.)
-    pub(super) fn render_rust_job_ghost(&self) -> AnyElement {
-        let empty = || div().into_any_element();
-        let Some(job) = self.rust_job.as_ref().filter(|job| job.ghost_shown()) else {
-            return empty();
-        };
-        let (dialog, pill) = match (
-            self.job_dialog_bounds.lock().ok().and_then(|b| *b),
-            self.job_pill_bounds.lock().ok().and_then(|b| *b),
-        ) {
-            (Some(dialog), Some(pill)) => (dialog, pill),
-            _ => return empty(),
-        };
-        let u = job.phase_t.value.clamp(0.0, 1.0);
-        let between = |a: f32, b: f32| a + (b - a) * u;
-        let x = between(f32::from(dialog.origin.x), f32::from(pill.origin.x));
-        let y = between(f32::from(dialog.origin.y), f32::from(pill.origin.y));
-        let w = between(f32::from(dialog.size.width), f32::from(pill.size.width));
-        let h = between(f32::from(dialog.size.height), f32::from(pill.size.height));
-        // The popup's 28 px corners become the pill's (18 px at the UI's
-        // scale).
-        let radius = between(28.0f32, f32::from(sx(18.0)));
-        // Sinking: solid until the last stretch, then into the pill.
-        let (opacity, scrim) = (1.0 - ((u - 0.65) / 0.35).clamp(0.0, 1.0), 1.0 - u);
-        div()
-            .absolute()
-            .inset_0()
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .bg(color(ColorRole::SCRIM).opacity(0.32 * scrim)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(px(x))
-                    .top(px(y))
-                    .w(px(w))
-                    .h(px(h))
-                    .debug_selector(|| "rust-job-ghost".into())
-                    .rounded(px(radius))
-                    .bg(color(ColorRole::SURFACE_CONTAINER_HIGH))
-                    .border_1()
-                    .border_color(color(ColorRole::OUTLINE_VARIANT))
-                    .opacity(opacity),
-            )
-            .into_any_element()
+    /// Close the Build Status panel: it shrinks back into the Show build
+    /// button. The Status Menu stays as it is.
+    pub(super) fn close_rust_build(&mut self, cx: &mut Context<Self>) {
+        if let Some(job) = self.rust_job.as_mut() {
+            job.show_build = false;
+        }
+        cx.notify();
     }
 
-    /// The Material 3 card beside the Status Menu: the live status line,
-    /// then the journal — everything the launcher did for this job, each
-    /// line stamped with the seconds since the job began — and under it
-    /// the builder's own stdout/stderr in a scrollable monospace log when
-    /// the job builds. Both lists follow their newest lines unless the
-    /// player scrolled up to read earlier ones.
-    fn build_status_panel(&mut self) -> AnyElement {
+    /// The Build Status panel in a window of its own, grown out of the Show
+    /// build button and shrunk back into it on the bouncy spring (raw
+    /// value, so it lands past its resting place and springs back). It is
+    /// mounted while it is on its way — in or out — and from the frame the
+    /// menu comes to rest with the panel asked for, which is when it starts
+    /// out of the button. Asked for while the menu is still travelling, it
+    /// is not mounted at all: a window at the spring's zero would sit on the
+    /// button as a blank pill over its label. The panel rests beside the
+    /// Status Menu (`build_panel_rest`). Its layer sits over the menu's and
+    /// leaves the menu its presses (`dialog_layer_beside`): two windows,
+    /// both in use. A press anywhere else closes the panel alone — the menu
+    /// beneath it stays.
+    pub(super) fn render_rust_build_status(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let empty = || div().into_any_element();
+        let Some(job) = self
+            .rust_job
+            .as_ref()
+            .filter(|job| job.build_panel.value > 0.01 || build_panel_target(job.show_build, job.phase) == 1.0)
+        else {
+            return empty();
+        };
+        let u = job.build_panel.value;
+        let viewport = window.viewport_size();
+        let panel_size = size(px(SPLIT_PANEL_WIDTH), px(BUILD_PANEL_HEIGHT));
+        // Where the panel rests follows the rule every frame, from the menu
+        // as it rests now: a window resized or a menu that grew while the
+        // panel was open moves its resting place with them. (A rectangle
+        // recorded from the panel's own last frame at rest would not: at
+        // rest the window is that rectangle, so it would record itself
+        // forever and the panel would stay put while the menu moved.)
+        // Before the menu was ever laid out there is no rule to apply, and
+        // the panel waits in the middle of the window.
+        let rest = self
+            .job_dialog_bounds
+            .lock()
+            .ok()
+            .and_then(|b| *b)
+            .map_or_else(|| centred(panel_size, viewport), |menu| build_panel_rest(menu, panel_size, viewport));
+        // The menu's window this frame: the layer above it must let the
+        // menu keep its presses.
+        let kept = self.menu_window();
+        let panel = div()
+            .relative()
+            .debug_selector(|| "rust-build-status-surface".into())
+            .child(self.build_status_panel(cx))
+            .into_any_element();
+        let Some(button) = self.job_build_button_bounds.lock().ok().and_then(|b| *b) else {
+            // The button was never laid out (the panel is asked for before
+            // the menu's first frame): nothing to grow out of, so the panel
+            // is simply at its place.
+            let surface = stops_presses(div())
+                .absolute()
+                .left(rest.origin.x)
+                .top(rest.origin.y)
+                .w(rest.size.width)
+                .h(rest.size.height)
+                .child(panel);
+            return self.dialog_layer_beside("rust-build-status", surface, Self::close_rust_build, false, 0.0, kept, cx);
+        };
+        // The button's corner is the hover pill's, scaled with the UI; the
+        // panel's is the card's own.
+        let surface = container_transform(
+            Travel::new(button, rest, f32::from(sx(20.0)), f32::from(sx(28.0)), panel).at(u),
+        );
+        self.dialog_layer_beside("rust-build-status", surface, Self::close_rust_build, false, 0.0, kept, cx)
+    }
+
+    /// The Material 3 card that is the Build Status panel: its title with
+    /// Copy, Fullscreen and Close; then the live status line; then the
+    /// journal — everything the launcher did for this job, each line
+    /// stamped with the seconds since the job began — and under it the
+    /// builder's own stdout/stderr in a scrollable monospace log when the
+    /// job builds. Both lists follow their newest lines unless the player
+    /// scrolled up to read earlier ones.
+    fn build_status_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let (lines, count, journal, builds, status, status_role) = {
             let Some(job) = self.rust_job.as_ref() else {
                 return div().into_any_element();
@@ -448,6 +478,53 @@ impl JavaClientView {
                                 m3_type(div(), TypeRole::TitleMedium)
                                     .text_color(color(ColorRole::ON_SURFACE))
                                     .child("Build Status"),
+                            )
+                            .child(div().flex_1())
+                            // The whole builder output, not only the lines
+                            // on screen: a copy is for a bug report.
+                            .child(
+                                IconButton::new(
+                                    "rust-job-build-copy",
+                                    button_icon("content_copy"),
+                                    "Copy the builder output",
+                                )
+                                .button_size(ButtonSize::Small)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let output = this
+                                        .rust_job
+                                        .as_ref()
+                                        .map(|job| {
+                                            job.link
+                                                .progress()
+                                                .lines
+                                                .iter()
+                                                .map(String::as_str)
+                                                .collect::<Vec<_>>()
+                                                .join("\n")
+                                        })
+                                        .unwrap_or_default();
+                                    cx.write_to_clipboard(ClipboardItem::new_string(output));
+                                })),
+                            )
+                            // The fullscreen build log is not built yet;
+                            // until it is, the button only answers its press.
+                            .child(
+                                IconButton::new(
+                                    "rust-job-build-fullscreen",
+                                    button_icon("fullscreen"),
+                                    "Show the build log fullscreen",
+                                )
+                                .button_size(ButtonSize::Small)
+                                .on_click(cx.listener(|_, _, _, cx| cx.notify())),
+                            )
+                            .child(
+                                IconButton::new(
+                                    "rust-job-build-close",
+                                    button_icon("close"),
+                                    "Close the Build Status",
+                                )
+                                .button_size(ButtonSize::Small)
+                                .on_click(cx.listener(|this, _, _, cx| this.close_rust_build(cx))),
                             ),
                     )
                     .child(
@@ -531,6 +608,135 @@ fn text_action(
             .child(label)
             .on_click(cx.listener(move |this, _, _, cx| action(this, cx))),
     )
+}
+
+/// The Show build / Hide build action, with the rectangle the Build Status
+/// panel grows out of and shrinks back into recorded into `bounds`. The
+/// wrapper is exactly the action's size (it is one item of the dialog's
+/// actions row), so the canvas inside records the button's own rectangle
+/// wherever the menu is laid out.
+fn build_action(
+    id: &'static str,
+    label: &'static str,
+    bounds: RestingBounds,
+    cx: &mut Context<JavaClientView>,
+) -> impl IntoElement {
+    div()
+        .relative()
+        .child(text_action(id, label, cx, JavaClientView::toggle_rust_build))
+        .child(bounds_recorder(bounds))
+}
+
+/// Where a surface of `size` rests when the plain layer centres it in the
+/// window.
+fn centred(size: Size<Pixels>, viewport: Size<Pixels>) -> Bounds<Pixels> {
+    let origin = point(
+        px((f32::from(viewport.width) - f32::from(size.width)) / 2.0),
+        px((f32::from(viewport.height) - f32::from(size.height)) / 2.0),
+    );
+    Bounds { origin, size }
+}
+
+/// Where the Build Status panel rests, given the Status Menu's `menu`: as
+/// near the menu as its own size allows. Beside it first — a gap to the
+/// menu's right, centred on the menu's middle — when the window is wide
+/// enough; under it otherwise, centred on the menu with the same gap, when
+/// the window is tall enough; over the menu's middle when there is room for
+/// neither. Whatever comes of that is then held `BUILD_PANEL_MARGIN` inside
+/// the window, so the panel's Close is always reachable.
+pub(super) fn build_panel_rest(
+    menu: Bounds<Pixels>,
+    panel: Size<Pixels>,
+    viewport: Size<Pixels>,
+) -> Bounds<Pixels> {
+    let (w, h) = (f32::from(panel.width), f32::from(panel.height));
+    let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));
+    let middle = menu.center();
+    let beside = point(f32::from(menu.right()) + BUILD_PANEL_GAP, f32::from(middle.y) - h / 2.0);
+    let below = point(f32::from(middle.x) - w / 2.0, f32::from(menu.bottom()) + BUILD_PANEL_GAP);
+    let over = point(f32::from(middle.x) - w / 2.0, f32::from(middle.y) - h / 2.0);
+    let origin = if beside.x + w <= vw - BUILD_PANEL_MARGIN {
+        beside
+    } else if below.y + h <= vh - BUILD_PANEL_MARGIN {
+        below
+    } else {
+        over
+    };
+    // A panel wider or taller than the window minus its margins is held to
+    // the margin on its start side, and runs off the far side.
+    let x = origin.x.clamp(BUILD_PANEL_MARGIN, (vw - BUILD_PANEL_MARGIN - w).max(BUILD_PANEL_MARGIN));
+    let y = origin.y.clamp(BUILD_PANEL_MARGIN, (vh - BUILD_PANEL_MARGIN - h).max(BUILD_PANEL_MARGIN));
+    Bounds { origin: point(px(x), px(y)), size: panel }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        build_panel_rest, centred, BUILD_PANEL_GAP, BUILD_PANEL_HEIGHT, BUILD_PANEL_MARGIN,
+        SPLIT_PANEL_WIDTH,
+    };
+    use gpui_kit::{point, px, size, Bounds, Pixels};
+
+    fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+        Bounds { origin: point(px(x), px(y)), size: size(px(w), px(h)) }
+    }
+
+    fn near(a: Pixels, b: f32) -> bool {
+        (f32::from(a) - b).abs() <= 0.01
+    }
+
+    #[test]
+    fn the_centred_rest_is_the_middle_of_the_window() {
+        let rest = centred(size(px(480.0), px(300.0)), size(px(1100.0), px(720.0)));
+        assert!(near(rest.origin.x, 310.0) && near(rest.origin.y, 210.0), "{rest:?}");
+    }
+
+    /// Room on the right: the panel sits beside the menu, a gap from its
+    /// edge, centred on the menu's middle.
+    #[test]
+    fn the_panel_rests_beside_the_menu_when_the_right_is_free() {
+        let menu = rect(560.0, 250.0, 480.0, 300.0);
+        let rest = build_panel_rest(menu, size(px(SPLIT_PANEL_WIDTH), px(BUILD_PANEL_HEIGHT)), size(px(1600.0), px(800.0)));
+        assert!(near(rest.origin.x, 1040.0 + BUILD_PANEL_GAP) && near(rest.origin.y, 400.0 - BUILD_PANEL_HEIGHT / 2.0), "{rest:?}");
+        assert_eq!(rest.size, size(px(SPLIT_PANEL_WIDTH), px(BUILD_PANEL_HEIGHT)));
+    }
+
+    /// The panel's right edge would leave the window: it drops under the
+    /// menu instead, centred on it, a gap below it.
+    #[test]
+    fn the_panel_drops_under_the_menu_when_the_right_is_taken() {
+        let menu = rect(310.0, 150.0, 480.0, 300.0);
+        let rest = build_panel_rest(menu, size(px(SPLIT_PANEL_WIDTH), px(BUILD_PANEL_HEIGHT)), size(px(1100.0), px(1200.0)));
+        assert!(near(rest.origin.x, 550.0 - SPLIT_PANEL_WIDTH / 2.0) && near(rest.origin.y, 450.0 + BUILD_PANEL_GAP), "{rest:?}");
+    }
+
+    /// Under the menu it would leave the window too: the panel takes the
+    /// middle of the menu, over it.
+    #[test]
+    fn the_panel_takes_the_menu_s_middle_when_neither_side_has_room() {
+        let menu = rect(310.0, 210.0, 480.0, 300.0);
+        let rest = build_panel_rest(menu, size(px(SPLIT_PANEL_WIDTH), px(BUILD_PANEL_HEIGHT)), size(px(1100.0), px(720.0)));
+        assert!(near(rest.origin.x, 550.0 - SPLIT_PANEL_WIDTH / 2.0) && near(rest.origin.y, 360.0 - BUILD_PANEL_HEIGHT / 2.0), "{rest:?}");
+    }
+
+    /// Beside the menu but off the window's top or bottom edge, the panel
+    /// is held inside by the margin; a window shorter than the panel holds
+    /// it at the top margin and lets it run off the bottom.
+    #[test]
+    fn the_panel_is_held_inside_the_window() {
+        let panel = size(px(SPLIT_PANEL_WIDTH), px(BUILD_PANEL_HEIGHT));
+        let menu = rect(560.0, 40.0, 480.0, 200.0);
+        let rest = build_panel_rest(menu, panel, size(px(1600.0), px(600.0)));
+        assert!(near(rest.origin.y, BUILD_PANEL_MARGIN), "a menu high in the window: {rest:?}");
+        let rest = build_panel_rest(rect(560.0, 360.0, 480.0, 200.0), panel, size(px(1600.0), px(600.0)));
+        assert!(near(rest.origin.y, 600.0 - BUILD_PANEL_MARGIN - BUILD_PANEL_HEIGHT), "a menu low in the window: {rest:?}");
+        let rest = build_panel_rest(menu, panel, size(px(1600.0), px(400.0)));
+        assert!(near(rest.origin.y, BUILD_PANEL_MARGIN), "shorter than the panel: {rest:?}");
+        // Under the menu, a menu so far right that the panel centred on it
+        // would leave the window: held by the margin on that side.
+        let rest = build_panel_rest(rect(700.0, 40.0, 480.0, 200.0), panel, size(px(1100.0), px(1200.0)));
+        assert!(near(rest.origin.x, 1100.0 - BUILD_PANEL_MARGIN - SPLIT_PANEL_WIDTH), "{rest:?}");
+    }
 }
 
 fn job_title(job: &RustJob) -> String {
