@@ -123,27 +123,40 @@ pub(super) use folamc_ui_kit::gui::progress::m3e_circular_indicator;
 /// tile slides the details page in from the right, going back slides the
 /// list in from the left, both on the emphasized spatial token with a
 /// soft overshoot — before this the swap was a hard cut.
-pub(super) fn nav_transition(id: &'static str, child: impl IntoElement, dir: f32) -> AnyElement {
+///
+/// `enter` says whether the entrance plays at all. It belongs to a
+/// navigation; the launcher mounting again after a page had it unmounted
+/// (Settings on its way out from over it) is not one, and the pane is then
+/// simply there. A wrapper mounted later would play from its start — gpui
+/// keeps an animation's state only while its wrapper is in the tree — so
+/// the pane stays unwrapped until the next navigation (`nav_enter`).
+pub(super) fn nav_transition(
+    id: &'static str,
+    child: impl IntoElement,
+    dir: f32,
+    enter: bool,
+) -> AnyElement {
+    // Fill the center pane: the pane is a flex row whose child used to
+    // shrink-wrap to its content's max-content width (the header's
+    // ~830px), so the instance page and the Instances tab both stopped
+    // at ~62% of the window with a dead gap to the right of the header
+    // buttons (picture 2) and the group banners (picture 3). Growing to
+    // fill makes every w_full child inside — header, tab shelf, group
+    // banners, console card — span the full window width.
+    let pane = div().flex_1().min_w_0();
+    if !enter {
+        return pane.child(child).into_any_element();
+    }
     let anim = gpui_kit::Animation::new(std::time::Duration::from_millis(320)).with_easing(
         folamc_ui_kit::xml::motion::easing(folamc_ui_kit::xml::motion::EXPRESSIVE_DEFAULT_SPATIAL),
     );
-    div()
-        // Fill the center pane: the pane is a flex row whose child used to
-        // shrink-wrap to its content's max-content width (the header's
-        // ~830px), so the instance page and the Instances tab both stopped
-        // at ~62% of the window with a dead gap to the right of the header
-        // buttons (picture 2) and the group banners (picture 3). Growing to
-        // fill makes every w_full child inside — header, tab shelf, group
-        // banners, console card — span the full window width.
-        .flex_1()
-        .min_w_0()
-        .with_animation(id, anim, move |el, d| {
-            // Unclamped d: the slide overshoots ~2px past its rest point
-            // and settles — a little life instead of a linear stop.
-            el.opacity(d.clamp(0.0, 1.0)).ml(sx(dir * 24.0 * (1.0 - d)))
-        })
-        .child(child)
-        .into_any_element()
+    pane.with_animation(id, anim, move |el, d| {
+        // Unclamped d: the slide overshoots ~2px past its rest point
+        // and settles — a little life instead of a linear stop.
+        el.opacity(d.clamp(0.0, 1.0)).ml(sx(dir * 24.0 * (1.0 - d)))
+    })
+    .child(child)
+    .into_any_element()
 }
 
 pub(super) fn dialog_content(content: impl IntoElement) -> impl IntoElement {
@@ -528,11 +541,30 @@ const DEFAULT_SORT_IDX: usize = 1;
 /// `discover_view` row count per page; 0 means unlimited (see VIEW_OPTIONS).
 const DEFAULT_VIEW_COUNT: usize = 30;
 
+/// What the launcher's center pane shows: the tab, and whether its
+/// instance or its server is open. A change from the last frame is a
+/// navigation, and rides the pane's entrance (`nav_transition`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct NavShown {
+    tab: usize,
+    instance: bool,
+    server: bool,
+}
+
 pub struct JavaClientView {
     parent: RootNav,
     start_time: Instant,
 
     selected_nav: usize,
+    /// Whether the center pane plays its entrance (`nav_transition`) the
+    /// next time it is built. Set by a navigation (`NavShown` changed),
+    /// cleared when the launcher mounts again after a page had it
+    /// unmounted: the pane under a page on its way out is simply there
+    /// instead of fading in a second time.
+    nav_enter: bool,
+    /// What the center pane showed when it was last built, or `None` while
+    /// a page keeps the launcher unmounted.
+    nav_shown: Option<NavShown>,
     /// Which dropdown/menu popup is currently open (by popup element id).
     open_menu: Option<&'static str>,
 
@@ -1159,6 +1191,14 @@ impl JavaClientView {
             start_time: Instant::now(),
             // Behavior: the persisted landing page (Home by default).
             selected_nav: landing_nav,
+            // The landing pane plays its entrance on the view's first frame,
+            // as a navigation to it would.
+            nav_enter: true,
+            nav_shown: Some(NavShown {
+                tab: landing_nav,
+                instance: false,
+                server: false,
+            }),
             open_menu: None,
             discover_source: CatalogSource::Modrinth,
             discover_tab: 0,
@@ -4043,13 +4083,45 @@ impl Render for JavaClientView {
         // button and every dropdown menu used to stay mounted under the
         // page, and pointer events fell through to them. When they close,
         // the launcher UI mounts right back.
-        let chrome_destroyed = self.settings.motion.open
-            // A Discover project's popup is not a page: the launcher stays
-            // mounted under it — the popup travels out of the Install button
-            // on screen, and the layer's scrim keeps the launcher from
-            // taking clicks. The Update popup floats the same way.
-            || self.dialogs.version_picker_open
+        let settings_up = self.settings.motion.open;
+        // The version picker and the fullscreen console take the window whole.
+        let fullscreen_page = self.dialogs.version_picker_open
             || (self.console_fullscreen && self.open_instance.is_some());
+        // A page has the window: the launcher page's own layers — its
+        // overlays (context menus, group dialogs, drag ghosts) and the
+        // gallery viewer — stay away until it has gone, Settings' exit
+        // included: they paint above a page and would land on top of it.
+        // (A Discover project's popup and the Update popup are not pages:
+        // the launcher stays mounted under those.)
+        let page_up = settings_up || fullscreen_page;
+        // The launcher chrome itself waits only while Settings comes in
+        // and sits: on its way out (`closing`) the launcher is already
+        // mounted under the page, so the page slides off the launcher
+        // itself and not off a blank surface that the launcher then pops
+        // into — the page takes every click until it has gone
+        // (`page::frame` occludes).
+        let chrome_destroyed =
+            (settings_up && !self.settings.motion.closing) || fullscreen_page;
+        // The center pane's entrance belongs to a navigation — the tab, its
+        // open instance or its open server changing — and not to the
+        // launcher mounting again after a page had it unmounted: the pane
+        // is then simply there (see `nav_transition`).
+        if chrome_destroyed {
+            self.nav_shown = None;
+        } else {
+            let shown = NavShown {
+                tab: self.selected_nav,
+                instance: self.open_instance.is_some(),
+                server: self.open_server.is_some(),
+            };
+            if self.nav_shown.is_some_and(|last| last != shown) {
+                self.nav_enter = true;
+            } else if self.nav_shown.is_none() {
+                self.nav_enter = false;
+            }
+            self.nav_shown = Some(shown);
+        }
+        let nav_enter = self.nav_enter;
         let (topbar, rail, center): (AnyElement, AnyElement, AnyElement) = if chrome_destroyed {
             (
                 div().into_any_element(),
@@ -4077,12 +4149,14 @@ impl Render for JavaClientView {
                                 "java-details-nav",
                                 self.render_instance_details(now_ms, cx),
                                 1.0,
+                                nav_enter,
                             )
                         } else {
                             nav_transition(
                                 "java-instances-nav",
                                 self.render_instances_tab(now_ms, cx),
                                 -1.0,
+                                nav_enter,
                             )
                         }
                     }
@@ -4095,12 +4169,14 @@ impl Render for JavaClientView {
                                 "java-server-host-nav",
                                 self.render_server_host_view(now_ms, window, cx),
                                 1.0,
+                                nav_enter,
                             )
                         } else {
                             nav_transition(
                                 "java-servers-nav",
                                 self.render_servers_tab(now_ms, window, cx),
                                 -1.0,
+                                nav_enter,
                             )
                         }
                     }
@@ -4198,7 +4274,7 @@ impl Render for JavaClientView {
         } else {
             div().into_any_element()
         };
-        let gallery_viewer = if self.selected_nav == gallery::GALLERY_NAV && !chrome_destroyed {
+        let gallery_viewer = if self.selected_nav == gallery::GALLERY_NAV && !page_up {
             self.gallery
                 .update(cx, |gallery, cx| gallery.render_viewer(window, cx))
         } else {
@@ -4207,7 +4283,7 @@ impl Render for JavaClientView {
         // Decided here, not in the key listener: a dialog's own Escape has
         // already closed it by the time the key reaches the root.
         let gallery_has_escape = self.selected_nav == gallery::GALLERY_NAV
-            && !chrome_destroyed
+            && !page_up
             && !self.dialogs.create_open
             && !self.dialogs.import_open
             && !self.dialogs.icon_editor_shown()
@@ -4504,7 +4580,7 @@ impl Render for JavaClientView {
             .child(modpack_job_dialog)
             .child(export_dialog)
             .child(skin_create_dialog)
-            .child(if chrome_destroyed {
+            .child(if page_up {
                 // The overlays belong to the launcher page (context menus,
                 // group dialogs, drag ghosts) — destroyed with it.
                 div().into_any_element()

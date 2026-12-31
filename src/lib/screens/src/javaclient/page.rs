@@ -1,14 +1,16 @@
 //! Pages that take the whole window over from the launcher.
 //!
 //! The Settings page set the rule, and the Update page follows it: while
-//! the page is up, the launcher beneath it is **unmounted**. Covered is not
-//! enough — anything left mounted behind an overlay still takes clicks and
-//! scrolls (the "Create instance was still clickable inside Settings" bug).
-//! A page slides in from the right on the emphasized spatial spring as it
-//! opens and back out as it closes, and the launcher mounts again once the
-//! exit has played. A Discover project is not one of these any more: it is
-//! a popup that travels out of its Install button, over the launcher
-//! (`modpage`).
+//! the page is coming in or is up, the launcher beneath it is **unmounted**.
+//! Covered is not enough — anything left mounted behind an overlay still
+//! takes clicks and scrolls (the "Create instance was still clickable inside
+//! Settings" bug). Once Back is pressed the launcher mounts again under the
+//! page, so the page slides off the launcher itself and not off a blank
+//! surface; the frame takes every click until the page has gone. A page
+//! slides in from the right on the emphasized spatial spring as it
+//! opens and back out as it closes. A Discover project is not one of these
+//! any more: it is a popup that travels out of its Install button, over the
+//! launcher (`modpage`).
 //!
 //! [`PageMotion`] holds where one page is on that way; [`back_arrow`] and
 //! [`frame`] give the pages one look: the top row with its back arrow, the
@@ -117,6 +119,10 @@ pub(super) fn back_arrow(
 
 /// A page's frame: its top row and body on the page's own surface, sliding
 /// in from the right and back out (`at` is [`PageMotion::at`]).
+///
+/// The frame takes every click and scroll that lands on it: on its way out
+/// the launcher is already mounted underneath, and nothing of it may be
+/// pressed or scrolled through the page while the page is still on screen.
 pub(super) fn frame(
     at: f32,
     top: impl IntoElement,
@@ -136,6 +142,7 @@ pub(super) fn frame(
         )
     .absolute()
     .inset_0()
+    .occlude()
     // Shared axis: the page slides in from the right and fades up as it
     // opens, and slides back out to the right as it closes — the same
     // spring drives `at` both ways.

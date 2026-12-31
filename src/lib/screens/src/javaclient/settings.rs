@@ -2931,8 +2931,13 @@ impl JavaClientView {
         };
 
         // The smooth-scroll pane (gliding wheel) replaces the old raw
-        // overflow scroll container; same styles, same children.
-        smooth_scroll_list("java-settings-content")
+        // overflow scroll container; same styles, same children. The id
+        // carries the section: the handle is keyed by it, so every section
+        // keeps its own scroll place, and Settings does not reopen a
+        // section at the offset another one was left at.
+        smooth_scroll_list(SharedString::from(format!(
+            "java-settings-content-{section}"
+        )))
             .flex_1()
             .min_w_0()
             .h_full()
@@ -2959,15 +2964,18 @@ impl JavaClientView {
                     .gap(rem(14.0))
                     .child(
                         // Video 3: the title fades in and rises ~10px when
-                        // the section changes. The element id carries the
-                        // section number, so the one-shot animation replays
-                        // on every switch (a stable id would only play once).
+                        // the section changes. The animation's own id
+                        // carries the section number — gpui keys a
+                        // one-shot by its wrapper's id, not by the element
+                        // inside it — so it replays on every switch.
                         div()
                             .id(SharedString::from(format!(
                                 "java-settings-title-{section}"
                             )))
                             .with_animation(
-                                "java-settings-title",
+                                SharedString::from(format!(
+                                    "java-settings-title-{section}"
+                                )),
                                 settings_title_anim,
                                 move |el, delta| {
                                     let t = delta.clamp(0.0, 1.0);
@@ -2983,7 +2991,7 @@ impl JavaClientView {
                         // Video 3: the body rises in behind the title on the
                         // bouncy spring (the kit's `empty_state` idiom: a
                         // stretched run plus a delay gate). Replays per
-                        // section through the id, like the title.
+                        // section through the animation's id, like the title.
                         div()
                             .w_full()
                             .flex_shrink_0()
@@ -2991,7 +2999,9 @@ impl JavaClientView {
                                 "java-settings-body-{section}"
                             )))
                             .with_animation(
-                                "java-settings-body",
+                                SharedString::from(format!(
+                                    "java-settings-body-{section}"
+                                )),
                                 settings_body_anim,
                                 move |el, delta| {
                                     // Held at rest until the delay gate opens.
