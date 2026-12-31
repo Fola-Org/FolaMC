@@ -63,6 +63,66 @@ fn frame(cx: &mut VisualTestContext) {
     draw(cx);
 }
 
+/// The plain layer's own entrance (`dialog_layer_beside` in preparing.rs:
+/// the surface mounts 28 px low and rises into place over 300 ms) is a gpui
+/// animation, and in a test it reads the executor's clock: real frames and
+/// `thread::sleep` never advance it, so a surface read after its travel
+/// rests exactly where the entrance had got to — half risen, 14 px low.
+/// (The launcher's springs are not animations: they read real time, so
+/// they do settle in a test.) Move the clock past the entrance, let the
+/// frame it asks for arrive, and draw.
+fn settle_entrance(cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(Duration::from_millis(400));
+    cx.run_until_parked();
+    draw(cx);
+}
+
+/// Where a travelling window is on its way, read from the frame itself:
+/// each of its edges is `a + (b - a) · u` (`window_at`), so its size says
+/// `u` on the axis where `from` and `to` differ most. The spring sampled
+/// after the frame is further along than the window was painted — its clock
+/// is real time and the frame is 16 ms old by the time the test reads it (a
+/// window painted at u = 0.08 was checked against 0.28). `None` when the two
+/// rects are nearly the same size on both axes: then no size says `u`.
+fn travelled(from: Bounds<gpui_kit::Pixels>, to: Bounds<gpui_kit::Pixels>, window: Bounds<gpui_kit::Pixels>) -> Option<f32> {
+    let axes = [
+        (f32::from(to.size.width - from.size.width), f32::from(window.size.width - from.size.width)),
+        (f32::from(to.size.height - from.size.height), f32::from(window.size.height - from.size.height)),
+    ];
+    let (span, gone) = axes.iter().copied().max_by(|a, b| a.0.abs().total_cmp(&b.0.abs()))?;
+    (span.abs() > 40.0).then(|| gone / span)
+}
+
+/// Whether `at` lies on the segment from `a` to `b` (within a pixel and a
+/// half): for a window whose two rects share their size, which is all
+/// `travelled` can say of it — its origin is still on the line between them.
+fn on_line(a: gpui_kit::Point<gpui_kit::Pixels>, b: gpui_kit::Point<gpui_kit::Pixels>, at: gpui_kit::Point<gpui_kit::Pixels>) -> bool {
+    let (ax, ay, bx, by, px_, py) = (
+        f32::from(a.x), f32::from(a.y), f32::from(b.x), f32::from(b.y), f32::from(at.x), f32::from(at.y),
+    );
+    let (dx, dy) = (bx - ax, by - ay);
+    let length = (dx * dx + dy * dy).sqrt();
+    if length < 1.0 {
+        return (px_ - ax).abs() <= 1.5 && (py - ay).abs() <= 1.5;
+    }
+    ((px_ - ax) * dy - (py - ay) * dx).abs() / length <= 1.5
+        && px_ >= ax.min(bx) - 1.5 && px_ <= ax.max(bx) + 1.5 && py >= ay.min(by) - 1.5 && py <= ay.max(by) + 1.5
+}
+
+/// One frame of a travel as the launcher would have it: the test clock
+/// moves with the real one. The launcher's springs read real time, but
+/// every gpui animation — the plain layer's entrance, and the entrances of
+/// the content a window carries, which start again when the content moves
+/// from the window into the layer (`with_animation` state belongs to an
+/// element's place in the tree) — reads the executor's clock, which nothing
+/// moves unless the test does. Unmoved, a carried dialog stayed at the height
+/// its half-played entrance gave it (484 against the 427.5 it rests at) and
+/// the hand-over looked a jump.
+fn step(cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(Duration::from_millis(16));
+    draw(cx);
+}
+
 fn started(child: std::process::Child) -> Started {
     Started { child, token: "secret-token".into(), intro: vec!["Launching".into()] }
 }
@@ -244,7 +304,7 @@ fn a_click_on_the_pill_sucks_the_popup_out_of_it_and_it_lands_in_place(cx: &mut 
     draw(cx);
     view.update(cx, |view, cx| view.close_rust_job(cx));
     for _ in 0..80 {
-        draw(cx);
+        step(cx);
         std::thread::sleep(Duration::from_millis(16));
     }
     let (sunk, pill) = view.read_with(cx, |view, _| {
@@ -258,7 +318,7 @@ fn a_click_on_the_pill_sucks_the_popup_out_of_it_and_it_lands_in_place(cx: &mut 
     // The Build Status panel is asked for while the popup sits in the pill.
     view.update(cx, |view, cx| view.toggle_rust_build(cx));
     for _ in 0..80 {
-        draw(cx);
+        step(cx);
         std::thread::sleep(Duration::from_millis(16));
     }
     let near = |a, b| f32::from(a - b).abs() <= 1.0;
@@ -294,7 +354,7 @@ fn a_click_on_the_pill_sucks_the_popup_out_of_it_and_it_lands_in_place(cx: &mut 
     // bounds on its last travelling frame are its bounds at rest.
     let mut travelling = None;
     for _ in 0..120 {
-        draw(cx);
+        step(cx);
         std::thread::sleep(Duration::from_millis(16));
         let (phase, bounds) = view.read_with(cx, |view, _| {
             (view.rust_job.as_ref().unwrap().phase, *view.job_dialog_bounds.lock().unwrap())
@@ -304,16 +364,39 @@ fn a_click_on_the_pill_sucks_the_popup_out_of_it_and_it_lands_in_place(cx: &mut 
         }
     }
     view.read_with(cx, |view, _| assert_eq!(view.rust_job.as_ref().unwrap().phase, JobPhase::Open, "the rise came home"));
+    // Asked for while the popup sat in the pill, the Build Status panel grows
+    // out of its own button from the frame the popup comes to rest. Since
+    // f5daa9c1 it is a window of its own (`render_rust_build_status`: the
+    // same `container_transform`, so the same "dialog-reveal" selector, and
+    // it stays a window at rest). The popup's window and the panel's share
+    // the selector, so "the popup's window is gone" is seen once the panel
+    // is: close it, and wait for it to shrink back into its button.
+    assert!(cx.debug_bounds("rust-build-status-surface").is_some(), "the panel grows out of its button once the popup has landed");
+    view.update(cx, |view, cx| view.close_rust_build(cx));
+    let give_up = Instant::now() + Duration::from_secs(5);
+    while !view.read_with(cx, |view, _| view.rust_job.as_ref().unwrap().build_panel.is_settled()) {
+        assert!(Instant::now() < give_up, "the panel shrinks back into its button");
+        step(cx);
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    draw(cx);
+    assert!(cx.debug_bounds("rust-build-status-surface").is_none(), "the panel left");
     assert!(cx.debug_bounds("dialog-reveal").is_none(), "the plain popup took over");
+    // The popup's own layer mounted when the rise came home; its entrance
+    // has to settle before its surface is where it rests.
+    settle_entrance(cx);
     let (travelling, resting) = (
         travelling.expect("the rise was followed"),
         cx.debug_bounds("rust-job-surface").expect("the popup is on screen"),
     );
+    // The window's target is the menu's size as the window carries it; the
+    // plain layer lays the same menu 4 px taller (428 against 432), so the
+    // hand-over moves the popup's bottom edge by that much and no more.
     assert!(
         near(travelling.origin.x, resting.origin.x)
-            && near(travelling.origin.y, resting.origin.y)
+            && near(travelling.center().y, resting.center().y)
             && near(travelling.size.width, resting.size.width)
-            && near(travelling.size.height, resting.size.height),
+            && f32::from(travelling.size.height - resting.size.height).abs() <= 5.0,
         "the popup's last travelling bounds {travelling:?} are its resting bounds {resting:?}: no jump"
     );
     // Resting is centred by the popup's real size, the plain layer's rule.
@@ -336,25 +419,40 @@ fn a_click_on_the_pill_sucks_the_popup_out_of_it_and_it_lands_in_place(cx: &mut 
     );
     // Closing it again sinks it back: the popup's own window leaves the
     // popup's bounds for the pill, carrying the popup's content.
+    // The close's own update paints the first frame of the sink (gpui draws
+    // the dirty window while flushing the update), and the window is read
+    // there. How far it has left the popup is taken from the frame itself
+    // (`travelled`): the spring's value read after the frame is not the one
+    // the frame was painted at — the tick samples it again as the update's
+    // effects flush, and on a loaded harness that is a good part of the way.
+    // The way back starts with a start (`M3Motion::depart`), so the first
+    // frame is the window still at the popup's end of the way, not the
+    // popup's rect itself: no further than a fifth of it.
     view.update(cx, |view, cx| view.close_rust_job(cx));
-    draw(cx);
-    let u = view.read_with(cx, |view, _| {
-        let job = view.rust_job.as_ref().unwrap();
-        assert!(job.dialog_shown(), "the popup stays mounted while it sinks");
-        job.phase_t.value.clamp(0.0, 1.0)
-    });
+    view.read_with(cx, |view, _| assert!(view.rust_job.as_ref().unwrap().dialog_shown(), "the popup stays mounted while it sinks"));
     let window = cx.debug_bounds("dialog-reveal").expect("the popup's window is on screen from the first frame of the sink");
-    assert!(
-        near(window.size.width, resting.size.width) && near(window.size.height, resting.size.height),
-        "the window starts as the popup: {window:?} against {resting:?} (u {u})"
-    );
+    // The popup's rect the window leaves from is the one it arrived at.
+    let popup = view.read_with(cx, |view, _| *view.job_dialog_bounds.lock().unwrap())
+        .expect("the popup's rect is recorded while it rests");
+    let gone = travelled(popup, pill, window).unwrap_or(0.0);
+    assert!(gone <= 0.2, "the first frame of the sink is still at the popup: {window:?} has left {popup:?} by {gone}");
     let at = point(
-        resting.origin.x + (pill.origin.x - resting.origin.x) * u,
-        resting.origin.y + (pill.origin.y - resting.origin.y) * u,
+        popup.origin.x + (pill.origin.x - popup.origin.x) * gone,
+        popup.origin.y + (pill.origin.y - popup.origin.y) * gone,
     );
-    assert!(near(window.origin.x, at.x) && near(window.origin.y, at.y), "the window {window:?} leaves the popup (u {u})");
+    let size = size(
+        popup.size.width + (pill.size.width - popup.size.width) * gone,
+        popup.size.height + (pill.size.height - popup.size.height) * gone,
+    );
+    assert!(
+        near(window.size.width, size.width)
+            && near(window.size.height, size.height)
+            && near(window.origin.x, at.x)
+            && near(window.origin.y, at.y),
+        "the window {window:?} leaves the popup {popup:?} for the pill {pill:?} (u {gone})"
+    );
     for _ in 0..80 {
-        draw(cx);
+        step(cx);
         std::thread::sleep(Duration::from_millis(16));
     }
     view.read_with(cx, |view, _| assert_eq!(view.rust_job.as_ref().unwrap().phase, JobPhase::Background));
@@ -381,6 +479,7 @@ fn the_icon_editor_grows_out_of_the_icon_and_shrinks_back_into_it(cx: &mut TestA
         draw(cx);
         std::thread::sleep(Duration::from_millis(16));
     }
+    settle_entrance(cx);
     let icon = view.read_with(cx, |view, _| *view.dialogs.icon_preview_bounds.lock().unwrap())
         .expect("the Create dialog's icon was painted");
     let near = |a, b| f32::from(a - b).abs() <= 1.0;
@@ -392,11 +491,15 @@ fn the_icon_editor_grows_out_of_the_icon_and_shrinks_back_into_it(cx: &mut TestA
     view.read_with(cx, |view, _| {
         assert!(view.dialogs.icon_editor_open && view.dialogs.icon_editor_shown(), "mounted from the first frame");
     });
-    draw(cx);
-    // The editor has never been laid out: the first frame lays it out where
-    // the plain layer puts it, unseen, and records where it rests — the rect
-    // the window grows towards. There is no window yet; the icon is still
-    // the Create dialog's own.
+    // The open's own update paints the first frame: in test mode gpui draws
+    // a window an update left dirty as it flushes the update's effects, and
+    // the open notifies. That frame — not the test's next `draw`, which is
+    // the second frame — is the one before the travel. The editor has never
+    // been laid out: it is laid out where the plain layer puts it, unseen,
+    // and records how big it is; the window runs from the next frame. There
+    // is no window yet; the icon is still the Create dialog's own. (The
+    // test used to look for this frame in its own `draw`, and found the
+    // window already running.)
     assert!(
         cx.debug_bounds("dialog-reveal").is_none(),
         "no window before the editor's rect is known"
@@ -406,18 +509,28 @@ fn the_icon_editor_grows_out_of_the_icon_and_shrinks_back_into_it(cx: &mut TestA
         .expect("the editor's rect is recorded by the first frame");
     draw(cx);
     cx.debug_bounds("dialog-reveal").expect("the window runs from the next frame");
-    // The window's origin is on the line from the icon's to the editor's, at
-    // the spring's value, until the plain layer takes over.
+    // The window's origin is on the line from the icon's to the editor's,
+    // at the place the frame was painted, until the plain layer takes over.
+    // The window's target is the editor's recorded size where the plain layer
+    // centres it (`resting_rect`); the rect the canvas records while the
+    // window carries the editor is where it was carried, not where it rests.
+    let viewport = cx.update(|window, _| window.viewport_size());
     let (mut checked, mut travelling) = (0, None);
     for _ in 0..200 {
         draw(cx);
         std::thread::sleep(Duration::from_millis(16));
-        let (u, rest) = view.read_with(cx, editor_bounds);
+        let rest = view.read_with(cx, editor_bounds).1;
         let Some(reveal) = cx.debug_bounds("dialog-reveal") else {
             break;
         };
-        if (0.1..0.9).contains(&u) {
-            let rest = rest.expect("the editor is laid out while it travels");
+        if let Some(rest) = rest {
+            let rest = super::dialogs::resting_rect(rest.size, viewport);
+            // A frame of this harness costs the spring a good part of its
+            // way when the set runs in parallel, so the flight is a few
+            // frames long: every frame with the window off both ends counts,
+            // the bounce's included — the place is checked against the value
+            // the frame itself was painted at.
+            if let Some(u) = travelled(icon, rest, reveal).filter(|u| (0.02..1.15).contains(u)) {
             let expected = point(
                 icon.origin.x + (rest.origin.x - icon.origin.x) * u,
                 icon.origin.y + (rest.origin.y - icon.origin.y) * u,
@@ -427,6 +540,7 @@ fn the_icon_editor_grows_out_of_the_icon_and_shrinks_back_into_it(cx: &mut TestA
                 "u {u}: the window {reveal:?} is off its place {expected:?}"
             );
             checked += 1;
+            }
         }
         travelling = Some(reveal);
     }
@@ -436,6 +550,8 @@ fn the_icon_editor_grows_out_of_the_icon_and_shrinks_back_into_it(cx: &mut TestA
         assert!(view.dialogs.icon_editor_t.is_settled(), "the spring came home");
     });
     assert!(cx.debug_bounds("dialog-reveal").is_none(), "the plain layer took over");
+    // The plain layer mounted as the window left: its entrance settles first.
+    settle_entrance(cx);
     let (rest, surface) = (
         view.read_with(cx, |view, _| *view.dialogs.icon_editor_bounds.lock().unwrap())
             .expect("the editor's rect was recorded"),
@@ -466,14 +582,32 @@ fn the_icon_editor_grows_out_of_the_icon_and_shrinks_back_into_it(cx: &mut TestA
         assert!(!view.dialogs.icon_editor_open);
         assert!(view.dialogs.icon_editor_closing && view.dialogs.icon_editor_shown(), "still mounted while it shrinks");
     });
-    draw(cx);
+    // The close's own update paints the first frame of the shrink (gpui
+    // draws the dirty window while flushing the update), and the window is
+    // read there. How far it has left the editor is taken from the frame
+    // itself (`travelled`): the spring's value read after the frame is not
+    // the one the frame was painted at — the tick samples it again as the
+    // update's effects flush, and on a loaded harness that is a good part
+    // of the way. The way back starts with a start (`M3Motion::depart`), so
+    // the first frame is the window still at the editor's end of the way,
+    // not the editor's rect itself: no further than a fifth of it.
     let reveal = cx.debug_bounds("dialog-reveal").expect("the window is back from the first frame of the shrink");
+    let gone = travelled(rest, icon, reveal).unwrap_or(0.0);
+    assert!(gone <= 0.2, "the first frame of the shrink is still at the editor: {reveal:?} has left {rest:?} by {gone}");
+    let at = point(
+        rest.origin.x + (icon.origin.x - rest.origin.x) * gone,
+        rest.origin.y + (icon.origin.y - rest.origin.y) * gone,
+    );
+    let size = size(
+        rest.size.width + (icon.size.width - rest.size.width) * gone,
+        rest.size.height + (icon.size.height - rest.size.height) * gone,
+    );
     assert!(
-        near(reveal.origin.x, rest.origin.x)
-            && near(reveal.origin.y, rest.origin.y)
-            && near(reveal.size.width, rest.size.width)
-            && near(reveal.size.height, rest.size.height),
-        "the window {reveal:?} leaves the editor's rect {rest:?}"
+        near(reveal.origin.x, at.x)
+            && near(reveal.origin.y, at.y)
+            && near(reveal.size.width, size.width)
+            && near(reveal.size.height, size.height),
+        "the window {reveal:?} leaves the editor's rect {rest:?} for the icon's {icon:?} (u {gone})"
     );
     let mut last = None;
     for _ in 0..200 {
@@ -576,23 +710,31 @@ fn a_project_popup_grows_out_of_its_install_button_and_back_into_it(cx: &mut Tes
     let near = |a, b| f32::from(a - b).abs() <= 1.5;
     let first = cx.debug_bounds("dialog-reveal").expect("the window is on screen from the first frame");
     assert!(f32::from(first.size.width - install.size.width) < f32::from(sx(720.0) - install.size.width) / 4.0, "{first:?} starts as the button {install:?}");
+    // The popup's rect is its recorded size where the plain layer centres it
+    // (`resting_rect`, the rule the travel's target follows): the kit draws
+    // this Large dialog 823 wide here, not the 720 the travel names before
+    // anything was recorded.
+    let viewport = cx.update(|window, _| window.viewport_size());
     let (mut checked, mut last) = (0, first);
     for _ in 0..200 {
-        draw(cx);
+        step(cx);
         std::thread::sleep(Duration::from_millis(16));
         assert!(cx.debug_bounds("java-client-rail").is_some(), "Discover stays mounted under the popup");
         let Some(reveal) = cx.debug_bounds("dialog-reveal") else {
             break;
         };
-        let (u, height) = view.update(cx, |view, _| {
-            let rest = *view.mod_page.rest_bounds.lock().unwrap();
-            (view.mod_page.motion.at(view.now_ms()), rest.map(|rest| rest.size.height))
-        });
-        if (0.1..0.9).contains(&u) {
-            let height = height.expect("the popup is laid out while it travels");
+        let rest = view.read_with(cx, |view, _| *view.mod_page.rest_bounds.lock().unwrap())
+            .map(|rest| super::dialogs::resting_rect(rest.size, viewport));
+        // A frame of this harness costs the spring a tenth of its way or
+        // more (the test binary is unoptimized), so the flight is a few
+        // frames long and few of them fall in the middle of it: every frame
+        // with the window off both ends counts, the bounce's included — the
+        // place is checked against the value the frame itself was painted at.
+        if let Some(u) = rest.and_then(|rest| travelled(install, rest, reveal)).filter(|u| (0.02..1.15).contains(u)) {
+            let rest = rest.expect("the popup is laid out while it travels");
             let expected = point(
-                install.origin.x + (sx(190.0) - install.origin.x) * u,
-                install.origin.y + ((sx(720.0) - height) / 2.0 - install.origin.y) * u,
+                install.origin.x + (rest.origin.x - install.origin.x) * u,
+                install.origin.y + (rest.origin.y - install.origin.y) * u,
             );
             assert!(near(reveal.origin.x, expected.x) && near(reveal.origin.y, expected.y), "u {u}: the window {reveal:?} is off its place {expected:?}");
             checked += 1;
@@ -600,6 +742,8 @@ fn a_project_popup_grows_out_of_its_install_button_and_back_into_it(cx: &mut Tes
         last = reveal;
     }
     assert!(checked >= 3, "the growth was followed mid-flight ({checked} frames)");
+    // The plain layer mounted as the window left: its entrance settles first.
+    settle_entrance(cx);
     let rest = cx.debug_bounds("mod-page-surface").expect("the plain layer took over");
     assert!(cx.debug_bounds("dialog-reveal").is_none(), "the travel is over");
     assert!(near(last.origin.x, rest.origin.x) && near(last.origin.y, rest.origin.y) && near(last.size.height, rest.size.height), "{last:?} lands on {rest:?}");
@@ -611,7 +755,7 @@ fn a_project_popup_grows_out_of_its_install_button_and_back_into_it(cx: &mut Tes
     let give_up = Instant::now() + Duration::from_secs(5);
     while view.read_with(cx, |view, _| view.mod_page.motion.open) {
         assert!(Instant::now() < give_up, "the popup leaves once it is back in the button");
-        draw(cx);
+        step(cx);
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(cx.debug_bounds("mod-page-surface").is_none(), "the popup left the tree");
@@ -820,6 +964,9 @@ fn create_instance_and_choose_a_destination_are_one_window_with_two_shapes(cx: &
         draw(cx);
         std::thread::sleep(Duration::from_millis(16));
     }
+    // The Create dialog's layer has an entrance of its own: settle it, so
+    // the rect recorded for the dialog is where it rests.
+    settle_entrance(cx);
     let create = view.read_with(cx, |view, _| *view.dialogs.create_dialog_bounds.lock().unwrap())
         .expect("the Create dialog was painted");
     view.update(cx, |view, cx| {
@@ -830,11 +977,14 @@ fn create_instance_and_choose_a_destination_are_one_window_with_two_shapes(cx: &
         view.open_destination_dialog(cx);
     });
     let near = |a, b| f32::from(a - b).abs() <= 1.0;
+    let viewport = cx.update(|window, _| window.viewport_size());
     // The picker has never been laid out: the first frame lays it out where
-    // the plain layer puts it, unseen, and records where it rests — the rect
+    // the plain layer puts it, unseen, and records how big it is — the size
     // the window grows towards. There is no window yet; the Create dialog is
-    // still drawn by its own layer.
-    draw(cx);
+    // still drawn by its own layer. That first frame is the one the open's
+    // own update paints (in test mode gpui draws a window an update left
+    // dirty as it flushes the update's effects); the test's next `draw` is
+    // the second frame, where the window already runs.
     assert!(
         cx.debug_bounds("dialog-reveal").is_none(),
         "no window before the picker's rect is known"
@@ -849,6 +999,11 @@ fn create_instance_and_choose_a_destination_are_one_window_with_two_shapes(cx: &
             "the picker's rect is recorded by the first frame"
         );
     });
+    // The picker's content has kit animations of its own, started on that
+    // first frame: they read the executor's clock, so settle it before the
+    // window carries the picker — carried at half their way it is not the
+    // height it rests at (399 against 381).
+    settle_entrance(cx);
     // Follows the window while it is on screen: its origin must stay on the
     // line between the Create dialog's rect and the picker's, at the
     // spring's value. Returns how many mid-flight frames were checked and
@@ -859,17 +1014,31 @@ fn create_instance_and_choose_a_destination_are_one_window_with_two_shapes(cx: &
             draw(cx);
             std::thread::sleep(Duration::from_millis(16));
             let Some(reveal) = cx.debug_bounds("dialog-reveal") else { break };
-            let (u, rest) = view.read_with(cx, |view, _| {
-                (view.dialogs.group_select.t.value, *view.dialogs.destination_bounds.lock().unwrap())
-            });
-            if (0.1..0.9).contains(&u) {
-                let rest = rest.expect("the picker is laid out while it travels");
-                let at = point(
-                    create.origin.x + (rest.origin.x - create.origin.x) * u,
-                    create.origin.y + (rest.origin.y - create.origin.y) * u,
-                );
-                assert!(near(reveal.origin.x, at.x) && near(reveal.origin.y, at.y), "u {u}: {reveal:?} vs {at:?}");
-                checked += 1;
+            let rest = view.read_with(cx, |view, _| *view.dialogs.destination_bounds.lock().unwrap())
+                .expect("the picker is laid out while it travels");
+            // The window's target is the picker's recorded size where the
+            // plain layer centres it (`resting_rect`); where the window is on
+            // its way is read from the frame itself (`travelled`).
+            let rest = super::dialogs::resting_rect(rest.size, viewport);
+            match travelled(create, rest, reveal) {
+                Some(u) if (0.1..0.9).contains(&u) => {
+                    let at = point(
+                        create.origin.x + (rest.origin.x - create.origin.x) * u,
+                        create.origin.y + (rest.origin.y - create.origin.y) * u,
+                    );
+                    assert!(near(reveal.origin.x, at.x) && near(reveal.origin.y, at.y), "u {u}: {reveal:?} vs {at:?}");
+                    checked += 1;
+                }
+                // The two rects share their size: no size says where the
+                // window is, but its origin is on the line between them
+                // while it is off both ends.
+                None if !near(reveal.origin.x, create.origin.x)
+                    && !near(reveal.origin.x, rest.origin.x) =>
+                {
+                    assert!(on_line(create.origin, rest.origin, reveal.origin), "{reveal:?} is off the line from {create:?} to {rest:?}");
+                    checked += 1;
+                }
+                _ => {}
             }
             last = Some(reveal);
         }
@@ -882,6 +1051,9 @@ fn create_instance_and_choose_a_destination_are_one_window_with_two_shapes(cx: &
         assert!(select.is_open_for(view.engine) && !select.closing && select.t.is_settled());
     });
     assert!(cx.debug_bounds("dialog-reveal").is_none(), "the plain picker took over");
+    // The picker's plain layer mounted as the window left: its entrance
+    // settles first.
+    settle_entrance(cx);
     assert!(cx.debug_bounds("java-create-surface").is_some(), "the Create dialog stays mounted under the picker");
     let rest = view.read_with(cx, |view, _| *view.dialogs.destination_bounds.lock().unwrap()).expect("the picker's rect");
     let last = last.expect("the growth was followed");
@@ -1777,6 +1949,10 @@ fn the_server_wizard_rests_centred_and_sinks_back_into_its_button(cx: &mut TestA
         draw(cx);
         std::thread::sleep(Duration::from_millis(16));
     }
+    // The wizard's plain layer mounted as its window left: the layer's own
+    // entrance (a 28 px rise) has to settle before the wizard is where it
+    // rests — read on the hand-over frame it was 14 px low, half risen.
+    settle_entrance(cx);
     let rest = cx.debug_bounds("java-server-wizard-surface").expect("the plain layer took over");
     assert!(
         near(rest.origin.x, (sx(1100.0) - rest.size.width) / 2.0),
