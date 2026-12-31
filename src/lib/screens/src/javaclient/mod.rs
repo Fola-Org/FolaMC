@@ -4209,6 +4209,15 @@ impl Render for JavaClientView {
         // under it — while the window travels its layer keeps the scrim and
         // the window carries the dialog, and at the travel's end the layer
         // draws it faded out (mounted is not visible).
+        // The Create server wizard is a layer of the client's root, like every
+        // other: mounted from inside the Servers tab it was drawn at the tab's
+        // origin, not the window's (`render_server_wizard_layer`). It belongs
+        // to the launcher page, and stays away while a page has the window.
+        let server_wizard = if chrome_destroyed {
+            div().into_any_element()
+        } else {
+            self.render_server_wizard_layer(window, cx)
+        };
         let create_dialog = if self.dialogs.create_dialog_shown() {
             self.render_create_dialog(window, cx).into_any_element()
         } else {
@@ -4555,6 +4564,7 @@ impl Render for JavaClientView {
                         .child(center),
                 ),
             )
+            .child(server_wizard)
             .child(settings_page)
             .child(update_popup)
             .child(mod_page)

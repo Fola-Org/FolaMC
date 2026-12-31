@@ -1698,3 +1698,60 @@ fn timing_settings_suspects(cx: &mut TestAppContext) {
     eprintln!("one seed scheme: {:.2} ms", t.elapsed().as_secs_f64() * 1000.0 / 10.0);
 }
 
+
+/// The Create server wizard is a layer of the client's root: it rests centred
+/// in the window, and its window sinks back into the Create server button it
+/// grew out of — in window coordinates, where the button is drawn. Mounted
+/// from inside the Servers tab, the layer was drawn at the tab's origin
+/// instead (right of the rail, under the top bar): the wizard rested
+/// off-centre and its window stuck beside the button before it left.
+#[gpui_kit::test]
+fn the_server_wizard_rests_centred_and_sinks_back_into_its_button(cx: &mut TestAppContext) {
+    let (view, cx) = open_rust(cx);
+    view.update(cx, |view, _| view.selected_nav = 5);
+    draw(cx);
+    let trigger = view.read_with(cx, |view, _| {
+        view.dialogs
+            .travel_origins
+            .get("java-servers-create")
+            .and_then(|slot| *slot.lock().unwrap())
+            .expect("the Create server button records its rect")
+    });
+    view.update(cx, |view, cx| view.open_server_wizard(cx));
+    draw(cx);
+    assert!(cx.debug_bounds("dialog-reveal").is_some(), "the window is on screen from the first frame");
+    let near = |a, b| f32::from(a - b).abs() <= 1.5;
+    let give_up = Instant::now() + Duration::from_secs(5);
+    while cx.debug_bounds("dialog-reveal").is_some() {
+        assert!(Instant::now() < give_up, "the wizard comes to rest");
+        draw(cx);
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    let rest = cx.debug_bounds("java-server-wizard-surface").expect("the plain layer took over");
+    assert!(
+        near(rest.origin.x, (sx(1100.0) - rest.size.width) / 2.0),
+        "the wizard rests centred in the window: {rest:?}"
+    );
+    assert!(
+        near(rest.origin.y, (sx(720.0) - rest.size.height) / 2.0),
+        "the wizard rests centred in the window: {rest:?}"
+    );
+    // Close: the window shrinks back and, before it leaves, sits on the
+    // button — the button's own rect, where the button is drawn.
+    view.update(cx, |view, cx| view.close_server_wizard(cx));
+    let give_up = Instant::now() + Duration::from_secs(5);
+    let mut last = None;
+    while view.read_with(cx, |view, _| view.server_wizard.is_some()) {
+        assert!(Instant::now() < give_up, "the wizard leaves once its window is home");
+        draw(cx);
+        std::thread::sleep(Duration::from_millis(16));
+        if let Some(reveal) = cx.debug_bounds("dialog-reveal") {
+            last = Some(reveal);
+        }
+    }
+    let last = last.expect("the window shrank back before it left");
+    assert!(
+        near(last.origin.x, trigger.origin.x) && near(last.origin.y, trigger.origin.y),
+        "the window lands beside the button, not in it: {last:?} against {trigger:?}"
+    );
+}

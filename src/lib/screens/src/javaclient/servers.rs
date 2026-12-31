@@ -371,7 +371,7 @@ impl JavaClientView {
     }
 
     /// The Server tab.
-    pub(super) fn render_servers_tab(&mut self, now_ms: f64, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_servers_tab(&mut self, now_ms: f64, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = self.content_anim_progress(now_ms, 0).1.clamp(0.0, 1.0);
         let hosts = self.server_hosts.clone();
         let store_mib = launcher_core::server::store::store_size() / (1024 * 1024);
@@ -502,11 +502,27 @@ impl JavaClientView {
             .pt(rem(20.0))
             .child(header)
             .child(body)
-            .when(self.server_wizard.is_some() || self.travel_mounted(SERVER_WIZARD), |col| {
-                col.child(self.render_server_wizard(window, cx))
-            })
             .child(self.render_server_creating(now_ms, cx))
             .into_any_element()
+    }
+
+    /// The Create server wizard's layer, mounted by the client's root beside
+    /// its other layers — never from inside the tab. A full-window layer
+    /// (`absolute`, inset 0) is positioned against the nearest positioned
+    /// ancestor, the client root, while gpui-fast reads its place as its
+    /// parent's origin plus its offset: mounted inside the tab's column it
+    /// was drawn at the column's origin (right of the rail, under the top
+    /// bar) while its window travelled in window coordinates, so the wizard
+    /// rested off-centre and its window sank back beside the Create server
+    /// button instead of into it. Mounted here, its parent is its containing
+    /// block and the two agree. Up while the wizard is, and until its window
+    /// is back in the button (`render_servers_tab` forgets it then).
+    pub(super) fn render_server_wizard_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.server_wizard.is_some() || self.travel_mounted(SERVER_WIZARD) {
+            self.render_server_wizard(window, cx)
+        } else {
+            div().into_any_element()
+        }
     }
 
     /// One server card — the Instances tile's look: name, software chip,
