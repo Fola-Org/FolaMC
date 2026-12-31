@@ -239,7 +239,7 @@ impl JavaClientView {
     /// corner, its colour — and the menu at `u = 1`, carrying the menu's
     /// content: the part nearest the pill shows first, the content fades
     /// out over the last third of the way into the pill and in over the
-    /// last eighth of the way. So the menu is never swapped for a blank
+    /// as the window lands. So the menu is never swapped for a blank
     /// stand-in, and neither hand-over has a seam: the pill's window takes
     /// over from the pill, and the plain layer takes over from a window
     /// that is already the menu. The pill's corner is scaled with the UI;

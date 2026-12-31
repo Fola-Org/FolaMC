@@ -2550,7 +2550,7 @@ pub(crate) fn stops_presses(el: Div) -> Div {
 ///   the origin (top, bottom, left, right — or centred where the origin
 ///   sits on the popup's axis), so the part of the popup nearest the
 ///   origin is what the window shows first and the content slides into its
-///   place with the window. It fades in over the last eighth of the travel
+///   place with the window. It fades in as the window lands
 ///   and out over the last third, so it is visible for most of the way:
 ///   the window is never an empty rectangle while it is big enough to
 ///   read.
@@ -2648,64 +2648,7 @@ pub(crate) fn container_transform(travel: Travel) -> AnyElement {
         // is still travelling. A sheet over the content keeps it, as the
         // menu's does (`suck_menu::press_guard`).
         .when(content_opacity(u) < 1.0, |window| window.child(press_guard()))
-        // The corners, over what the window carries: a kit dialog or menu
-        // paints its own surface, and the clip above is a rectangle, so
-        // without these the carried surface showed square corners for the
-        // whole travel. Painted last, in the window's own colour, they are
-        // the rounded clip GPUI has no primitive for.
-        .when_some(corner_wedges(radius, mix(ink_from, ink_to, t)), |window, corners| {
-            window.child(corners)
-        })
         .into_any_element()
-}
-
-/// The four wedges between a rectangle's square corners and its rounded
-/// ones — the part of each `radius × radius` corner square that lies
-/// outside the quarter circle — filled with the window's colour. Nothing
-/// for a corner too small to see.
-fn corner_wedges(radius: f32, ink: Rgba) -> Option<AnyElement> {
-    if radius <= 0.5 {
-        return None;
-    }
-    Some(
-        canvas(
-            |_, _, _| {},
-            move |bounds, _, window, _| {
-                let (x0, y0) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
-                let (x1, y1) = (
-                    x0 + f32::from(bounds.size.width),
-                    y0 + f32::from(bounds.size.height),
-                );
-                // A window smaller than twice its corner is a pill: the
-                // wedges meet, and the arc is as wide as the window allows.
-                let r = radius
-                    .min(f32::from(bounds.size.width) / 2.0)
-                    .min(f32::from(bounds.size.height) / 2.0);
-                let (rr, zero) = (point(px(r), px(r)), px(0.0));
-                // Each wedge: the corner, the edge point on one side, the
-                // quarter circle across to the other side, and back.
-                let wedges = [
-                    (point(px(x0), px(y0)), point(px(x0), px(y0 + r)), point(px(x0 + r), px(y0)), true),
-                    (point(px(x1), px(y0)), point(px(x1 - r), px(y0)), point(px(x1), px(y0 + r)), true),
-                    (point(px(x1), px(y1)), point(px(x1), px(y1 - r)), point(px(x1 - r), px(y1)), true),
-                    (point(px(x0), px(y1)), point(px(x0 + r), px(y1)), point(px(x0), px(y1 - r)), true),
-                ];
-                for (corner, from, to, sweep) in wedges {
-                    let mut wedge = PathBuilder::fill();
-                    wedge.move_to(corner);
-                    wedge.line_to(from);
-                    wedge.arc_to(rr, zero, false, sweep, to);
-                    wedge.close();
-                    if let Ok(path) = wedge.build() {
-                        window.paint_path(path, ink);
-                    }
-                }
-            },
-        )
-        .absolute()
-        .inset_0()
-        .into_any_element(),
-    )
 }
 
 /// A popup travel: where the window starts and ends, what it is made of,
@@ -2820,13 +2763,14 @@ pub(crate) fn window_at(
     }
 }
 
-/// How much of the popup's content shows at `u`: nothing until the window is
-/// within the last eighth of its travel (0.88), all of it at rest. Until then
-/// the window is smaller than the content and would show it cut off at its
-/// edge — the boxes of clipped text every travel used to show. The same curve
-/// both ways: on the way back the content is gone before the window shrinks.
+/// How much of the popup's content shows at `u`: nothing until the window has
+/// all but landed (0.96), all of it at rest. Until then the window is smaller
+/// than the content and of another shape, and would show the content cut off
+/// beside a flat strip of window — the boxes every travel used to show. The
+/// same curve both ways: on the way back the content is gone before the window
+/// moves.
 pub(crate) fn content_opacity(u: f32) -> f32 {
-    ((u - 0.88) / 0.12).clamp(0.0, 1.0)
+    ((u - 0.96) / 0.04).clamp(0.0, 1.0)
 }
 
 /// How much of the origin's content shows at `u`: all of it below 0.6,
@@ -4582,8 +4526,8 @@ mod travel_tests {
     fn the_content_shows_only_as_the_window_lands() {
         assert_eq!(content_opacity(0.0), 0.0, "the window is still the control");
         assert_eq!(content_opacity(0.5), 0.0, "never while the window is smaller than the popup");
-        assert_eq!(content_opacity(0.88), 0.0);
-        assert!(content_opacity(0.94) > 0.49 && content_opacity(0.94) < 0.51);
+        assert_eq!(content_opacity(0.96), 0.0);
+        assert!(content_opacity(0.98) > 0.49 && content_opacity(0.98) < 0.51);
         assert_eq!(content_opacity(1.0), 1.0, "all of it at rest");
         assert_eq!(content_opacity(1.1), 1.0, "the bounce changes nothing");
 
