@@ -96,8 +96,15 @@ fn answer(
 fn version_manifest(host: &str) -> Value {
     let mut files = Vec::new();
     for (path, bytes) in FILES {
+        // The API's shape: `path` is the folder, `name` the file. The last
+        // entry keeps the whole path in `path` to show both shapes land.
+        let (folder, name) = match path.rsplit_once('/') {
+            Some((folder, name)) if !path.contains("optional") => (format!("./{folder}"), name),
+            _ => (format!("./{path}"), ""),
+        };
         files.push(json!({
-            "path": format!("./{path}"),
+            "path": folder,
+            "name": name,
             "url": format!("{host}/{path}"),
             "sha1": Sha1::from(bytes).digest().to_string(),
             "size": bytes.len(),
@@ -106,9 +113,10 @@ fn version_manifest(host: &str) -> Value {
             "serveronly": false,
         }));
     }
-    files.push(json!({ "path": "./config/", "url": "", "sha1": "", "size": 0 }));
+    files.push(json!({ "path": "./config/", "name": "", "url": "", "sha1": "", "size": 0 }));
     files.push(json!({
-        "path": "./server.properties",
+        "path": "./",
+        "name": "server.properties",
         "url": format!("{host}/server.properties"),
         "sha1": "0".repeat(40),
         "size": 120,

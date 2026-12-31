@@ -26,7 +26,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use crate::java::ftb::{ftb_file_path, parse_ftb_version, FtbVersionManifest, FTB_PACK_EXTENSION};
+use crate::java::ftb::{ftb_file_dest, parse_ftb_version, FtbVersionManifest, FTB_PACK_EXTENSION};
 use crate::java::instances::InstanceConfig;
 use crate::java::javamanager::{crc32, parse_zip_entries, safe_join, ZipEntry};
 
@@ -277,7 +277,7 @@ fn ftb_pack_info(path: &Path, version: &FtbVersionManifest) -> ModpackInfo {
                 .client_files()
                 .into_iter()
                 .map(|file| ModpackDownload {
-                    path: ftb_file_path(&file.path),
+                    path: ftb_file_dest(&file.path, &file.name),
                     url: Some(file.url.clone()),
                     sha1: (!file.sha1.is_empty()).then(|| file.sha1.clone()),
                     size: file.size,
@@ -993,9 +993,9 @@ mod tests {
         assert_eq!(
             paths,
             [
-                "config/CoroUtil",
-                "config/Mekanism",
-                "config/Mekanism",
+                "config/CoroUtil/General.toml",
+                "config/Mekanism/generators.toml",
+                "config/Mekanism/machine-storage.toml",
                 "mods/optional-thing-1.0.0.jar"
             ]
         );

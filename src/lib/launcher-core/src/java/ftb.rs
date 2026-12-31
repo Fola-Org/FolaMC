@@ -126,9 +126,14 @@ pub fn ftb_loader_label(api_name: &str) -> &str {
 /// One file of a version manifest. A directory is an entry with no `url`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FtbFile {
-    /// Where the file goes under the instance's game folder ("./mods/x.jar"
-    /// as the API writes it).
+    /// The folder the file goes under, as the API writes it ("./mods",
+    /// "./config/Mekanism"); a file whose path is its whole name carries
+    /// that here instead. The destination is [`ftb_file_dest`] of this and
+    /// `name`.
     pub path: String,
+    /// The file's own name ("jei-1.21-19.8.2.99.jar"); empty for a
+    /// directory entry.
+    pub name: String,
     pub url: String,
     pub sha1: String,
     pub size: u64,
@@ -308,6 +313,7 @@ pub fn parse_ftb_version(value: &Value) -> Result<FtbVersionManifest> {
             list.iter()
                 .map(|file| FtbFile {
                     path: str_field(file, "path"),
+                    name: str_field(file, "name"),
                     url: str_field(file, "url"),
                     sha1: str_field(file, "sha1"),
                     size: u64_field(file, "size"),
@@ -347,6 +353,25 @@ pub fn ftb_file_path(path: &str) -> String {
         out.push_str(segment);
     }
     out
+}
+
+/// Where a manifest row lands under the instance's game folder. The API
+/// names the folder in `path` and the file in `name`
+/// (`"./config/Mekanism"` + `"generators.toml"`); a row whose path already
+/// ends in its own name is taken as it is, and a row with no name keeps its
+/// path (a directory, which the installer never downloads). Both halves are
+/// normalised by [`ftb_file_path`], and the installer's safe-join still
+/// refuses a `..` that survives here.
+pub fn ftb_file_dest(path: &str, name: &str) -> String {
+    let folder = ftb_file_path(path);
+    let file = ftb_file_path(name);
+    if file.is_empty() || folder == file || folder.ends_with(&format!("/{file}")) {
+        return folder;
+    }
+    if folder.is_empty() {
+        return file;
+    }
+    format!("{folder}/{file}")
 }
 
 fn str_field(value: &Value, key: &str) -> String {
@@ -775,6 +800,11 @@ mod tests {
         assert!(!manifest.files.iter().any(|file| file.clientonly));
         let first = &client[0];
         assert_eq!(first.path, "./config/CoroUtil");
+        assert_eq!(first.name, "General.toml");
+        assert_eq!(
+            ftb_file_dest(&first.path, &first.name),
+            "config/CoroUtil/General.toml"
+        );
         assert_eq!(first.sha1, "3bd7d98616d2c4ff4ee7c8e12257bf7e5891d955");
         assert_eq!(first.size, 121);
     }
@@ -795,6 +825,30 @@ mod tests {
         assert_eq!(ftb_file_path("/mods//jei.jar"), "mods/jei.jar");
         assert_eq!(ftb_file_path("./"), "");
         assert_eq!(ftb_file_path("./../escape"), "../escape");
+    }
+
+    #[test]
+    fn a_manifest_row_lands_in_its_folder_under_its_own_name() {
+        // The API's real shape: the folder in `path`, the file in `name`.
+        assert_eq!(
+            ftb_file_dest("./config/Mekanism", "generators.toml"),
+            "config/Mekanism/generators.toml"
+        );
+        assert_eq!(ftb_file_dest("./mods", "jei-1.21.jar"), "mods/jei-1.21.jar");
+        // A row whose path already is the file, with or without the name repeated.
+        assert_eq!(ftb_file_dest("./mods/jei.jar", "jei.jar"), "mods/jei.jar");
+        assert_eq!(ftb_file_dest("./mods/jei.jar", ""), "mods/jei.jar");
+        // A file at the root, and a directory entry.
+        assert_eq!(
+            ftb_file_dest("./", "server.properties"),
+            "server.properties"
+        );
+        assert_eq!(ftb_file_dest("./config/", ""), "config");
+        // A name that tries to climb stays visible for the installer's safe-join to refuse.
+        assert_eq!(
+            ftb_file_dest("./mods", "../escape.jar"),
+            "mods/../escape.jar"
+        );
     }
 
     #[test]

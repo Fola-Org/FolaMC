@@ -103,7 +103,7 @@
   },
   {
    "version": "0",
-   "path": "./server.properties",
+   "path": "./",
    "url": "https://dist.modpacks.ch/modpacks/0/pack/server.properties",
    "mirrors": [],
    "sha1": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -119,7 +119,7 @@
   },
   {
    "version": "0",
-   "path": "./mods/optional-thing-1.0.0.jar",
+   "path": "./mods",
    "url": "https://dist.modpacks.ch/modpacks/0/pack/mods/optional-thing-1.0.0.jar",
    "mirrors": [],
    "sha1": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
