@@ -503,13 +503,55 @@ pub fn load_ftb_index() -> Option<(Vec<Value>, u64)> {
     Some((pages, indexed_at))
 }
 
-/// Keep `pages` as the index, stamped with the current time.
+/// Keep `pages` as the index, stamped with the current time. The file is
+/// written whole: the document lands beside the index under a temporary
+/// name and is renamed over it, so a reader never sees half of it.
 pub fn write_ftb_index(pages: &[Value]) -> Result<()> {
     let value = serde_json::json!({
         "indexed_at": now_ms(),
         "packs": pages,
     });
-    catalog::write_json(FTB_MODPACKS_FILE, &value)
+    let path = catalog::html_file(FTB_MODPACKS_FILE)?;
+    let body = format!("{}\n", serde_json::to_string_pretty(&value)?);
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    std::fs::write(&tmp, body).with_context(|| format!("writing {}", tmp.display()))?;
+    std::fs::rename(&tmp, &path)
+        .with_context(|| format!("moving {} over {}", tmp.display(), path.display()))?;
+    Ok(())
+}
+
+/// The cache when it is fresh — younger than [`FTB_INDEX_MAX_AGE`] — and
+/// `None` when there is none or it has grown stale.
+pub fn fresh_ftb_index() -> Option<Vec<Value>> {
+    let (pages, indexed_at) = load_ftb_index()?;
+    (!ftb_index_is_stale(indexed_at, now_ms())).then_some(pages)
+}
+
+/// One index build at a time. The startup job and a first search can both
+/// want the index, and two builds would fetch the same ninety pages and
+/// write the same file at once.
+static INDEX_BUILD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Hold the index build: call before reading the cache with the thought of
+/// fetching, and keep the guard until the new index is written.
+pub(crate) fn lock_index_build() -> std::sync::MutexGuard<'static, ()> {
+    INDEX_BUILD
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Set by an explicit "Fetch again": the next startup job refreshes the
+/// index even when the cache is fresh.
+static REFRESH_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Ask for the index to be fetched again on the next catalog job,
+/// whatever the cache's age.
+pub fn request_ftb_refresh() {
+    REFRESH_REQUESTED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn take_refresh_request() -> bool {
+    REFRESH_REQUESTED.swap(false, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Whether an index indexed at `indexed_at` (epoch ms) is older than
@@ -529,6 +571,9 @@ fn now_ms() -> u64 {
 /// launcher keeps listing its packs); with no cache at all, the fetch's
 /// error is the search's.
 fn ftb_index_to_search() -> Result<(Vec<Value>, u64)> {
+    // Held through the decision and the fetch, so a second search that
+    // arrives meanwhile finds the index the first one wrote.
+    let _build = lock_index_build();
     match load_ftb_index() {
         Some(cached) if !ftb_index_is_stale(cached.1, now_ms()) => Ok(cached),
         cached => match fetch_ftb_index() {

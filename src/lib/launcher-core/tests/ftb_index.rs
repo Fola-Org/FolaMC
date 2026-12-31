@@ -3,7 +3,8 @@
 
 use launcher_core::java::catalog::{self, CatalogKind, CatalogSource};
 use launcher_core::java::ftb::{
-    fetch_ftb_index_with, load_ftb_index, search_ftb_blocking, write_ftb_index, FtbSort,
+    fetch_ftb_index_with, fresh_ftb_index, load_ftb_index, search_ftb_blocking, write_ftb_index,
+    FtbSort,
 };
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -216,6 +217,16 @@ fn the_index_is_cached_under_the_data_folder_read_back_and_searched() {
     let (pages, stamped) = load_ftb_index().expect("the index reads back");
     assert_eq!(pages.len(), 2);
     assert_eq!(stamped, indexed_at);
+
+    // Written whole: the temporary file is gone, and an index stamped now
+    // is the fresh one the startup job keeps instead of fetching again.
+    let leftovers: Vec<_> = std::fs::read_dir(file.parent().unwrap())
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+    assert_eq!(fresh_ftb_index().expect("just written, so fresh").len(), 2);
 
     // The catalog parses every page into its FTB slot, and nowhere else.
     let cache = catalog::load_cached();

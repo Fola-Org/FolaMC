@@ -389,7 +389,7 @@ pub enum FetchOutcome {
     FtbModpacks(Vec<CatalogItem>),
 }
 
-fn html_file(name: &str) -> Result<std::path::PathBuf> {
+pub(crate) fn html_file(name: &str) -> Result<std::path::PathBuf> {
     let dir = config::html_dir()?;
     std::fs::create_dir_all(&dir)?;
     Ok(dir.join(name))
@@ -1455,6 +1455,17 @@ fn run_curseforge(kind: CatalogKind) -> Result<FetchOutcome, String> {
 /// arrives, a run that outlives its 90 s, or a cache that cannot be
 /// written fails the job.
 fn run_ftb_modpacks() -> Result<FetchOutcome, String> {
+    // One build at a time: a first search may be building the same index.
+    let _build = super::ftb::lock_index_build();
+    // A fresh cache is the index. The startup job runs at every launch,
+    // and asking modpacks.ch for its ninety pages each time would be a
+    // day's worth of requests per start; an explicit "Fetch again" asks
+    // anyway.
+    if !super::ftb::take_refresh_request() {
+        if let Some(pages) = super::ftb::fresh_ftb_index() {
+            return Ok(FetchOutcome::FtbModpacks(super::ftb::parse_ftb_packs(&pages)));
+        }
+    }
     let pages = super::ftb::fetch_ftb_index().map_err(|e| e.to_string())?;
     super::ftb::write_ftb_index(&pages).map_err(|e| e.to_string())?;
     let items = super::ftb::parse_ftb_packs(&pages);

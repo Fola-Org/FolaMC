@@ -1648,6 +1648,9 @@ impl JavaClientView {
     }
 
     fn retry_fetch(&mut self, cx: &mut Context<Self>) {
+        // An explicit ask: FTB's index is fetched again whatever its age
+        // (the startup job keeps a fresh one).
+        crate::launcher::java::ftb::request_ftb_refresh();
         self.fetch_started = false;
         self.start_fetch(cx);
         cx.notify();
