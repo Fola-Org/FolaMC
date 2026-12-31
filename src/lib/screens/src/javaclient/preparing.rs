@@ -2820,7 +2820,13 @@ pub(crate) fn window_at(
 /// same curve both ways: on the way back the content is gone before the window
 /// moves.
 pub(crate) fn content_opacity(u: f32) -> f32 {
-    ((u - 0.96) / 0.04).clamp(0.0, 1.0)
+    if u <= 0.96 {
+        0.0
+    } else if u >= 1.0 {
+        1.0
+    } else {
+        (u - 0.96) / 0.04
+    }
 }
 
 /// The shadow the window paints under the popup it carries: the popup's
@@ -2844,9 +2850,18 @@ pub(crate) fn window_shadow(elevation: &[BoxShadow], u: f32) -> Vec<BoxShadow> {
 }
 
 /// How much of the origin's content shows at `u`: all of it below 0.6,
-/// none above 0.9 — the window has left the origin by then.
+/// none above 0.9 — the window has left the origin by then. Both curves
+/// test their ends by comparison rather than trust the quotient: in single
+/// precision `(0.9 - 0.6) / 0.30` is 0.9999998, and the origin's face was
+/// never quite whole at the origin.
 pub(crate) fn back_opacity(u: f32) -> f32 {
-    ((0.9 - u) / 0.30).clamp(0.0, 1.0)
+    if u <= 0.6 {
+        1.0
+    } else if u >= 0.9 {
+        0.0
+    } else {
+        (0.9 - u) / 0.30
+    }
 }
 
 /// Where the carried content sits in the window, per axis: 0 at the
