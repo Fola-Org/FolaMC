@@ -260,7 +260,7 @@ impl Gallery {
         let mut previews = previews.into_iter();
         let mut icon = div()
             .w_full()
-            .h(px(FOLDER_TILE - 24.0))
+            .h(sx(FOLDER_TILE - 24.0))
             .p(sx(10.0))
             .rounded(sx(28.0))
             .bg(color(ColorRole::SECONDARY_CONTAINER))
@@ -298,7 +298,7 @@ impl Gallery {
             CardVariant::Filled,
         )
         .rounded(sx(32.0))
-        .w(px(FOLDER_TILE))
+        .w(sx(FOLDER_TILE))
         .flex_none()
         .accessibility_label(format!("{}, {supporting}", folder.name))
         .on_click(cx.listener(move |this, _, _, cx| {
@@ -431,7 +431,7 @@ impl Gallery {
             })
             .unwrap_or_default();
         let blanks = columns - pictures.len();
-        let mut line = div().w_full().flex().flex_row().gap(px(GAP)).pb(px(GAP));
+        let mut line = div().w_full().flex().flex_row().gap(sx(GAP)).pb(sx(GAP));
         for picture in pictures {
             let name = picture.file_name();
             let selector = format!("gallery-picture-{name}");
@@ -452,7 +452,7 @@ impl Gallery {
                     div()
                         .debug_selector(move || selector)
                         .w_full()
-                        .h(px(PICTURE_HEIGHT))
+                        .h(sx(PICTURE_HEIGHT))
                         .child(preview),
                 ),
             );
