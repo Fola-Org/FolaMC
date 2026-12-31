@@ -335,7 +335,7 @@ impl JavaClientView {
         };
         let u = job.build_panel.value;
         let viewport = window.viewport_size();
-        let panel_size = size(px(SPLIT_PANEL_WIDTH), px(BUILD_PANEL_HEIGHT));
+        let panel_size = size(sx(SPLIT_PANEL_WIDTH), sx(BUILD_PANEL_HEIGHT));
         // Where the panel rests follows the rule every frame, from the menu
         // as it rests now: a window resized or a menu that grew while the
         // panel was open moves its resting place with them. (A rectangle
@@ -717,8 +717,8 @@ impl JavaClientView {
         };
 
         MaterialCard::new("rust-job-build-status", CardVariant::Filled)
-            .w(px(SPLIT_PANEL_WIDTH))
-            .h(px(BUILD_PANEL_HEIGHT))
+            .w(sx(SPLIT_PANEL_WIDTH))
+            .h(sx(BUILD_PANEL_HEIGHT))
             .rounded(sx(28.0))
             .child(
                 div()
@@ -906,23 +906,27 @@ pub(super) fn build_panel_rest(
     panel: Size<Pixels>,
     viewport: Size<Pixels>,
 ) -> Bounds<Pixels> {
+    let (gap, margin) = (
+        BUILD_PANEL_GAP * crate::scale::ui_scale(),
+        BUILD_PANEL_MARGIN * crate::scale::ui_scale(),
+    );
     let (w, h) = (f32::from(panel.width), f32::from(panel.height));
     let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));
     let middle = menu.center();
-    let beside = point(f32::from(menu.right()) + BUILD_PANEL_GAP, f32::from(middle.y) - h / 2.0);
-    let below = point(f32::from(middle.x) - w / 2.0, f32::from(menu.bottom()) + BUILD_PANEL_GAP);
+    let beside = point(f32::from(menu.right()) + gap, f32::from(middle.y) - h / 2.0);
+    let below = point(f32::from(middle.x) - w / 2.0, f32::from(menu.bottom()) + gap);
     let over = point(f32::from(middle.x) - w / 2.0, f32::from(middle.y) - h / 2.0);
-    let origin = if beside.x + w <= vw - BUILD_PANEL_MARGIN {
+    let origin = if beside.x + w <= vw - margin {
         beside
-    } else if below.y + h <= vh - BUILD_PANEL_MARGIN {
+    } else if below.y + h <= vh - margin {
         below
     } else {
         over
     };
     // A panel wider or taller than the window minus its margins is held to
     // the margin on its start side, and runs off the far side.
-    let x = origin.x.clamp(BUILD_PANEL_MARGIN, (vw - BUILD_PANEL_MARGIN - w).max(BUILD_PANEL_MARGIN));
-    let y = origin.y.clamp(BUILD_PANEL_MARGIN, (vh - BUILD_PANEL_MARGIN - h).max(BUILD_PANEL_MARGIN));
+    let x = origin.x.clamp(BUILD_PANEL_MARGIN, (vw - margin - w).max(BUILD_PANEL_MARGIN));
+    let y = origin.y.clamp(BUILD_PANEL_MARGIN, (vh - margin - h).max(BUILD_PANEL_MARGIN));
     Bounds { origin: point(px(x), px(y)), size: panel }
 }
 
