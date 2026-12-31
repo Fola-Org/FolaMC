@@ -21,6 +21,10 @@ use crate::launcher::java::modpack::{
     self, ExportSection, InstallReport, ModpackFormat,
 };
 
+/// The "Installing modpack" dialog's site on the travel registry: the root
+/// mounts its layer while the dialog is asked for or on its way out.
+pub(super) const MODPACK_JOB: &str = "java-modpack-job";
+
 /// The "Installing modpack" dialog's state.
 pub(super) struct ModpackJob {
     pub open: bool,
@@ -118,7 +122,9 @@ impl JavaClientView {
             report: None,
             error: None,
         };
-        cx.notify();
+        // The dialog fades in on the spring: the install job opens it, and
+        // no button's rect is recorded for it to grow out of.
+        self.travel_open(MODPACK_JOB, 20.0, ColorRole::SURFACE, None, cx);
 
         let rel_owned = rel.to_string();
         let title = name.to_string();
@@ -255,11 +261,22 @@ impl JavaClientView {
         true
     }
 
+    /// Close the "Installing modpack" dialog — Escape, the close icon or the
+    /// scrim: it fades out on the spring, and stays mounted until it has
+    /// left. The install itself goes on.
+    pub(super) fn close_modpack_job_dialog(&mut self, cx: &mut Context<Self>) {
+        if !self.modpack_job.open {
+            return;
+        }
+        self.modpack_job.open = false;
+        self.travel_close(MODPACK_JOB, cx);
+    }
+
     /// The "Installing modpack" dialog: a compact progress surface (the
     /// m3 linear indicator + the stage label), then the report.
     pub(super) fn render_modpack_job_dialog(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let view = cx.entity().downgrade();
@@ -349,18 +366,18 @@ impl JavaClientView {
             .close_button("Close")
             .content(dialog_content(body))
             .on_dismiss(move |_window, cx| {
-                let _ = view.update(cx, |this, cx| {
-                    this.modpack_job.open = false;
-                    cx.notify();
-                });
+                let _ = view.update(cx, |this, cx| this.close_modpack_job_dialog(cx));
             });
-        self.dialog_layer(
-            "java-modpack-job",
-            dialog,
-            |this, cx| {
-                this.modpack_job.open = false;
-                cx.notify();
-            },
+        // The dialog fades in on the spring and fades out again: no
+        // button's rect is recorded for it to grow out of. While it
+        // travels, a press on the scrim changes nothing.
+        self.travel_layer(
+            MODPACK_JOB,
+            self.now_ms(),
+            window,
+            480.0,
+            dialog.into_any_element(),
+            |this, cx| this.close_modpack_job_dialog(cx),
             cx,
         )
     }

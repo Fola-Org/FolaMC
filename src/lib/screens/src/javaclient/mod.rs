@@ -4253,7 +4253,9 @@ impl Render for JavaClientView {
         };
         // The "Launching Minecraft" popup and the visual profile editor
         // (both sit above the client page).
-        let launching_dialog = if shows_java_jobs && self.launches.is_open() {
+        let launching_dialog = if shows_java_jobs
+            && (self.launches.is_open() || self.travel_mounted(launch::LAUNCHING_DIALOG))
+        {
             self.render_launching_dialog(window, cx).into_any_element()
         } else {
             div().into_any_element()
@@ -4286,7 +4288,7 @@ impl Render for JavaClientView {
         let rust_dialogs = self.render_rust_dialogs(window, cx);
         // The Discover mod page (opened by a mod's Install button).
         // The "Mod updates" dialog (the details Mods tab's check).
-        let update_check_dialog = if self.update_check.open {
+        let update_check_dialog = if self.update_check.open || self.update_check_leaving() {
             self.render_update_check_dialog(window, cx)
                 .into_any_element()
         } else {
@@ -4298,7 +4300,9 @@ impl Render for JavaClientView {
             div().into_any_element()
         };
         // The modpack import job + the Export Instance popup.
-        let modpack_job_dialog = if shows_java_jobs && self.modpack_job.open {
+        let modpack_job_dialog = if shows_java_jobs
+            && (self.modpack_job.open || self.travel_mounted(modpack::MODPACK_JOB))
+        {
             self.render_modpack_job_dialog(window, cx)
                 .into_any_element()
         } else {

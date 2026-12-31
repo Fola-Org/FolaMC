@@ -12,6 +12,7 @@ use crate::scale::sx;
 use gpui_kit::component::input::{InputEvent, InputState};
 
 use super::*;
+use super::dialogs::{Control, Face};
 
 /// The create-server wizard's live state.
 #[derive(Clone, PartialEq, Debug)]
@@ -228,6 +229,16 @@ pub(super) struct ServerInputs {
     pub command: Option<Entity<InputState>>,
 }
 
+/// The Create server wizard's site on the travel registry.
+const SERVER_WIZARD: &str = "java-server-wizard";
+/// The tab header's Create server button, a tonal one: the wizard grows out
+/// of it, and back into it when closed.
+const SERVER_CREATE: &str = "java-servers-create";
+/// The empty tab's Create server button, a filled one: the other place the
+/// wizard grows out of. Both record their rect under a key of their own, so
+/// the wizard always grows out of the one that was pressed.
+const SERVER_CREATE_EMPTY: &str = "java-servers-empty-create";
+
 impl JavaClientView {
     /// Reload the Server tab's host list from disk.
     pub(super) fn reload_server_hosts(&mut self, cx: &mut Context<Self>) {
@@ -235,12 +246,66 @@ impl JavaClientView {
         cx.notify();
     }
 
-    /// Open the create-server wizard on the Software Select page.
+    /// Open the create-server wizard on the Software Select page, out of the
+    /// tab header's Create server button.
     pub(super) fn open_server_wizard(&mut self, cx: &mut Context<Self>) {
+        self.open_server_wizard_out_of(SERVER_CREATE, cx);
+    }
+
+    /// [`Self::open_server_wizard`] out of the Create server button that was
+    /// pressed (`trigger`: its key on the travel registry). A button that
+    /// never painted leaves the wizard no origin: it fades in instead.
+    pub(super) fn open_server_wizard_out_of(
+        &mut self,
+        trigger: &'static str,
+        cx: &mut Context<Self>,
+    ) {
         self.server_wizard = Some(ServerWizard::default());
         self.server_wizard_run += 1;
         let run = self.server_wizard_run;
         let channel = self.update_channel();
+        // The wizard grows out of the button that was pressed: its rect,
+        // corner and colour are where the window starts, and its own face
+        // is what the window shows on the way back (under an id of its own).
+        let filled = trigger == SERVER_CREATE_EMPTY;
+        let origin = self
+            .dialogs
+            .travel_origins
+            .get(trigger)
+            .and_then(|slot| slot.lock().ok())
+            .and_then(|rect| *rect)
+            .map(|bounds| Control {
+                bounds,
+                corner: 20.0,
+                ink: color(if filled {
+                    ColorRole::PRIMARY
+                } else {
+                    ColorRole::SECONDARY_CONTAINER
+                }),
+                face: Some(Face::Button {
+                    id: if filled {
+                        "java-servers-empty-create-face"
+                    } else {
+                        "java-servers-create-face"
+                    },
+                    variant: if filled {
+                        ButtonVariant::Filled
+                    } else {
+                        ButtonVariant::Tonal
+                    },
+                    size: ButtonSize::Small,
+                    icon: Some("add"),
+                    trailing: false,
+                    label: "Create server".into(),
+                    chip: None,
+                }),
+            });
+        let now = self.now_ms();
+        self.dialogs
+            .travels
+            .entry(SERVER_WIZARD)
+            .or_default()
+            .show(now, origin);
         // Every version list loads in the background; the pickers fill as
         // the answers arrive.
         for software in launcher_core::server::ServerSoftware::ALL
@@ -268,19 +333,41 @@ impl JavaClientView {
         cx.notify();
     }
 
-    /// Close the wizard.
+    /// Close the wizard — Cancel, Escape, the close icon or the scrim: it
+    /// shrinks back into the Create server button it came out of. Its
+    /// answers stay mounted until the window has arrived (the tab forgets
+    /// them then, `render_servers_tab`); the version pickers leave at once.
     pub(super) fn close_server_wizard(&mut self, cx: &mut Context<Self>) {
+        // Already on its way back: a press on the scrim changes nothing.
+        if self
+            .dialogs
+            .travels
+            .get(SERVER_WIZARD)
+            .is_some_and(|travel| travel.motion.closing)
+        {
+            return;
+        }
+        self.close_server_version_pickers();
+        self.travel_close(SERVER_WIZARD, cx);
+    }
+
+    /// The wizard leaves the tree at once — a server is being created: its
+    /// answers, its inputs and its pickers go with it.
+    fn forget_server_wizard(&mut self) {
         self.server_wizard = None;
         // The inputs re-seed from the next wizard's defaults — a stale
         // field must never leak into a fresh wizard.
         self.server_inputs = Default::default();
+        self.close_server_version_pickers();
+    }
+
+    fn close_server_version_pickers(&mut self) {
         if matches!(
             self.open_menu,
             Some("java-server-mc-version-popup" | "java-server-loader-version-popup")
         ) {
             self.open_menu = None;
         }
-        cx.notify();
     }
 
     /// The Server tab.
@@ -316,14 +403,15 @@ impl JavaClientView {
                             )),
                     ),
             )
-            .child(
+            .child(self.travel_trigger(
+                SERVER_CREATE,
                 material_button("java-servers-create", ButtonVariant::Tonal)
                     .icon(button_icon("add"))
                     .child("Create server")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.open_server_wizard(cx);
                     })),
-            );
+            ));
 
         let body: AnyElement = if hosts.is_empty() {
             div()
@@ -372,14 +460,15 @@ impl JavaClientView {
                                      host folder — the engine jar is downloaded once and shared.",
                                 ),
                         )
-                        .child(
+                        .child(self.travel_trigger(
+                            SERVER_CREATE_EMPTY,
                             material_button("java-servers-empty-create", ButtonVariant::Filled)
                                 .icon(button_icon("add"))
                                 .child("Create server")
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.open_server_wizard(cx);
+                                    this.open_server_wizard_out_of(SERVER_CREATE_EMPTY, cx);
                                 })),
-                        ),
+                        )),
                 )
                 .into_any_element()
         } else {
@@ -397,6 +486,12 @@ impl JavaClientView {
                 .into_any_element()
         };
 
+        // A wizard that was closed stays mounted until its window is back in
+        // the button it came out of; then its answers leave with it.
+        if self.server_wizard.is_some() && !self.travel_mounted(SERVER_WIZARD) {
+            self.forget_server_wizard();
+        }
+
         div()
             .size_full()
             .flex()
@@ -407,7 +502,7 @@ impl JavaClientView {
             .pt(rem(20.0))
             .child(header)
             .child(body)
-            .when(self.server_wizard.is_some(), |col| {
+            .when(self.server_wizard.is_some() || self.travel_mounted(SERVER_WIZARD), |col| {
                 col.child(self.render_server_wizard(window, cx))
             })
             .child(self.render_server_creating(now_ms, cx))
@@ -752,8 +847,14 @@ impl JavaClientView {
             .child(dialog)
             .into_any_element();
 
-        self.dialog_layer(
-            "java-server-wizard",
+        // The wizard grows out of the Create server button that was pressed
+        // and shrinks back into it; the scrim travels with it. While the
+        // window travels, a press on the scrim changes nothing.
+        self.travel_layer(
+            SERVER_WIZARD,
+            self.now_ms(),
+            window,
+            620.0,
             surface,
             |this, cx| this.close_server_wizard(cx),
             cx,
@@ -1458,7 +1559,11 @@ impl JavaClientView {
             downloaded: 0,
             total: 0,
         });
-        self.close_server_wizard(cx);
+        // A server is being created: the wizard leaves at once, its way
+        // back into the button forgotten.
+        self.forget_server_wizard();
+        self.travel_drop(SERVER_WIZARD);
+        cx.notify();
 
         // Poll the worker from the UI: progress updates the sheet, Done
         // refreshes the list and lands the toast.

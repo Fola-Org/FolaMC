@@ -23,7 +23,7 @@ use std::rc::Rc;
 use super::*;
 use crate::launcher::java::catalog::CatalogItem;
 use crate::launcher::java::modinstall::{self, InstalledOrigin, ModFile, ModFiles};
-use super::dialogs::{dialog_rest_rect, install_travel, tracked_surface, RestingBounds};
+use super::dialogs::{dialog_rest_rect, install_travel, tracked_surface, Control, Face, RestingBounds};
 use super::preparing::fading;
 use super::rust_content::{scrolling, section_label, DIALOG_CHROME};
 use super::update_popup::PopupMotion;
@@ -1091,6 +1091,15 @@ impl JavaClientView {
 
 // ─── The mod update check ───────────────────────────────────────────────────
 
+/// The "Mod updates" dialog's site on the travel registry: the root mounts
+/// its layer while the dialog is asked for or on its way out.
+pub(super) const UPDATE_CHECK: &str = "java-update-check";
+
+/// The instance page's "Add more..." menu: its trigger is the button the
+/// "Check for mod updates" item was picked from, and the one the dialog
+/// grows out of.
+const ADD_MORE_MENU: &str = "java-details-add-menu";
+
 impl JavaClientView {
     /// "Check for mod updates": every tracked origin (fola-mods.json)
     /// queries its provider for the newest file on the instance's
@@ -1110,6 +1119,36 @@ impl JavaClientView {
             error: None,
             busy_file: None,
         };
+        // The dialog grows out of the "Add more..." button whose menu item
+        // was picked: the menu's trigger, as it last painted. An item's
+        // handler runs before the menu is dismissed, so the menu is still
+        // open here. A trigger that never painted leaves the dialog no
+        // origin: it fades in instead.
+        let origin = self
+            .suck_menus
+            .get(ADD_MORE_MENU)
+            .and_then(|menu| menu.trigger.lock().ok())
+            .and_then(|rect| *rect)
+            .map(|bounds| Control {
+                bounds,
+                corner: 20.0,
+                ink: color(ColorRole::SECONDARY_CONTAINER),
+                face: Some(Face::Button {
+                    id: "java-details-add-face",
+                    variant: ButtonVariant::Tonal,
+                    size: ButtonSize::Small,
+                    icon: Some("add"),
+                    trailing: true,
+                    label: "Add more...".into(),
+                    chip: None,
+                }),
+            });
+        let now = self.now_ms();
+        self.dialogs
+            .travels
+            .entry(UPDATE_CHECK)
+            .or_default()
+            .show(now, origin);
         cx.notify();
 
         let cfg = det.cfg.clone();
@@ -1267,10 +1306,32 @@ impl JavaClientView {
         }
     }
 
+    /// Close the "Mod updates" dialog — Escape, the close icon or the
+    /// scrim: it shrinks back into the "Add more..." button it came out of,
+    /// and stays mounted until its window has arrived.
+    pub(super) fn close_update_check_dialog(&mut self, cx: &mut Context<Self>) {
+        if !self.update_check.open {
+            return;
+        }
+        self.update_check.open = false;
+        self.travel_close(UPDATE_CHECK, cx);
+    }
+
+    /// Whether the "Mod updates" dialog is on its way back into its button:
+    /// closed, but still mounted until its window has arrived. A close that
+    /// leaves no way back (the engine switch clears the dialog at once)
+    /// is not one, so the dialog leaves with it as before.
+    pub(super) fn update_check_leaving(&self) -> bool {
+        self.dialogs
+            .travels
+            .get(UPDATE_CHECK)
+            .is_some_and(|travel| travel.motion.open && travel.motion.closing)
+    }
+
     /// The "Mod updates" dialog.
     pub(super) fn render_update_check_dialog(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let view = cx.entity().downgrade();
@@ -1446,18 +1507,18 @@ impl JavaClientView {
             );
         }
         let dialog = dialog.on_dismiss(move |_window, cx| {
-            let _ = view.update(cx, |this, cx| {
-                this.update_check.open = false;
-                cx.notify();
-            });
+            let _ = view.update(cx, |this, cx| this.close_update_check_dialog(cx));
         });
-        self.dialog_layer(
-            "java-update-check",
-            dialog,
-            |this, cx| {
-                this.update_check.open = false;
-                cx.notify();
-            },
+        // The dialog grows out of the "Add more..." button and shrinks back
+        // into it; the scrim travels with it. While the window travels, a
+        // press on the scrim changes nothing.
+        self.travel_layer(
+            UPDATE_CHECK,
+            self.now_ms(),
+            window,
+            560.0,
+            dialog.into_any_element(),
+            |this, cx| this.close_update_check_dialog(cx),
             cx,
         )
     }

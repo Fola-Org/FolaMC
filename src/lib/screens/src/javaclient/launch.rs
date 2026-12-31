@@ -153,6 +153,10 @@ impl LiveGame {
 
 // ─── The launching popup's state ────────────────────────────────────────────
 
+/// The "Launching Minecraft" popup's site on the travel registry: the root
+/// mounts its layer while the popup is asked for or on its way out.
+pub(super) const LAUNCHING_DIALOG: &str = "java-launching-dialog";
+
 /// One phase of the launch flow (the popup renders it as a step row).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum LaunchStep {
@@ -201,6 +205,7 @@ impl LaunchStep {
 }
 
 /// One launch as the "Launching Minecraft" popup shows it.
+#[derive(Clone)]
 pub(super) struct LaunchUi {
     /// The launch still works towards a game (false once it failed or
     /// waits for the offline prompt).
@@ -250,12 +255,16 @@ enum LaunchEnd {
 pub(super) struct Launches {
     by_rel: HashMap<String, LaunchUi>,
     shown: Option<String>,
+    /// What the popup showed as it was closed: it stays mounted, fading,
+    /// until its window has left (`JavaClientView::travel_mounted`).
+    leaving: Option<LaunchUi>,
 }
 
 impl Launches {
     /// Show the popup of `rel`; true when a new launch has to run for it.
     pub(super) fn begin(&mut self, rel: &str) -> bool {
         self.close();
+        self.leaving = None;
         self.shown = Some(rel.to_string());
         if self.by_rel.get(rel).is_some_and(|ui| ui.running) {
             return false;
@@ -328,9 +337,16 @@ impl Launches {
         self.by_rel.get_mut(rel)
     }
 
-    /// Hide the popup; only a launch that still runs is kept.
+    /// The popup's content while it is on its way out, after a close.
+    fn leaving(&self) -> Option<&LaunchUi> {
+        self.leaving.as_ref()
+    }
+
+    /// Hide the popup; only a launch that still runs is kept. What it showed
+    /// is kept apart for its way out.
     fn close(&mut self) {
         if let Some(rel) = self.shown.take() {
+            self.leaving = self.by_rel.get(&rel).cloned();
             if self.by_rel.get(&rel).is_some_and(|ui| !ui.running) {
                 self.by_rel.remove(&rel);
             }
@@ -455,7 +471,12 @@ impl JavaClientView {
         }
         let cfg = det.cfg.clone();
         cx.notify();
-        if !self.launches.begin(rel) {
+        let started = self.launches.begin(rel);
+        // The popup fades in on the spring: no button's rect is recorded
+        // for it, so it has nothing to grow out of (the Play split button
+        // keeps only its chevron's rect, for the menu).
+        self.travel_open(LAUNCHING_DIALOG, 20.0, ColorRole::SURFACE, None, cx);
+        if !started {
             return;
         }
 
@@ -474,10 +495,26 @@ impl JavaClientView {
         outcome: Result<LaunchEnd, String>,
         cx: &mut Context<Self>,
     ) {
+        let was_open = self.launches.is_open();
         if let Some(error) = self.launches.end(rel, outcome) {
             self.set_notice(format!("{rel} could not start: {error}"), true, cx);
         }
+        if was_open && !self.launches.is_open() {
+            // The game is up: the popup leaves at once, nothing fades.
+            self.travel_drop(LAUNCHING_DIALOG);
+        }
         cx.notify();
+    }
+
+    /// Close the popup — Cancel, Escape, the close icon or the scrim: it
+    /// fades out on the spring. The launch goes on; Play brings the popup
+    /// back instead of starting a second one.
+    pub(super) fn close_launching_dialog(&mut self, cx: &mut Context<Self>) {
+        if !self.launches.is_open() {
+            return;
+        }
+        self.launches.close();
+        self.travel_close(LAUNCHING_DIALOG, cx);
     }
 
     fn set_launch_step(this: &WeakEntity<Self>, rel: &str, step: LaunchStep, cx: &mut AsyncApp) {
@@ -811,12 +848,13 @@ impl JavaClientView {
     /// The "Launching Minecraft" popup.
     pub(super) fn render_launching_dialog(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let view = cx.entity().downgrade();
         let now_ms = self.now_ms();
-        let Some(ui) = self.launches.shown() else {
+        // Closed, the popup still shows what it showed while it fades.
+        let Some(ui) = self.launches.shown().or_else(|| self.launches.leaving()) else {
             return div().into_any_element();
         };
         let step = ui.step;
@@ -977,7 +1015,7 @@ impl JavaClientView {
         // for this launch and play.
         #[cfg(feature = "offline-login")]
         if offline_prompt {
-            let input = self.ensure_offline_launch_input(_window, cx);
+            let input = self.ensure_offline_launch_input(window, cx);
             let field = TextField::new("java-launch-offline-name", &input)
                 .label("Player name")
                 .w_full()
@@ -1022,8 +1060,7 @@ impl JavaClientView {
                                 material_button("java-launch-offline-cancel", ButtonVariant::Text)
                                     .child("Cancel")
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.launches.close();
-                                        cx.notify();
+                                        this.close_launching_dialog(cx);
                                     })),
                             )
                             .child(
@@ -1077,18 +1114,18 @@ impl JavaClientView {
                     .child(body),
             ))
             .on_dismiss(move |_window, cx| {
-                let _ = view.update(cx, |this, cx| {
-                    this.launches.close();
-                    cx.notify();
-                });
+                let _ = view.update(cx, |this, cx| this.close_launching_dialog(cx));
             });
-        self.dialog_layer(
-            "java-launching-dialog",
-            dialog,
-            |this, cx| {
-                this.launches.close();
-                cx.notify();
-            },
+        // The popup fades in on the spring and fades out again: no button's
+        // rect is recorded for it to grow out of. While it travels, a press
+        // on the scrim changes nothing.
+        self.travel_layer(
+            LAUNCHING_DIALOG,
+            self.now_ms(),
+            window,
+            480.0,
+            dialog.into_any_element(),
+            |this, cx| this.close_launching_dialog(cx),
             cx,
         )
     }
@@ -1100,7 +1137,13 @@ impl JavaClientView {
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
         let shown = self.launches.shown();
-        if let Some(input) = shown.and_then(|ui| ui.offline_input.clone()) {
+        // A popup on its way out keeps the field it showed.
+        let kept = shown.and_then(|ui| ui.offline_input.clone()).or_else(|| {
+            self.launches
+                .leaving()
+                .and_then(|ui| ui.offline_input.clone())
+        });
+        if let Some(input) = kept {
             return input;
         }
         let suggested = crate::launcher::data::active_username().unwrap_or_default();
