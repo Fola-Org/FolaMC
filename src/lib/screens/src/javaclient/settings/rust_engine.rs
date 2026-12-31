@@ -284,7 +284,7 @@ impl JavaClientView {
         MaterialCard::new(id, CardVariant::Filled)
             .rounded(radius(R_LIST))
             .w_full()
-            .h(px(H_LIST_2LINE))
+            .h(sx(H_LIST_2LINE))
             .child(
                 div()
                     .w_full()

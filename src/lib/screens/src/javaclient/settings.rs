@@ -2952,7 +2952,7 @@ impl JavaClientView {
                     // supporting text over body controls.
                     .flex_shrink_0()
                     .relative()
-                    .left(px(slide))
+                    .left(sx(slide))
                     .opacity((0.35 + 0.65 * motion_p).clamp(0.0, 1.0))
                     .flex()
                     .flex_col()
@@ -3119,7 +3119,7 @@ impl JavaClientView {
                         .rounded(radius(R_LIST))
                         .selected(is_active)
                         .w_full()
-                        .h(px(H_LIST_1LINE))
+                        .h(sx(H_LIST_1LINE))
                         .accessibility_label(name.clone())
                         .on_click(move |_, _window, cx| {
                             let _ = row_view.update(cx, |this, cx| {
@@ -4215,7 +4215,7 @@ impl JavaClientView {
                     MaterialCard::new(format!("java-set-managed-row-{idx}"), CardVariant::Filled)
                         .rounded(radius(R_LIST))
                         .w_full()
-                        .h(px(H_LIST_1LINE))
+                        .h(sx(H_LIST_1LINE))
                         .selected(is_checked)
                         .child(
                             div()
@@ -5063,7 +5063,7 @@ impl JavaClientView {
                     MaterialCard::new(format!("java-dl-offer-{idx}"), CardVariant::Filled)
                         .rounded(radius(R_LIST))
                         .w_full()
-                        .h(px(H_LIST_1LINE))
+                        .h(sx(H_LIST_1LINE))
                         .child(row),
                 );
             }
@@ -5358,7 +5358,7 @@ impl JavaClientView {
                         MaterialCard::new(format!("java-set-jar-row-{idx}"), CardVariant::Filled)
                             .rounded(radius(R_LIST))
                             .w_full()
-                            .h(px(H_LIST_1LINE))
+                            .h(sx(H_LIST_1LINE))
                             .child(
                                 div()
                                     .w_full()
