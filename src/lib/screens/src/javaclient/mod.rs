@@ -513,7 +513,6 @@ pub struct JavaClientView {
     start_time: Instant,
 
     selected_nav: usize,
-    dropdown_open: bool,
     /// Which dropdown/menu popup is currently open (by popup element id).
     open_menu: Option<&'static str>,
 
@@ -1125,7 +1124,6 @@ impl JavaClientView {
             start_time: Instant::now(),
             // Behavior: the persisted landing page (Home by default).
             selected_nav: landing_nav,
-            dropdown_open: false,
             open_menu: None,
             discover_source: CatalogSource::Modrinth,
             discover_tab: 0,
@@ -2393,6 +2391,13 @@ impl JavaClientView {
             .child(menu)
     }
 
+    /// The Home page's Create split button: the chevron's menu (Custom setup /
+    /// Upload modpack / Import instance), which grows out of it (`suck_menu`).
+    const CREATE_MENU: &str = "java-create-menu";
+    /// Discover's Sort by and View pickers (`suck_select`).
+    const DISCOVER_SORT_MENU: &str = "java-discover-sort";
+    const DISCOVER_VIEW_MENU: &str = "java-discover-view";
+
     fn render_home(&mut self, now_ms: f64, cx: &mut Context<Self>) -> AnyElement {
         let p_hero = self.entrance_hero.sample(now_ms);
         let p_footer = self.entrance_footer.sample(now_ms);
@@ -2437,21 +2442,47 @@ impl JavaClientView {
                     })
             });
 
-        let create_split = SplitButton::new( // popups: allow — still opens the old way; the next round moves it onto the travel
-            "java-create-split",
-            "Create instance",
-            "More create options",
-        )
-        .icon(button_icon("add"))
-        .menu(menu)
-        .variant(ButtonVariant::Filled)
-        .button_size(ButtonSize::Medium)
-        .open(self.dropdown_open)
-        .on_toggle(cx.listener(|this, open: &bool, _, cx| {
-            this.dropdown_open = *open;
-            cx.notify();
-        }))
-        .on_click(cx.listener(|this, _, _, cx| this.open_create_dialog(cx)));
+        // The kit's split button with no menu of its own: the chevron segment
+        // still reports its press, and turns round while the menu is open,
+        // and the menu itself grows out of it (`suck_menu`) — the kit's popup
+        // would only slide it down from its top edge.
+        let chevron_slot = self.suck_trigger_slot(Self::CREATE_MENU, cx);
+        self.suck_menu_content(Self::CREATE_MENU, suck_menu::SuckOrigin::filled(), menu, cx);
+        let create_split = div()
+            .relative()
+            .child(
+                SplitButton::new(
+                    "java-create-split",
+                    "Create instance",
+                    "More create options",
+                )
+                .icon(button_icon("add"))
+                .variant(ButtonVariant::Filled)
+                .button_size(ButtonSize::Medium)
+                .open(self.suck_menu_open(Self::CREATE_MENU))
+                .on_toggle(cx.listener(|this, open: &bool, _, cx| {
+                    this.set_suck_menu(Self::CREATE_MENU, *open, cx);
+                }))
+                .on_click(cx.listener(|this, _, _, cx| this.open_create_dialog(cx))),
+            )
+            // The chevron's rectangle, which the menu grows out of: the kit
+            // gives the trailing segment a fixed width (56 at Medium) and
+            // puts it last in the row, so a canvas over that much of the
+            // row's end is the segment itself.
+            .child(
+                canvas(
+                    move |bounds, _, _| {
+                        *chevron_slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            Some(bounds);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .right_0()
+                .h_full()
+                .w(rem(56.0)),
+            );
 
         let hero = div()
             .flex()
@@ -3315,22 +3346,17 @@ impl JavaClientView {
         };
 
         // ── Controls row: real dropdown menus for sort + view ─────────────
-        // Both ride the lib's `menu_select` (same trigger anatomy, same
-        // item anatomy, checkmark on the active value — one menu system
-        // across the whole launcher).
         let sort_label = SORT_LABELS[sort_idx.min(SORT_LABELS.len() - 1)];
-        let sort_popup = menu_select(
-            "java-discover-sort",
+        // Both grow out of their triggers (`suck_menu`), on the lib's
+        // `menu_select` anatomy.
+        let sort_popup = self.suck_select(
+            Self::DISCOVER_SORT_MENU,
             "Sort by",
             "sort",
             sort_label,
             &SORT_LABELS,
             sort_idx,
-            self.open_menu == Some("java-discover-sort-popup"),
-            cx.listener(|this, open: &bool, _, cx| {
-                this.set_menu_open("java-discover-sort-popup", *open, cx);
-            }),
-            &view,
+            cx,
             |this, idx, _window, cx| {
                 if this.discover_sort != idx {
                     this.discover_sort = idx;
@@ -3356,18 +3382,14 @@ impl JavaClientView {
             .position(|(count, _)| *count == view_count)
             .unwrap_or(0);
         let view_labels: Vec<&str> = view_options.iter().map(|(_, l)| *l).collect();
-        let view_popup = menu_select(
-            "java-discover-view",
+        let view_popup = self.suck_select(
+            Self::DISCOVER_VIEW_MENU,
             "View",
             "grid_view",
             view_label,
             &view_labels,
             view_active,
-            self.open_menu == Some("java-discover-view-popup"),
-            cx.listener(|this, open: &bool, _, cx| {
-                this.set_menu_open("java-discover-view-popup", *open, cx);
-            }),
-            &view,
+            cx,
             move |this, idx, _window, cx| {
                 let picked = view_options[idx].0;
                 if this.discover_view != picked {

@@ -442,6 +442,9 @@ impl JavaClientView {
             det.tab_changed_ms = now;
             rescan_details(&mut det);
             self.open_instance = Some(det);
+            // The tab's own menu items went with the tab: the Add more menu
+            // is away on this frame.
+            self.dismiss_suck_menu(ADD_MORE_MENU, cx);
             cx.notify();
         }
     }
@@ -703,17 +706,8 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> anyhow::Result<()> {
 /// grows out of the Play split button's chevron (`suck_menu`).
 const DETAILS_MENU: &str = "java-details-action-menu";
 
-/// The popup id of the active tab's Add-more menu (controlled through
-/// `open_menu`, like every other dropdown).
-const fn add_more_popup_id(tab: DetailTab) -> &'static str {
-    match tab {
-        DetailTab::Mods => "java-details-add-mods-popup",
-        DetailTab::Resourcepacks => "java-details-add-resourcepacks-popup",
-        DetailTab::Shaderpacks => "java-details-add-shaderpacks-popup",
-        DetailTab::World => "java-details-add-world-popup",
-        DetailTab::Screenshots | DetailTab::Console => "java-details-add-none-popup",
-    }
-}
+/// The Add more... button's menu, which grows out of it (`suck_menu`).
+const ADD_MORE_MENU: &str = "java-details-add-menu";
 
 impl JavaClientView {
     /// The details view: header (name / type / status / Play), the
@@ -1033,19 +1027,15 @@ impl JavaClientView {
                         ),
                     );
                 }
-                let popup_id = add_more_popup_id(active);
+                // The menu grows out of the button (see `suck_menu`).
                 let trigger = menu_trigger("java-details-add", "Add more...", "add");
-                Some(
-                    div()
-                        .child(
-                            MenuPopup::new(popup_id, trigger, menu) // popups: allow — still opens the old way; the next round moves it onto the travel
-                                .open(self.open_menu == Some(popup_id))
-                                .on_open_change(cx.listener(move |this, open: &bool, _, cx| {
-                                    this.set_menu_open(popup_id, *open, cx);
-                                })),
-                        )
-                        .into_any_element(),
-                )
+                Some(self.suck_dropdown(
+                    ADD_MORE_MENU,
+                    suck_menu::SuckOrigin::tonal(),
+                    trigger,
+                    menu,
+                    cx,
+                ))
             }
         } else {
             None

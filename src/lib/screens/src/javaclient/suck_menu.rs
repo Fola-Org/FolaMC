@@ -428,6 +428,41 @@ impl JavaClientView {
         dropdown(&mut self.suck_menus, now, site, origin, trigger, menu, cx)
     }
 
+    /// A `label: value` single-choice dropdown (Sort by / View) whose menu
+    /// grows out of its trigger: the lib's `menu_select` anatomy — the
+    /// trigger shows the active value, the active item carries the check —
+    /// on a `SuckMenu` instead of the kit's popup. A picked item closes the
+    /// menu itself (an item's activation dismisses it).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn suck_select(
+        &mut self,
+        site: &'static str,
+        label: &str,
+        icon_name: &str,
+        value: &str,
+        options: &[&str],
+        active: usize,
+        cx: &mut Context<Self>,
+        on_pick: impl Fn(&mut Self, usize, &mut Window, &mut Context<Self>) + Clone + 'static,
+    ) -> AnyElement {
+        let trigger = menu_trigger(site, format!("{label}: {value}"), icon_name);
+        let view = cx.entity().downgrade();
+        let menu = MaterialMenu::new(format!("{site}-menu")).items(options.iter().enumerate().map(
+            |(idx, option)| {
+                let view = view.clone();
+                let on_pick = on_pick.clone();
+                menu_item(
+                    *option,
+                    icon_name,
+                    idx == active,
+                    &view,
+                    move |this, window, cx| on_pick(this, idx, window, cx),
+                )
+            },
+        ));
+        self.suck_dropdown(site, SuckOrigin::tonal(), trigger, menu, cx)
+    }
+
     /// The slot the trigger of a site that draws its own records its
     /// rectangle in — a trigger the kit draws inside one of its components,
     /// which `suck_dropdown` cannot wrap.

@@ -777,11 +777,12 @@ impl JavaClientView {
     pub(super) fn open_settings(&mut self, section: usize, cx: &mut Context<Self>) {
         let now = self.now_ms();
         // Video 2: Settings opens its OWN UI — clear every transient state
-        // that belongs to the page underneath (split-button dropdown,
-        // context menus, drag ghosts). Their owners are not even rendered
-        // while the page is open (see `render`), so nothing stale can
-        // react behind it.
-        self.dropdown_open = false;
+        // that belongs to the page underneath (menus that grew out of its
+        // controls, context menus, drag ghosts). Their owners are not even
+        // rendered while the page is open (see `render`), so nothing stale
+        // can react behind it — and a menu whose trigger is not drawn is
+        // not drawn either.
+        self.dismiss_suck_menus();
         self.open_menu = None;
         self.open_tile_menu_slug = None;
         self.open_group_menu_id = None;

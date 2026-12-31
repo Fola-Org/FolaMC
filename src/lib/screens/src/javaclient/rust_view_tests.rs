@@ -860,7 +860,7 @@ fn the_update_popup_floats_over_the_launcher_and_forgets_what_it_held(cx: &mut T
     view.read_with(cx, |view, _| {
         assert!(view.update_popup.notes.is_none());
         assert!(matches!(view.update_popup.download, DownloadState::Idle));
-        assert!(!view.update_popup.menu_open);
+        assert!(!view.suck_menu_open(super::update_popup::UPDATE_MENU));
     });
 }
 
@@ -886,15 +886,15 @@ fn the_update_popup_draws_its_split_button_with_the_menu_closed_and_open(cx: &mu
         cx.notify();
     });
     draw(cx);
-    view.read_with(cx, |view, _| assert!(!view.update_popup.menu_open));
+    view.read_with(cx, |view, _| assert!(!view.suck_menu_open(super::update_popup::UPDATE_MENU)));
 
     view.update(cx, |view, cx| view.update_popup_toggle_menu(true, cx));
     draw(cx);
-    view.read_with(cx, |view, _| assert!(view.update_popup.menu_open));
+    view.read_with(cx, |view, _| assert!(view.suck_menu_open(super::update_popup::UPDATE_MENU)));
 
     view.update(cx, |view, cx| view.update_popup_toggle_menu(false, cx));
     draw(cx);
-    view.read_with(cx, |view, _| assert!(!view.update_popup.menu_open));
+    view.read_with(cx, |view, _| assert!(!view.suck_menu_open(super::update_popup::UPDATE_MENU)));
 }
 
 #[gpui_kit::test]

@@ -148,8 +148,6 @@ pub(super) struct UpdatePopup {
     pub entered_ms: f64,
     /// Bumped on every page change so the one-shot entrances replay.
     pub generation: u64,
-    /// The Update ▾ dropdown, open.
-    pub menu_open: bool,
     /// The Refresh icon's spin: running while a check is in flight, then
     /// easing to a stop.
     pub refresh_spin: RefreshSpin,
@@ -443,7 +441,6 @@ impl Default for UpdatePopup {
             download: DownloadState::Idle,
             entered_ms: 0.0,
             generation: 0,
-            menu_open: false,
             refresh_spin: RefreshSpin::IDLE,
             notes: None,
             notice: None,
@@ -499,7 +496,6 @@ impl UpdatePopup {
         }
         self.page = page;
         self.entered_ms = now_ms;
-        self.menu_open = false;
     }
 
     /// The releases newest first — the list's order.
@@ -563,7 +559,9 @@ impl JavaClientView {
         // and the next opening starts clean.
         let now = self.now_ms();
         self.update_popup.motion.hide(now);
-        self.update_popup.menu_open = false;
+        // The chevron's menu goes with the popup: no travel back into a
+        // button that is on its way out.
+        self.dismiss_suck_menu(UPDATE_MENU, cx);
         cx.notify();
     }
 
@@ -588,7 +586,7 @@ impl JavaClientView {
         };
         let url = release.patches_notes_url(self.update_popup.channel);
         let version = release.version.clone();
-        self.update_popup.menu_open = false;
+        self.dismiss_suck_menu(UPDATE_MENU, cx);
         self.update_popup.notes_closing_ms = None;
         self.show_notes(NotesView::patch_notes(verid, &version, url), cx);
     }
@@ -615,7 +613,7 @@ impl JavaClientView {
                 )
             }
         };
-        self.update_popup.menu_open = false;
+        self.dismiss_suck_menu(UPDATE_MENU, cx);
         self.update_popup.notes_closing_ms = None;
         self.show_notes(notes, cx);
     }
@@ -624,7 +622,7 @@ impl JavaClientView {
     /// session already holds of it opens at once; the first ask downloads.
     pub(super) fn open_notice(&mut self, cx: &mut Context<Self>) {
         let notes = NotesView::notice(self.update_popup.notice.as_ref());
-        self.update_popup.menu_open = false;
+        self.dismiss_suck_menu(UPDATE_MENU, cx);
         self.update_popup.notes_closing_ms = None;
         self.show_notes(notes, cx);
     }
@@ -715,10 +713,10 @@ impl JavaClientView {
         // open (no releases yet) shows the Checking page as before.
         let keeps_list =
             self.update_popup.page == Page::List && !self.update_popup.releases.is_empty();
+        // A page change takes the chevron's menu with it.
+        self.dismiss_suck_menu(UPDATE_MENU, cx);
         if !keeps_list {
             self.update_popup.enter(Page::Checking, now);
-        } else {
-            self.update_popup.menu_open = false;
         }
         self.update_popup.error = None;
         self.update_popup.notes = None;
@@ -741,6 +739,7 @@ impl JavaClientView {
                         this.update_popup.releases = index.releases;
                         this.update_popup.selected = None;
                         this.update_popup.error = None;
+                        this.dismiss_suck_menu(UPDATE_MENU, cx);
                         this.update_popup.enter(Page::List, now);
                         // Remember the check for the Settings page's facts.
                         let latest = this
@@ -777,8 +776,7 @@ impl JavaClientView {
     }
 
     pub(super) fn update_popup_toggle_menu(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.update_popup.menu_open = open;
-        cx.notify();
+        self.set_suck_menu(UPDATE_MENU, open, cx);
     }
 
     /// Install a release: the newest (`None`) or a selected one. The
@@ -803,6 +801,7 @@ impl JavaClientView {
         self.update_popup.target = Some(target.clone());
         self.update_popup.notes = None;
         self.update_popup.download = DownloadState::Running { done: 0, total: 0 };
+        self.dismiss_suck_menu(UPDATE_MENU, cx);
         self.update_popup.enter(Page::Downloading, self.now_ms());
         cx.notify();
 
@@ -956,6 +955,10 @@ impl JavaClientView {
 
 /// The Update menu's width: its longest label ("Update to selected version")
 /// with room for the leading icon and the trailing check.
+/// The navbar's Update ▾ split button: the caret's menu, which grows out
+/// of it (`suck_menu`).
+pub(super) const UPDATE_MENU: &str = "java-update-menu";
+
 pub const UPDATE_MENU_WIDTH: f32 = 320.0;
 
 /// The page entrance: slides in from the right and fades up on the fast
@@ -1029,13 +1032,12 @@ impl JavaClientView {
                 self.update_popup.notes_closing_ms = None;
             }
         }
-        let (page, generation, selected, menu_open, has_releases, notes_open) = {
+        let (page, generation, selected, has_releases, notes_open) = {
             let popup = &self.update_popup;
             (
                 popup.page,
                 popup.generation,
                 popup.selected,
-                popup.menu_open,
                 !popup.releases.is_empty(),
                 popup.notes.is_some(),
             )
@@ -1091,21 +1093,50 @@ impl JavaClientView {
                 |this, _, cx| this.update_popup_install(this.update_popup.selected, cx),
             ),
         ];
-        let update = SplitButton::new("java-update-split", "Update", "Choose what to update to") // popups: allow — still opens the old way; the next round moves it onto the travel
-            .icon(button_icon("system_update_alt"))
-            .menu(
-                MaterialMenu::new("java-update-popup-menu-items")
-                    .width(UPDATE_MENU_WIDTH)
-                    .items(items),
+        // The kit's split button with no menu of its own: the caret segment
+        // still reports its press, and turns while the menu is open, and the
+        // menu itself grows out of it (`suck_menu`).
+        let chevron_slot = self.suck_trigger_slot(UPDATE_MENU, cx);
+        self.suck_menu_content(
+            UPDATE_MENU,
+            suck_menu::SuckOrigin::filled(),
+            MaterialMenu::new("java-update-popup-menu-items")
+                .width(UPDATE_MENU_WIDTH)
+                .items(items),
+            cx,
+        );
+        let update = div()
+            .relative()
+            .child(
+                SplitButton::new("java-update-split", "Update", "Choose what to update to")
+                    .icon(button_icon("system_update_alt"))
+                    .variant(ButtonVariant::Filled)
+                    .button_size(ButtonSize::Medium)
+                    .disabled(!has_releases)
+                    .open(self.suck_menu_open(UPDATE_MENU))
+                    .on_toggle(cx.listener(|this, open: &bool, _, cx| {
+                        this.update_popup_toggle_menu(*open, cx);
+                    }))
+                    .on_click(cx.listener(|this, _, _, cx| this.update_popup_install(None, cx))),
             )
-            .variant(ButtonVariant::Filled)
-            .button_size(ButtonSize::Medium)
-            .disabled(!has_releases)
-            .open(menu_open)
-            .on_toggle(cx.listener(|this, open: &bool, _, cx| {
-                this.update_popup_toggle_menu(*open, cx);
-            }))
-            .on_click(cx.listener(|this, _, _, cx| this.update_popup_install(None, cx)));
+            // The caret's rectangle, which the menu grows out of: the kit
+            // gives the trailing segment a fixed width (56 at Medium) and
+            // puts it last in the row, so a canvas over that much of the
+            // row's end is the segment itself.
+            .child(
+                canvas(
+                    move |bounds, _, _| {
+                        *chevron_slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            Some(bounds);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .right_0()
+                .h_full()
+                .w(rem(56.0)),
+            );
 
         // Back leaves the notes slide-over first, then the popup.
         let mut back = material_button("java-update-back", ButtonVariant::Text)
