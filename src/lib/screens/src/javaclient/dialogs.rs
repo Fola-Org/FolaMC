@@ -23,7 +23,7 @@ use gpui_kit::PathPromptOptions;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use super::preparing::{container_transform, fading, fit_scale, unseen, window_at, Scrim, Travel};
+use super::preparing::{container_transform, fading, unseen, Scrim, Travel};
 use super::update_popup::PopupMotion;
 use super::*;
 use crate::launcher::java::catalog::{CatalogItem, CatalogSource};
@@ -510,28 +510,12 @@ pub(super) fn hex_of(color: Hsla) -> u32 {
 /// reads it.
 pub(super) type RestingBounds = Arc<Mutex<Option<Bounds<Pixels>>>>;
 
-/// A surface's size as it rests, whatever scale a travel is carrying it at
-/// this frame. A window that carries a popup lays it out smaller than it
-/// rests, under a travel scale ([`folamc_ui_kit::scale::travel_scale`]), so
-/// the size it measures is that much too small: the scale comes off it, and
-/// a rect recorded mid-flight is still the popup's resting size — the thing
-/// every travel takes for its target. Read while the surface is drawn, so
-/// the canvas inside it is where to ask.
-pub(super) fn resting_size(measured: Size<Pixels>) -> Size<Pixels> {
-    let scale = folamc_ui_kit::scale::travel_scale();
-    if scale == 1.0 {
-        return measured;
-    }
-    size(px(f32::from(measured.width) / scale), px(f32::from(measured.height) / scale))
-}
-
 /// The canvas that records what it is painted over: absolute, filling the
 /// box it is put in, so that box should be exactly the surface's size.
 pub(super) fn bounds_recorder(slot: RestingBounds) -> AnyElement {
     canvas(
         move |bounds, _, _| {
-            *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                Some(Bounds { size: resting_size(bounds.size), ..bounds });
+            *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(bounds);
         },
         |_, _, _, _| {},
     )
@@ -552,7 +536,6 @@ pub(super) type KeyedRestingBounds = Arc<Mutex<HashMap<String, Bounds<Pixels>>>>
 pub(super) fn keyed_bounds_recorder(slots: KeyedRestingBounds, key: String) -> AnyElement {
     canvas(
         move |bounds, _, _| {
-            let bounds = Bounds { size: resting_size(bounds.size), ..bounds };
             let mut slots = slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             match slots.get_mut(&key) {
                 Some(recorded) => *recorded = bounds,
@@ -683,24 +666,6 @@ fn install_button_face() -> AnyElement {
         .into_any_element()
 }
 
-/// A dialog seen through a window travelling from `from` to `to`, placed at
-/// the spring's raw value `u`: the scale the dialog is drawn at, so that it
-/// fits the window ([`fit_scale`]) — whole when the window is the dialog.
-pub(super) fn travel_fit_scale(from: Bounds<Pixels>, to: Bounds<Pixels>, u: f32) -> f32 {
-    fit_scale(&window_at(from, to, 0.0, 0.0, u), to)
-}
-
-/// Build a popup under its travel's scale: every length in design pixels it
-/// is built with ([`sx`]) comes out at that much of the launcher's, the way
-/// the window that carries it lays out everything in rems. `None` is no
-/// travel: built as it rests.
-pub(super) fn travel_scaled<R>(scale: Option<f32>, build: impl FnOnce() -> R) -> R {
-    match scale {
-        Some(scale) => folamc_ui_kit::scale::with_travel_scale(scale, build),
-        None => build(),
-    }
-}
-
 /// One dialog's way in and out: the spring (`PopupMotion`), the control it
 /// grows out of, and its own rect. The dialog is mounted while
 /// `motion.open`; the client's tick (`JavaDialogs::tick`) drops it once the
@@ -807,12 +772,7 @@ impl Control {
         let mut travel = Travel::new(self.bounds, to, corner, DIALOG_CORNER, dialog)
             .ink(self.ink, color(ColorRole::SURFACE_CONTAINER_HIGH));
         if let Some(face) = &self.face {
-            // The face is the control at its own size. The window that
-            // carries the dialog may be built under the dialog's travel
-            // scale, which is not the control's: the face is drawn under
-            // the plain one.
-            let face = folamc_ui_kit::scale::with_travel_scale(1.0, || face.draw());
-            travel = travel.back(self.bounds, face);
+            travel = travel.back(self.bounds, face.draw());
         }
         container_transform(travel.at(u))
     }
@@ -871,27 +831,6 @@ impl DialogTravel {
             }
             _ => (dialog, true, Scrim::Shade(1.0)),
         }
-    }
-
-    /// The scale to build the dialog at this frame: while the window carries
-    /// it out of its control, how much of its own size fits the window
-    /// ([`surface`] places that window the same way, from the same rect and
-    /// the same spring). Built under it ([`travel_scaled`]), its design
-    /// pixels match the rems the window lays out under. `None` at rest and
-    /// for a dialog with no control: it is then drawn as it rests.
-    pub(super) fn fit_scale(
-        &mut self,
-        now_ms: f64,
-        window: &Window,
-        width: f32,
-        rest: &RestingBounds,
-    ) -> Option<f32> {
-        let resting = !self.motion.closing && self.motion.is_settled();
-        let from = self.origin.as_ref().filter(|_| !resting)?.bounds;
-        let recorded = rest.lock().ok().and_then(|recorded| *recorded);
-        let to = dialog_rest_rect(window, width, recorded);
-        let u = self.motion.at(now_ms);
-        Some(travel_fit_scale(from, to, u))
     }
 }
 
@@ -1650,56 +1589,48 @@ impl JavaClientView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let view = cx.entity().downgrade();
+        let method = self.dialogs.add_account_method;
+        let body = match method {
+            AddAccountMethod::Microsoft => self.render_add_account_microsoft(cx),
+            AddAccountMethod::ElyBy => self.render_add_account_elyby(window, cx),
+            #[cfg(feature = "offline-login")]
+            AddAccountMethod::Offline => self.render_add_account_offline(window, cx),
+        };
+        // Method identity line — the chosen entry, always visible above
+        // the form so the user knows which menu item they picked.
+        let method_row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(rem(8.0))
+            .child(role_icon(method.icon(), 18.0, ColorRole::PRIMARY))
+            .child(
+                m3_type(div(), TypeRole::LabelLarge)
+                    .text_color(color(ColorRole::ON_SURFACE))
+                    .child(method.label().to_string()),
+            );
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(rem(10.0))
+            .child(method_row)
+            .child(body);
+
+        let dialog = MaterialDialog::new("java-add-account-dialog")
+            .size(DialogSize::Medium)
+            .width(480.0)
+            .headline("Add an account")
+            .close_button("Close")
+            .content(dialog_content(body))
+            .on_dismiss(move |_window, cx| {
+                let _ = view.update(cx, |this, cx| this.close_add_account_dialog(cx));
+            });
         // The popup's rect is recorded whenever it is laid out; while the
         // spring runs, the window carries it out of the menu's trigger, and
-        // at rest the plain layer draws it. Carried, it is drawn at the
-        // scale that fits the window — so it is built under the same scale,
-        // design pixels (the method's icon) and all.
+        // at rest the plain layer draws it.
         let rest = Arc::clone(&self.dialogs.add_account_travel.rest);
+        let dialog = tracked_surface(dialog, "java-add-account-surface", Arc::clone(&rest));
         let now = self.now_ms();
-        let s = self
-            .dialogs
-            .add_account_travel
-            .fit_scale(now, window, 480.0, &rest);
-        let dialog = travel_scaled(s, || {
-            let method = self.dialogs.add_account_method;
-            let body = match method {
-                AddAccountMethod::Microsoft => self.render_add_account_microsoft(cx),
-                AddAccountMethod::ElyBy => self.render_add_account_elyby(window, cx),
-                #[cfg(feature = "offline-login")]
-                AddAccountMethod::Offline => self.render_add_account_offline(window, cx),
-            };
-            // Method identity line — the chosen entry, always visible above
-            // the form so the user knows which menu item they picked.
-            let method_row = div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(rem(8.0))
-                .child(role_icon(method.icon(), 18.0, ColorRole::PRIMARY))
-                .child(
-                    m3_type(div(), TypeRole::LabelLarge)
-                        .text_color(color(ColorRole::ON_SURFACE))
-                        .child(method.label().to_string()),
-                );
-            let body = div()
-                .flex()
-                .flex_col()
-                .gap(rem(10.0))
-                .child(method_row)
-                .child(body);
-
-            let dialog = MaterialDialog::new("java-add-account-dialog")
-                .size(DialogSize::Medium)
-                .width(480.0)
-                .headline("Add an account")
-                .close_button("Close")
-                .content(dialog_content(body))
-                .on_dismiss(move |_window, cx| {
-                    let _ = view.update(cx, |this, cx| this.close_add_account_dialog(cx));
-                });
-            tracked_surface(dialog, "java-add-account-surface", Arc::clone(&rest))
-        });
         let (dialog, enter, scrim) = self
             .dialogs
             .add_account_travel
@@ -2680,20 +2611,10 @@ impl JavaClientView {
         // picker at the travel's end opacity — nothing, since mounted is not
         // visible — so it never sticks out from behind the picker at full
         // strength, and never unmounts to replay its rise.
-        // Carried out of the button that opened it, the dialog is drawn at
-        // the scale that fits the window: built under the same scale, so
-        // its design pixels match the rems the window lays out under.
-        let now = self.now_ms();
-        let rest = Arc::clone(&self.dialogs.create_dialog_bounds);
-        let s = if self.destination_travel().is_some() {
-            None
-        } else {
-            self.dialogs.create_travel.fit_scale(now, window, 560.0, &rest)
-        };
         let surface: AnyElement = if self.destination_travel().is_some() {
             div().into_any_element()
         } else {
-            let surface = travel_scaled(s, || self.create_dialog_element(window, cx));
+            let surface = self.create_dialog_element(window, cx);
             match self.dialogs.group_select.travel_for(self.engine) {
                 Some(u) => {
                     div().opacity((1.0 - u).clamp(0.0, 1.0)).child(surface).into_any_element()
@@ -2712,6 +2633,8 @@ impl JavaClientView {
             // picker (the picker's own layer says how much).
             (surface, true, Scrim::Travel { shade: 1.0, at: 1.0 })
         } else {
+            let now = self.now_ms();
+            let rest = Arc::clone(&self.dialogs.create_dialog_bounds);
             self.dialogs
                 .create_travel
                 .surface(now, window, 560.0, &rest, surface)
@@ -3463,63 +3386,44 @@ impl JavaClientView {
             return div().into_any_element();
         }
         let view_dialog = cx.entity().downgrade();
-        let u = self.dialogs.icon_editor_t.value;
-        let (preview, size) = (
-            self.dialogs.icon_preview_bounds.lock().ok().and_then(|b| *b),
-            self.dialogs.icon_editor_bounds.lock().ok().and_then(|b| *b),
-        );
-        let resting = self.dialogs.icon_editor_open && self.dialogs.icon_editor_t.is_settled();
-        // While the window carries the editor it is drawn at the scale that
-        // fits the window: built under the same scale, its design pixels
-        // and all. At rest, and on the frame before a travel, it is the
-        // editor itself.
-        let s = match (resting, preview, size) {
-            (false, Some(preview), Some(recorded)) => {
-                let rest = resting_rect(recorded.size, window.viewport_size());
-                Some(travel_fit_scale(preview, rest, u))
-            }
-            _ => None,
-        };
-        let editor = travel_scaled(s, || {
-            // The kit caps a modal dialog's surface to the window; this surface
-            // is not a modal any more, so the body takes the Create dialog's
-            // scroll cap (the headline and actions stay reachable on a short or
-            // zoomed window).
-            let vh = f32::from(window.viewport_size().height);
-            let scroll_cap = px((vh - 300.0).max(320.0));
-            let body = div()
-                .id("java-icon-editor-body")
-                .w_full()
-                .max_h(scroll_cap)
-                .overflow_y_scroll()
-                .child(self.render_icon_editor_body(window, cx));
-            let dialog = MaterialDialog::new("java-icon-editor-dialog")
-                .size(DialogSize::Medium)
-                .width(560.0)
-                .headline("Icon editor")
-                .close_button("Close")
-                .content(dialog_content(body))
-                .action(
-                    material_button("java-editor-cancel", ButtonVariant::Text)
-                        .icon(button_icon("close"))
-                        .child("Cancel")
-                        .on_click(cx.listener(|this, _, _, cx| this.close_icon_editor(cx))),
-                )
-                .action(
-                    material_button("java-editor-save", ButtonVariant::Filled)
-                        .icon(button_icon("save"))
-                        .child("Save icon")
-                        .on_click(cx.listener(|this, _, _, cx| this.save_icon_editor(cx))),
-                )
-                .on_dismiss(move |_window, cx| {
-                    let _ = view_dialog.update(cx, |this, cx| this.close_icon_editor(cx));
-                });
-            tracked_surface(
-                dialog,
-                "icon-editor-surface",
-                Arc::clone(&self.dialogs.icon_editor_bounds),
+        // The kit caps a modal dialog's surface to the window; this surface
+        // is not a modal any more, so the body takes the Create dialog's
+        // scroll cap (the headline and actions stay reachable on a short or
+        // zoomed window).
+        let vh = f32::from(window.viewport_size().height);
+        let scroll_cap = px((vh - 300.0).max(320.0));
+        let body = div()
+            .id("java-icon-editor-body")
+            .w_full()
+            .max_h(scroll_cap)
+            .overflow_y_scroll()
+            .child(self.render_icon_editor_body(window, cx));
+        let dialog = MaterialDialog::new("java-icon-editor-dialog")
+            .size(DialogSize::Medium)
+            .width(560.0)
+            .headline("Icon editor")
+            .close_button("Close")
+            .content(dialog_content(body))
+            .action(
+                material_button("java-editor-cancel", ButtonVariant::Text)
+                    .icon(button_icon("close"))
+                    .child("Cancel")
+                    .on_click(cx.listener(|this, _, _, cx| this.close_icon_editor(cx))),
             )
-        });
+            .action(
+                material_button("java-editor-save", ButtonVariant::Filled)
+                    .icon(button_icon("save"))
+                    .child("Save icon")
+                    .on_click(cx.listener(|this, _, _, cx| this.save_icon_editor(cx))),
+            )
+            .on_dismiss(move |_window, cx| {
+                let _ = view_dialog.update(cx, |this, cx| this.close_icon_editor(cx));
+            });
+        let editor = tracked_surface(
+            dialog,
+            "icon-editor-surface",
+            Arc::clone(&self.dialogs.icon_editor_bounds),
+        );
         // At rest the editor is the plain layer's. Otherwise the window
         // carries it between the icon's rect and its own, placed by the
         // spring's raw value: it grows a touch past the editor as it lands,
@@ -3535,6 +3439,12 @@ impl JavaClientView {
         // every frame, so the window chased it, landed low and to the right
         // of the editor's place, and jumped to the centre when the plain
         // layer took over (the owner's "some popup moves for some reason").
+        let u = self.dialogs.icon_editor_t.value;
+        let (preview, size) = (
+            self.dialogs.icon_preview_bounds.lock().ok().and_then(|b| *b),
+            self.dialogs.icon_editor_bounds.lock().ok().and_then(|b| *b),
+        );
+        let resting = self.dialogs.icon_editor_open && self.dialogs.icon_editor_t.is_settled();
         let (surface, enter, scrim) = match (resting, preview, size) {
             (true, _, _) | (_, None, _) => (editor, true, Scrim::Shade(1.0)),
             // The frame before a travel: laid out where the plain layer
@@ -3840,9 +3750,11 @@ impl JavaClientView {
         body.into_any_element()
     }
 
-    /// The Import instance dialog's surface, its rect recorded: drawn at
-    /// whatever travel scale is in force when it is built.
-    fn import_dialog_surface(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_import_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let input = self.ensure_import_path_input(window, cx);
         if let Some(path) = self.dialogs.pending_import_path.take() {
             let value = path.to_string_lossy().to_string();
@@ -4015,25 +3927,12 @@ impl JavaClientView {
             .on_dismiss(move |_window, cx| {
                 let _ = view_dialog.update(cx, |this, cx| this.close_import_dialog(cx));
             });
-        let rest = Arc::clone(&self.dialogs.import_travel.rest);
-        tracked_surface(dialog, "java-import-surface", rest)
-    }
-
-    /// The Import instance dialog's layer.
-    pub(super) fn render_import_dialog(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
         // The popup's rect is recorded whenever it is laid out; while the
         // spring runs the window carries it out of the button that opened
-        // it, and at rest the plain layer draws it. Carried, it is drawn at
-        // the scale that fits the window — so it is built under that scale,
-        // its design pixels (the rows, their icons) and all.
+        // it, and at rest the plain layer draws it.
         let rest = Arc::clone(&self.dialogs.import_travel.rest);
+        let dialog = tracked_surface(dialog, "java-import-surface", Arc::clone(&rest));
         let now = self.now_ms();
-        let s = self.dialogs.import_travel.fit_scale(now, window, 560.0, &rest);
-        let dialog = travel_scaled(s, || self.import_dialog_surface(window, cx));
         let (dialog, enter, scrim) = self
             .dialogs
             .import_travel

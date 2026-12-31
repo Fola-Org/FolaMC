@@ -23,10 +23,7 @@ use std::rc::Rc;
 use super::*;
 use crate::launcher::java::catalog::CatalogItem;
 use crate::launcher::java::modinstall::{self, InstalledOrigin, ModFile, ModFiles};
-use super::dialogs::{
-    dialog_rest_rect, install_travel, travel_fit_scale, travel_scaled, tracked_surface, Control,
-    Face, RestingBounds,
-};
+use super::dialogs::{dialog_rest_rect, install_travel, tracked_surface, Control, Face, RestingBounds};
 use super::preparing::fading;
 use super::rust_content::{scrolling, section_label, DIALOG_CHROME};
 use super::update_popup::PopupMotion;
@@ -479,11 +476,23 @@ impl JavaClientView {
         .detach();
     }
 
-    /// The mod page's surface, its rect recorded: header (icon / name /
-    /// author / tags / stats), the description, the version pickers and the
-    /// install step — a Large dialog. Drawn at whatever travel scale is in
-    /// force when it is built ([`Self::render_mod_page`]).
-    fn mod_page_surface(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// The mod page: header (icon / name / author / tags / stats), the
+    /// description, the version pickers and the install step — a Large
+    /// dialog. It is mounted from the first frame of its travel out of the
+    /// Install button until the travel back has settled. While the travel
+    /// runs it is seen through `container_transform`, which lays it out at
+    /// its final size, so when the spring settles the plain layer takes over
+    /// in the same place, with no jump and no second entrance (the same id).
+    /// The launcher stays mounted beneath: the layer's scrim keeps it from
+    /// taking clicks and scrolls.
+    ///
+    /// It used to be a page that took the whole window over and slid in
+    /// from the right, with Discover unmounted under it.
+    pub(super) fn render_mod_page(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let view = cx.entity().downgrade();
         let item = self.mod_page.item.clone();
         let busy = self.mod_page.busy.clone();
@@ -1021,27 +1030,11 @@ impl JavaClientView {
             });
         // The popup's rect is recorded whenever it is laid out: its size
         // from the first frame of a travel, its whole rect at rest.
-        let rest_bounds = Arc::clone(&self.mod_page.rest_bounds);
-        tracked_surface(dialog, "mod-page-surface", rest_bounds)
-    }
-
-    /// The mod page: header (icon / name / author / tags / stats), the
-    /// description, the version pickers and the install step — a Large
-    /// dialog. It is mounted from the first frame of its travel out of the
-    /// Install button until the travel back has settled. While the travel
-    /// runs it is seen through `container_transform`, which lays it out at
-    /// the scale that fits its window, so when the spring settles the plain
-    /// layer takes over in the same place, with no jump and no second
-    /// entrance (the same id). The launcher stays mounted beneath: the
-    /// layer's scrim keeps it from taking clicks and scrolls.
-    ///
-    /// It used to be a page that took the whole window over and slid in
-    /// from the right, with Discover unmounted under it.
-    pub(super) fn render_mod_page(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        let page = tracked_surface(
+            dialog,
+            "mod-page-surface",
+            Arc::clone(&self.mod_page.rest_bounds),
+        );
         // At rest the popup is the plain layer's. Otherwise it is seen
         // through the window between the Install button's rect and its own,
         // placed by the spring's raw value: it grows a touch past the popup
@@ -1053,16 +1046,6 @@ impl JavaClientView {
         // travel's: it deepens as the popup grows and lifts as it goes.
         let u = self.mod_page.motion.at(self.now_ms());
         let resting = !self.mod_page.motion.closing && self.mod_page.motion.is_settled();
-        // Carried, the popup is drawn at the scale that fits the window:
-        // built under the same scale, its design pixels and all.
-        let s = match (resting, self.mod_page.origin) {
-            (false, Some(origin)) => {
-                let to = dialog_rest_rect(window, 720.0, self.recorded_rect());
-                Some(travel_fit_scale(origin, to, u))
-            }
-            _ => None,
-        };
-        let page = travel_scaled(s, || self.mod_page_surface(window, cx));
         let (surface, enter, at) = match (resting, self.mod_page.origin) {
             (true, _) => (page, true, 1.0),
             (false, None) => (fading(page, u), true, u),

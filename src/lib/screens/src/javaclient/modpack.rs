@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 use super::*;
-use super::dialogs::{travel_scaled, tracked_surface, Control, DialogTravel, Face};
+use super::dialogs::{tracked_surface, Control, DialogTravel, Face};
 use crate::launcher::java::modpack::{
     self, ExportSection, InstallReport, ModpackFormat,
 };
@@ -498,10 +498,13 @@ impl JavaClientView {
         .detach();
     }
 
-    /// The Export Instance popup's surface, its rect recorded: the format
-    /// chips, the content checkboxes, then Export → the native save dialog.
-    /// Drawn at whatever travel scale is in force when it is built.
-    fn export_dialog_surface(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    /// The Export Instance popup: the format chips, the content
+    /// checkboxes, then Export → the native save dialog.
+    pub(super) fn render_export_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let view = cx.entity().downgrade();
         let selected_format = self.export_dialog.format;
         let sections = self.export_dialog.sections.clone();
@@ -667,25 +670,12 @@ impl JavaClientView {
             .on_dismiss(move |_window, cx| {
                 let _ = view.update(cx, |this, cx| this.close_export_dialog(cx));
             });
-        let rest = Arc::clone(&self.export_dialog.travel.rest);
-        tracked_surface(dialog, "java-export-surface", rest)
-    }
-
-    /// The Export Instance popup's layer.
-    pub(super) fn render_export_dialog(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
         // The popup's rect is recorded whenever it is laid out; while the
         // spring runs the window carries it out of the chevron, and at rest
-        // the plain layer draws it. Carried, it is drawn at the scale that
-        // fits the window — so it is built under that scale, its design
-        // pixels and all.
+        // the plain layer draws it.
         let rest = Arc::clone(&self.export_dialog.travel.rest);
+        let dialog = tracked_surface(dialog, "java-export-surface", Arc::clone(&rest));
         let now = self.now_ms();
-        let s = self.export_dialog.travel.fit_scale(now, window, 520.0, &rest);
-        let dialog = travel_scaled(s, || self.export_dialog_surface(cx));
         let (dialog, enter, scrim) = self
             .export_dialog
             .travel
