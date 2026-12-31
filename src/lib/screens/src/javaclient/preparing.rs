@@ -2312,45 +2312,65 @@ pub(crate) fn stops_presses(el: Div) -> Div {
         .on_mouse_move(|_, _, cx| cx.stop_propagation())
 }
 
-/// One morph primitive for every dialog travel: the window that shows
-/// `content` where the travel has got to between two rectangles. `u` is
-/// the travel: 0 at `from`, 1 at `to`. Give it raw — the bouncy spring
-/// goes past 1 (or below 0), and the window grows past `to` and settles
-/// back: that is the bounce.
+/// One morph primitive for every popup travel — the container transform.
+/// The window that shows a popup where the travel has got to between two
+/// rectangles: the control the popup comes out of (`from`) and the popup's
+/// own bounds (`to`). `u` is the travel: 0 at `from`, 1 at `to`. Give it
+/// raw — the bouncy spring goes past 1 (or below 0), and the window grows
+/// past `to` and settles back: that is the bounce.
 ///
-/// The window is an absolute box whose left, top, width, height and corner
-/// are each `a + (b - a) · u`, clipped, carrying the popup's surface
-/// colour and edge, so it reads as the smaller rect unfolding into the
-/// content. `content` is laid out once, at its final size, centred in a
-/// window-sized box that is offset back by the window's own place (so it
-/// sits exactly where the plain layer puts it and never moves or re-lays
-/// out while the window grows); its opacity follows `u`: nothing until the
-/// travel is half done, all of it at `to`.
+/// What makes it read as the control *becoming* the popup, never as a box
+/// laid over the page (the overlay the owner saw on every travel):
+///
+/// - The window's **colour travels too**: the origin's at `u = 0`, the
+///   popup's surface at `u = 1`. At either end the window *is* that
+///   rectangle, in its place, its corner and its colour, so the hand-over
+///   to the real control (or the real popup) has no seam.
+/// - The popup's content is **carried by the window**. It is laid out once,
+///   at its final size, and anchored to the side of the window that faces
+///   the origin (top, bottom, left, right — or centred where the origin
+///   sits on the popup's axis), so the part of the popup nearest the
+///   origin is what the window shows first and the content slides into its
+///   place with the window. It fades in over the first third of the travel
+///   and out over the last third, so it is visible for most of the way:
+///   the window is never an empty rectangle while it is big enough to
+///   read.
+/// - Optionally the **origin's own content** (`back`) is drawn at the
+///   origin's place inside the window, shown while the window returns to
+///   the origin: the Icon editor shrinking into the icon shows the icon
+///   again before the window has arrived, and the destination picker
+///   shrinking into Create instance shows Create instance's fields on the
+///   way.
 ///
 /// The caller must mount the result in a box that spans the window — the
 /// window places itself against its parent — and must not wrap it in any
 /// other box: [`JavaClientView::dialog_layer_with`] with `enter = false`
 /// is that box. The window stops presses on itself.
-pub(crate) fn reveal_between(
-    from: Bounds<Pixels>,
-    to: Bounds<Pixels>,
-    u: f32,
-    viewport: Size<Pixels>,
-    radius_from: f32,
-    radius_to: f32,
-    content: AnyElement,
-) -> AnyElement {
-    let between = |a: f32, b: f32| a + (b - a) * u;
-    let (x, y) = (
-        between(f32::from(from.origin.x), f32::from(to.origin.x)),
-        between(f32::from(from.origin.y), f32::from(to.origin.y)),
+pub(crate) fn container_transform(travel: Travel) -> AnyElement {
+    let Travel {
+        from,
+        to,
+        radius_from,
+        radius_to,
+        ink_from,
+        ink_to,
+        u,
+        content,
+        back,
+    } = travel;
+    let rect = window_at(from, to, radius_from, radius_to, u);
+    let (x, y, w, h, radius) = (rect.x, rect.y, rect.w, rect.h, rect.radius);
+    let (anchor_x, anchor_y) = anchor(from, to);
+    // The carried content: at its final size, placed on the window's
+    // anchored side. Before `to` the window is smaller than the content,
+    // so the offset is negative on the far side and the window clips that
+    // side; past `to` (the bounce) it is positive and the window shows a
+    // margin of its own colour on the anchored side.
+    let (content_left, content_top) = (
+        (w - f32::from(to.size.width)) * anchor_x,
+        (h - f32::from(to.size.height)) * anchor_y,
     );
-    let (w, h) = (
-        between(f32::from(from.size.width), f32::from(to.size.width)).max(0.0),
-        between(f32::from(from.size.height), f32::from(to.size.height)).max(0.0),
-    );
-    let radius = between(radius_from, radius_to).max(0.0);
-    let shown = (u / 0.5).clamp(0.0, 1.0);
+    let t = u.clamp(0.0, 1.0);
     stops_presses(div())
         .absolute()
         .left(px(x))
@@ -2360,26 +2380,215 @@ pub(crate) fn reveal_between(
         .rounded(px(radius))
         .overflow_hidden()
         .debug_selector(|| "dialog-reveal".into())
-        .bg(color(ColorRole::SURFACE_CONTAINER_HIGH))
+        .bg(mix(ink_from, ink_to, t))
+        // The popup's edge belongs to the popup: none of it at the origin.
         .border_1()
-        .border_color(color(ColorRole::OUTLINE_VARIANT))
+        .border_color(color(ColorRole::OUTLINE_VARIANT).opacity(t))
+        .when_some(back, |window, back| {
+            let Back { bounds, content } = back;
+            window.child(
+                div()
+                    .absolute()
+                    .left(px(f32::from(bounds.origin.x) - x))
+                    .top(px(f32::from(bounds.origin.y) - y))
+                    .w(bounds.size.width)
+                    .h(bounds.size.height)
+                    .opacity(back_opacity(u))
+                    .child(content),
+            )
+        })
         .child(
-            // The content, placed exactly where the plain layer places it
-            // (centred in the window): the window-sized box is offset back
-            // by the reveal window's own position.
             div()
                 .absolute()
-                .left(px(-x))
-                .top(px(-y))
-                .w(viewport.width)
-                .h(viewport.height)
-                .flex()
-                .items_center()
-                .justify_center()
-                .opacity(shown)
+                .left(px(content_left))
+                .top(px(content_top))
+                .w(to.size.width)
+                .h(to.size.height)
+                .opacity(content_opacity(u))
                 .child(content),
         )
         .into_any_element()
+}
+
+/// A popup travel: where the window starts and ends, what it is made of,
+/// and what it shows. Built with [`Travel::new`] and its builders.
+pub(crate) struct Travel {
+    pub from: Bounds<Pixels>,
+    pub to: Bounds<Pixels>,
+    pub radius_from: f32,
+    pub radius_to: f32,
+    /// The origin's container colour: what the window is at `u = 0`.
+    pub ink_from: Rgba,
+    /// The popup's surface colour: what the window is at `u = 1`.
+    pub ink_to: Rgba,
+    /// The spring's raw value: 0 at `from`, 1 at `to`, past either at the
+    /// bounce.
+    pub u: f32,
+    /// The popup, laid out once at its final size; the window carries it.
+    pub content: AnyElement,
+    /// The origin's own content at the origin's place, shown as the window
+    /// returns to it.
+    pub back: Option<Back>,
+}
+
+/// The origin's content for a [`Travel`]: the element and the rectangle it
+/// occupies on screen (normally `from`).
+pub(crate) struct Back {
+    pub bounds: Bounds<Pixels>,
+    pub content: AnyElement,
+}
+
+impl Travel {
+    /// A travel between two rectangles whose window takes the popup's
+    /// surface colour at both ends. `.ink` gives the origin its own colour;
+    /// `.back` shows the origin's content on the way back.
+    pub fn new(
+        from: Bounds<Pixels>,
+        to: Bounds<Pixels>,
+        radius_from: f32,
+        radius_to: f32,
+        content: AnyElement,
+    ) -> Self {
+        let surface = color(ColorRole::SURFACE_CONTAINER_HIGH);
+        Self {
+            from,
+            to,
+            radius_from,
+            radius_to,
+            ink_from: surface,
+            ink_to: surface,
+            u: 0.0,
+            content,
+            back: None,
+        }
+    }
+
+    /// The window's colour at the origin (`ink_from`) and at the popup
+    /// (`ink_to`).
+    // The travels that give their origin a colour land in their own parts.
+    #[allow(dead_code)]
+    pub fn ink(mut self, from: Rgba, to: Rgba) -> Self {
+        self.ink_from = from;
+        self.ink_to = to;
+        self
+    }
+
+    /// Where the travel is: the spring's raw value.
+    pub fn at(mut self, u: f32) -> Self {
+        self.u = u;
+        self
+    }
+
+    /// The origin's own content, drawn at `bounds` inside the window while
+    /// the window returns to it.
+    // The travels that show their origin land in their own parts.
+    #[allow(dead_code)]
+    pub fn back(mut self, bounds: Bounds<Pixels>, content: AnyElement) -> Self {
+        self.back = Some(Back { bounds, content });
+        self
+    }
+}
+
+/// The window's rectangle at `u`: each edge and the corner are
+/// `a + (b - a) · u`, so a raw spring value past 1 grows it past `to` (the
+/// bounce) and one below 0 shrinks it past `from`. Width, height and
+/// corner never go negative.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct WindowAt {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub radius: f32,
+}
+
+pub(crate) fn window_at(
+    from: Bounds<Pixels>,
+    to: Bounds<Pixels>,
+    radius_from: f32,
+    radius_to: f32,
+    u: f32,
+) -> WindowAt {
+    let between = |a: f32, b: f32| a + (b - a) * u;
+    WindowAt {
+        x: between(f32::from(from.origin.x), f32::from(to.origin.x)),
+        y: between(f32::from(from.origin.y), f32::from(to.origin.y)),
+        w: between(f32::from(from.size.width), f32::from(to.size.width)).max(0.0),
+        h: between(f32::from(from.size.height), f32::from(to.size.height)).max(0.0),
+        radius: between(radius_from, radius_to).max(0.0),
+    }
+}
+
+/// How much of the popup's content shows at `u`: nothing below 0.08 (the
+/// window is still the size of the control), all of it from 0.38. The same
+/// curve both ways, so on the way back the content stays until the window
+/// is nearly the control again.
+pub(crate) fn content_opacity(u: f32) -> f32 {
+    ((u - 0.08) / 0.30).clamp(0.0, 1.0)
+}
+
+/// How much of the origin's content shows at `u`: all of it below 0.6,
+/// none above 0.9 — the window has left the origin by then.
+pub(crate) fn back_opacity(u: f32) -> f32 {
+    ((0.9 - u) / 0.30).clamp(0.0, 1.0)
+}
+
+/// Where the carried content sits in the window, per axis: 0 at the
+/// window's start (top, left), 1 at its end (bottom, right), 0.5 centred.
+/// The origin picks the side: the content is anchored to the side the
+/// origin is on, so that is the part the window shows first; when the
+/// origin lies on the popup's axis (within 15 % of its size of its centre)
+/// the content is centred on that axis instead.
+pub(crate) fn anchor(from: Bounds<Pixels>, to: Bounds<Pixels>) -> (f32, f32) {
+    let axis = |from_lo: f32, from_size: f32, to_lo: f32, to_size: f32| -> f32 {
+        let (from_mid, to_mid) = (from_lo + from_size / 2.0, to_lo + to_size / 2.0);
+        let offset = (from_mid - to_mid).abs();
+        if offset <= to_size * 0.15 {
+            0.5
+        } else if from_mid < to_mid {
+            0.0
+        } else {
+            1.0
+        }
+    };
+    (
+        axis(
+            f32::from(from.origin.x),
+            f32::from(from.size.width),
+            f32::from(to.origin.x),
+            f32::from(to.size.width),
+        ),
+        axis(
+            f32::from(from.origin.y),
+            f32::from(from.size.height),
+            f32::from(to.origin.y),
+            f32::from(to.size.height),
+        ),
+    )
+}
+
+/// Two colours, mixed by `t` (each channel on its own). `t` is held
+/// between 0 and 1, so a raw spring value past either end stays on that
+/// end's colour.
+pub(crate) fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    let t = t.clamp(0.0, 1.0);
+    let lerp = |a: f32, b: f32| a + (b - a) * t;
+    Rgba { r: lerp(a.r, b.r), g: lerp(a.g, b.g), b: lerp(a.b, b.b), a: lerp(a.a, b.a) }
+}
+
+/// [`container_transform`] for a window that takes the popup's surface
+/// colour at both ends and shows the popup alone: the first travel shape,
+/// kept for callers that have not yet given their origin a colour.
+pub(crate) fn reveal_between(
+    from: Bounds<Pixels>,
+    to: Bounds<Pixels>,
+    u: f32,
+    _viewport: Size<Pixels>,
+    radius_from: f32,
+    radius_to: f32,
+    content: AnyElement,
+) -> AnyElement {
+    container_transform(Travel::new(from, to, radius_from, radius_to, content).at(u))
 }
 
 pub(super) fn menu_enter(id: impl Into<ElementId>, child: impl IntoElement) -> AnyElement {
@@ -3833,5 +4042,107 @@ mod reveal_tests {
         assert!(!row_on_screen(0.0, true), "closed at rest");
         assert!(!row_on_screen(-0.02, true), "closed, overshooting");
         assert!(row_on_screen(0.0, false), "open asks for 0: still on screen");
+    }
+}
+
+#[cfg(test)]
+mod travel_tests {
+    // No `use super::*` — see version.rs for why.
+    use super::{anchor, back_opacity, content_opacity, mix, window_at};
+    use gpui_kit::{point, px, size, Bounds, Pixels, Rgba};
+
+    fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+        Bounds {
+            origin: point(px(x), px(y)),
+            size: size(px(w), px(h)),
+        }
+    }
+
+    /// Each edge and the corner are `a + (b - a) · u`, and a raw spring
+    /// value past 1 grows the window past the popup — the bounce.
+    #[test]
+    fn the_window_follows_the_spring_raw() {
+        let (pill, popup) = (
+            rect(500.0, 20.0, 200.0, 40.0),
+            rect(400.0, 200.0, 400.0, 300.0),
+        );
+        let start = window_at(pill, popup, 18.0, 28.0, 0.0);
+        assert_eq!(
+            (start.x, start.y, start.w, start.h, start.radius),
+            (500.0, 20.0, 200.0, 40.0, 18.0)
+        );
+        let end = window_at(pill, popup, 18.0, 28.0, 1.0);
+        assert_eq!(
+            (end.x, end.y, end.w, end.h, end.radius),
+            (400.0, 200.0, 400.0, 300.0, 28.0)
+        );
+        let half = window_at(pill, popup, 18.0, 28.0, 0.5);
+        assert_eq!(
+            (half.x, half.y, half.w, half.h),
+            (450.0, 110.0, 300.0, 170.0)
+        );
+        let past = window_at(pill, popup, 18.0, 28.0, 1.1);
+        assert!(
+            past.w > 400.0 && past.h > 300.0,
+            "the bounce grows past the popup: {:?}",
+            past
+        );
+        // Below 0 nothing goes negative.
+        let under = window_at(pill, popup, 18.0, 28.0, -1.0);
+        assert_eq!((under.w, under.h, under.radius), (0.0, 0.0, 0.0));
+    }
+
+    /// The content is anchored to the side the origin is on, and centred
+    /// where the origin lies on the popup's axis.
+    #[test]
+    fn the_content_is_anchored_toward_its_origin() {
+        let popup = rect(400.0, 200.0, 400.0, 300.0);
+        // The pill: above the popup, on its axis → centred, top.
+        assert_eq!(anchor(rect(500.0, 20.0, 200.0, 40.0), popup), (0.5, 0.0));
+        // The icon preview: left of the popup and below its middle → left, bottom.
+        assert_eq!(anchor(rect(100.0, 450.0, 72.0, 72.0), popup), (0.0, 1.0));
+        // A button at the popup's top-right → right, top.
+        assert_eq!(anchor(rect(900.0, 100.0, 80.0, 40.0), popup), (1.0, 0.0));
+        // Create instance around the picker's place → centred both ways.
+        assert_eq!(anchor(rect(380.0, 150.0, 440.0, 400.0), popup), (0.5, 0.5));
+    }
+
+    /// The popup's content is visible for most of the travel — the window
+    /// is never an empty rectangle while it is big enough to read — and the
+    /// origin's content shows while the window returns to it.
+    #[test]
+    fn the_content_shows_for_most_of_the_travel() {
+        assert_eq!(content_opacity(0.0), 0.0, "the window is still the control");
+        assert_eq!(content_opacity(0.08), 0.0);
+        assert!(content_opacity(0.23) > 0.49 && content_opacity(0.23) < 0.51);
+        assert_eq!(content_opacity(0.38), 1.0, "all of it a third of the way");
+        assert_eq!(content_opacity(1.0), 1.0);
+        assert_eq!(content_opacity(1.1), 1.0, "the bounce changes nothing");
+
+        assert_eq!(
+            back_opacity(0.0),
+            1.0,
+            "at the origin the window is the control"
+        );
+        assert_eq!(back_opacity(0.6), 1.0);
+        assert!(back_opacity(0.75) > 0.49 && back_opacity(0.75) < 0.51);
+        assert_eq!(back_opacity(0.9), 0.0, "the window has left the origin");
+        assert_eq!(back_opacity(1.0), 0.0);
+    }
+
+    /// The window's colour is the origin's at 0 and the popup's at 1, each
+    /// channel on its own, and never leaves the two.
+    #[test]
+    fn the_window_takes_the_colours_of_both_ends() {
+        let origin = Rgba { r: 0.9, g: 0.8, b: 0.2, a: 1.0 };
+        let popup = Rgba { r: 0.1, g: 0.2, b: 0.4, a: 0.5 };
+        assert!((mix(origin, popup, 0.0).r - 0.9).abs() < 1e-6, "the origin's at 0");
+        assert!((mix(origin, popup, 1.0).b - 0.4).abs() < 1e-6, "the popup's at 1");
+        let half = mix(origin, popup, 0.5);
+        assert!((half.r - 0.5).abs() < 1e-5 && (half.g - 0.5).abs() < 1e-5, "{half:?}");
+        assert!((half.b - 0.3).abs() < 1e-5 && (half.a - 0.75).abs() < 1e-5, "{half:?}");
+        // A raw spring value past either end stays on the colour there.
+        assert!((mix(origin, popup, 1.1).b - 0.4).abs() < 1e-6);
+        assert!((mix(origin, popup, -0.2).r - 0.9).abs() < 1e-6);
     }
 }
