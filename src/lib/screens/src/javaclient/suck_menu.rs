@@ -54,11 +54,14 @@ pub(super) enum MenuAlign {
     End,
 }
 
-/// Nothing rests closer than this to a window edge.
-const MENU_EDGE: f32 = 16.0;
-/// The room between a trigger and its menu.
+/// Nothing the kit's popup places rests closer than this to a window edge
+/// (gpui-base's `Popup` keeps 8 px), so neither does a menu at rest.
+const MENU_EDGE: f32 = 8.0;
+/// The room between a trigger and its menu: the kit's own offset, the gap
+/// `MenuPopup` opens its popup below the trigger, in rems like the kit's.
 const MENU_GAP: f32 = 4.0;
-/// The menu's corner, which the window rounds to.
+/// The menu's corner, which the window rounds to: the kit menu's own
+/// `MENU_RADIUS`, drawn in rems as the kit draws it.
 const MENU_CORNER: f32 = 16.0;
 /// From this much of the travel on, the items take a press.
 const ITEM_PRESS_AT: f32 = 0.9;
@@ -94,7 +97,7 @@ pub(super) fn menu_rest(
         MenuAlign::Start => left,
         MenuAlign::End => left + tw - mw,
     };
-    let x = wanted.min(vw - MENU_EDGE - mw).max(0.0);
+    let x = wanted.min(vw - MENU_EDGE - mw).max(MENU_EDGE);
     let below = top + th + gap;
     let above = top - gap - mh;
     let y = if below + mh <= vh - MENU_EDGE {
@@ -618,8 +621,11 @@ impl JavaClientView {
 
 #[cfg(test)]
 mod tests {
-    use super::{MENU_CORNER, MENU_EDGE, MenuAlign, menu_rest, trigger_corner, window_corner};
+    use super::{
+        MENU_CORNER, MENU_EDGE, MENU_GAP, MenuAlign, menu_rest, trigger_corner, window_corner,
+    };
     use gpui_kit::{Bounds, Pixels, Size, point, px, size};
+    use gpui_kit_material::prelude::rem;
 
     fn menu() -> Size<Pixels> {
         size(px(240.0), px(160.0))
@@ -659,6 +665,24 @@ mod tests {
         assert!(at(rest(trigger, window(), MenuAlign::Start), 100.0, 244.0, 240.0, 160.0));
     }
 
+    /// The kit's popup anchors a menu at the trigger's bottom-left, a
+    /// `POPUP_GAP` of 4 dp below it (`MenuPopup` on gpui-base's `Popup`),
+    /// and keeps 8 px off the window's edges. A menu at rest does the same.
+    #[test]
+    fn a_menu_rests_a_kit_offset_below_its_trigger() {
+        let trigger = Bounds::new(point(px(100.0), px(200.0)), size(px(80.0), px(40.0)));
+        let gap = f32::from(rem(MENU_GAP).to_pixels(px(14.0)));
+        assert!((gap - 4.0).abs() < 1e-5, "the kit's offset at the plain rem: {gap}");
+        assert!(at(menu_rest(trigger, menu(), window(), gap, MenuAlign::Start), 100.0, 244.0, 240.0, 160.0));
+        // The offset follows the rem, as the kit's does.
+        let wide = f32::from(rem(MENU_GAP).to_pixels(px(21.0)));
+        let big = menu_rest(trigger, menu(), window(), wide, MenuAlign::Start);
+        assert!((f32::from(big.origin.y) - 246.0).abs() < 1e-4, "{big:?}");
+        // A trigger at the window's left edge: the menu keeps the kit's margin.
+        let edge = Bounds::new(point(px(2.0), px(200.0)), size(px(80.0), px(40.0)));
+        assert!(at(rest(edge, window(), MenuAlign::Start), MENU_EDGE, 244.0, 240.0, 160.0));
+    }
+
     #[test]
     fn a_menu_on_its_trigger_s_end_edge_ends_where_the_trigger_does() {
         let trigger = Bounds::new(point(px(1000.0), px(200.0)), size(px(80.0), px(40.0)));
@@ -687,9 +711,10 @@ mod tests {
     #[test]
     fn a_menu_that_fits_neither_way_stays_on_the_roomier_side_inside_the_margins() {
         let short = size(px(1200.0), px(300.0));
-        // More room below: it stays below, held off the bottom edge.
+        // More room below: it stays below, held off the bottom edge by the
+        // kit's margin: 300 - MENU_EDGE - 160.
         let higher = Bounds::new(point(px(100.0), px(100.0)), size(px(80.0), px(40.0)));
-        assert!(at(rest(higher, short, MenuAlign::Start), 100.0, 124.0, 240.0, 160.0));
+        assert!(at(rest(higher, short, MenuAlign::Start), 100.0, 132.0, 240.0, 160.0));
         // More room above: it goes up as far as the top margin.
         let lower = Bounds::new(point(px(100.0), px(170.0)), size(px(80.0), px(40.0)));
         assert!(at(rest(lower, short, MenuAlign::Start), 100.0, MENU_EDGE, 240.0, 160.0));
