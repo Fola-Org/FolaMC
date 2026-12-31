@@ -1070,8 +1070,8 @@ impl JavaClientView {
                         "java-set-color-marker"
                     })
                     .absolute()
-                    .top(px(-12.0))
-                    .left(px(-12.0))
+                    .top(sx(-12.0))
+                    .left(sx(-12.0))
                     .rounded_full()
                     .border_2()
                     .border_color(gpui_kit::white())
@@ -1081,9 +1081,9 @@ impl JavaClientView {
                         marker_anim,
                         move |el, delta| {
                             let size = if picking { 22.0 + 6.0 * delta } else { 28.0 - 6.0 * delta };
-                            el.size(px(size))
-                                .top(px(-size / 2.0))
-                                .left(px(-size / 2.0))
+                            el.size(sx(size))
+                                .top(sx(-size / 2.0))
+                                .left(sx(-size / 2.0))
                         },
                     ),
             );
@@ -1192,7 +1192,7 @@ impl JavaClientView {
                                     } else {
                                         20.0 - 6.0 * delta
                                     };
-                                    el.size(px(size.max(0.0)))
+                                    el.size(sx(size.max(0.0)))
                                 },
                             ),
                     ),
