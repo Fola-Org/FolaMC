@@ -605,30 +605,42 @@ pub(super) const DIALOG_CORNER: f32 = 28.0;
 const INSTALL_CORNER: f32 = 20.0;
 
 /// Where a dialog rests in the window before the plain layer has laid it
-/// out there — what a window growing out of a control travels to. The width
-/// is the dialog's own (`width` in rems). The height is the one the canvas
-/// inside the dialog recorded: while the window carries the dialog its
-/// place is not its resting one, but its size is exact, and the canvas has
-/// it from the first frame the dialog is laid out. Until then the height
-/// leaves the window 100 px above and below — a frame at which the window
-/// is still the control's size, so that height is never seen. Centred, as
-/// the plain layer centres a dialog.
+/// out there — what a window growing out of a control travels to. The size
+/// is the dialog's own, as the canvas inside it recorded it
+/// ([`tracked_surface`]; [`dialog_rest_size`]): while the window carries the
+/// dialog its place is not its resting one, but its size is exact, and the
+/// canvas has it from the first frame the dialog is laid out. The width is
+/// the kit's, never the caller's `width` — a Medium dialog is 560 dp
+/// however its caller names it, and a dialog with a `max_width` narrows
+/// with the window — and a window of another width carried the dialog cut,
+/// or beside a margin of its own, for the whole settle of the spring. Only
+/// before the dialog has ever been laid out is the rect `width` wide (in
+/// rems), leaving the window 100 px above and below — a frame at which the
+/// window is still the control's size, so that rect is never seen. Centred,
+/// as the plain layer centres a dialog ([`resting_rect`]), whatever the
+/// recorded width: the plain layer clamps nothing, and neither does this.
 pub(super) fn dialog_rest_rect(
     window: &Window,
     width: f32,
     recorded: Option<Bounds<Pixels>>,
 ) -> Bounds<Pixels> {
     let viewport = window.viewport_size();
-    let width = f32::from(rem(width).to_pixels(window.rem_size()));
-    let height = recorded.map_or(f32::from(viewport.height) - 200.0, |rest| {
-        f32::from(rest.size.height)
-    });
-    Bounds::new(
-        point(
-            px((f32::from(viewport.width) - width) / 2.0),
-            px((f32::from(viewport.height) - height.max(0.0)) / 2.0),
-        ),
-        size(px(width), px(height.max(0.0))),
+    let nominal_width = rem(width).to_pixels(window.rem_size());
+    resting_rect(dialog_rest_size(nominal_width, viewport, recorded), viewport)
+}
+
+/// The size a window takes for a dialog: the one recorded inside it — of
+/// its place nothing is used, for the reason [`resting_rect`] gives. Until
+/// anything was recorded, `nominal_width` and a height that leaves
+/// `viewport` 100 px above and below, never below zero.
+pub(super) fn dialog_rest_size(
+    nominal_width: Pixels,
+    viewport: Size<Pixels>,
+    recorded: Option<Bounds<Pixels>>,
+) -> Size<Pixels> {
+    recorded.map_or_else(
+        || size(nominal_width, px((f32::from(viewport.height) - 200.0).max(0.0))),
+        |rest| rest.size,
     )
 }
 
@@ -4366,8 +4378,43 @@ mod add_account_intro_tests {
 #[cfg(test)]
 mod resting_rect_tests {
     // No `use super::*` — see version.rs for why.
-    use super::resting_rect;
-    use gpui_kit::{px, size};
+    use super::{dialog_rest_size, resting_rect};
+    use gpui_kit::{point, px, size, Bounds};
+
+    /// A window takes the dialog's recorded size — its width too, never
+    /// the caller's nominal one — whatever place it was recorded at, and
+    /// `resting_rect` centres it.
+    #[test]
+    fn a_dialog_window_takes_the_recorded_width_not_the_nominal_one() {
+        let viewport = size(px(1000.0), px(800.0));
+        let recorded = Bounds::new(point(px(-999.0), px(77.0)), size(px(300.0), px(200.0)));
+        let rest = resting_rect(dialog_rest_size(px(560.0), viewport, Some(recorded)), viewport);
+        assert_eq!((rest.origin.x, rest.origin.y), (px(350.0), px(300.0)));
+        assert_eq!((rest.size.width, rest.size.height), (px(300.0), px(200.0)));
+    }
+
+    /// Before the dialog was ever laid out the rect is the nominal width,
+    /// leaving the window 100 px above and below (and no less than nothing).
+    #[test]
+    fn an_unlaid_dialog_falls_back_to_its_nominal_width() {
+        let viewport = size(px(1000.0), px(800.0));
+        let nominal = dialog_rest_size(px(560.0), viewport, None);
+        assert_eq!((nominal.width, nominal.height), (px(560.0), px(600.0)));
+        let tiny = dialog_rest_size(px(560.0), size(px(1000.0), px(120.0)), None);
+        assert_eq!(tiny.height, px(0.0));
+    }
+
+    /// A recorded width wider than the viewport is kept, centred past both
+    /// edges: the plain layer clamps nothing (a kit dialog it centres is
+    /// never narrowed by the window), so the window's rect does not either.
+    #[test]
+    fn a_recorded_width_wider_than_the_viewport_is_kept() {
+        let viewport = size(px(1000.0), px(800.0));
+        let recorded = Bounds::new(point(px(0.0), px(0.0)), size(px(1200.0), px(200.0)));
+        let rest = resting_rect(dialog_rest_size(px(560.0), viewport, Some(recorded)), viewport);
+        assert_eq!(rest.size.width, px(1200.0));
+        assert_eq!(rest.origin.x, px(-100.0));
+    }
 
     /// A centred surface rests at the viewport's middle less half its size:
     /// the rect a window travels to, from the size the canvas recorded and
