@@ -1091,7 +1091,7 @@ impl JavaClientView {
                 |this, _, cx| this.update_popup_install(this.update_popup.selected, cx),
             ),
         ];
-        let update = SplitButton::new("java-update-split", "Update", "Choose what to update to")
+        let update = SplitButton::new("java-update-split", "Update", "Choose what to update to") // popups: allow — still opens the old way; the next round moves it onto the travel
             .icon(button_icon("system_update_alt"))
             .menu(
                 MaterialMenu::new("java-update-popup-menu-items")

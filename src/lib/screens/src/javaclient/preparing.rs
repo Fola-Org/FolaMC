@@ -2841,7 +2841,7 @@ impl JavaClientView {
             // X / Escape minimizes a running flow to the top-bar pill; the
             // download itself is not cancelled.
             .close_button("Close")
-            .animation(DialogAnimation::SlideUp)
+            .animation(DialogAnimation::SlideUp) // popups: allow — still opens the old way; the next round moves it onto the travel
             .modal(self.dialogs.preparing.open)
             .content(dialog_content(body))
             // Picture 3: while the flow is RUNNING, a click on the dim
@@ -3255,7 +3255,7 @@ impl JavaClientView {
             .headline("Do you want to install Java?")
             .action(cancel_btn)
             .action(install_btn)
-            .animation(DialogAnimation::SlideUp)
+            .animation(DialogAnimation::SlideUp) // popups: allow — still opens the old way; the next round moves it onto the travel
             .modal(self.dialogs.java_picker.open)
             .content(dialog_content(body))
             // Same as the preparing dialog: while a JDK download is in

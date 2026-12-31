@@ -259,8 +259,8 @@ impl JavaClientView {
             .width(440.0)
             .headline("Skin Creation")
             .close_button("Close")
-            .animation(DialogAnimation::SlideUp)
-            .modal(true)
+            .animation(DialogAnimation::SlideUp) // popups: allow — still opens the old way; the next round moves it onto the travel
+            .modal(true) // popups: allow — still opens the old way; the next round moves it onto the travel
             .content(dialog_content(body))
             .action(
                 material_button("java-skin-create-cancel", ButtonVariant::Text)

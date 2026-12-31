@@ -1823,7 +1823,7 @@ impl JavaClientView {
             // The popup enters like every other dialog (it used to pop in
             // dead — "no animation") — rises 24dp on the expressive
             // curve.
-            .animation(DialogAnimation::SlideUp)
+            .animation(DialogAnimation::SlideUp) // popups: allow — still opens the old way; the next round moves it onto the travel
             .headline("Edit instance")
             .close_button("Close")
             .content(dialog_content(

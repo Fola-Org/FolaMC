@@ -2405,7 +2405,7 @@ impl JavaClientView {
                     })
             });
 
-        let create_split = SplitButton::new(
+        let create_split = SplitButton::new( // popups: allow — still opens the old way; the next round moves it onto the travel
             "java-create-split",
             "Create instance",
             "More create options",

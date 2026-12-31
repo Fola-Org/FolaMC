@@ -5118,7 +5118,7 @@ impl JavaClientView {
             })
             .action(cancel_btn)
             .action(remove_btn)
-            .animation(DialogAnimation::SlideUp)
+            .animation(DialogAnimation::SlideUp) // popups: allow — still opens the old way; the next round moves it onto the travel
             .modal(self.settings.java_remove_confirm.is_some())
             .content(dialog_content(
                 div()
@@ -6478,7 +6478,7 @@ impl JavaClientView {
             .headline("Join the Beta channel?")
             .action(no_btn)
             .action(yes_btn)
-            .animation(DialogAnimation::SlideUp)
+            .animation(DialogAnimation::SlideUp) // popups: allow — still opens the old way; the next round moves it onto the travel
             .modal(self.settings.beta_confirm_open)
             .content(dialog_content(
                 div()
@@ -6550,7 +6550,7 @@ impl JavaClientView {
             .headline("Leave the Beta channel?")
             .action(no_btn)
             .action(yes_btn)
-            .animation(DialogAnimation::SlideUp)
+            .animation(DialogAnimation::SlideUp) // popups: allow — still opens the old way; the next round moves it onto the travel
             .modal(self.settings.leave_beta_confirm_open)
             .content(dialog_content(
                 div()

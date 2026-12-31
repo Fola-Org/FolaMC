@@ -459,8 +459,8 @@ impl JavaClientView {
             .headline(if is_used { "Remove something in use?" } else { "Remove from this computer?" })
             .action(cancel)
             .action(confirm)
-            .animation(DialogAnimation::SlideUp)
-            .modal(true)
+            .animation(DialogAnimation::SlideUp) // popups: allow — still opens the old way; the next round moves it onto the travel
+            .modal(true) // popups: allow — still opens the old way; the next round moves it onto the travel
             .content(dialog_content(
                 div()
                     .flex()

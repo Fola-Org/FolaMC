@@ -1038,7 +1038,7 @@ impl JavaClientView {
                 Some(
                     div()
                         .child(
-                            MenuPopup::new(popup_id, trigger, menu)
+                            MenuPopup::new(popup_id, trigger, menu) // popups: allow — still opens the old way; the next round moves it onto the travel
                                 .open(self.open_menu == Some(popup_id))
                                 .on_open_change(cx.listener(move |this, open: &bool, _, cx| {
                                     this.set_menu_open(popup_id, *open, cx);

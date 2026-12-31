@@ -3413,7 +3413,7 @@ impl JavaClientView {
             .width(560.0)
             .headline("Import instance")
             .close_button("Close")
-            .animation(DialogAnimation::SlideUp)
+            .animation(DialogAnimation::SlideUp) // popups: allow — still opens the old way; the next round moves it onto the travel
             .modal(self.dialogs.import_open)
             .content(dialog_content(body))
             .action(
