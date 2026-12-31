@@ -24,6 +24,7 @@ use super::*;
 use crate::launcher::java::catalog::CatalogItem;
 use crate::launcher::java::modinstall::{self, InstalledOrigin, ModFile, ModFiles};
 use super::dialogs::{dialog_rest_rect, install_travel, tracked_surface, RestingBounds};
+use super::preparing::fading;
 use super::rust_content::{scrolling, section_label, DIALOG_CHROME};
 use super::update_popup::PopupMotion;
 
@@ -1038,18 +1039,30 @@ impl JavaClientView {
         // through the window between the Install button's rect and its own,
         // placed by the spring's raw value: it grows a touch past the popup
         // as it lands, and a touch past the button on the way back. With no
-        // origin — the button's rect was never recorded — there is nothing
-        // to grow out of, and the popup takes the plain entrance.
+        // origin — the button's rect was never recorded — there is no
+        // window to carry it: it fades with the spring instead, so a close
+        // is a fade and not a wait for the spring to settle behind a popup
+        // that shows no sign of leaving. Either way the scrim is the
+        // travel's: it deepens as the popup grows and lifts as it goes.
         let u = self.mod_page.motion.at(self.now_ms());
         let resting = !self.mod_page.motion.closing && self.mod_page.motion.is_settled();
-        let (surface, enter) = match (resting, self.mod_page.origin) {
-            (true, _) | (_, None) => (page, true),
+        let (surface, enter, at) = match (resting, self.mod_page.origin) {
+            (true, _) => (page, true, 1.0),
+            (false, None) => (fading(page, u), true, u),
             (false, Some(origin)) => {
                 let to = dialog_rest_rect(window, 720.0, self.recorded_rect());
-                (install_travel(origin, to, u, window, page), false)
+                (install_travel(origin, to, u, window, page), false, u)
             }
         };
-        self.dialog_layer_over("java-mod-page", surface, Self::close_mod_page, enter, 1.0, cx)
+        self.dialog_layer_travel(
+            "java-mod-page",
+            surface,
+            Self::close_mod_page,
+            enter,
+            1.0,
+            at,
+            cx,
+        )
     }
 
     /// The popup's rect as its canvas last recorded it.

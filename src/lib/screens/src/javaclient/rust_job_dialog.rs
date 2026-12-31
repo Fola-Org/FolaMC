@@ -5,7 +5,7 @@
 
 use crate::scale::sx;
 use super::dialogs::{bounds_recorder, RestingBounds};
-use super::preparing::{container_transform, stops_presses, window_at, Travel};
+use super::preparing::{Scrim, container_transform, stops_presses, window_at, Travel};
 use super::rust_job::{
     build_failed, build_panel_target, compiler_line, step_rows_at, ActivityKind, JobKind, JobPhase,
     JobProgress, JobStep, Question, RustJob,
@@ -219,12 +219,13 @@ impl JavaClientView {
         // The layer's own entrance stays out of the travel (the travel is
         // the motion), and the scrim travels with the window: full under
         // the menu at rest, gone when the window is the pill.
-        let (surface, enter, shade) = if matches!(phase, JobPhase::Sinking | JobPhase::Rising) {
-            (self.travelling_menu(tracked, travel), false, travel.clamp(0.0, 1.0))
+        let travelling = matches!(phase, JobPhase::Sinking | JobPhase::Rising);
+        let (surface, enter, at) = if travelling {
+            (self.travelling_menu(tracked, travel), false, travel)
         } else {
             (tracked, true, 1.0)
         };
-        self.dialog_layer_over("rust-job-dialog", surface, close, enter, shade, cx)
+        self.dialog_layer_travel("rust-job-dialog", surface, close, enter, 1.0, at, cx)
     }
 
     /// The two ends of the Status Menu's travel: the top bar's pill, and
@@ -368,14 +369,30 @@ impl JavaClientView {
                 .w(rest.size.width)
                 .h(rest.size.height)
                 .child(panel);
-            return self.dialog_layer_beside("rust-build-status", surface, Self::close_rust_build, false, 0.0, kept, cx);
+            return self.dialog_layer_beside(
+                "rust-build-status",
+                surface,
+                Self::close_rust_build,
+                false,
+                Scrim::Shade(0.0),
+                kept,
+                cx,
+            );
         };
         // The button's corner is the hover pill's, scaled with the UI; the
         // panel's is the card's own.
         let surface = container_transform(
             Travel::new(button, rest, f32::from(sx(20.0)), f32::from(sx(28.0)), panel).at(u),
         );
-        self.dialog_layer_beside("rust-build-status", surface, Self::close_rust_build, false, 0.0, kept, cx)
+        self.dialog_layer_beside(
+            "rust-build-status",
+            surface,
+            Self::close_rust_build,
+            false,
+            Scrim::Shade(0.0),
+            kept,
+            cx,
+        )
     }
 
     /// Show the whole builder output, grown out of the button that was
@@ -437,23 +454,25 @@ impl JavaClientView {
                 .w(rest.size.width)
                 .h(rest.size.height)
                 .child(log);
-            return self.dialog_layer_over(
+            return self.dialog_layer_travel(
                 "rust-build-log-fullscreen",
                 surface,
                 Self::close_rust_build_log,
                 false,
                 1.0,
+                u,
                 cx,
             );
         };
         // The button's corner is the hover pill's; the log's is the card's.
         let surface = container_transform(Travel::new(button, rest, f32::from(sx(20.0)), 28.0, log).at(u));
-        self.dialog_layer_over(
+        self.dialog_layer_travel(
             "rust-build-log-fullscreen",
             surface,
             Self::close_rust_build_log,
             false,
             1.0,
+            u,
             cx,
         )
     }

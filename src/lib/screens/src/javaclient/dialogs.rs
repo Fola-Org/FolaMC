@@ -23,7 +23,7 @@ use gpui_kit::PathPromptOptions;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use super::preparing::{container_transform, unseen, Travel};
+use super::preparing::{container_transform, fading, unseen, Scrim, Travel};
 use super::update_popup::PopupMotion;
 use super::*;
 use crate::launcher::java::catalog::{CatalogItem, CatalogSource};
@@ -773,11 +773,14 @@ impl DialogTravel {
         self.motion.tick(now_ms)
     }
 
-    /// The dialog's surface for its layer, and whether the layer's own
-    /// entrance plays: the plain dialog at rest, or with no control to come
-    /// out of; while the spring runs, the window that carries it. `rest` is
-    /// the dialog's recorded rect — its size from the first frame of a
-    /// travel, its whole rect once the plain layer has placed it.
+    /// The dialog's surface for its layer, whether the layer's own entrance
+    /// plays, and the scrim: the plain dialog at rest, or with no control
+    /// to come out of; while the spring runs, the window that carries it,
+    /// and the scrim travels with it — it deepens as the window grows out
+    /// of the control and lifts as it shrinks back in. A dialog with no
+    /// control fades with the spring on its way out. `rest` is the dialog's
+    /// recorded rect — its size from the first frame of a travel, its whole
+    /// rect once the plain layer has placed it.
     pub(super) fn surface(
         &mut self,
         now_ms: f64,
@@ -785,16 +788,20 @@ impl DialogTravel {
         width: f32,
         rest: &RestingBounds,
         dialog: AnyElement,
-    ) -> (AnyElement, bool) {
+    ) -> (AnyElement, bool, Scrim) {
         let resting = !self.motion.closing && self.motion.is_settled();
         match (self.origin.clone(), resting) {
             (Some(control), false) => {
                 let recorded = rest.lock().ok().and_then(|recorded| *recorded);
                 let to = dialog_rest_rect(window, width, recorded);
                 let u = self.motion.at(now_ms);
-                (control.travel(to, u, window, dialog), false)
+                (control.travel(to, u, window, dialog), false, Scrim::Travel { shade: 1.0, at: u })
             }
-            _ => (dialog, true),
+            (None, false) => {
+                let u = self.motion.at(now_ms);
+                (fading(dialog, u), true, Scrim::Travel { shade: 1.0, at: u })
+            }
+            _ => (dialog, true, Scrim::Shade(1.0)),
         }
     }
 }
@@ -1512,16 +1519,16 @@ impl JavaClientView {
         let rest = Arc::clone(&self.dialogs.add_account_travel.rest);
         let dialog = tracked_surface(dialog, "java-add-account-surface", Arc::clone(&rest));
         let now = self.now_ms();
-        let (dialog, enter) = self
+        let (dialog, enter, scrim) = self
             .dialogs
             .add_account_travel
             .surface(now, window, 480.0, &rest, dialog);
-        self.dialog_layer_over(
+        self.dialog_layer_scrim(
             "java-add-account-dialog",
             dialog,
             |this, cx| this.close_add_account_dialog(cx),
             enter,
-            1.0,
+            scrim,
             cx,
         )
     }
@@ -2508,8 +2515,11 @@ impl JavaClientView {
         // button that opened it and back into it; at rest the plain layer
         // draws it, with no second entrance (the same id). With no origin —
         // the rail's button, the quick-create key — it is simply there.
-        let (surface, enter) = if self.destination_travel().is_some() {
-            (surface, true)
+        let (surface, enter, scrim) = if self.destination_travel().is_some() {
+            // The destination picker's window carries this dialog meanwhile;
+            // the layer draws the scrim alone, and it travels with the
+            // picker (the picker's own layer says how much).
+            (surface, true, Scrim::Travel { shade: 1.0, at: 1.0 })
         } else {
             let now = self.now_ms();
             let rest = Arc::clone(&self.dialogs.create_dialog_bounds);
@@ -2519,13 +2529,13 @@ impl JavaClientView {
         };
 
         // FolaMC's dialog layer (`dialog_layer` in preparing.rs): centered,
-        // the scrim fading in.
-        self.dialog_layer_over(
+        // its scrim the travel's.
+        self.dialog_layer_scrim(
             "java-create-dialog",
             surface,
             |this, cx| this.close_create_dialog(cx),
             enter,
-            1.0,
+            scrim,
             cx,
         )
     }
@@ -3319,9 +3329,11 @@ impl JavaClientView {
             self.dialogs.icon_editor_bounds.lock().ok().and_then(|b| *b),
         );
         let resting = self.dialogs.icon_editor_open && self.dialogs.icon_editor_t.is_settled();
-        let (surface, enter, shade) = match (resting, preview, rest) {
-            (true, _, _) | (_, None, _) => (editor, true, 1.0),
-            (false, Some(_), None) => (unseen(editor), false, 0.0),
+        let (surface, enter, scrim) = match (resting, preview, rest) {
+            (true, _, _) | (_, None, _) => (editor, true, Scrim::Shade(1.0)),
+            // The frame before a travel: laid out where the plain layer
+            // puts it, unseen, under no scrim yet.
+            (false, Some(_), None) => (unseen(editor), false, Scrim::Travel { shade: 1.0, at: 0.0 }),
             (false, Some(preview), Some(rest)) => {
                 let icon = self.dialogs.icon_bg_hex() & 0xFF_FFFF;
                 (
@@ -3332,16 +3344,16 @@ impl JavaClientView {
                             .back(preview, self.create_icon_preview()),
                     ),
                     false,
-                    u.clamp(0.0, 1.0),
+                    Scrim::Travel { shade: 1.0, at: u },
                 )
             }
         };
-        self.dialog_layer_over(
+        self.dialog_layer_scrim(
             "java-icon-editor-dialog",
             surface,
             Self::close_icon_editor,
             enter,
-            shade,
+            scrim,
             cx,
         )
     }
@@ -3798,16 +3810,16 @@ impl JavaClientView {
         let rest = Arc::clone(&self.dialogs.import_travel.rest);
         let dialog = tracked_surface(dialog, "java-import-surface", Arc::clone(&rest));
         let now = self.now_ms();
-        let (dialog, enter) = self
+        let (dialog, enter, scrim) = self
             .dialogs
             .import_travel
             .surface(now, window, 560.0, &rest, dialog);
-        self.dialog_layer_over(
+        self.dialog_layer_scrim(
             "java-import-dialog",
             dialog,
             |this, cx| this.close_import_dialog(cx),
             enter,
-            1.0,
+            scrim,
             cx,
         )
     }

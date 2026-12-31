@@ -659,16 +659,16 @@ impl JavaClientView {
         let rest = Arc::clone(&self.export_dialog.travel.rest);
         let dialog = tracked_surface(dialog, "java-export-surface", Arc::clone(&rest));
         let now = self.now_ms();
-        let (dialog, enter) = self
+        let (dialog, enter, scrim) = self
             .export_dialog
             .travel
             .surface(now, window, 520.0, &rest, dialog);
-        self.dialog_layer_over(
+        self.dialog_layer_scrim(
             "java-export-dialog",
             dialog,
             |this, cx| this.close_export_dialog(cx),
             enter,
-            1.0,
+            scrim,
             cx,
         )
     }

@@ -24,6 +24,7 @@ use super::*;
 use crate::launcher::java::assets::ProgressHandle;
 use crate::launcher::java::launch::{self, LaunchProfile, LAUNCHER_ICON_PRESETS};
 use super::dialogs::{dialog_rest_rect, install_travel, tracked_surface, RestingBounds};
+use super::preparing::fading;
 use super::update_popup::PopupMotion;
 
 /// The console keeps at most this many lines per running game.
@@ -1925,11 +1926,16 @@ impl JavaClientView {
         // lands, and a touch past the chevron on the way back). With no
         // origin there is nothing to grow out of, and it takes the plain
         // entrance.
+        // The scrim is the travel's: it deepens as the editor grows out of
+        // its control and lifts as it shrinks back in. With no control to
+        // return to, the editor fades with the spring instead of waiting
+        // behind a dimmed page for it to settle.
         let u = self.profile_editor.motion.at(self.now_ms());
         let resting =
             !self.profile_editor.motion.closing && self.profile_editor.motion.is_settled();
-        let (surface, enter) = match (resting, self.profile_editor.origin) {
-            (true, _) | (_, None) => (dialog, true),
+        let (surface, enter, at) = match (resting, self.profile_editor.origin) {
+            (true, _) => (dialog, true, 1.0),
+            (false, None) => (fading(dialog, u), true, u),
             (false, Some(origin)) => {
                 let recorded = self
                     .profile_editor
@@ -1938,15 +1944,16 @@ impl JavaClientView {
                     .ok()
                     .and_then(|rest| *rest);
                 let to = dialog_rest_rect(window, 720.0, recorded);
-                (install_travel(origin, to, u, window, dialog), false)
+                (install_travel(origin, to, u, window, dialog), false, u)
             }
         };
-        self.dialog_layer_over(
+        self.dialog_layer_travel(
             "java-profile-editor",
             surface,
             Self::close_profile_editor,
             enter,
             1.0,
+            at,
             cx,
         )
     }

@@ -18,6 +18,7 @@ use crate::launcher::rust::content::{
 use crate::launcher::rust::index::{ContentKind, Index, Project, Version, PREVIOUS_GAMES};
 use crate::launcher::rust::instances::dir_of;
 use super::dialogs::{dialog_rest_rect, install_travel, tracked_surface, RestingBounds};
+use super::preparing::fading;
 use super::update_popup::PopupMotion;
 
 pub(super) struct RustPage {
@@ -367,8 +368,11 @@ impl JavaClientView {
         // The popup's rect is recorded whenever it is laid out: its size
         // from the first frame of a travel, its whole rect at rest.
         let dialog = tracked_surface(dialog, "rust-page-surface", rest_bounds);
-        let (surface, enter) = match (resting, origin) {
-            (true, _) | (_, None) => (dialog, true),
+        // The scrim is the travel's, like every popup's: it deepens as the
+        // page grows out of its card and lifts as it shrinks back in.
+        let (surface, enter, at) = match (resting, origin) {
+            (true, _) => (dialog, true, 1.0),
+            (false, None) => (fading(dialog, u), true, u),
             (false, Some(origin)) => {
                 let recorded = self
                     .rust_content
@@ -377,15 +381,16 @@ impl JavaClientView {
                     .and_then(|page| page.rest_bounds.lock().ok())
                     .and_then(|rest| *rest);
                 let to = dialog_rest_rect(window, 720.0, recorded);
-                (install_travel(origin, to, u, window, dialog), false)
+                (install_travel(origin, to, u, window, dialog), false, u)
             }
         };
-        Some(self.dialog_layer_over(
+        Some(self.dialog_layer_travel(
             "java-rust-page",
             surface,
             |this, cx| this.close_rust_page(cx),
             enter,
             1.0,
+            at,
             cx,
         ))
     }

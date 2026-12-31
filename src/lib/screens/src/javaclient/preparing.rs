@@ -2216,13 +2216,12 @@ impl JavaClientView {
     }
 
     /// [`Self::dialog_layer_with`] with a say over the scrim. `shade` is
-    /// how much of the scrim's darkening shows, 0 to 1. A layer stacked on
-    /// another of FolaMC's dialog layers takes 0: the layer beneath carries
-    /// the one scrim (the Create instance dialog under Choose a
-    /// destination), and this one only takes the click. A layer whose
-    /// window travels out of the dialog beneath it follows its travel
-    /// instead (the Icon editor): the scrim deepens as the window grows and
-    /// lifts as it shrinks, so nothing changes on the frame it leaves.
+    /// how much of the scrim's darkening shows, 0 to 1, for as long as the
+    /// layer is mounted. A layer stacked on another of FolaMC's dialog
+    /// layers takes 0: the layer beneath carries the one scrim (the Create
+    /// instance dialog under Choose a destination), and this one only takes
+    /// the click. A popup that travels takes [`Self::dialog_layer_travel`]
+    /// instead, so its scrim moves with its window.
     pub(super) fn dialog_layer_over(
         &self,
         enter_id: &'static str,
@@ -2232,7 +2231,40 @@ impl JavaClientView {
         shade: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.dialog_layer_beside(enter_id, surface, close, enter, shade, None, cx)
+        self.dialog_layer_beside(enter_id, surface, close, enter, Scrim::Shade(shade), None, cx)
+    }
+
+    /// [`Self::dialog_layer_over`] for a popup whose window travels: the
+    /// scrim is the travel's. It is `shade` under the popup at rest, lifts
+    /// as the window shrinks back into its control and deepens again as the
+    /// window grows out of it, so the page is never left dimmed behind a
+    /// popup that is already gone, nor dimmed before one has arrived.
+    /// `at` is the spring's raw value: 0 at the control, 1 at the popup.
+    pub(super) fn dialog_layer_travel(
+        &self,
+        enter_id: &'static str,
+        surface: impl IntoElement,
+        close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        enter: bool,
+        shade: f32,
+        at: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.dialog_layer_beside(enter_id, surface, close, enter, Scrim::Travel { shade, at }, None, cx)
+    }
+
+    /// A layer with its scrim given whole: what a [`DialogTravel`] hands
+    /// back for its dialog.
+    pub(super) fn dialog_layer_scrim(
+        &self,
+        enter_id: &'static str,
+        surface: impl IntoElement,
+        close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        enter: bool,
+        scrim: Scrim,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.dialog_layer_beside(enter_id, surface, close, enter, scrim, None, cx)
     }
 
     /// [`Self::dialog_layer_over`] for a layer over another of FolaMC's
@@ -2250,7 +2282,7 @@ impl JavaClientView {
         surface: impl IntoElement,
         close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         enter: bool,
-        shade: f32,
+        scrim: Scrim,
         kept: Option<Bounds<Pixels>>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -2264,6 +2296,14 @@ impl JavaClientView {
         let rise = gpui_kit::Animation::new(std::time::Duration::from_millis(300)).with_easing(
             folamc_ui_kit::xml::motion::easing(folamc_ui_kit::xml::motion::EXPRESSIVE_BOUNCY_SPATIAL),
         );
+        // How much of the scrim shows this frame, and whether the layer's
+        // own mount fade carries it. A travelling scrim is placed by the
+        // travel, frame by frame: a mount fade on top of it would darken
+        // the page a second time, over the travel's own deepening.
+        let (scrim_shade, travel_at) = match scrim {
+            Scrim::Shade(shade) => (shade.clamp(0.0, 1.0), None),
+            Scrim::Travel { shade, at } => (shade.clamp(0.0, 1.0), Some(at)),
+        };
         // The press is the scrim's alone: a layer stacked on another of
         // these layers cancels itself, never the dialog under it (the kit's
         // scrim stops the press the same way). Except a press on a dialog
@@ -2273,7 +2313,9 @@ impl JavaClientView {
             .size_full()
             .top_0()
             .left_0()
-            .bg(color(ColorRole::SCRIM).opacity(0.32 * shade.clamp(0.0, 1.0)))
+            .bg(color(ColorRole::SCRIM).opacity(0.32 * scrim_shade))
+            // The travelling scrim lifts and deepens with its window.
+            .when_some(travel_at, |scrim, at| scrim.opacity(travel_shade(at)))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                 if kept.is_some_and(|kept| kept.contains(&ev.position)) {
                     return;
@@ -2292,6 +2334,11 @@ impl JavaClientView {
         // and so must any other surface given here). A plain surface is
         // centred in it exactly as the entering layer centres it.
         let spans_window = !enter;
+        // The layer's mount fade plays for a scrim of one shade only. The
+        // animation element stays in the tree either way — the same id at
+        // the same place — so a layer that starts travelling and is later
+        // handed to the plain entrance does not replay it.
+        let mount_fade = travel_at.is_none();
         div()
             .absolute()
             .size_full()
@@ -2308,7 +2355,13 @@ impl JavaClientView {
             .with_animation(
                 SharedString::from(format!("{enter_id}-fade").leak()),
                 fade,
-                |el, d| el.opacity(d.clamp(0.0, 1.0)),
+                move |el, d| {
+                    if mount_fade {
+                        el.opacity(d.clamp(0.0, 1.0))
+                    } else {
+                        el
+                    }
+                },
             )
             .child(scrim)
             .child(
@@ -2622,6 +2675,41 @@ pub(crate) fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
 /// and it would jump to its place when the plain layer took over.
 pub(crate) fn unseen(surface: impl IntoElement) -> AnyElement {
     div().opacity(0.0).child(surface).into_any_element()
+}
+
+/// What dims the page behind a popup layer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Scrim {
+    /// One shade of the scrim for as long as the layer is mounted, faded
+    /// in by the layer's own entrance. For a popup that is simply there —
+    /// one no control opened, or one stacked on another layer's scrim.
+    Shade(f32),
+    /// The scrim of a popup that travels: `shade` under the popup at rest,
+    /// lifting as its window shrinks into the control it came out of and
+    /// deepening as it grows back out. `at` is the spring's raw value — 0
+    /// at the control, 1 at the popup, past either at the bounce.
+    Travel { shade: f32, at: f32 },
+}
+
+/// How much of a travelling scrim shows at `at`: nothing while the window
+/// is still the control, all of it under the popup at rest, and the square
+/// of the travel in between. The square runs ahead of the window on the way
+/// back — more than half the dim is gone by half the travel, so the page is
+/// readable again while the window is still shrinking — and behind it on
+/// the way out, so the page darkens as the popup grows rather than before
+/// it. The raw spring value goes past either end at the bounce; both stay
+/// on their end.
+pub(crate) fn travel_shade(at: f32) -> f32 {
+    let t = at.clamp(0.0, 1.0);
+    t * t
+}
+
+/// A popup with no control to return to, on its way out: shown as plain as
+/// at rest, and as transparent as the spring has left it. The layer's
+/// spring unmounts it when it has settled; without this it sat whole and
+/// opaque until then and left in one frame.
+pub(crate) fn fading(surface: impl IntoElement, at: f32) -> AnyElement {
+    div().opacity(at.clamp(0.0, 1.0)).child(surface).into_any_element()
 }
 
 // ─── Context menus (anchored at the pointer) ───────────────────────────────
@@ -4067,7 +4155,7 @@ mod reveal_tests {
 #[cfg(test)]
 mod travel_tests {
     // No `use super::*` — see version.rs for why.
-    use super::{anchor, back_opacity, content_opacity, mix, window_at};
+    use super::{anchor, back_opacity, content_opacity, mix, travel_shade, window_at};
     use gpui_kit::{point, px, size, Bounds, Pixels, Rgba};
 
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
@@ -4075,6 +4163,28 @@ mod travel_tests {
             origin: point(px(x), px(y)),
             size: size(px(w), px(h)),
         }
+    }
+
+    /// The scrim is the travel's: none while the window is the control, all
+    /// of it under the popup at rest, and ahead of the window in between —
+    /// three quarters of the dim is gone by half the travel, so the page
+    /// reads again while the window is still shrinking. The bounce past
+    /// either end stays on that end.
+    #[test]
+    fn the_scrim_follows_the_travel() {
+        assert_eq!(travel_shade(0.0), 0.0);
+        assert_eq!(travel_shade(1.0), 1.0);
+        assert_eq!(travel_shade(-0.2), 0.0, "past the control on the bounce: none");
+        assert_eq!(travel_shade(1.15), 1.0, "past the popup on the bounce: all");
+        let mut last = 0.0;
+        for step in 1..10 {
+            let at = step as f32 / 10.0;
+            let shade = travel_shade(at);
+            assert!(shade > last, "the scrim deepens all the way: {at} -> {shade}");
+            assert!(shade < at, "ahead of the window: {at} -> {shade}");
+            last = shade;
+        }
+        assert_eq!(travel_shade(0.5), 0.25);
     }
 
     /// Each edge and the corner are `a + (b - a) · u`, and a raw spring
