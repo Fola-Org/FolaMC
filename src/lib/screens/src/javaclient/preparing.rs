@@ -3683,6 +3683,32 @@ impl JavaClientView {
         self.travel_close(CREATE_GROUP, cx);
     }
 
+    /// The Create group dialog is on screen: open, or on its way back into
+    /// its button.
+    pub(super) fn create_group_shown(&self) -> bool {
+        self.create_group_open || self.travel_mounted(CREATE_GROUP)
+    }
+
+    /// One of the Instances page's dialogs is on screen. Their layers mount
+    /// above the client root's dialog layers (`render` in mod.rs mounts
+    /// `render_instance_overlays` after `render_create_dialog`), so a
+    /// dialog opened under one of them shows beneath it: the quick-create
+    /// key leaves them be, like every other open dialog.
+    pub(super) fn instances_dialog_shown(&self) -> bool {
+        self.create_group_shown()
+            || self.group_editor_open
+            || self.travel_mounted(GROUP_EDITOR)
+            || self.dup_move.is_some()
+    }
+
+    /// The dialog leaves at once, its travel forgotten: the Create instance
+    /// dialog is taking the window, and nothing it could shrink back into
+    /// would be seen.
+    pub(super) fn drop_create_group_dialog(&mut self) {
+        self.create_group_open = false;
+        self.travel_drop(CREATE_GROUP);
+    }
+
     pub(super) fn render_create_group_dialog(
         &mut self,
         window: &mut Window,
@@ -4155,7 +4181,7 @@ impl JavaClientView {
         } else {
             div().into_any_element()
         };
-        let create_group = if self.create_group_open || self.travel_mounted(CREATE_GROUP) {
+        let create_group = if self.create_group_shown() {
             self.render_create_group_dialog(window, cx)
                 .into_any_element()
         } else {

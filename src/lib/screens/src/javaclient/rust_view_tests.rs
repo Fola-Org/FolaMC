@@ -1755,3 +1755,108 @@ fn the_server_wizard_rests_centred_and_sinks_back_into_its_button(cx: &mut TestA
         "the window lands beside the button, not in it: {last:?} against {trigger:?}"
     );
 }
+
+/// Frames at the platform's pace: the launcher's springs read real time.
+fn frames(cx: &mut VisualTestContext, count: usize) {
+    for _ in 0..count {
+        draw(cx);
+        std::thread::sleep(Duration::from_millis(16));
+    }
+}
+
+const CREATE_GROUP: &str = "java-create-group-dialog";
+
+/// The Instances page's dialogs mount above the client root's dialog
+/// layers (`render` in mod.rs: `render_instance_overlays` is a later child
+/// of the root than `render_create_dialog`), so a Create group dialog still
+/// on screen when Create instance opens would sit on top of it — the
+/// owner's "Create instance shows the Create group dialog, then flickers
+/// into its form". Opening Create instance while Create group is shrinking
+/// back into its button drops the Create group layer at once: from its
+/// first painted frame on, the Create instance dialog is the only dialog
+/// surface, and it stays the only one once it rests.
+#[gpui_kit::test]
+fn create_instance_never_shows_the_create_group_dialog(cx: &mut TestAppContext) {
+    let (view, cx) = open_rust(cx);
+    view.update(cx, |view, cx| {
+        view.selected_nav = 1;
+        view.open_create_group_dialog(cx);
+    });
+    frames(cx, 40);
+    let group = cx.debug_bounds(CREATE_GROUP).expect("Create group is on screen");
+    assert!(
+        f32::from(group.size.width) > 0.0 && f32::from(group.size.height) > 0.0,
+        "the dialog was laid out: {group:?}"
+    );
+    view.update(cx, |view, cx| view.close_create_group_dialog(cx));
+    view.read_with(cx, |view, _| {
+        assert!(!view.create_group_open, "no longer asked for");
+        assert!(view.travel_mounted(CREATE_GROUP), "still mounted: on its way back");
+    });
+    // The rail's button, while the Create group window is still shrinking.
+    view.update(cx, |view, cx| view.open_create_dialog(cx));
+    for frame in 0..40 {
+        draw(cx);
+        assert!(
+            cx.debug_bounds("java-create-surface").is_some(),
+            "Create instance is painted from its first frame (frame {frame})"
+        );
+        assert!(
+            cx.debug_bounds(CREATE_GROUP).is_none(),
+            "the Create group dialog is painted over Create instance (frame {frame})"
+        );
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    view.read_with(cx, |view, _| {
+        assert!(view.dialogs.create_open && !view.dialogs.create_travel.motion.closing);
+        assert!(view.dialogs.create_travel.motion.is_settled(), "Create instance rests");
+        assert!(!view.create_group_open && !view.travel_mounted(CREATE_GROUP), "nothing of Create group is left");
+    });
+}
+
+/// The Create instance dialog is one of the client root's layers, and it
+/// occludes the launcher page: the Instances page's Create group button is
+/// under its scrim, and a press there is the scrim's own — it opens no
+/// group dialog. The quick-create key needs no button: like every other
+/// open dialog, the Instances page's dialogs make it do nothing, so Create
+/// instance never opens beneath one of them.
+#[gpui_kit::test]
+fn create_group_stays_shut_while_create_instance_is_open(cx: &mut TestAppContext) {
+    let (view, cx) = open_rust(cx);
+    view.update(cx, |view, _| view.selected_nav = 1);
+    frames(cx, 10);
+    // The button's rect, as its dialog's trigger records it every frame it
+    // paints (`travel_trigger`).
+    let button = view
+        .read_with(cx, |view, _| *view.dialogs.travel_origins.get(CREATE_GROUP).expect("the trigger's slot").lock().unwrap())
+        .expect("the Create group button is on screen");
+    // Quick-create while Create group is open: nothing opens under it.
+    view.update(cx, |view, cx| view.open_create_group_dialog(cx));
+    frames(cx, 40);
+    cx.dispatch_action(super::CreateInstanceQuick);
+    draw(cx);
+    view.read_with(cx, |view, _| {
+        assert!(view.create_group_shown(), "Create group is still the dialog on screen");
+        assert!(!view.dialogs.create_open, "quick-create leaves the Create group dialog be");
+    });
+    assert!(cx.debug_bounds("java-create-surface").is_none());
+    // Create instance open: its layer takes every press in the window.
+    view.update(cx, |view, cx| {
+        view.drop_create_group_dialog();
+        view.open_create_dialog(cx);
+    });
+    frames(cx, 40);
+    assert!(cx.debug_bounds("java-create-surface").is_some(), "Create instance is on screen");
+    assert!(cx.debug_bounds(CREATE_GROUP).is_none());
+    cx.simulate_click(button.center(), Modifiers::none());
+    draw(cx);
+    view.read_with(cx, |view, _| {
+        assert!(
+            !view.create_group_open && !view.travel_mounted(CREATE_GROUP),
+            "the press on the Create group button opened nothing"
+        );
+        assert!(view.dialogs.create_dialog_shown(), "Create instance is still mounted");
+        assert!(view.dialogs.create_travel.motion.closing, "the press was its scrim's");
+    });
+    assert!(cx.debug_bounds(CREATE_GROUP).is_none());
+}

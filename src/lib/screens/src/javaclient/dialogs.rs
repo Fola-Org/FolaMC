@@ -1241,6 +1241,14 @@ impl JavaClientView {
             self.load_rust_builds(cx);
         }
         let now = self.now_ms();
+        // The Create instance dialog takes the window. The Create group
+        // dialog's layer mounts above this one (`render_instance_overlays`
+        // is a later child of the root than `render_create_dialog`), so a
+        // Create group dialog still on screen — open, or shrinking back
+        // into its button — would sit on top of Create instance until its
+        // travel ended: "Create instance shows the Create group dialog,
+        // then flickers into its form". It leaves at once.
+        self.drop_create_group_dialog();
         self.dialogs.create_open = true;
         self.dialogs.create_travel.show(now, origin);
         self.dialogs.page = CreatePage::Choose;

@@ -4548,6 +4548,9 @@ impl Render for JavaClientView {
                     && !this.settings.motion.open
                     && !this.update_popup.motion.open
                     && !this.mod_page.motion.open
+                    // …nor under one of the Instances page's dialogs, whose
+                    // layers mount above the Create instance dialog's.
+                    && !this.instances_dialog_shown()
                 {
                     this.open_create_dialog(cx);
                 }
