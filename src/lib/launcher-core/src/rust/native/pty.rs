@@ -108,10 +108,12 @@ mod unix {
     pub(super) fn spawn(command: &mut Command) -> Option<(Started, Terminal)> {
         let mut master: RawFd = -1;
         let mut slave: RawFd = -1;
-        // SAFETY: out-pointers to two descriptors; a wide window.
+        // SAFETY: out-pointers to two descriptors; a wide window. Apple's
+        // openpty wants the termios and winsize as `*mut`, Linux's as
+        // `*const` — the mutable forms coerce to either.
         let opened = unsafe {
-            let size = libc::winsize { ws_row: ROWS, ws_col: COLUMNS, ws_xpixel: 0, ws_ypixel: 0 };
-            libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null(), &size)
+            let mut size = libc::winsize { ws_row: ROWS, ws_col: COLUMNS, ws_xpixel: 0, ws_ypixel: 0 };
+            libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null_mut(), &mut size)
         };
         if opened != 0 {
             return None;
@@ -138,7 +140,9 @@ mod unix {
                 .stderr(Stdio::null())
                 .pre_exec(move || {
                     libc::setsid();
-                    libc::ioctl(controlling, libc::TIOCSCTTY, 0);
+                    // Apple's TIOCSCTTY is a c_uint, Linux's a c_ulong, and
+                    // ioctl takes the request as c_ulong on both.
+                    libc::ioctl(controlling, libc::TIOCSCTTY as libc::c_ulong, 0);
                     for fd in [0, 1, 2] {
                         libc::dup2(controlling, fd);
                     }
