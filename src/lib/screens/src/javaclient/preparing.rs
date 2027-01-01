@@ -2658,6 +2658,19 @@ pub(crate) fn container_transform(travel: Travel) -> AnyElement {
                 .top(px(content_top))
                 .w(to.size.width)
                 .h(to.size.height)
+                // A flex container, so the popup inside is a flex item and
+                // keeps its own size. As a block child it stretched to this
+                // box's width — the window's target — so the canvas that
+                // records the popup's size recorded the target instead
+                // (`tracked_surface`): the first time a popup opened, with
+                // nothing recorded yet, the window kept the width its
+                // caller named for the whole travel, 60 dp beside a Create
+                // server dialog that is 560 wide. On the cross axis the
+                // item is not stretched either: the first frame's target
+                // height is a placeholder.
+                .flex()
+                .flex_row()
+                .items_start()
                 // The popup's own rectangle, and nothing outside it: the
                 // kit dialog's own shadow ends here, inside the window.
                 .rounded(px(radius_to))

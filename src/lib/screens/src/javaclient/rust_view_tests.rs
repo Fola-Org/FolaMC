@@ -1989,6 +1989,80 @@ fn the_server_wizard_rests_centred_and_sinks_back_into_its_button(cx: &mut TestA
     );
 }
 
+/// Draws a popup's opening travel to its end and returns the window's rect
+/// on the last frame it carried the popup, before the plain layer took
+/// over. The frame before the window (the popup laid out unseen, so its
+/// rect is recorded) may already be painted by the update that opened the
+/// popup; the loop waits for the window to appear and then to leave.
+fn carried_to_rest(cx: &mut VisualTestContext) -> Bounds<gpui_kit::Pixels> {
+    let give_up = Instant::now() + Duration::from_secs(5);
+    let (mut seen, mut last) = (false, None);
+    loop {
+        assert!(Instant::now() < give_up, "the popup comes to rest");
+        draw(cx);
+        std::thread::sleep(Duration::from_millis(16));
+        match cx.debug_bounds("dialog-reveal") {
+            Some(reveal) => {
+                seen = true;
+                last = Some(reveal);
+            }
+            None if seen => return last.unwrap(),
+            None => {}
+        }
+    }
+}
+
+/// The first time a popup opens its window has no recorded rect to grow
+/// towards. The popup is laid out unseen for one frame, and from the next
+/// the window grows towards the popup's own recorded rect — so the window
+/// it lands on is the popup's. It used to grow towards the width the
+/// caller named (the Create server wizard names 620 for a 560 dialog,
+/// Create group names 440 for its 380 one), and because the carried popup
+/// stretched to the window's width, that named width was what got
+/// recorded: the first travel carried the dialog beside a margin of
+/// window, its own shadow showing inside it (the owner's "first time I
+/// open these"). Every later opening was right, from the dialog's rest.
+#[gpui_kit::test]
+fn a_popup_s_first_window_lands_on_the_popup_s_own_rect(cx: &mut TestAppContext) {
+    let near = |a, b| f32::from(a - b).abs() <= 1.0;
+    let lands_on = |carried: Bounds<gpui_kit::Pixels>, rest: Bounds<gpui_kit::Pixels>, what: &str| {
+        assert!(
+            near(carried.origin.x, rest.origin.x)
+                && near(carried.origin.y, rest.origin.y)
+                && near(carried.size.width, rest.size.width)
+                && near(carried.size.height, rest.size.height),
+            "{what}: the window that carries the popup on its last frame is the popup's own rect — carried {carried:?}, resting {rest:?}"
+        );
+    };
+
+    // The Create server wizard, first opened from the Servers page's button.
+    let (view, cx) = open_rust(cx);
+    view.update(cx, |view, _| view.selected_nav = 5);
+    frames(cx, 3);
+    view.update(cx, |view, cx| view.open_server_wizard(cx));
+    let carried = carried_to_rest(cx);
+    settle_entrance(cx);
+    let rest = cx.debug_bounds("java-server-wizard-surface").expect("the plain layer took over");
+    lands_on(carried, rest, "the Create server wizard");
+
+    // Create group, first opened from the Instances page's button, once the
+    // wizard has left.
+    let give_up = Instant::now() + Duration::from_secs(5);
+    view.update(cx, |view, cx| view.close_server_wizard(cx));
+    while view.read_with(cx, |view, _| view.server_wizard.is_some()) {
+        assert!(Instant::now() < give_up, "the wizard leaves once its window is home");
+        draw(cx);
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    view.update(cx, |view, _| view.selected_nav = 1);
+    frames(cx, 10);
+    view.update(cx, |view, cx| view.open_create_group_dialog(cx));
+    let carried = carried_to_rest(cx);
+    settle_entrance(cx);
+    let rest = cx.debug_bounds(CREATE_GROUP).expect("the plain layer took over");
+    lands_on(carried, rest, "Create group");
+}
+
 /// Frames at the platform's pace: the launcher's springs read real time.
 fn frames(cx: &mut VisualTestContext, count: usize) {
     for _ in 0..count {

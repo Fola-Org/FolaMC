@@ -884,7 +884,19 @@ impl DialogTravel {
         match (self.origin.clone(), resting) {
             (Some(control), false) => {
                 let recorded = rest.lock().ok().and_then(|recorded| *recorded);
-                let to = dialog_rest_rect(window, width, recorded);
+                let Some(recorded) = recorded else {
+                    // The frame before a travel: the popup has never been
+                    // laid out, so the window has no rect of its own to grow
+                    // towards. It is laid out where the plain layer puts it,
+                    // unseen, and records its size there (`tracked_surface`);
+                    // the window runs from the next frame towards that. Grown
+                    // towards the caller's named width instead, it carried
+                    // the popup beside a margin of window for the whole
+                    // first travel — the first time a popup opened, every
+                    // time (the Icon editor has always started this way).
+                    return (unseen(dialog), false, Scrim::Travel { shade: 1.0, at: 0.0 });
+                };
+                let to = dialog_rest_rect(window, width, Some(recorded));
                 let u = self.motion.at(now_ms);
                 (control.travel(to, u, window, dialog), false, Scrim::Travel { shade: 1.0, at: u })
             }
