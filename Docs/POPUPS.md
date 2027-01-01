@@ -50,14 +50,17 @@ looked like a close that waited before it sucked in.
 
 **A window travels to where the popup rests.** The target is the popup's
 recorded *size* — width and height — placed by the plain layer's own rule
-(centred: `resting_rect`, or `dialog_rest_rect` for a kit dialog) — never
-the rect a travel itself laid the popup at, which moves every frame and
-made the window land in the wrong place and jump. `dialog_rest_rect`
-centres the size the dialog was recorded at: the kit, not the caller,
-decides a dialog's width, and the width a caller names is only the
-fallback for the frame before anything was recorded. A window of the
-caller's width carried the dialog cut, or beside a margin of window, for
-the whole settle of the spring.
+(centred: `resting_rect`) — never the rect a travel itself laid the popup
+at, which moves every frame and made the window land in the wrong place
+and jump. A travel names no width of its own: the kit, not the caller,
+decides a dialog's width, and a window of a caller's width carried the
+dialog cut, or beside a margin of window, for the whole settle of the
+spring. The frame before anything is recorded the popup is laid out where
+the plain layer rests it, unseen (`unseen`), and the window runs from the
+next frame — so no visible window ever aims at anything but the popup's
+own rect. While the window carries it the popup keeps its own size: the
+box that carries it is a flex container, and a popup stretched to the
+window's width would record that width as its own.
 
 **Nothing else opens a popup.** No popup slides up, fades in dead, or
 uses the kit's own overlay or menu motion.
@@ -91,10 +94,8 @@ uses the kit's own overlay or menu motion.
    in with the popup's content (`window_shadow`), and clips the popup to
    the popup's own rectangle, so the popup's own shadow never shows inside
    it. `popup` is the popup's recorded size — width and height — where the
-   plain layer rests it (`resting_rect`, `dialog_rest_rect`; for a kit
-   dialog the width a caller names is only the fallback before anything
-   was recorded), never the rect the travel laid it at. At rest the
-   surface is the plain popup.
+   plain layer rests it (`resting_rect`), never the rect the travel laid
+   it at. At rest the surface is the plain popup.
 4. **Mount it in a layer that spans the window, with the scrim of its
    travel.** `dialog_layer_travel(id, surface, close, enter = false,
    shade, at = u, cx)`; a `DialogTravel` hands the scrim back whole for
@@ -115,9 +116,9 @@ uses the kit's own overlay or menu motion.
 The helpers live in `src/lib/screens/src/javaclient/preparing.rs`
 (`container_transform`, `Travel`, `Travel::elevation`, `dialog_surface`,
 `window_shadow`, `window_at`, `anchor`, `content_opacity`, `back_opacity`,
-`mix`, `Scrim`, `travel_shade`, `fading`),
-`src/lib/screens/src/javaclient/dialogs.rs` (`resting_rect`,
-`dialog_rest_rect`, `dialog_rest_size`, `Control`) and `suck_menu.rs`.
+`mix`, `Scrim`, `travel_shade`, `fading`, `unseen`),
+`src/lib/screens/src/javaclient/dialogs.rs` (`resting_rect`, `Control`) and
+`suck_menu.rs`.
 Their unit tests pin the shape.
 
 A popup that leaves for somewhere else on screen rather than for a control

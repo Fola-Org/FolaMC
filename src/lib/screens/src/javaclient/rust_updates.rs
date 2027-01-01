@@ -279,7 +279,6 @@ impl JavaClientView {
             RUST_UPDATES,
             self.now_ms(),
             window,
-            560.0,
             dialog.into_any_element(),
             |this, cx| this.close_rust_updates(cx),
             cx,

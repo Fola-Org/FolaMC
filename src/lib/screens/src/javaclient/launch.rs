@@ -23,8 +23,8 @@ use std::sync::{Arc, Mutex};
 use super::*;
 use crate::launcher::java::assets::ProgressHandle;
 use crate::launcher::java::launch::{self, LaunchProfile, LAUNCHER_ICON_PRESETS};
-use super::dialogs::{dialog_rest_rect, install_travel, tracked_surface, RestingBounds};
-use super::preparing::fading;
+use super::dialogs::{install_travel, resting_rect, tracked_surface, RestingBounds};
+use super::preparing::{fading, unseen};
 use super::update_popup::PopupMotion;
 
 /// The console keeps at most this many lines per running game.
@@ -1123,7 +1123,6 @@ impl JavaClientView {
             LAUNCHING_DIALOG,
             self.now_ms(),
             window,
-            480.0,
             dialog.into_any_element(),
             |this, cx| this.close_launching_dialog(cx),
             cx,
@@ -1980,6 +1979,11 @@ impl JavaClientView {
         let (surface, enter, at) = match (resting, self.profile_editor.origin) {
             (true, _) => (dialog, true, 1.0),
             (false, None) => (fading(dialog, u), true, u),
+            // The frame before a travel: the popup has never been laid out,
+            // so the window has no rect of its own to grow towards. It is
+            // laid out where the plain layer rests it, unseen, and records
+            // its size there; the window runs from the next frame towards
+            // that, never towards a width named here.
             (false, Some(origin)) => {
                 let recorded = self
                     .profile_editor
@@ -1987,8 +1991,13 @@ impl JavaClientView {
                     .lock()
                     .ok()
                     .and_then(|rest| *rest);
-                let to = dialog_rest_rect(window, 720.0, recorded);
-                (install_travel(origin, to, u, window, dialog), false, u)
+                match recorded {
+                    None => (unseen(dialog), false, 0.0),
+                    Some(recorded) => {
+                        let to = resting_rect(recorded.size, window.viewport_size());
+                        (install_travel(origin, to, u, window, dialog), false, u)
+                    }
+                }
             }
         };
         self.dialog_layer_travel(

@@ -17,8 +17,8 @@ use crate::launcher::rust::content::{
 };
 use crate::launcher::rust::index::{ContentKind, Index, Project, Version, PREVIOUS_GAMES};
 use crate::launcher::rust::instances::dir_of;
-use super::dialogs::{dialog_rest_rect, install_travel, tracked_surface, RestingBounds};
-use super::preparing::fading;
+use super::dialogs::{install_travel, resting_rect, tracked_surface, RestingBounds};
+use super::preparing::{fading, unseen};
 use super::update_popup::PopupMotion;
 
 pub(super) struct RustPage {
@@ -373,6 +373,11 @@ impl JavaClientView {
         let (surface, enter, at) = match (resting, origin) {
             (true, _) => (dialog, true, 1.0),
             (false, None) => (fading(dialog, u), true, u),
+            // The frame before a travel: the popup has never been laid out,
+            // so the window has no rect of its own to grow towards. It is
+            // laid out where the plain layer rests it, unseen, and records
+            // its size there; the window runs from the next frame towards
+            // that, never towards a width named here.
             (false, Some(origin)) => {
                 let recorded = self
                     .rust_content
@@ -380,8 +385,13 @@ impl JavaClientView {
                     .as_ref()
                     .and_then(|page| page.rest_bounds.lock().ok())
                     .and_then(|rest| *rest);
-                let to = dialog_rest_rect(window, 720.0, recorded);
-                (install_travel(origin, to, u, window, dialog), false, u)
+                match recorded {
+                    None => (unseen(dialog), false, 0.0),
+                    Some(recorded) => {
+                        let to = resting_rect(recorded.size, window.viewport_size());
+                        (install_travel(origin, to, u, window, dialog), false, u)
+                    }
+                }
             }
         };
         Some(self.dialog_layer_travel(

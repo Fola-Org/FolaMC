@@ -375,7 +375,6 @@ impl JavaClientView {
             MODPACK_JOB,
             self.now_ms(),
             window,
-            480.0,
             dialog.into_any_element(),
             |this, cx| this.close_modpack_job_dialog(cx),
             cx,
@@ -676,7 +675,7 @@ impl JavaClientView {
         let (dialog, enter, scrim) = self
             .export_dialog
             .travel
-            .surface(now, window, 520.0, &rest, dialog);
+            .surface(now, window, &rest, dialog);
         self.dialog_layer_scrim(
             "java-export-dialog",
             dialog,

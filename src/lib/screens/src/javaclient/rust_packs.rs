@@ -320,7 +320,6 @@ impl JavaClientView {
             RUST_PACK,
             self.now_ms(),
             window,
-            560.0,
             dialog.into_any_element(),
             |this, cx| this.close_rust_pack(cx),
             cx,

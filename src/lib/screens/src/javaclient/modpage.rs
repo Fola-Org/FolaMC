@@ -23,8 +23,8 @@ use std::rc::Rc;
 use super::*;
 use crate::launcher::java::catalog::CatalogItem;
 use crate::launcher::java::modinstall::{self, InstalledOrigin, ModFile, ModFiles};
-use super::dialogs::{dialog_rest_rect, install_travel, tracked_surface, Control, Face, RestingBounds};
-use super::preparing::fading;
+use super::dialogs::{install_travel, resting_rect, tracked_surface, Control, Face, RestingBounds};
+use super::preparing::{fading, unseen};
 use super::rust_content::{scrolling, section_label, DIALOG_CHROME};
 use super::update_popup::PopupMotion;
 
@@ -1049,10 +1049,18 @@ impl JavaClientView {
         let (surface, enter, at) = match (resting, self.mod_page.origin) {
             (true, _) => (page, true, 1.0),
             (false, None) => (fading(page, u), true, u),
-            (false, Some(origin)) => {
-                let to = dialog_rest_rect(window, 720.0, self.recorded_rect());
-                (install_travel(origin, to, u, window, page), false, u)
-            }
+            // The frame before a travel: the popup has never been laid out,
+            // so the window has no rect of its own to grow towards. It is
+            // laid out where the plain layer rests it, unseen, and records
+            // its size there; the window runs from the next frame towards
+            // that, never towards a width named here.
+            (false, Some(origin)) => match self.recorded_rect() {
+                None => (unseen(page), false, 0.0),
+                Some(recorded) => {
+                    let to = resting_rect(recorded.size, window.viewport_size());
+                    (install_travel(origin, to, u, window, page), false, u)
+                }
+            },
         };
         self.dialog_layer_travel(
             "java-mod-page",
@@ -1516,7 +1524,6 @@ impl JavaClientView {
             UPDATE_CHECK,
             self.now_ms(),
             window,
-            560.0,
             dialog.into_any_element(),
             |this, cx| this.close_update_check_dialog(cx),
             cx,

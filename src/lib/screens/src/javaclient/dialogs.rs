@@ -604,46 +604,6 @@ pub(super) const DIALOG_CORNER: f32 = 28.0;
 /// 40 dp pill.
 const INSTALL_CORNER: f32 = 20.0;
 
-/// Where a dialog rests in the window before the plain layer has laid it
-/// out there — what a window growing out of a control travels to. The size
-/// is the dialog's own, as the canvas inside it recorded it
-/// ([`tracked_surface`]; [`dialog_rest_size`]): while the window carries the
-/// dialog its place is not its resting one, but its size is exact, and the
-/// canvas has it from the first frame the dialog is laid out. The width is
-/// the kit's, never the caller's `width` — a Medium dialog is 560 dp
-/// however its caller names it, and a dialog with a `max_width` narrows
-/// with the window — and a window of another width carried the dialog cut,
-/// or beside a margin of its own, for the whole settle of the spring. Only
-/// before the dialog has ever been laid out is the rect `width` wide (in
-/// rems), leaving the viewport 100 px above and below — a frame at which
-/// the window is still the control's size, so that rect is never seen.
-/// Centred, as the plain layer centres a dialog ([`resting_rect`]), whatever
-/// the recorded width: the plain layer clamps nothing, and neither does this.
-pub(super) fn dialog_rest_rect(
-    window: &Window,
-    width: f32,
-    recorded: Option<Bounds<Pixels>>,
-) -> Bounds<Pixels> {
-    let viewport = window.viewport_size();
-    let nominal_width = rem(width).to_pixels(window.rem_size());
-    resting_rect(dialog_rest_size(nominal_width, viewport, recorded), viewport)
-}
-
-/// The size a window takes for a dialog: the one recorded inside it — of
-/// its place nothing is used, for the reason [`resting_rect`] gives. Until
-/// anything was recorded, `nominal_width` and a height that leaves
-/// `viewport` 100 px above and below, never below zero.
-pub(super) fn dialog_rest_size(
-    nominal_width: Pixels,
-    viewport: Size<Pixels>,
-    recorded: Option<Bounds<Pixels>>,
-) -> Size<Pixels> {
-    recorded.map_or_else(
-        || size(nominal_width, px((f32::from(viewport.height) - 200.0).max(0.0))),
-        |rest| rest.size,
-    )
-}
-
 /// Where a surface of `size` rests when the plain layer centres it in the
 /// window — what a window travels to when what it carries is centred at
 /// rest. The size is exact on any frame the surface is laid out, even one
@@ -869,14 +829,15 @@ impl DialogTravel {
     /// to come out of; while the spring runs, the window that carries it,
     /// and the scrim travels with it — it deepens as the window grows out
     /// of the control and lifts as it shrinks back in. A dialog with no
-    /// control fades with the spring on its way out. `rest` is the dialog's
-    /// recorded rect — its size from the first frame of a travel, its whole
-    /// rect once the plain layer has placed it.
+    /// control fades with the spring on its way out. `rest` is the popup's
+    /// recorded rect. Until there is one — the first time the popup opens —
+    /// the popup is laid out where the plain layer rests it, unseen
+    /// (`unseen`), and the window runs from the next frame towards the
+    /// popup's own size, centred (`resting_rect`): a travel names no width.
     pub(super) fn surface(
         &mut self,
         now_ms: f64,
         window: &Window,
-        width: f32,
         rest: &RestingBounds,
         dialog: AnyElement,
     ) -> (AnyElement, bool, Scrim) {
@@ -896,7 +857,7 @@ impl DialogTravel {
                     // time (the Icon editor has always started this way).
                     return (unseen(dialog), false, Scrim::Travel { shade: 1.0, at: 0.0 });
                 };
-                let to = dialog_rest_rect(window, width, Some(recorded));
+                let to = resting_rect(recorded.size, window.viewport_size());
                 let u = self.motion.at(now_ms);
                 (control.travel(to, u, window, dialog), false, Scrim::Travel { shade: 1.0, at: u })
             }
@@ -1159,7 +1120,6 @@ impl JavaClientView {
         site: &'static str,
         now_ms: f64,
         window: &Window,
-        width: f32,
         dialog: AnyElement,
         close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
@@ -1167,7 +1127,7 @@ impl JavaClientView {
         let rest = self.dialogs.travels.entry(site).or_default().rest.clone();
         let tracked = tracked_surface(dialog, site, Arc::clone(&rest));
         let (surface, enter, scrim) = match self.dialogs.travels.get_mut(site) {
-            Some(travel) => travel.surface(now_ms, window, width, &rest, tracked),
+            Some(travel) => travel.surface(now_ms, window, &rest, tracked),
             None => (tracked, true, Scrim::Shade(1.0)),
         };
         self.dialog_layer_scrim(site, surface, close, enter, scrim, cx)
@@ -1712,7 +1672,7 @@ impl JavaClientView {
         let (dialog, enter, scrim) = self
             .dialogs
             .add_account_travel
-            .surface(now, window, 480.0, &rest, dialog);
+            .surface(now, window, &rest, dialog);
         self.dialog_layer_scrim(
             "java-add-account-dialog",
             dialog,
@@ -2715,7 +2675,7 @@ impl JavaClientView {
             let rest = Arc::clone(&self.dialogs.create_dialog_bounds);
             self.dialogs
                 .create_travel
-                .surface(now, window, 560.0, &rest, surface)
+                .surface(now, window, &rest, surface)
         };
 
         // FolaMC's dialog layer (`dialog_layer` in preparing.rs): centered,
@@ -4014,7 +3974,7 @@ impl JavaClientView {
         let (dialog, enter, scrim) = self
             .dialogs
             .import_travel
-            .surface(now, window, 560.0, &rest, dialog);
+            .surface(now, window, &rest, dialog);
         self.dialog_layer_scrim(
             "java-import-dialog",
             dialog,
@@ -4398,30 +4358,20 @@ mod add_account_intro_tests {
 #[cfg(test)]
 mod resting_rect_tests {
     // No `use super::*` — see version.rs for why.
-    use super::{dialog_rest_size, resting_rect};
+    use super::resting_rect;
     use gpui_kit::{point, px, size, Bounds};
 
-    /// A window takes the dialog's recorded size — its width too, never
-    /// the caller's nominal one — whatever place it was recorded at, and
-    /// `resting_rect` centres it.
+    /// A window takes the popup's recorded size — its width too — whatever
+    /// place it was recorded at, and `resting_rect` centres it. A travel
+    /// names no width of its own: before anything is recorded the popup is
+    /// laid out unseen and no window is drawn (`DialogTravel::surface`).
     #[test]
-    fn a_dialog_window_takes_the_recorded_width_not_the_nominal_one() {
+    fn a_window_takes_the_recorded_size_whatever_place_it_was_recorded_at() {
         let viewport = size(px(1000.0), px(800.0));
         let recorded = Bounds::new(point(px(-999.0), px(77.0)), size(px(300.0), px(200.0)));
-        let rest = resting_rect(dialog_rest_size(px(560.0), viewport, Some(recorded)), viewport);
+        let rest = resting_rect(recorded.size, viewport);
         assert_eq!((rest.origin.x, rest.origin.y), (px(350.0), px(300.0)));
         assert_eq!((rest.size.width, rest.size.height), (px(300.0), px(200.0)));
-    }
-
-    /// Before the dialog was ever laid out the rect is the nominal width,
-    /// leaving the window 100 px above and below (and no less than nothing).
-    #[test]
-    fn an_unlaid_dialog_falls_back_to_its_nominal_width() {
-        let viewport = size(px(1000.0), px(800.0));
-        let nominal = dialog_rest_size(px(560.0), viewport, None);
-        assert_eq!((nominal.width, nominal.height), (px(560.0), px(600.0)));
-        let tiny = dialog_rest_size(px(560.0), size(px(1000.0), px(120.0)), None);
-        assert_eq!(tiny.height, px(0.0));
     }
 
     /// A recorded width wider than the viewport is kept, centred past both
@@ -4431,7 +4381,7 @@ mod resting_rect_tests {
     fn a_recorded_width_wider_than_the_viewport_is_kept() {
         let viewport = size(px(1000.0), px(800.0));
         let recorded = Bounds::new(point(px(0.0), px(0.0)), size(px(1200.0), px(200.0)));
-        let rest = resting_rect(dialog_rest_size(px(560.0), viewport, Some(recorded)), viewport);
+        let rest = resting_rect(recorded.size, viewport);
         assert_eq!(rest.size.width, px(1200.0));
         assert_eq!(rest.origin.x, px(-100.0));
     }

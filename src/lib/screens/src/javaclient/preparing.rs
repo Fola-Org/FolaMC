@@ -2047,7 +2047,6 @@ impl JavaClientView {
             DUP_MOVE,
             self.now_ms(),
             window,
-            560.0,
             surface.into_any_element(),
             |this, cx| this.dismiss_dup_move(cx),
             cx,
@@ -2925,12 +2924,16 @@ pub(crate) fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
 
 /// A popup laid out where the plain layer puts it and shown as nothing:
 /// the frame before a travel, while the popup has never been laid out and
-/// the window has no rect of its own to grow towards. Mounted like this
-/// (`dialog_layer_over` with `enter` false centres it as the plain layer
-/// does) it records where it rests (`tracked_surface`), and the window runs
-/// from the next frame. Grown towards the origin's rect instead — the only
-/// one known on that frame — the window would land the popup on the origin
-/// and it would jump to its place when the plain layer took over.
+/// the window has no rect of its own to grow towards. Every travel starts
+/// with this frame (`DialogTravel::surface`, the Icon editor, the Discover
+/// and Rust pages' popups). Mounted like this (`dialog_layer_over` with
+/// `enter` false centres it as the plain layer does) it records its own
+/// size (`tracked_surface`), and the window runs from the next frame
+/// towards that. Grown towards the origin's rect instead — the only one
+/// known on that frame — the window would land the popup on the origin and
+/// it would jump to its place when the plain layer took over; grown
+/// towards a width the caller named, it carried the popup beside a margin
+/// of window for the whole first travel. No travel names a width.
 pub(crate) fn unseen(surface: impl IntoElement) -> AnyElement {
     div().opacity(0.0).child(surface).into_any_element()
 }
@@ -3633,7 +3636,6 @@ impl JavaClientView {
             JAVA_PICKER,
             now_ms,
             window,
-            560.0,
             dialog.into_any_element(),
             |this, cx| {
                 if !this.dialogs.java_picker.open
@@ -3800,7 +3802,6 @@ impl JavaClientView {
             CREATE_GROUP,
             self.now_ms(),
             window,
-            440.0,
             surface.into_any_element(),
             |this, cx| {
                 if !this.create_group_open {
@@ -4040,7 +4041,6 @@ impl JavaClientView {
             GROUP_EDITOR,
             self.now_ms(),
             window,
-            560.0,
             surface.into_any_element(),
             |this, cx| {
                 // Already on its way out: the scrim takes the press and

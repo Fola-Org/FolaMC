@@ -511,7 +511,6 @@ impl JavaClientView {
             RUST_REMOVE,
             self.now_ms(),
             window,
-            460.0,
             surface.into_any_element(),
             |this, cx| this.close_rust_remove_dialog(cx),
             cx,

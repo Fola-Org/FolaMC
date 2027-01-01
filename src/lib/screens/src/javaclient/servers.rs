@@ -870,7 +870,6 @@ impl JavaClientView {
             SERVER_WIZARD,
             self.now_ms(),
             window,
-            620.0,
             surface,
             |this, cx| this.close_server_wizard(cx),
             cx,

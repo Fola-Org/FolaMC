@@ -298,7 +298,6 @@ impl JavaClientView {
             SKIN_CREATE,
             self.now_ms(),
             window,
-            440.0,
             surface.into_any_element(),
             |this, cx| this.close_skin_create(cx),
             cx,

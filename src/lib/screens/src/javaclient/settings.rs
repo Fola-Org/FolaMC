@@ -5275,7 +5275,6 @@ impl JavaClientView {
             JAVA_REMOVE,
             self.now_ms(),
             window,
-            460.0,
             surface.into_any_element(),
             |this, cx| this.cancel_remove_settings_java(cx),
             cx,
@@ -6645,7 +6644,6 @@ impl JavaClientView {
             BETA_JOIN,
             self.now_ms(),
             window,
-            460.0,
             surface.into_any_element(),
             |this, cx| {
                 if !this.settings.beta_confirm_open {
@@ -6730,7 +6728,6 @@ impl JavaClientView {
             BETA_LEAVE,
             self.now_ms(),
             window,
-            460.0,
             surface.into_any_element(),
             |this, cx| {
                 if !this.settings.leave_beta_confirm_open {
