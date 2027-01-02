@@ -35,6 +35,7 @@ pub mod palette;
 pub mod rust;
 pub mod saved_skins;
 pub mod server;
+pub mod themepack;
 pub mod skins;
 pub mod update;
 pub mod versions;

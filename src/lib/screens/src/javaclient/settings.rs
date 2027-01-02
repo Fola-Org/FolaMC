@@ -444,6 +444,28 @@ fn clear_dir_contents(dir: &Path) -> anyhow::Result<u64> {
 
 // ─── View state ────────────────────────────────────────────────────────────
 
+/// The Theme Maker's live form (Settings ▸ Appearance ▸ Presets ▸
+/// Theme Maker): one theme.json being written out.
+#[derive(Default)]
+pub(super) struct ThemeMakerUi {
+    /// The theme's display name (its folder is the slug of it).
+    pub name: String,
+    /// The Material seed colour, "#rrggbb".
+    pub seed: String,
+    /// 0 dark · 1 light.
+    pub mode: u8,
+    /// 0 standard · 1 medium · 2 high.
+    pub contrast: u8,
+    /// 0 color · 1 picture · 2 wallpaper.
+    pub background: u8,
+    /// The background colour, "#rrggbb" (the seed's own when empty).
+    pub background_color: String,
+    /// The icon the person picked for the theme (its path; "" none).
+    pub icon_path: String,
+    /// Why the form cannot save ("" while it can).
+    pub error: String,
+}
+
 pub(super) struct SettingsState {
     /// The page's way in and out (see `page`): mounted while `open`.
     pub motion: PageMotion,
@@ -571,6 +593,16 @@ pub(super) struct SettingsState {
     // ── Rust mode ──────────────────────────────────────────────────
     pub rust: rust_engine::RustUi,
     pub horizon: horizon::HorizonUi,
+
+    // ── Appearance ▸ Presets ───────────────────────────────────────
+    /// The tab Presets sits on: 0 Theme · 1 Icon · 2 Theme Maker.
+    pub presets_tab: u8,
+    /// The Theme Maker's form (Settings ▸ Appearance ▸ Presets).
+    pub maker: ThemeMakerUi,
+    /// The maker's name / seed / background inputs, lazily created.
+    pub maker_name_input: Option<Entity<InputState>>,
+    pub maker_seed_input: Option<Entity<InputState>>,
+    pub maker_bg_input: Option<Entity<InputState>>,
     /// Whether the open section's body is mounted. The page's shell (its
     /// top row and navigation) mounts on the frame the gear is clicked;
     /// the body follows one frame later, while the page is still at the
@@ -625,6 +657,18 @@ impl SettingsState {
             cache_busy: None,
             repairing: false,
             status: None,
+            presets_tab: 0,
+            maker_name_input: None,
+            maker_seed_input: None,
+            maker_bg_input: None,
+            maker: ThemeMakerUi {
+                // The maker opens seeded with the palette it finds in
+                // settings: editing what is on screen beats inventing a
+                // first colour.
+                seed: String::new(),
+                error: String::new(),
+                ..ThemeMakerUi::default()
+            },
             java_path_input: None,
             discord_client_id_input: None,
             args_input: None,
@@ -682,6 +726,9 @@ impl SettingsState {
     /// the freshly loaded settings (called every time the page opens).
     pub(super) fn reset_live_controls(&mut self) {
         self.java_path_input = None;
+        self.maker_name_input = None;
+        self.maker_seed_input = None;
+        self.maker_bg_input = None;
         self.discord_client_id_input = None;
         self.args_input = None;
         self.wrapper_input = None;
@@ -3768,7 +3815,7 @@ impl JavaClientView {
             .child(MaterialDivider::new("java-set-appearance-divider-2"))
             .child(saved_block)
             .child(MaterialDivider::new("java-set-appearance-divider-3"))
-            .child(self.render_icon_packs(cx))
+            .child(self.render_presets(window, cx))
             .child(MaterialDivider::new("java-set-appearance-divider-4"))
             .child(self.render_compact_ui(cx))
             .child(
@@ -3784,6 +3831,510 @@ impl JavaClientView {
             "Material palette, light/dark mode and contrast, or a palette generated from your background.",
             body,
         )
+    }
+
+    /// Settings ▸ Appearance ▸ Presets: Theme · Icon · Theme Maker —
+    /// the one block the saved palettes and the icon packs share.
+    fn render_presets(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let tab = self.settings.presets_tab;
+        let tabs = {
+            let view = cx.entity().downgrade();
+            div().flex().flex_row().child(
+                ConnectedButtonGroup::new("java-set-presets-tabs", "Presets")
+                    .options([
+                        ("theme", "Theme"),
+                        ("icon", "Icon"),
+                        ("maker", "Theme Maker"),
+                    ])
+                    .icon("theme", button_icon("palette"))
+                    .icon("icon", button_icon("apps"))
+                    .icon("maker", button_icon("construction"))
+                    .selected(match tab {
+                        1 => "icon",
+                        2 => "maker",
+                        _ => "theme",
+                    })
+                    .segmented()
+                    .fit_content()
+                    .on_change(move |value, _window, cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            this.settings.presets_tab = match value.as_ref() {
+                                "icon" => 1,
+                                "maker" => 2,
+                                _ => 0,
+                            };
+                            cx.notify();
+                        });
+                    }),
+            )
+        };
+        let body = match tab {
+            1 => self.render_icon_packs(cx),
+            2 => self.render_theme_maker(window, cx),
+            _ => self.render_theme_list(cx),
+        };
+        let inner = div()
+            .flex()
+            .flex_col()
+            .gap(rem(12.0))
+            .child(tabs)
+            .child(body);
+        block_card(
+            "java-set-presets-block",
+            "auto_awesome",
+            "Presets",
+            "Your own themes and icons, and the maker that writes theme.json for you.",
+            inner,
+        )
+    }
+
+    /// The Theme tab: every theme folder under launcher/theme, applied
+    /// with one tap — the palette, the background, the sizes, and the
+    /// theme's own icon when it carries one.
+    fn render_theme_list(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let themes = launcher_core::themepack::scan_themes();
+        if themes.is_empty() {
+            return div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .py(rem(20.0))
+                .gap(rem(8.0))
+                .child(role_icon("palette", 40.0, ColorRole::ON_SURFACE_VARIANT))
+                .child(
+                    m3_type(div(), TypeRole::TitleSmall)
+                        .text_color(color(ColorRole::ON_SURFACE))
+                        .child("No themes yet"),
+                )
+                .child(
+                    m3_type(div(), TypeRole::BodySmall)
+                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                        .child(
+                            "Make one in the Theme Maker tab, or drop a folder into \
+                             launcher/theme/<name>/theme.json.",
+                        ),
+                )
+                .into_any_element();
+        }
+        let mut row = div().flex().flex_row().flex_wrap().gap(rem(12.0));
+        for (idx, theme) in themes.iter().enumerate() {
+            let title = if theme.name.is_empty() {
+                theme.folder.clone()
+            } else {
+                theme.name.clone()
+            };
+            // The swatch shows the theme's seed; a broken theme shows a
+            // greyed card (the Maker is where it gets fixed).
+            let seed = launcher_core::themepack::ThemePack::load(&theme.folder)
+                .ok()
+                .and_then(|t| launcher_core::palette::parse_seed(&t.colors.seed))
+                .unwrap_or(0x6750A4);
+            let card = {
+                let view = cx.entity().downgrade();
+                let folder = theme.folder.clone();
+                MaterialCard::new(
+                    SharedString::from(format!("java-set-theme-{idx}")),
+                    CardVariant::Filled,
+                )
+                .rounded(radius(R_CARD))
+                .w(sx(160.0))
+                .flex_shrink_0()
+                .pl(rem(14.0))
+                .pr(rem(14.0))
+                .pt(rem(12.0))
+                .pb(rem(12.0))
+                .accessibility_label(format!("Apply theme {title}"))
+                .on_click(cx.listener(move |this, _ev, window, cx| {
+                    this.apply_theme(folder.clone(), window, cx);
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap(rem(8.0))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(rem(8.0))
+                                .child(
+                                    div()
+                                        .size(sx(24.0))
+                                        .rounded_full()
+                                        .bg(hex_rgba(seed, 1.0)),
+                                )
+                                .child(
+                                    m3_type(div().min_w_0().truncate(), TypeRole::LabelLarge)
+                                        .text_color(color(ColorRole::ON_SURFACE))
+                                        .child(title),
+                                ),
+                        )
+                        .when(theme.has_icon, |col| {
+                            col.child(
+                                m3_type(div(), TypeRole::LabelSmall)
+                                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                    .child("With its own icon"),
+                            )
+                        }),
+                )
+                .into_any_element()
+            };
+            row = row.child(super::dialogs::stagger_in(
+                format!("java-set-theme-enter-{idx}"),
+                (idx as u64) * 45,
+                card,
+            ));
+        }
+        row.into_any_element()
+    }
+
+    /// Apply a theme: its palette onto the settings, its icon (when it
+    /// carries one) in as the launcher's icon, the theme stepped in.
+    fn apply_theme(&mut self, folder: String, window: &mut Window, cx: &mut Context<Self>) {
+        let theme = match launcher_core::themepack::ThemePack::load(&folder) {
+            Ok(theme) => theme,
+            Err(e) => {
+                self.set_notice(format!("Could not read {folder}: {e:#}"), true, cx);
+                return;
+            }
+        };
+        theme.apply(&mut self.settings.data);
+        let mut status = "Theme applied.";
+        if let Some(icon) = theme.icon_path(&folder) {
+            match launcher_core::themepack::install_theme_icon(&folder, &icon) {
+                Ok(pack) => {
+                    folamc_ui_kit::assets::set_icon_pack(&pack);
+                    self.settings.data.appearance.icon_pack = pack.clone();
+                    let images: Vec<launcher_core::icons::IconImage> =
+                        [96u32, 128, 256, 512]
+                            .iter()
+                            .filter_map(|size| {
+                                folamc_ui_kit::assets::icon_bytes(&pack, *size).map(
+                                    |bytes| launcher_core::icons::IconImage {
+                                        size: *size,
+                                        bytes,
+                                    },
+                                )
+                            })
+                            .collect();
+                    std::thread::spawn(move || {
+                        if let Err(e) = launcher_core::icons::install_os_icon(&images) {
+                            tracing::warn!("the OS icon could not be updated: {e:#}");
+                        }
+                    });
+                    status = "Theme applied, its icon installed.";
+                }
+                Err(e) => {
+                    tracing::warn!("the theme icon could not be installed: {e:#}");
+                }
+            }
+        }
+        let request = ThemeRequest::of(&self.settings.data);
+        self.save_settings_status(status, cx);
+        step_theme(request, window, cx);
+    }
+
+    /// The Theme Maker tab: the form that writes a theme.json (the one
+    /// file nobody wants to write by hand).
+    fn render_theme_maker(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let maker = &mut self.settings.maker;
+        // The form seeds itself from the palette on screen the first
+        // time it is shown.
+        if maker.seed.is_empty() {
+            let seed = self.settings.data.appearance.background_seed.clone();
+            maker.seed = (!seed.is_empty()).then_some(seed).unwrap_or_else(|| "#6750A4".into());
+            maker.background_color = maker.seed.clone();
+        }
+        let name_input = Self::ensure_settings_input(
+            &mut self.settings.maker_name_input,
+            window,
+            cx,
+            "The theme's name",
+            maker.name.clone(),
+            |this, value, cx| {
+                this.settings.maker.name = value;
+                cx.notify();
+            },
+        );
+        let seed_input = Self::ensure_settings_input(
+            &mut self.settings.maker_seed_input,
+            window,
+            cx,
+            "The Material seed colour (#rrggbb)",
+            maker.seed.clone(),
+            |this, value, cx| {
+                this.settings.maker.seed = value;
+                cx.notify();
+            },
+        );
+        let bg_input = Self::ensure_settings_input(
+            &mut self.settings.maker_bg_input,
+            window,
+            cx,
+            "The background colour (#rrggbb)",
+            maker.background_color.clone(),
+            |this, value, cx| {
+                this.settings.maker.background_color = value;
+                cx.notify();
+            },
+        );
+        let name_input = TextField::new("java-set-maker-name", &name_input)
+            .label("Name")
+            .w(sx(260.0))
+            .variant(TextFieldVariant::Outlined)
+            .shape(TextFieldShape::Rounded);
+        let seed_input = TextField::new("java-set-maker-seed", &seed_input)
+            .label("Seed colour (#rrggbb)")
+            .w(sx(180.0))
+            .variant(TextFieldVariant::Outlined)
+            .shape(TextFieldShape::Rounded);
+        let bg_input = TextField::new("java-set-maker-bg", &bg_input)
+            .label("Background colour (#rrggbb)")
+            .w(sx(180.0))
+            .variant(TextFieldVariant::Outlined)
+            .shape(TextFieldShape::Rounded);
+        let view = cx.entity().downgrade();
+        let mode_row = div().flex().flex_row().child(
+            ConnectedButtonGroup::new("java-set-maker-mode", "Mode")
+                .options([("dark", "Dark"), ("light", "Light")])
+                .selected(if maker.mode == 1 { "light" } else { "dark" })
+                .segmented()
+                .fit_content()
+                .on_change(move |value, _window, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.settings.maker.mode = if value == "light" { 1 } else { 0 };
+                        cx.notify();
+                    });
+                }),
+        );
+        let view = cx.entity().downgrade();
+        let contrast_row = div().flex().flex_row().child(
+            ConnectedButtonGroup::new("java-set-maker-contrast", "Contrast")
+                .options([
+                    ("standard", "Standard"),
+                    ("medium", "Medium"),
+                    ("high", "High"),
+                ])
+                .selected(match maker.contrast {
+                    1 => "medium",
+                    2 => "high",
+                    _ => "standard",
+                })
+                .segmented()
+                .fit_content()
+                .on_change(move |value, _window, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.settings.maker.contrast = match value.as_ref() {
+                            "medium" => 1,
+                            "high" => 2,
+                            _ => 0,
+                        };
+                        cx.notify();
+                    });
+                }),
+        );
+        let view = cx.entity().downgrade();
+        let bg_row = div().flex().flex_row().child(
+            ConnectedButtonGroup::new("java-set-maker-background", "Background")
+                .options([
+                    ("color", "Colour"),
+                    ("picture", "Picture"),
+                    ("wallpaper", "Wallpaper"),
+                ])
+                .selected(match maker.background {
+                    1 => "picture",
+                    2 => "wallpaper",
+                    _ => "color",
+                })
+                .segmented()
+                .fit_content()
+                .on_change(move |value, _window, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.settings.maker.background = match value.as_ref() {
+                            "picture" => 1,
+                            "wallpaper" => 2,
+                            _ => 0,
+                        };
+                        cx.notify();
+                    });
+                }),
+        );
+        let icon_label = if maker.icon_path.is_empty() {
+            "No icon".to_string()
+        } else {
+            std::path::Path::new(&maker.icon_path)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "icon.png".into())
+        };
+        let save_card = MaterialCard::new("java-set-maker-save", CardVariant::Filled)
+            .rounded(radius(R_CARD))
+            .w_full()
+            .flex_shrink_0()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(rem(12.0))
+                    .p(rem(14.0))
+                    .child(
+                        m3_type(div().min_w_0(), TypeRole::BodyMedium)
+                            .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                            .truncate()
+                            .child(format!("Icon: {icon_label}")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(rem(8.0))
+                            .child(
+                                material_button("java-set-maker-icon-pick", ButtonVariant::Tonal)
+                                    .icon(button_icon("add_photo_alternate"))
+                                    .child("Choose icon…")
+                                    .on_click(cx.listener(|this, _ev, _window, cx| {
+                                        this.pick_maker_icon(cx);
+                                    })),
+                            )
+                            .child(
+                                material_button("java-set-maker-save-btn", ButtonVariant::Filled)
+                                    .icon(button_icon("save"))
+                                    .child("Save theme")
+                                    .on_click(cx.listener(|this, _ev, window, cx| {
+                                        this.save_maker_theme(window, cx);
+                                    })),
+                            ),
+                    ),
+            );
+        let error = maker.error.clone();
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(rem(12.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap(rem(12.0))
+                    .child(name_input)
+                    .child(seed_input),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap(rem(12.0))
+                    .child(mode_row)
+                    .child(contrast_row)
+                    .child(bg_row),
+            )
+            .when(self.settings.maker.background == 0, |col| {
+                col.child(bg_input)
+            })
+            .child(save_card)
+            .when(!error.is_empty(), |col| {
+                col.child(
+                    m3_type(div(), TypeRole::BodySmall)
+                        .text_color(color(ColorRole::ERROR))
+                        .child(error),
+                )
+            });
+        body.into_any_element()
+    }
+
+    /// The maker's icon picker: any image the OS's file picker accepts.
+    fn pick_maker_icon(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Choose the theme's icon (a PNG)".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await {
+                if let Some(path) = paths.into_iter().next() {
+                    let _ = this.update(cx, |view, cx| {
+                        view.settings.maker.icon_path =
+                            path.to_string_lossy().to_string();
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Write the maker's form out as a theme.json and apply it.
+    fn save_maker_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let maker = &self.settings.maker;
+        let theme = launcher_core::themepack::ThemePack {
+            format: 1,
+            name: maker.name.trim().to_string(),
+            colors: launcher_core::themepack::ThemeColors {
+                seed: maker.seed.trim().to_string(),
+                mode: if maker.mode == 1 { "light".into() } else { "dark".into() },
+                contrast: match maker.contrast {
+                    1 => "medium".into(),
+                    2 => "high".into(),
+                    _ => "standard".into(),
+                },
+            },
+            background: launcher_core::themepack::ThemeBackground {
+                source: match maker.background {
+                    1 => "picture".into(),
+                    2 => "wallpaper".into(),
+                    _ => "color".into(),
+                },
+                color: maker.background_color.trim().to_string(),
+                picture: String::new(),
+            },
+            icon: String::new(),
+            ui: launcher_core::themepack::ThemeUi::default(),
+        };
+        let folder = launcher_core::themepack::folder_name_for(&theme.name);
+        // The icon lands inside the theme folder, then the theme points
+        // at it — "assets/presets/icon/icon.png" is the place the folder
+        // contract says.
+        if !maker.icon_path.is_empty() {
+            let icon_src = std::path::PathBuf::from(&maker.icon_path);
+            if let Ok(bytes) = std::fs::read(&icon_src) {
+                let icon_dir = launcher_core::themepack::themes_dir()
+                    .map(|d| d.join(&folder).join("assets").join("presets").join("icon"));
+                if let Some(dir) = icon_dir.ok() {
+                    if std::fs::create_dir_all(&dir).is_ok() {
+                        let _ = std::fs::write(dir.join("icon.png"), &bytes);
+                    }
+                }
+            }
+        }
+        if let Err(e) = theme.save(&folder) {
+            self.settings.maker.error = format!("{e:#}");
+            cx.notify();
+            return;
+        }
+        self.settings.maker.error.clear();
+        theme.apply(&mut self.settings.data);
+        // The theme's own icon (when the person picked one) installs as
+        // the launcher's icon.
+        if let Some(icon) = theme.icon_path(&folder) {
+            if let Ok(pack) = launcher_core::themepack::install_theme_icon(&folder, &icon) {
+                folamc_ui_kit::assets::set_icon_pack(&pack);
+                self.settings.data.appearance.icon_pack = pack;
+            }
+        }
+        let request = ThemeRequest::of(&self.settings.data);
+        self.save_settings_status("Theme saved.", cx);
+        step_theme(request, window, cx);
     }
 
     /// Settings ▸ Appearance ▸ Icon: the launcher icon packs (`folaico`).
