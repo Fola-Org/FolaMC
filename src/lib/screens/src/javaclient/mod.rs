@@ -599,6 +599,8 @@ pub struct JavaClientView {
     loading_cf_mods: bool,
     loading_cf_modpacks: bool,
     loading_ftb_modpacks: bool,
+    loading_atl_modpacks: bool,
+    loading_technic_modpacks: bool,
     /// Whether the one-off load of FTB's index from disk was started on
     /// this Discover visit (see `ensure_ftb_index_in_memory`).
     ftb_index_load_attempted: bool,
@@ -1227,6 +1229,8 @@ impl JavaClientView {
             loading_cf_mods: false,
             loading_cf_modpacks: false,
             loading_ftb_modpacks: false,
+            loading_atl_modpacks: false,
+            loading_technic_modpacks: false,
             ftb_index_load_attempted: false,
             loading_mr_shaders: false,
             loading_cf_shaders: false,
@@ -1641,8 +1645,13 @@ impl JavaClientView {
             (CatalogSource::Modrinth, CatalogKind::DataPack) => self.loading_mr_datapacks,
             (CatalogSource::CurseForge, CatalogKind::DataPack) => self.loading_cf_datapacks,
             (CatalogSource::Ftb, CatalogKind::Modpack) => self.loading_ftb_modpacks,
-            // FTB publishes modpacks only: nothing loads on its other tabs.
+            (CatalogSource::AtLauncher, CatalogKind::Modpack) => self.loading_atl_modpacks,
+            (CatalogSource::Technic, CatalogKind::Modpack) => self.loading_technic_modpacks,
+            // FTB, ATLauncher and Technic publish modpacks only: nothing
+            // loads on their other tabs.
             (CatalogSource::Ftb, _) => false,
+            (CatalogSource::AtLauncher, _) => false,
+            (CatalogSource::Technic, _) => false,
         }
     }
 
@@ -1660,6 +1669,8 @@ impl JavaClientView {
         // 90 s): without its flag the loop below sees the others land and
         // stops polling before the index arrives.
         self.loading_ftb_modpacks = true;
+        self.loading_atl_modpacks = true;
+        self.loading_technic_modpacks = true;
         self.loading_mr_shaders = true;
         self.loading_cf_shaders = true;
         self.loading_mr_resource_packs = true;
@@ -1759,6 +1770,14 @@ impl JavaClientView {
                 self.loading_ftb_modpacks = false;
                 self.catalog.ftb_modpacks = items;
             }
+            Ok(FetchOutcome::AtlModpacks(items)) => {
+                self.loading_atl_modpacks = false;
+                self.catalog.atlauncher_modpacks = items;
+            }
+            Ok(FetchOutcome::TechnicModpacks(items)) => {
+                self.loading_technic_modpacks = false;
+                self.catalog.technic_modpacks = items;
+            }
             Ok(FetchOutcome::ModrinthShaders(items)) => {
                 self.loading_mr_shaders = false;
                 self.catalog.modrinth_shaders = items;
@@ -1804,6 +1823,8 @@ impl JavaClientView {
                     FetchJob::CurseForgeModpacks => self.loading_cf_modpacks = false,
                     FetchJob::LoaderVersions => self.loading_loaders = false,
                     FetchJob::FtbModpacks => self.loading_ftb_modpacks = false,
+                    FetchJob::AtlModpacks => self.loading_atl_modpacks = false,
+                    FetchJob::TechnicModpacks => self.loading_technic_modpacks = false,
                 }
                 let label = match job {
                     FetchJob::Minecraft => "Minecraft versions",
@@ -1819,6 +1840,8 @@ impl JavaClientView {
                     FetchJob::CurseForgeDataPacks => "CurseForge data packs",
                     FetchJob::LoaderVersions => "Loader versions",
                     FetchJob::FtbModpacks => "FTB modpacks",
+                    FetchJob::AtlModpacks => "ATLauncher modpacks",
+                    FetchJob::TechnicModpacks => "Technic modpacks",
                 };
                 self.fetch_errors.push(format!("{label}: {error}"));
             }
@@ -1951,9 +1974,11 @@ impl JavaClientView {
         if !self.discover_items_dirty {
             return;
         }
-        // FTB publishes modpacks only: its other tabs carry no rows, no
-        // total and no live search to wait for.
-        if source == CatalogSource::Ftb && kind != Some(CatalogKind::Modpack) {
+        // FTB, ATLauncher and Technic publish modpacks only: their other
+        // tabs carry no rows, no total and no live search to wait for.
+        if matches!(source, CatalogSource::Ftb | CatalogSource::AtLauncher | CatalogSource::Technic)
+            && kind != Some(CatalogKind::Modpack)
+        {
             self.discover_rows.clear();
             self.discover_total = 0;
             self.discover_items_dirty = false;
@@ -2574,6 +2599,8 @@ impl JavaClientView {
     const CREATE_MENU: &str = "java-create-menu";
     /// Discover's Sort by and View pickers (`suck_select`).
     const DISCOVER_SORT_MENU: &str = "java-discover-sort";
+    /// Discover's extra-source picker (the dropdown beside the strip).
+    const DISCOVER_SOURCE_MENU: &str = "java-discover-source-menu";
     const DISCOVER_VIEW_MENU: &str = "java-discover-view";
 
     fn render_home(&mut self, now_ms: f64, cx: &mut Context<Self>) -> AnyElement {
@@ -3492,14 +3519,15 @@ impl JavaClientView {
         // newer badge), not the old loose filter chips. Java's strip has a
         // third segment, FTB, and its indicator travels to it as to the
         // other two; the Rust client's packs come from the first two alone.
+        let java = self.engine == Engine::Java;
         let source_switch = div()
             .flex()
             .flex_row()
             .items_center()
+            .gap(rem(8.0))
             .flex_shrink_0()
             .child({
                 let view_source = view.clone();
-                let java = self.engine == Engine::Java;
                 let strip = ConnectedButtonGroup::new("java-discover-source", "Catalog source");
                 let strip = if java {
                     strip
@@ -3515,9 +3543,14 @@ impl JavaClientView {
                 strip
                     .icon("modrinth", button_icon("public"))
                     .icon("curseforge", button_icon("whatshot"))
+                    // A source the strip does not show (ATLauncher,
+                    // Technic) highlights no segment — the dropdown
+                    // beside the strip names it instead.
                     .selected(match source {
                         CatalogSource::Ftb if java => "ftb",
                         CatalogSource::CurseForge => "curseforge",
+                        CatalogSource::AtLauncher if java => "atlauncher",
+                        CatalogSource::Technic if java => "technic",
                         _ => "modrinth",
                     })
                     .segmented()
@@ -3538,6 +3571,51 @@ impl JavaClientView {
                         });
                     })
             });
+
+        // ── The extra sources: a dropdown beside the strip ───────────────
+        // The three strip sources stay one click away; ATLauncher and
+        // Technic (and the three again) live behind one menu, like the
+        // sort and view pickers below them.
+        let source_more = if java {
+            let labels = ["Modrinth", "CurseForge", "FTB", "ATLauncher", "Technic"];
+            let active = match source {
+                CatalogSource::Modrinth => 0,
+                CatalogSource::CurseForge => 1,
+                CatalogSource::Ftb => 2,
+                CatalogSource::AtLauncher => 3,
+                CatalogSource::Technic => 4,
+            };
+            self.suck_select(
+                Self::DISCOVER_SOURCE_MENU,
+                "Source",
+                "apps",
+                source.label(),
+                &labels,
+                active,
+                cx,
+                |this, idx, _window, cx| {
+                    let picked = match idx {
+                        0 => CatalogSource::Modrinth,
+                        1 => CatalogSource::CurseForge,
+                        2 => CatalogSource::Ftb,
+                        3 => CatalogSource::AtLauncher,
+                        _ => CatalogSource::Technic,
+                    };
+                    if this.catalog_source() != picked {
+                        this.set_catalog_source(picked);
+                        this.discover_items_dirty = true;
+                        let now = this.now_ms();
+                        this.note_content_changed(now);
+                        cx.notify();
+                    }
+                },
+            )
+            .into_any_element()
+        } else {
+            div().into_any_element()
+        };
+
+        let source_switch = source_switch.child(source_more);
 
         // The search label follows the active tab, so Data Packs (and the
         // rest) stop introducing themselves as "modpacks and mods".

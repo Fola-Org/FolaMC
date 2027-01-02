@@ -602,6 +602,8 @@ impl JavaClientView {
                 CatalogSource::Modrinth => "modrinth".into(),
                 CatalogSource::CurseForge => "curseforge".into(),
                 CatalogSource::Ftb => "ftb".into(),
+                CatalogSource::AtLauncher => "atlauncher".into(),
+                CatalogSource::Technic => "technic".into(),
             },
             project_id: item.id.clone(),
             label: file.label.clone(),

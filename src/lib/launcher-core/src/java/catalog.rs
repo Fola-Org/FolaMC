@@ -38,9 +38,16 @@ pub const CURSEFORGE_DATA_PACKS_FILE: &str = "curseforge_data_packs.json";
 /// API has no search endpoint). Its shape is
 /// `{"indexed_at": <epoch ms>, "packs": [<pack pages>]}` — see `java::ftb`.
 pub const FTB_MODPACKS_FILE: &str = "ftb_modpacks.json";
+/// ATLauncher's pack list (one request, every pack's every version).
+pub const ATL_MODPACKS_FILE: &str = "atlauncher_modpacks.json";
+/// Technic's featured list (the official Solder's answer).
+pub const TECHNIC_MODPACKS_FILE: &str = "technic_modpacks.json";
 /// How long the FTB index stays fresh; a search made after this fetches it
 /// again (and keeps searching the stale copy if that fetch fails).
 pub const FTB_INDEX_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+/// ATLauncher's and Technic's cached lists live the same day as FTB's.
+pub const ATL_INDEX_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+pub const TECHNIC_INDEX_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 pub const FABRIC_LOADER_FILE: &str = "fabric_loader.json";
 pub const QUILT_LOADER_FILE: &str = "quilt_loader.json";
 pub const NEOFORGE_FILE: &str = "neoforge_versions.json";
@@ -62,14 +69,22 @@ pub enum CatalogSource {
     /// FTB's modpacks, through modpacks.ch's public API (`java::ftb`).
     /// FTB publishes modpacks only — `supports` says so.
     Ftb,
+    /// ATLauncher's packs, through its public v1 API (`java::atlauncher`).
+    /// Packs only, like FTB.
+    AtLauncher,
+    /// Technic Platform packs (`java::technic`): a search-driven source
+    /// whose featured list comes off the official Solder.
+    Technic,
 }
 
 impl CatalogSource {
     /// Every source, in the order Discover's strip shows them.
-    pub const ALL: [CatalogSource; 3] = [
+    pub const ALL: [CatalogSource; 5] = [
         CatalogSource::Modrinth,
         CatalogSource::CurseForge,
         CatalogSource::Ftb,
+        CatalogSource::AtLauncher,
+        CatalogSource::Technic,
     ];
 
     pub fn label(self) -> &'static str {
@@ -77,6 +92,8 @@ impl CatalogSource {
             CatalogSource::Modrinth => "Modrinth",
             CatalogSource::CurseForge => "CurseForge",
             CatalogSource::Ftb => "FTB",
+            CatalogSource::AtLauncher => "ATLauncher",
+            CatalogSource::Technic => "Technic",
         }
     }
 
@@ -84,7 +101,9 @@ impl CatalogSource {
     pub fn supports(self, kind: CatalogKind) -> bool {
         match self {
             CatalogSource::Modrinth | CatalogSource::CurseForge => true,
-            CatalogSource::Ftb => kind == CatalogKind::Modpack,
+            CatalogSource::Ftb | CatalogSource::AtLauncher | CatalogSource::Technic => {
+                kind == CatalogKind::Modpack
+            }
         }
     }
 
@@ -95,7 +114,9 @@ impl CatalogSource {
         match self {
             CatalogSource::Modrinth => 100,
             CatalogSource::CurseForge => 50,
-            CatalogSource::Ftb => 0,
+            // ATLauncher and Technic search their own cached lists (and
+            // Technic's live search asks for its own limit).
+            CatalogSource::Ftb | CatalogSource::AtLauncher | CatalogSource::Technic => 0,
         }
     }
 }
@@ -185,6 +206,10 @@ pub struct CatalogCache {
     pub curseforge_data_packs: Vec<CatalogItem>,
     /// FTB's packs, parsed out of the index (`FTB_MODPACKS_FILE`).
     pub ftb_modpacks: Vec<CatalogItem>,
+    /// ATLauncher's packs (`ATL_MODPACKS_FILE`).
+    pub atlauncher_modpacks: Vec<CatalogItem>,
+    /// Technic's featured packs (`TECHNIC_MODPACKS_FILE`).
+    pub technic_modpacks: Vec<CatalogItem>,
     /// Modloader versions (Fabric / Quilt / NeoForge / Forge), cached from
     /// each loader's metadata API.
     pub loader_versions: LoaderVersions,
@@ -257,8 +282,13 @@ impl CatalogCache {
             (CatalogSource::Modrinth, CatalogKind::DataPack) => &self.modrinth_data_packs,
             (CatalogSource::CurseForge, CatalogKind::DataPack) => &self.curseforge_data_packs,
             (CatalogSource::Ftb, CatalogKind::Modpack) => &self.ftb_modpacks,
-            // FTB publishes modpacks only: its other tabs have nothing cached.
+            (CatalogSource::AtLauncher, CatalogKind::Modpack) => &self.atlauncher_modpacks,
+            (CatalogSource::Technic, CatalogKind::Modpack) => &self.technic_modpacks,
+            // FTB, ATLauncher and Technic publish modpacks only: their
+            // other tabs have nothing cached.
             (CatalogSource::Ftb, _) => &[],
+            (CatalogSource::AtLauncher, _) => &[],
+            (CatalogSource::Technic, _) => &[],
         }
     }
 
@@ -275,6 +305,8 @@ impl CatalogCache {
             .chain(self.modrinth_data_packs.iter())
             .chain(self.curseforge_data_packs.iter())
             .chain(self.ftb_modpacks.iter())
+            .chain(self.atlauncher_modpacks.iter())
+            .chain(self.technic_modpacks.iter())
     }
 
     /// Search across every cached project. Returns `(top_matches, total)`.
@@ -352,10 +384,17 @@ pub enum FetchJob {
     /// FTB's whole index: every pack page, fetched once and cached
     /// (`java::ftb`). One job for the source — the API has no search.
     FtbModpacks,
+    /// ATLauncher's pack list (`java::atlauncher`) — one request, the
+    /// whole source.
+    AtlModpacks,
+    /// Technic's featured list off the official Solder
+    /// (`java::technic`). Best effort: a Solder that does not answer
+    /// leaves the tab to its search.
+    TechnicModpacks,
 }
 
 impl FetchJob {
-    pub const ALL: [FetchJob; 13] = [
+    pub const ALL: [FetchJob; 15] = [
         FetchJob::Minecraft,
         FetchJob::ModrinthMods,
         FetchJob::ModrinthModpacks,
@@ -369,6 +408,8 @@ impl FetchJob {
         FetchJob::CurseForgeDataPacks,
         FetchJob::LoaderVersions,
         FetchJob::FtbModpacks,
+        FetchJob::AtlModpacks,
+        FetchJob::TechnicModpacks,
     ];
 }
 
@@ -387,6 +428,8 @@ pub enum FetchOutcome {
     CurseForgeDataPacks(Vec<CatalogItem>),
     LoaderVersions(LoaderVersions),
     FtbModpacks(Vec<CatalogItem>),
+    AtlModpacks(Vec<CatalogItem>),
+    TechnicModpacks(Vec<CatalogItem>),
 }
 
 pub(crate) fn html_file(name: &str) -> Result<std::path::PathBuf> {
@@ -403,7 +446,7 @@ pub(crate) fn read_json(name: &str) -> Option<Value> {
     serde_json::from_str(&raw).ok()
 }
 
-fn read_text(name: &str) -> Option<String> {
+pub(crate) fn read_text(name: &str) -> Option<String> {
     let path = html_file(name).ok()?;
     std::fs::read_to_string(path).ok()
 }
@@ -733,6 +776,14 @@ pub fn load_cached() -> CatalogCache {
     // the fetch parsed it, and a page that no longer parses is dropped.
     if let Some((pages, _)) = super::ftb::load_ftb_index() {
         cache.ftb_modpacks = super::ftb::parse_ftb_packs(&pages);
+    }
+    // ATLauncher's and Technic's caches hold their own documents, read
+    // the same way their fetches wrote them.
+    if let Some(value) = super::atlauncher::fresh_atl_index() {
+        cache.atlauncher_modpacks = super::atlauncher::parse_atl_packs(&value);
+    }
+    if let Some(pages) = super::technic::fresh_technic_index() {
+        cache.technic_modpacks = super::technic::parse_technic_packs(&pages);
     }
     if let Some(v) = read_json(FABRIC_LOADER_FILE) {
         cache.loader_versions.fabric = parse_loader_list(&v);
@@ -1192,20 +1243,47 @@ pub fn search_live_blocking(
         });
     }
     let limit = limit.clamp(1, 100);
-    // FTB answers here, before the runtime below is built: its search is
-    // blocking and builds its own runtime to refresh the index, which
-    // cannot start from inside another.
-    if source == CatalogSource::Ftb {
-        return if kind == CatalogKind::Modpack {
-            // The sort only orders an empty query, which returned above.
-            super::ftb::search_ftb_blocking(query, limit, super::ftb::FtbSort::Plays)
-                .map_err(|e| e.to_string())
-        } else {
-            Ok(LiveSearchResult {
-                items: Vec::new(),
-                total: 0,
-            })
-        };
+    // FTB and ATLauncher answer here, before the runtime below is
+    // built: their searches are blocking and build their own runtime to
+    // refresh the index, which cannot start from inside another.
+    // Technic's live search talks to the platform per query, so it runs
+    // through its own door as well.
+    match source {
+        CatalogSource::Ftb => {
+            return if kind == CatalogKind::Modpack {
+                // The sort only orders an empty query, which returned above.
+                super::ftb::search_ftb_blocking(query, limit, super::ftb::FtbSort::Plays)
+                    .map_err(|e| e.to_string())
+            } else {
+                Ok(LiveSearchResult {
+                    items: Vec::new(),
+                    total: 0,
+                })
+            };
+        }
+        CatalogSource::AtLauncher => {
+            return if kind == CatalogKind::Modpack {
+                super::atlauncher::search_atl_blocking(query, limit)
+                    .map_err(|e| e.to_string())
+            } else {
+                Ok(LiveSearchResult {
+                    items: Vec::new(),
+                    total: 0,
+                })
+            };
+        }
+        CatalogSource::Technic => {
+            return if kind == CatalogKind::Modpack {
+                super::technic::search_technic_blocking(query, limit)
+                    .map_err(|e| e.to_string())
+            } else {
+                Ok(LiveSearchResult {
+                    items: Vec::new(),
+                    total: 0,
+                })
+            };
+        }
+        _ => {}
     }
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -1283,9 +1361,11 @@ pub fn search_live_blocking(
                 }
                 Ok(merge_curseforge_pages(&pages, kind, limit))
             }
-            // FTB answered before the runtime was built; the arm keeps the
-            // match exhaustive.
-            CatalogSource::Ftb => Ok((Vec::new(), 0)),
+            // FTB, ATLauncher and Technic answered before the runtime
+            // was built; the arm keeps the match exhaustive.
+            CatalogSource::Ftb | CatalogSource::AtLauncher | CatalogSource::Technic => {
+                Ok((Vec::new(), 0))
+            }
         }
     });
     let (items, total) = fetched?;
@@ -1472,6 +1552,31 @@ fn run_ftb_modpacks() -> Result<FetchOutcome, String> {
     Ok(FetchOutcome::FtbModpacks(items))
 }
 
+/// Fetch ATLauncher's pack list — the one request the source is — and
+/// keep it as one cache file, like FTB's index job.
+fn run_atl_modpacks() -> Result<FetchOutcome, String> {
+    // One build at a time: a first search may be building the same list.
+    let _build = super::atlauncher::lock_index_build();
+    if !super::atlauncher::take_refresh_request() {
+        if let Some(pages) = super::atlauncher::fresh_atl_index() {
+            return Ok(FetchOutcome::AtlModpacks(super::atlauncher::parse_atl_packs(&pages)));
+        }
+    }
+    let value = super::atlauncher::fetch_atl_index().map_err(|e| e.to_string())?;
+    super::atlauncher::write_atl_index(&value).map_err(|e| e.to_string())?;
+    let items = super::atlauncher::parse_atl_packs(&value);
+    Ok(FetchOutcome::AtlModpacks(items))
+}
+
+/// Fetch Technic's featured list off the official Solder. A Solder that
+/// does not answer fails the job (the tab's search still works).
+fn run_technic_modpacks() -> Result<FetchOutcome, String> {
+    let pages = super::technic::fetch_technic_index().map_err(|e| e.to_string())?;
+    super::technic::write_technic_index(&pages).map_err(|e| e.to_string())?;
+    let items = super::technic::parse_technic_packs(&pages);
+    Ok(FetchOutcome::TechnicModpacks(items))
+}
+
 /// Run one fetch job on the calling worker thread and send it to the UI.
 pub fn run_job(job: FetchJob) -> Result<FetchOutcome, String> {
     match job {
@@ -1488,6 +1593,8 @@ pub fn run_job(job: FetchJob) -> Result<FetchOutcome, String> {
         FetchJob::CurseForgeDataPacks => run_curseforge(CatalogKind::DataPack),
         FetchJob::LoaderVersions => run_loader_versions(),
         FetchJob::FtbModpacks => run_ftb_modpacks(),
+        FetchJob::AtlModpacks => run_atl_modpacks(),
+        FetchJob::TechnicModpacks => run_technic_modpacks(),
     }
 }
 

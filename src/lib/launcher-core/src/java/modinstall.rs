@@ -133,6 +133,83 @@ pub fn fetch_mod_files_blocking(
                 let page = get_json(&client, &ftb_pack_url_api(pack_id)).await?;
                 Ok(parse_ftb_pack_files(&page, pack_id))
             }
+            // An ATLauncher pack's versions ride on its cached pack page
+            // (java::atlauncher): one file per version, the version's
+            // Configs.json kept as an .atlpack pointer (sealed after the
+            // download — the file the page names is the raw document).
+            CatalogSource::AtLauncher => {
+                let versions = super::atlauncher::cached_pack_versions(id)
+                    .ok_or_else(|| {
+                        format!("The ATLauncher pack \"{id}\" is not in the pack list.")
+                    })?;
+                let mut files = ModFiles::default();
+                let mut game_versions: Vec<String> = Vec::new();
+                for (version, minecraft) in versions {
+                    files.files.push(ModFile {
+                        label: version.clone(),
+                        filename: format!("{id}-{version}.atlpack"),
+                        url: super::atlauncher::atl_configs_url(id, &version),
+                        size: 0,
+                        game_versions: (!minecraft.is_empty())
+                            .then(|| vec![minecraft.clone()])
+                            .unwrap_or_default(),
+                        loaders: Vec::new(),
+                        date_published: String::new(),
+                        downloads: 0,
+                    });
+                    if !minecraft.is_empty() && !game_versions.contains(&minecraft) {
+                        game_versions.push(minecraft);
+                    }
+                }
+                files.game_versions = game_versions;
+                Ok(files)
+            }
+            // A Technic pack is one zip: the pack's page names it (and the
+            // version it is). A Solder pack has no single zip — the page
+            // is refused with a reason.
+            CatalogSource::Technic => {
+                let page = get_json(
+                    &client,
+                    &format!("https://api.technicpack.net/modpack/{id}?build=402"),
+                )
+                .await?;
+                let mut files = ModFiles::default();
+                let Some(item) = super::technic::parse_technic_pack(&page) else {
+                    return Err(format!("The Technic pack \"{id}\" could not be read."));
+                };
+                let Some(url) = super::technic::technic_zip_url(&page) else {
+                    return Err(format!(
+                        "\"{}\" is a Solder pack — it assembles itself on its own \
+                         server and cannot be downloaded as one file.",
+                        item.title
+                    ));
+                };
+                let game_version = item.versions.first().cloned().unwrap_or_default();
+                let label = format!(
+                    "{}",
+                    page.get("modpack")
+                        .and_then(|m| m.get("version"))
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("current")
+                );
+                files.files.push(ModFile {
+                    label,
+                    filename: format!("{}.zip", item.id),
+                    url,
+                    size: 0,
+                    game_versions: (!game_version.is_empty())
+                        .then(|| vec![game_version.clone()])
+                        .unwrap_or_default(),
+                    loaders: Vec::new(),
+                    date_published: String::new(),
+                    downloads: item.downloads,
+                });
+                files.game_versions = (!game_version.is_empty())
+                    .then(|| vec![game_version])
+                    .unwrap_or_default();
+                files.loaders = Vec::new();
+                Ok(files)
+            }
         }
     })
 }

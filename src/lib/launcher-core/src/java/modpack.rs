@@ -8,6 +8,7 @@
 //! | `.zip`     | A bundled pack: everything (jars included) under `minecraft/` — the instance's own folder layout. Also reads the two shapes other launchers export as `.zip`: a CurseForge export (`manifest.json` + `overrides/`) and a Prism/MultiMC export (`instance.cfg` + `mmc-pack.json` + `.minecraft/`). |
 //! | `.fmczip`  | FolaMC's bundled pack — same as zip, plus the `fola.instance.json` marker so import restores the exact instance. |
 //! | `.ftbpack` | An FTB version's manifest, kept as the JSON it arrived as (`java::ftb`) — no archive at all; its `files[]` are the downloads, so nothing is bundled. |
+//! | `.atlpack` | An ATLauncher version's `Configs.json`, as the download server wrote it plus the `_folamcPack` origin FolaMC seals in (`java::atlauncher`) — the JSON names the loader, the mods and the `Configs.zip` of overrides beside it. |
 //!
 //! Export writes the first four shapes; import inspects whichever it is
 //! given and installs it into an instance folder (game dir =
@@ -42,6 +43,10 @@ pub enum ModpackFormat {
     /// An FTB version's manifest, kept as its own JSON: the file lists the
     /// downloads and carries none of their bytes.
     FtbPack,
+    /// An ATLauncher version's `Configs.json`: the document as the
+    /// download server wrote it, plus the `_folamcPack` origin that says
+    /// where it came from (`java::atlauncher`).
+    AtlPack,
 }
 
 impl ModpackFormat {
@@ -57,6 +62,7 @@ impl ModpackFormat {
             "fmczip" => Some(Self::FmcZip),
             "zip" => Some(Self::Zip),
             FTB_PACK_EXTENSION => Some(Self::FtbPack),
+            crate::java::atlauncher::ATL_PACK_EXTENSION => Some(Self::AtlPack),
             _ => None,
         }
     }
@@ -74,6 +80,7 @@ impl ModpackFormat {
             Self::Zip => "ZIP",
             Self::FmcZip => "FMCZIP",
             Self::FtbPack => FTB_PACK_EXTENSION,
+            Self::AtlPack => "ATLPACK",
         }
     }
 }
@@ -117,6 +124,10 @@ pub struct ModpackInfo {
     pub instance_cfg: Option<InstanceConfig>,
     /// Every entry in the archive (paths only — used by install).
     pub entries: Vec<String>,
+    /// An ATLauncher pointer's overrides zip, on the download server —
+    /// downloaded and extracted by the install (`None` for every other
+    /// shape).
+    pub overrides_zip_url: Option<String>,
 }
 
 /// The export content sections a user can pick.
@@ -200,6 +211,11 @@ pub fn inspect_modpack_blocking(path: &Path) -> Result<ModpackInfo> {
     if format == ModpackFormat::FtbPack {
         return inspect_ftb_pack(path);
     }
+    // An ATLauncher pointer is the same idea: the version's `Configs.json`
+    // (sealed with where it came from), read as the manifest pack it is.
+    if format == ModpackFormat::AtlPack {
+        return inspect_atl_pack(path);
+    }
     let data = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     let parsed = parse_zip_entries(&data)?;
     anyhow::ensure!(!parsed.is_empty(), "the modpack archive is empty");
@@ -211,6 +227,7 @@ pub fn inspect_modpack_blocking(path: &Path) -> Result<ModpackInfo> {
         bundles_jars: format.bundles_jars(),
         instance_cfg: None,
         entries: parsed.iter().map(|e| e.name.clone()).collect(),
+        overrides_zip_url: None,
     };
 
     // The instance marker our own bundled exports carry.
@@ -403,8 +420,7 @@ fn mmc_instance_name(cfg: &[u8]) -> Option<String> {
     None
 }
 
-/// A `.ftbpack` is not an archive: it is an FTB version manifest kept as
-/// the JSON it arrived as. It is read into the `ModpackInfo` an mrpack
+/// A `.ftbpack` is not an archive: it is an FTB version manifest kept as/// the JSON it arrived as. It is read into the `ModpackInfo` an mrpack
 /// would have given — the version's client files as the manifest's
 /// downloads, nothing bundled, no entries — so the installer fetches them
 /// exactly as it fetches every manifest pack's.
@@ -414,6 +430,62 @@ fn inspect_ftb_pack(path: &Path) -> Result<ModpackInfo> {
         .with_context(|| format!("{} is not an FTB version manifest", path.display()))?;
     let version = parse_ftb_version(&value)?;
     Ok(ftb_pack_info(path, &version))
+}
+
+/// A `.atlpack` is the ATLauncher pointer: the version's `Configs.json`
+/// (with its `_folamcPack` origin), read as the manifest pack it is —
+/// the same door the FTB pointer walks through.
+fn inspect_atl_pack(path: &Path) -> Result<ModpackInfo> {
+    let raw = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    let value: Value = serde_json::from_slice(&raw)
+        .with_context(|| format!("{} is not an ATLauncher pack", path.display()))?;
+    let configs = crate::java::atlauncher::parse_atl_configs(&value)?;
+    let name = value
+        .pointer("/_folamcPack/safeName")
+        .and_then(Value::as_str)
+        .unwrap_or("ATLauncher pack");
+    let version = value
+        .pointer("/_folamcPack/version")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let manifest = ModpackManifest {
+        name: format!("ATLauncher {name}"),
+        version: version.to_string(),
+        game_version: configs.minecraft.clone(),
+        loader: configs.loader.clone(),
+        loader_version: configs.loader_version.clone(),
+        // The mods and libraries, paths as the game folder wants them.
+        // Their integrity rides the download server's TLS, not a hash —
+        // the API gives an md5, which the shared download row does not
+        // carry.
+        downloads: configs
+            .files
+            .iter()
+            .map(|file| {
+                let url = if file.server_relative {
+                    format!("{}{}", crate::java::atlauncher::ATL_DOWNLOAD_BASE, file.url)
+                } else {
+                    file.url.clone()
+                };
+                ModpackDownload {
+                    path: file.path.clone(),
+                    url: Some(url),
+                    sha1: None,
+                    size: 0,
+                    curse: None,
+                }
+            })
+            .collect(),
+    };
+    Ok(ModpackInfo {
+        format: ModpackFormat::AtlPack,
+        path: path.to_path_buf(),
+        manifest: Some(manifest),
+        bundles_jars: false,
+        instance_cfg: None,
+        entries: Vec::new(),
+        overrides_zip_url: Some(configs.configs_zip.clone()),
+    })
 }
 
 /// The `ModpackInfo` for a parsed FTB version manifest.
@@ -458,6 +530,7 @@ fn ftb_pack_info(path: &Path, version: &FtbVersionManifest) -> ModpackInfo {
         bundles_jars: false,
         instance_cfg: None,
         entries: Vec::new(),
+        overrides_zip_url: None,
     }
 }
 
@@ -554,6 +627,36 @@ pub fn install_modpack_blocking_with(
     let game_dir = instance_dir.join("minecraft");
     std::fs::create_dir_all(&game_dir)?;
     let mut report = InstallReport::default();
+
+    // 0. An ATLauncher pointer's overrides ride a `Configs.zip` on the
+    //    download server: it is downloaded, read as an archive and
+    //    extracted whole — every entry in it is game-folder content.
+    if let Some(zip_url) = &info.overrides_zip_url {
+        let zip_path = instance_dir.join(".folamc-configs.zip");
+        download_to_tmp_then_rename(zip_url, &zip_path)
+            .with_context(|| "downloading the ATLauncher configs zip")?;
+        let zip_data = std::fs::read(&zip_path)
+            .with_context(|| "reading the ATLauncher configs zip")?;
+        let zip_entries = parse_zip_entries(&zip_data)?;
+        for entry in &zip_entries {
+            if entry.name.ends_with('/') {
+                continue;
+            }
+            let relative = entry.name.as_str();
+            if relative.is_empty() {
+                continue;
+            }
+            let bytes = read_zip_entry(&zip_data, entry)?;
+            let dest = safe_join(&game_dir, relative)?;
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&dest, &bytes)
+                .with_context(|| format!("writing {}", dest.display()))?;
+            report.extracted += 1;
+        }
+        let _ = std::fs::remove_file(&zip_path);
+    }
 
     // Does the archive use a layout we know? (A Prism export's
     // `.minecraft/` counts.) A bare zip — no known prefix anywhere —

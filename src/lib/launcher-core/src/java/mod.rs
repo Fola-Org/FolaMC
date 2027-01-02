@@ -1,6 +1,7 @@
 //! Java engine launcher features.
 
 pub mod assets;
+pub mod atlauncher;
 pub mod catalog;
 pub mod engine;
 pub mod engine_xz;
@@ -13,3 +14,4 @@ pub mod legacy_gateway;
 pub mod modinstall;
 pub mod modpack;
 pub mod loaders;
+pub mod technic;

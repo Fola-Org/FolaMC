@@ -2903,6 +2903,12 @@ impl JavaClientView {
                                                             ColorRole::TERTIARY_CONTAINER
                                                         }
                                                         CatalogSource::Ftb => ColorRole::PRIMARY_CONTAINER,
+                                                        CatalogSource::AtLauncher => {
+                                                            ColorRole::SURFACE_CONTAINER_HIGHEST
+                                                        }
+                                                        CatalogSource::Technic => {
+                                                            ColorRole::ERROR_CONTAINER
+                                                        }
                                                     }))
                                                     .child(
                                                         m3_type(div(), TypeRole::LabelSmall)
@@ -2914,6 +2920,12 @@ impl JavaClientView {
                                                                     ColorRole::ON_TERTIARY_CONTAINER
                                                                 }
                                                                 CatalogSource::Ftb => ColorRole::ON_PRIMARY_CONTAINER,
+                                                                CatalogSource::AtLauncher => {
+                                                                    ColorRole::ON_SURFACE
+                                                                }
+                                                                CatalogSource::Technic => {
+                                                                    ColorRole::ON_ERROR_CONTAINER
+                                                                }
                                                             }))
                                                             .child(item.source.label()),
                                                     ),

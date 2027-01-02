@@ -341,17 +341,40 @@ impl JavaClientView {
                         .unwrap_or("pack")
                         .to_string();
                     anyhow::ensure!(!safe_name.is_empty() && !safe_name.contains(".."));
-                    let dest = dir.join(safe_name);
-                    // Modrinth and CurseForge hand over the pack itself; an
-                    // FTB file is the version's manifest, the JSON the
-                    // installer reads as a `.ftbpack` pointer. Both arrive
-                    // the same way: one download into the cache.
+                    let dest = dir.join(&safe_name);
+                    // Modrinth, CurseForge and Technic hand over the pack
+                    // itself (a zip); an FTB file is the version's manifest
+                    // (`.ftbpack`), and an ATLauncher file is the version's
+                    // `Configs.json` — downloaded raw, so it is sealed as an
+                    // `.atlpack` (the document plus where it came from)
+                    // before it is kept. All arrive the same way: one
+                    // download into the cache.
                     modinstall::download_to_blocking(&url, &dest)?;
                     if source == CatalogSource::Ftb {
                         // The manifest is checked to be one before the
                         // destination dialog opens: an error document in
                         // its place would otherwise only surface after the
                         // instance had been created for it.
+                        crate::launcher::java::modpack::inspect_modpack_blocking(&dest)?;
+                    }
+                    if source == CatalogSource::AtLauncher {
+                        // The version and the pack it belongs to are both
+                        // in the file's own name (`{safeName}-{version}`),
+                        // as the file list built it.
+                        let (safe_name, version) = safe_name
+                            .strip_suffix(".atlpack")
+                            .and_then(|stem| {
+                                let (pack, version) = stem.split_once('-')?;
+                                Some((pack.to_string(), version.to_string()))
+                            })
+                            .unwrap_or_else(|| (safe_name.clone(), String::new()));
+                        let raw = std::fs::read(&dest)?;
+                        let sealed = crate::launcher::java::atlauncher::seal_atl_pack(
+                            &raw, &safe_name, &version, &url,
+                        )?;
+                        std::fs::write(&dest, sealed)?;
+                        // Sealed wrong is refused before the dialog, the
+                        // same rule the FTB manifest follows.
                         crate::launcher::java::modpack::inspect_modpack_blocking(&dest)?;
                     }
                     anyhow::Ok(dest)
@@ -377,6 +400,27 @@ impl JavaClientView {
                         cfg.icon_symbol = Some("inventory_2".into());
                         cfg.icon_bg = Some("#6750A4".into());
                         cfg.modpack_file = Some(dest.to_string_lossy().to_string());
+                        // A pointer pack (FTB, ATLauncher) names its own game
+                        // version and loader: the manifest is the truth over
+                        // the page's chips, which cannot see inside it.
+                        if matches!(source, CatalogSource::Ftb | CatalogSource::AtLauncher) {
+                            if let Ok(info) =
+                                crate::launcher::java::modpack::inspect_modpack_blocking(&dest)
+                            {
+                                if let Some(manifest) = &info.manifest {
+                                    if !manifest.game_version.is_empty() {
+                                        cfg.game_version = manifest.game_version.clone();
+                                    }
+                                    if !manifest.loader.is_empty() {
+                                        cfg.loader = manifest.loader.clone();
+                                        if !manifest.loader_version.is_empty() {
+                                            cfg.loader_version =
+                                                manifest.loader_version.clone();
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         // The Instance Group Select component
                         // (modpack_groupselect) takes it from here — the
                         // group pick happens in its own dialog.
@@ -427,6 +471,10 @@ impl JavaClientView {
                     "curseforge".into()
                 }
                 crate::launcher::java::catalog::CatalogSource::Ftb => "ftb".into(),
+                crate::launcher::java::catalog::CatalogSource::AtLauncher => {
+                    "atlauncher".into()
+                }
+                crate::launcher::java::catalog::CatalogSource::Technic => "technic".into(),
             },
             project_id,
             label: file_label.clone(),
