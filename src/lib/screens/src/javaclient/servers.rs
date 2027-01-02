@@ -539,92 +539,92 @@ impl JavaClientView {
         } else {
             ColorRole::OUTLINE_VARIANT
         };
-        div()
-            .id(format!("java-server-card-{}", host.name))
-            .w(sx(304.0))
-            .flex()
-            .flex_col()
-            .gap(rem(8.0))
-            .p(sx(20.0))
-            .rounded(sx(24.0))
-            .bg(color(ColorRole::SURFACE_CONTAINER_HIGH))
-            .border_1()
-            .border_color(color(ColorRole::OUTLINE_VARIANT))
-            .cursor_pointer()
-            .opacity((0.25 + 0.75 * stagger).clamp(0.0, 1.0))
-            .mt(px(14.0 * (1.0 - stagger)))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.open_server_host(&name, cx);
-            }))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        m3_type(div(), TypeRole::TitleMedium)
-                            .text_color(color(ColorRole::ON_SURFACE))
-                            .child(host.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .size(sx(10.0))
-                            .rounded_full()
-                            .bg(color(status_role)),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap(rem(6.0))
-                    .child(
-                        div()
-                            .px(rem(8.0))
-                            .py(rem(2.0))
-                            .rounded(sx(8.0))
-                            .bg(color(ColorRole::SECONDARY_CONTAINER))
-                            .child(
-                                m3_type(div(), TypeRole::LabelSmall)
-                                    .text_color(color(ColorRole::ON_SECONDARY_CONTAINER))
-                                    .child(host.software.label()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .px(rem(8.0))
-                            .py(rem(2.0))
-                            .rounded(sx(8.0))
-                            .bg(color(ColorRole::SECONDARY_CONTAINER))
-                            .child(
-                                m3_type(div(), TypeRole::LabelSmall)
-                                    .text_color(color(ColorRole::ON_SECONDARY_CONTAINER))
-                                    .child(host.mc_version.clone()),
-                            ),
-                    ),
-            )
-            .child(
-                m3_type(div(), TypeRole::BodyMedium)
-                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                    .truncate()
-                    .child(if host.motd.is_empty() {
-                        "No message of the day".to_string()
-                    } else {
-                        host.motd.clone()
-                    }),
-            )
-            .child(
-                m3_type(div(), TypeRole::LabelSmall)
-                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                    .child(format!(
-                        "{} · {}",
-                        host.difficulty.label(),
-                        host.join.label()
-                    )),
-            )
-            .into_any_element()
+        // The card is the kit's own `MaterialCard` (M3 Expressive: filled
+        // surface-container, ripple from the press point, hover/press state
+        // layers) — never a hand-painted div. Its radius is the card token,
+        // and its content sits on an inner wrapper so the padding insets
+        // the visible surface, not the ripple.
+        let chip = |label: String| {
+            div()
+                .px(rem(8.0))
+                .py(rem(2.0))
+                .rounded(sx(8.0))
+                .bg(color(ColorRole::SECONDARY_CONTAINER))
+                .child(
+                    m3_type(div(), TypeRole::LabelSmall)
+                        .text_color(color(ColorRole::ON_SECONDARY_CONTAINER))
+                        .child(label),
+                )
+        };
+        MaterialCard::new(
+            SharedString::from(format!("java-server-card-{}", host.name)),
+            CardVariant::Filled,
+        )
+        .rounded(radius(R_CARD))
+        .w(sx(304.0))
+        .flex_shrink_0()
+        .accessibility_label(format!("Open server {}", host.name))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.open_server_host(&name, cx);
+        }))
+        // Motion: the same Instances-style stagger entrance the raw card
+        // had — fade and settle from above — kept on the Material card.
+        .opacity((0.25 + 0.75 * stagger).clamp(0.0, 1.0))
+        .mt(px(14.0 * (1.0 - stagger)))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(rem(8.0))
+                .p(rem(16.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            m3_type(div(), TypeRole::TitleMedium)
+                                .text_color(color(ColorRole::ON_SURFACE))
+                                .child(host.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .size(sx(10.0))
+                                .rounded_full()
+                                .bg(color(status_role)),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .gap(rem(6.0))
+                        .child(chip(host.software.label().to_string()))
+                        .child(chip(host.mc_version.clone())),
+                )
+                .child(
+                    m3_type(div(), TypeRole::BodyMedium)
+                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                        .truncate()
+                        .child(if host.motd.is_empty() {
+                            "No message of the day".to_string()
+                        } else {
+                            host.motd.clone()
+                        }),
+                )
+                .child(
+                    m3_type(div(), TypeRole::LabelSmall)
+                        .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                        .child(format!(
+                            "{} · {}",
+                            host.difficulty.label(),
+                            host.join.label()
+                        )),
+                ),
+        )
+        .into_any_element()
     }
 }
 
