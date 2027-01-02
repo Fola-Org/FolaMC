@@ -1836,16 +1836,7 @@ impl JavaClientView {
             );
         let is_rust = rust_version.is_some();
         let body = match rust_version {
-            Some(version) => {
-                let choices = self.dialogs.rust.choices_all("");
-                body.child(Self::render_rust_version_row(
-                    choices,
-                    &mut self.suck_menus,
-                    suck_now,
-                    &version,
-                    cx,
-                ))
-            }
+            Some(_version) => body,
             None => body
                 .child(path_field(
                     "java-profile-jar",

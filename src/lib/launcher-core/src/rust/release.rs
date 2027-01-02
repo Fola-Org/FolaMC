@@ -1,9 +1,13 @@
 //! Finding, checking and downloading Horizon engine builds.
 //!
 //! Horizon publishes one build a night on GitHub: the newest under the moving
-//! tag `nightly`, the last week's under `nightly-<date>`. FolaMC names a build
-//! `nightly-<date>-<commit>`, so the name stays the same when the tag moves on.
-//! Every call here blocks: use a background executor.
+//! tag `nightly`, the last week's under `nightly-<date>`, and now and then a
+//! stable one under `v<version>`. FolaMC names a build `nightly-<date>-<commit>`
+//! (a stable keeps its tag), so the name stays the same when the tag moves on.
+//! Each build also carries its mod SDK — `sdk.json` and the engine's own
+//! source — which is pinned beside the programs, so mods build against a
+//! build even once its release has left the list. Every call here blocks:
+//! use a background executor.
 
 pub(crate) mod fetch;
 pub(crate) mod signature;
@@ -21,14 +25,24 @@ use fetch::{check_cancelled, Checksum};
 const GITHUB_API: &str = "https://api.github.com";
 const REPOSITORY: &str = "horizon-rust/horizon";
 const CHANNEL: &str = "nightly";
+/// The name of the stable line, as the nightly's is `nightly`.
+const STABLE_CHANNEL: &str = "stable";
 const RELEASES_PER_PAGE: usize = 100;
 /// Launcher and SDK releases sit between the nightlies: a week of them fits.
 const MAX_PAGES: usize = 3;
+/// How far past the list a named build is still looked for: enough pages to
+/// reach months back, without reading the repository whole.
+const DEEP_PAGES: usize = 10;
 const MAX_LIST_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_SUMS_BYTES: u64 = 1024 * 1024;
 const SUMS: &str = "SHA256SUMS";
 const CHANNEL_SIGNATURE: &str = "SHA256SUMS.sig";
 const VERSION_SIGNATURE: &str = "SHA256SUMS.v2.sig";
+/// The mod SDK's `sdk.json` and the engine's own source: the files the
+/// builder builds native mods against, downloaded beside the programs so
+/// a build's mods can be made without its release still being listed.
+const SDK_FILE: &str = "sdk.json";
+const SOURCE_ARCHIVE: &str = "horizon-source.tar.gz";
 const LOCK_FILE: &str = "research-lock.json";
 /// Where the repository keeps a commit's lock file.
 const LOCK_URL: &str = "https://raw.githubusercontent.com/{REPOSITORY}/{commit}/{LOCK_FILE}";
@@ -57,15 +71,30 @@ struct Asset {
     size: u64,
 }
 
+/// Which of Horizon's two lines a build is from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ReleaseChannel {
+    /// The nightly line: a build every night, the moving `nightly` and
+    /// the last week's `nightly-<date>` tags.
+    #[default]
+    Nightly,
+    /// The stable line: a numbered release, tagged `v<version>`.
+    Stable,
+}
+
 /// A Horizon build that can be downloaded for this computer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EngineRelease {
-    /// Horizon's full name for the build (`nightly-<date>-<commit>`), also the
-    /// name of its folder. The build's signed mod SDK is found by it.
+    /// Which of Horizon's lines the build is from.
+    pub channel: ReleaseChannel,
+    /// Horizon's full name for the build (`nightly-<date>-<commit>`; a
+    /// stable keeps its tag, `v0.2.97`), also the name of its folder. The
+    /// build's signed mod SDK is pinned under it.
     pub version: String,
-    /// `2026-12-25`.
+    /// `2026-12-25`; for a stable, the day it was published.
     pub date: String,
-    /// The short commit it was built from.
+    /// The short commit it was built from — a stable's tag names the same
+    /// tree in the repository, so it stands in for one.
     pub commit: String,
     /// When it was published, as GitHub writes it (RFC 3339).
     pub published_at: String,
@@ -75,6 +104,12 @@ pub struct EngineRelease {
     sums: Option<Asset>,
     channel_signature: Option<Asset>,
     version_signature: Option<Asset>,
+    /// The release's `sdk.json`: what the builder reads to build native
+    /// mods against the build. Present on the newer releases.
+    sdk: Option<Asset>,
+    /// The release's `horizon-source.tar.gz`: the engine's own source,
+    /// for the same builder.
+    source: Option<Asset>,
 }
 
 /// An installed Horizon build.
@@ -122,11 +157,26 @@ impl Engine {
 
 impl EngineRelease {
     /// The Minecraft version this build plays, read from the lock file the
-    /// Horizon repository keeps at the build's commit — so it is known
-    /// before the build is downloaded. (`Engine::minecraft_version` reads
-    /// the same file once the build is installed.)
+    /// Horizon repository keeps at the build's commit — a stable's tag
+    /// names the same place — so it is known before the build is
+    /// downloaded. (`Engine::minecraft_version` reads the same file once
+    /// the build is installed.)
     pub fn lock_url(&self) -> String {
         lock_url(&self.commit)
+    }
+}
+
+/// Which of Horizon's lines the build named `version` is from — also once
+/// it is only a folder on this computer and its release is gone. What
+/// names no line is taken for a nightly's.
+pub fn channel_of(version: &str) -> ReleaseChannel {
+    let stable = version
+        .strip_prefix('v')
+        .is_some_and(|rest| rest.starts_with(|digit: char| digit.is_ascii_digit()));
+    if stable {
+        ReleaseChannel::Stable
+    } else {
+        ReleaseChannel::Nightly
     }
 }
 
@@ -146,8 +196,9 @@ pub fn minecraft_version_in_lock(lock: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Read the lock file of the build at `commit` from the repository and
-/// name the Minecraft version it plays. Blocks: use a background executor.
+/// Read the lock file of the build at `commit` — a stable's tag names one
+/// too — from the repository and name the Minecraft version it plays.
+/// Blocks: use a background executor.
 pub fn fetch_minecraft_version(commit: &str, cancel: &AtomicBool) -> Result<String> {
     if !is_folder_name(commit) {
         bail!("not a commit: {commit:?}");
@@ -234,6 +285,16 @@ pub fn list_engine_releases(cancel: &AtomicBool) -> Result<Vec<EngineRelease>> {
     ReleaseSource::default().list(cancel)
 }
 
+/// The release of the build named `version`, however far back among the
+/// repository's releases it sits: the list [`list_engine_releases`] covers
+/// only the days every build is kept for, but an instance can still name
+/// one older than that, so the pages are read on — to a bound — until its
+/// build turns up. `None` when none of them names it. Blocks: use a
+/// background executor.
+pub fn find_engine_release(version: &str, cancel: &AtomicBool) -> Result<Option<EngineRelease>> {
+    ReleaseSource::default().find(version, cancel)
+}
+
 /// Download, check and install `release`; `progress` gets the bytes done and
 /// in total. An installed build is returned as it is, without a download.
 pub fn install_engine(
@@ -256,7 +317,13 @@ pub fn installed_engines() -> Result<Vec<Engine>> {
         .flatten()
         .filter_map(|entry| installed_in(&root, &entry.file_name().to_string_lossy()))
         .collect();
-    engines.sort_by(|a, b| b.version.cmp(&a.version));
+    // The nightly line moves ahead of the stable one, so its builds are
+    // the newer ones; within a line, the name says when a build was made.
+    engines.sort_by(|a, b| {
+        channel_of(&a.version)
+            .cmp(&channel_of(&b.version))
+            .then_with(|| b.version.cmp(&a.version))
+    });
     Ok(engines)
 }
 
@@ -324,14 +391,66 @@ fn parse_title(title: &str) -> Option<(&str, &str)> {
     (is_date && is_commit).then_some((date, commit))
 }
 
+/// The date and commit a nightly's tag and title name it by, when both
+/// say nightly: the tag is the channel's own (`nightly`) or the dated one
+/// (`nightly-2026-12-25`), the title `Nightly 2026-12-25 · 0342a42`.
+fn parse_nightly<'a>(tag: &str, title: Option<&'a str>) -> Option<(&'a str, &'a str)> {
+    let (date, commit) = parse_title(title?)?;
+    (tag == CHANNEL || tag == format!("{CHANNEL}-{date}")).then_some((date, commit))
+}
+
+/// A stable release's tag: `v` and numbers (`v0.2.97`). No tag of the
+/// repository's other releases reads like one.
+fn is_stable_tag(tag: &str) -> bool {
+    tag.strip_prefix('v')
+        .is_some_and(|rest| rest.starts_with(|digit: char| digit.is_ascii_digit()))
+        && !tag.contains('/')
+}
+
+/// The repository's other releases, which are no engine builds: the
+/// launcher's (`launcher@…`), the Mod SDK's (`sdk-…`) and the indexes'
+/// (`mod-index-…`, `game-…`). Naming them here keeps them out whatever a
+/// title beside them says.
+fn is_other_release(tag: &str) -> bool {
+    tag.starts_with("launcher@")
+        || tag.starts_with("sdk-")
+        || tag.starts_with("mod-index-")
+        || tag.starts_with("game-")
+}
+
+/// The day a release was published (`2026-10-28T…` → `2026-10-28`), or
+/// nothing when even that is not a date.
+fn published_date(published_at: &str) -> &str {
+    published_at
+        .get(..10)
+        .filter(|date| chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_ok())
+        .unwrap_or("")
+}
+
 fn parse_release(release: &Value, archive: &str) -> Option<EngineRelease> {
     let text = |key: &str| release.get(key).and_then(Value::as_str);
-    let (date, commit) = parse_title(text("name")?)?;
     let tag = text("tag_name")?;
-    let is_engine = tag == CHANNEL || tag == format!("{CHANNEL}-{date}");
-    if !is_engine || release.get("draft").and_then(Value::as_bool) == Some(true) {
+    if is_other_release(tag) || release.get("draft").and_then(Value::as_bool) == Some(true) {
         return None;
     }
+    let published_at = text("published_at").unwrap_or_default();
+    let (channel, version, date, commit) = match parse_nightly(tag, text("name")) {
+        Some((date, commit)) => (
+            ReleaseChannel::Nightly,
+            format!("{CHANNEL}-{date}-{commit}"),
+            date.to_string(),
+            commit.to_string(),
+        ),
+        // A stable release keeps its tag for its name, and its title is
+        // whatever it is: the tag alone says which one it is.
+        None if is_stable_tag(tag) => (
+            ReleaseChannel::Stable,
+            tag.to_string(),
+            published_date(published_at).to_string(),
+            tag.to_string(),
+        ),
+        None => return None,
+    };
     let assets = release.get("assets")?.as_array()?;
     let asset = |name: &str| {
         let asset = assets
@@ -345,15 +464,18 @@ fn parse_release(release: &Value, archive: &str) -> Option<EngineRelease> {
     };
     let archive = asset(archive)?;
     Some(EngineRelease {
-        version: format!("{CHANNEL}-{date}-{commit}"),
-        date: date.to_string(),
-        commit: commit.to_string(),
-        published_at: text("published_at").unwrap_or_default().to_string(),
+        channel,
+        version,
+        date,
+        commit,
+        published_at: published_at.to_string(),
         size: archive.size,
         archive,
         sums: asset(SUMS),
         channel_signature: asset(CHANNEL_SIGNATURE),
         version_signature: asset(VERSION_SIGNATURE),
+        sdk: asset(SDK_FILE),
+        source: asset(SOURCE_ARCHIVE),
     })
 }
 
@@ -379,19 +501,25 @@ impl ReleaseSource {
         }
     }
 
+    /// One page of the repository's releases, newest first, as GitHub's
+    /// API gives it.
+    fn page(&self, page: usize, cancel: &AtomicBool) -> Result<Vec<Value>> {
+        let url = format!(
+            "{}/repos/{REPOSITORY}/releases?per_page={RELEASES_PER_PAGE}&page={page}",
+            self.api
+        );
+        let body = fetch::to_memory(&url, MAX_LIST_BYTES, cancel)
+            .context("Could not read the list of Horizon versions")?;
+        serde_json::from_slice(&body)
+            .context("GitHub sent a list of Horizon versions FolaMC cannot read")
+    }
+
     /// [`list_engine_releases`] from this source.
     pub fn list(&self, cancel: &AtomicBool) -> Result<Vec<EngineRelease>> {
         let archive = archive_name(std::env::consts::OS, std::env::consts::ARCH)?;
         let mut releases: Vec<Value> = Vec::new();
         for page in 1..=MAX_PAGES {
-            let url = format!(
-                "{}/repos/{REPOSITORY}/releases?per_page={RELEASES_PER_PAGE}&page={page}",
-                self.api
-            );
-            let body = fetch::to_memory(&url, MAX_LIST_BYTES, cancel)
-                .context("Could not read the list of Horizon versions")?;
-            let listed: Vec<Value> = serde_json::from_slice(&body)
-                .context("GitHub sent a list of Horizon versions FolaMC cannot read")?;
+            let listed = self.page(page, cancel)?;
             let is_last = listed.len() < RELEASES_PER_PAGE;
             releases.extend(listed);
             if is_last {
@@ -399,6 +527,25 @@ impl ReleaseSource {
             }
         }
         Ok(parse_releases(&releases, archive))
+    }
+
+    /// [`find_engine_release`] from this source: the pages are read one
+    /// after another until one names `version`, or until [`DEEP_PAGES`]
+    /// of them — further than [`ReleaseSource::list`] goes, for a build
+    /// an instance still names after the list has moved past it.
+    pub fn find(&self, version: &str, cancel: &AtomicBool) -> Result<Option<EngineRelease>> {
+        let archive = archive_name(std::env::consts::OS, std::env::consts::ARCH)?;
+        for page in 1..=DEEP_PAGES {
+            let listed = self.page(page, cancel)?;
+            let is_last = listed.len() < RELEASES_PER_PAGE;
+            let found = parse_releases(&listed, archive)
+                .into_iter()
+                .find(|release| release.version == version);
+            if found.is_some() || is_last {
+                return Ok(found);
+            }
+        }
+        Ok(None)
     }
 
     /// [`install_engine`] from this source.
@@ -414,7 +561,8 @@ impl ReleaseSource {
         if let Some(engine) = installed_engine(&release.version)? {
             return Ok(engine);
         }
-        let sha256 = self.signed_sha256(release, cancel)?;
+        let sums = self.signed_sums(release, cancel)?;
+        let sha256 = signature::listed_sha256(&sums, &release.archive.name)?;
         let root = config::horizon_download_dir()?;
         let staging = TempFolder::new(&root)?;
         let archive = staging.path().join(&release.archive.name);
@@ -432,11 +580,14 @@ impl ReleaseSource {
         let unpacked = unpack(&archive, &staging.path().join("unpacked"))
             .with_context(|| format!("Could not unpack Horizon {}", release.version))?;
         check_cancelled(cancel)?;
+        pin_mod_sdk(release, &sums, &unpacked, progress, cancel)?;
         publish(&root, &release.version, &unpacked)
     }
 
-    /// The archive's SHA-256, from a checksum list Horizon signed.
-    fn signed_sha256(&self, release: &EngineRelease, cancel: &AtomicBool) -> Result<String> {
+    /// The checksum list Horizon signed, with its signatures checked: the
+    /// channel's (when the release carries one) and the version's — the
+    /// channel's alone would let an old build pass as a new one.
+    fn signed_sums(&self, release: &EngineRelease, cancel: &AtomicBool) -> Result<Vec<u8>> {
         let unsigned = || {
             anyhow!(
                 "Horizon {} is not signed, so FolaMC will not install it.",
@@ -447,19 +598,23 @@ impl ReleaseSource {
             fetch::to_memory(&asset.url, MAX_SUMS_BYTES, cancel)
                 .with_context(|| format!("Could not check Horizon {}", release.version))
         };
-        let signatures = [
-            (&release.channel_signature, CHANNEL),
-            (&release.version_signature, release.version.as_str()),
-        ];
         let sums = release.sums.as_ref().ok_or_else(unsigned)?;
         // The channel's signature alone would let an old build pass as a new one.
-        if release.version_signature.is_none() {
-            return Err(unsigned());
-        }
+        let version_signature = release.version_signature.as_ref().ok_or_else(unsigned)?;
         let sums = download(sums)?;
-        for (asset, tag) in signatures {
-            let Some(asset) = asset else { continue };
-            if !signature::is_signed(&sums, &download(asset)?, tag, &self.keys) {
+        // The channel's signature is signed for the build's line — a
+        // stable's may be signed for its line or for the release itself:
+        // both name it, and neither names any other build.
+        let channel_names: Vec<&str> = match release.channel {
+            ReleaseChannel::Nightly => vec![CHANNEL],
+            ReleaseChannel::Stable => vec![STABLE_CHANNEL, release.version.as_str()],
+        };
+        if let Some(asset) = &release.channel_signature {
+            let signatures = download(asset)?;
+            let signed = channel_names
+                .iter()
+                .any(|tag| signature::is_signed(&sums, &signatures, tag, &self.keys));
+            if !signed {
                 bail!(
                     "The signature of Horizon {} is not valid, so FolaMC will not install it. \
                      If a new version just came out, refresh the list and try again.",
@@ -467,8 +622,43 @@ impl ReleaseSource {
                 );
             }
         }
-        signature::listed_sha256(&sums, &release.archive.name)
+        if !signature::is_signed(&sums, &download(version_signature)?, &release.version, &self.keys)
+        {
+            bail!(
+                "The signature of Horizon {} is not valid, so FolaMC will not install it. \
+                 If a new version just came out, refresh the list and try again.",
+                release.version
+            );
+        }
+        Ok(sums)
     }
+}
+
+/// Download the release's pinned mod SDK — `sdk.json` and the engine's own
+/// source, when it carries them — beside the unpacked programs, each checked
+/// against the same signed sums the install checked. They ride with the
+/// engine into every builder workspace, so a native mod builds against the
+/// build without its GitHub release still being listed.
+fn pin_mod_sdk(
+    release: &EngineRelease,
+    sums: &[u8],
+    unpacked: &Path,
+    progress: ProgressFn<'_>,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    for asset in [&release.sdk, &release.source].into_iter().flatten() {
+        let sha256 = signature::listed_sha256(sums, &asset.name)?;
+        fetch::to_file(
+            &asset.url,
+            &unpacked.join(&asset.name),
+            asset.size,
+            Checksum::Sha256(&sha256),
+            progress,
+            cancel,
+        )
+        .with_context(|| format!("Could not download Horizon {}", release.version))?;
+    }
+    Ok(())
 }
 
 /// Unpack `archive` into `dir`; returns the folder that holds the programs
@@ -602,14 +792,23 @@ mod tests {
 
     const ARCHIVE: &str = "horizon-linux-x86_64.tar.gz";
 
-    fn release(tag: &str, title: &str, published_at: &str) -> Value {
+    /// A release carrying `assets`, by name only.
+    fn release_of(tag: &str, title: &str, published_at: &str, assets: &[&str]) -> Value {
         json!({
             "tag_name": tag,
             "name": title,
             "draft": false,
             "published_at": published_at,
-            "assets": [{"name": ARCHIVE, "size": 5, "browser_download_url": format!("http://x/{tag}")}],
+            "assets": assets.iter().map(|name| json!({
+                "name": name,
+                "size": 5,
+                "browser_download_url": format!("http://x/{tag}/{name}"),
+            })).collect::<Vec<_>>(),
         })
+    }
+
+    fn release(tag: &str, title: &str, published_at: &str) -> Value {
+        release_of(tag, title, published_at, &[ARCHIVE])
     }
 
     #[test]
@@ -669,6 +868,114 @@ mod tests {
             ["nightly-2026-12-25-0342a42", "nightly-2026-12-23-aaaaaaa"]
         );
         assert!(parse_releases(&releases, "horizon-windows-x64.zip").is_empty());
+    }
+
+    /// A stable release is listed beside the nightlies: its tag is its
+    /// name, its title is whatever it is, and its lock file is read at its
+    /// tag like at a commit. The repository's other releases — the
+    /// launcher's, the Mod SDK's, the indexes' — are no engine builds,
+    /// whatever their tags or titles say.
+    #[test]
+    fn stable_releases_are_listed_beside_the_nightlies() {
+        let assets = [
+            ARCHIVE,
+            "horizon-windows-x64.zip",
+            "horizon-server-linux-x86_64.tar.gz",
+            SUMS,
+            CHANNEL_SIGNATURE,
+            VERSION_SIGNATURE,
+        ];
+        let releases = [
+            release("launcher@0.2.139", "Horizon launcher 0.2.139", "2026-12-26T00:00:00Z"),
+            release_of("mod-index-2", "Mods", "2026-12-25T00:00:00Z", &assets),
+            release_of("game-26.4", "Game files", "2026-12-25T00:00:00Z", &assets),
+            release_of("sdk-0342a42", "Mod SDK", "2026-12-24T00:00:00Z", &assets),
+            release_of(
+                "v0.2.97",
+                "Horizon 0.2.97: Prepare, signs and 16 more fixes",
+                "2026-10-28T00:00:00Z",
+                &assets,
+            ),
+            release("nightly", "Nightly 2026-12-25 · 0342a42", "2026-12-25T00:00:00Z"),
+        ];
+        let listed = parse_releases(&releases, ARCHIVE);
+        let versions: Vec<&str> = listed.iter().map(|release| release.version.as_str()).collect();
+        assert_eq!(versions, ["nightly-2026-12-25-0342a42", "v0.2.97"]);
+
+        let stable = &listed[1];
+        assert_eq!(stable.channel, ReleaseChannel::Stable);
+        assert_eq!(stable.date, "2026-10-28");
+        assert_eq!(stable.commit, "v0.2.97");
+        assert_eq!(stable.channel, channel_of(&stable.version));
+        assert_eq!(
+            stable.lock_url(),
+            format!("https://raw.githubusercontent.com/{REPOSITORY}/v0.2.97/research-lock.json")
+        );
+
+        // A stable needs no title: its tag alone says which one it is.
+        let untitled = json!({
+            "tag_name": "v0.2.98",
+            "draft": false,
+            "published_at": "2026-11-01T00:00:00Z",
+            "assets": [{"name": ARCHIVE, "size": 5, "browser_download_url": "http://x/v0.2.98"}],
+        });
+        assert_eq!(parse_release(&untitled, ARCHIVE).unwrap().version, "v0.2.98");
+    }
+
+    /// A stable tag is a `v` and numbers — and nothing else is one.
+    #[test]
+    fn only_a_v_and_numbers_make_a_stable_tag() {
+        for tag in ["v0.2.97", "v1", "v0.2.97-rc.1"] {
+            assert!(is_stable_tag(tag), "{tag}");
+        }
+        for tag in [
+            "",
+            "nightly",
+            "nightly-2026-12-25",
+            "launcher@0.2.139",
+            "sdk-0342a42",
+            "mod-index-2",
+            "game-26.4",
+            "version",
+            "v1/2",
+            "V0.2.97",
+        ] {
+            assert!(!is_stable_tag(tag), "{tag}");
+        }
+    }
+
+    /// A build's name says which line it is from — also once it is only a
+    /// folder on this computer, and its release is gone.
+    #[test]
+    fn a_builds_name_names_its_channel() {
+        assert_eq!(channel_of("nightly-2026-12-25-0342a42"), ReleaseChannel::Nightly);
+        assert_eq!(channel_of("v0.2.97"), ReleaseChannel::Stable);
+        assert_eq!(
+            channel_of("custom"),
+            ReleaseChannel::Nightly,
+            "what names no line is a nightly's"
+        );
+    }
+
+    /// `sdk.json` and the engine's own source are pin assets: a release
+    /// that carries them offers them to be pinned beside the programs, and
+    /// one without them installs without them.
+    #[test]
+    fn the_mod_sdk_files_pin_with_the_engine() {
+        let with = release_of(
+            "nightly-2026-12-25",
+            "Nightly 2026-12-25 · 0342a42",
+            "2026-12-25T00:00:00Z",
+            &[ARCHIVE, SUMS, CHANNEL_SIGNATURE, VERSION_SIGNATURE, SDK_FILE, SOURCE_ARCHIVE],
+        );
+        let pinned = parse_release(&with, ARCHIVE).unwrap();
+        assert_eq!(pinned.channel, ReleaseChannel::Nightly);
+        assert_eq!(pinned.sdk.as_ref().unwrap().name, "sdk.json");
+        assert_eq!(pinned.source.as_ref().unwrap().name, "horizon-source.tar.gz");
+
+        let without = release("nightly-2026-12-25", "Nightly 2026-12-25 · 0342a42", "2026-12-25T00:00:00Z");
+        let pinned = parse_release(&without, ARCHIVE).unwrap();
+        assert!(pinned.sdk.is_none() && pinned.source.is_none());
     }
 
     #[test]

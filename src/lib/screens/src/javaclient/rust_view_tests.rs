@@ -20,6 +20,7 @@ use super::{engine, JavaClientView};
 use crate::launcher::java::catalog::CatalogItem;
 use crate::launcher::rust::index::{Index, IndexOrigin, LoadedIndex};
 use crate::launcher::rust::instances;
+use crate::launcher::rust::release::ReleaseChannel;
 use crate::nav::RootNav;
 use folamc_ui_kit::assets::Engine;
 
@@ -1081,6 +1082,7 @@ fn the_horizon_control_draws_two_fields_and_the_engine_waits_for_a_game_version(
     let (view, cx) = open_rust(cx);
     view.update(cx, |view, cx| {
         view.dialogs.rust.builds = vec![super::rust_create::Build {
+            channel: ReleaseChannel::Nightly,
             version: "nightly-2026-12-25-a".to_string(),
             size: 5,
             is_installed: false,

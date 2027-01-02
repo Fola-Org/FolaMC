@@ -120,7 +120,9 @@ impl NativeDirs {
 
 pub struct BuildRequest<'a> {
     /// Horizon's own name of the engine build, in full
-    /// (`nightly-2026-12-25-0342a42`): its signed mod SDK is found by it.
+    /// (`nightly-2026-12-25-0342a42`): the engine — its programs, and the
+    /// mod SDK pinned beside them when it was installed — is handed to the
+    /// builder under it.
     pub engine_version: &'a str,
     /// The unpacked engine.
     pub engine_dir: &'a Path,

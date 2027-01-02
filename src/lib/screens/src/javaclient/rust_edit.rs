@@ -8,6 +8,7 @@ use super::*;
 use crate::launcher::java::launch::{resolve_icon, IconRef};
 use crate::launcher::rust::instances as rust_instances;
 use crate::launcher::rust::play;
+use crate::launcher::rust::release::channel_of;
 
 const VERSION_MENU: &str = "rust-edit-version";
 
@@ -52,6 +53,9 @@ impl JavaClientView {
         let Some(det) = self.open_instance.clone() else {
             return;
         };
+        // The editor opens on the line the instance's build is from, so
+        // its chips say the truth about it from the first draw.
+        self.dialogs.rust.channel = channel_of(&det.cfg.loader_version);
         self.load_rust_builds(cx);
         let mut make_input = |value: String| {
             cx.new(|cx| {
@@ -136,15 +140,18 @@ impl JavaClientView {
             .into_any_element()
     }
 
+    /// The editor's Horizon version row: the channel chips that choose the
+    /// line, and every build of it — whatever Minecraft version it plays,
+    /// since changing an instance's build may change the version it plays.
     pub(super) fn render_rust_version_row(
+        &mut self,
         mut choices: Vec<(String, String)>,
-        menus: &mut HashMap<&'static str, suck_menu::SuckMenu>,
         now: f64,
         version: &str,
         cx: &mut Context<Self>,
     ) -> Div {
-        // Every build, whatever Minecraft version it plays: changing an
-        // instance's build may change the version it plays.
+        // Every build of the chosen channel; the one the instance is on is
+        // in the row whatever its own channel.
         if !choices.iter().any(|(choice, _)| choice == version) {
             choices.push((version.to_string(), String::new()));
         }
@@ -162,7 +169,7 @@ impl JavaClientView {
             }));
         let trigger = menu_trigger("rust-edit-version-trigger", version.to_string(), "expand_more");
         let popup = suck_menu::dropdown(
-            menus,
+            &mut self.suck_menus,
             now,
             VERSION_MENU,
             suck_menu::SuckOrigin::tonal(),
@@ -181,6 +188,7 @@ impl JavaClientView {
                     .child("HORIZON VERSION"),
             )
             .child(popup)
+            .child(self.render_rust_channel_chips(cx))
             .child(
                 m3_type(div(), TypeRole::BodySmall)
                     .text_color(color(ColorRole::ON_SURFACE_VARIANT))

@@ -16,7 +16,7 @@ use crate::rust::native::{
     NativeConsent, NativeDirs, NativeError, NativeMod, NativeProgress,
 };
 use crate::rust::prepare::{prepare_engine, prepared_resources, PrepareStep};
-use crate::rust::release::{install_engine, installed_engine, list_engine_releases, Engine};
+use crate::rust::release::{find_engine_release, install_engine, installed_engine, Engine};
 
 /// What setting an instance up is doing, in this order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -135,15 +135,16 @@ fn ensure_engine(
     if let Some(engine) = installed_engine(version)? {
         return Ok(engine);
     }
-    let release = list_engine_releases(cancel)?
-        .into_iter()
-        .find(|release| release.version == version)
-        .with_context(|| {
-            format!(
-                "Horizon {version} can no longer be downloaded: Horizon keeps only the builds of \
-                 the last days. Choose another version with Customise instance."
-            )
-        })?;
+    // A build an instance names can be older than the days the list covers:
+    // its release is paged for deeper — to a bound — before the answer is
+    // that it is gone, and the mod SDK pinned beside it comes along, so
+    // its native mods can still be built.
+    let release = find_engine_release(version, cancel)?.with_context(|| {
+        format!(
+            "Horizon {version} can no longer be downloaded: Horizon keeps only its more \
+             recent builds. Choose another version with Customise instance."
+        )
+    })?;
     let report = |done: u64, total: u64| {
         progress(SetupProgress {
             step: SetupStep::Engine,

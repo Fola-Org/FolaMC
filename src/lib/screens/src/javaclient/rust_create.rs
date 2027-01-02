@@ -2,7 +2,9 @@
 //! Minecraft version and the Horizon build. Each Horizon build plays one
 //! Minecraft version — read from the build's lock file, in the repository
 //! before the build is installed — so the Minecraft version narrows the
-//! builds, and the build is the one that gets downloaded.
+//! builds, and the build is the one that gets downloaded. The builds come
+//! from Horizon's two lines, the nightly one and the stable one, and the
+//! channel chips choose which the choice is among.
 
 use std::sync::atomic::AtomicBool;
 
@@ -11,16 +13,26 @@ use super::*;
 use crate::launcher::rust::instances as rust_instances;
 use crate::launcher::rust::play::signed_in_account;
 use crate::launcher::rust::release::{
-    installed_engines, list_engine_releases, minecraft_versions,
+    channel_of, installed_engines, list_engine_releases, minecraft_versions, ReleaseChannel,
 };
 
 const SUNRISE_LATER: &str = "Sunrise is coming in 0.1.3.";
 /// The Minecraft version of a build that was never installed.
 const UNKNOWN_GAME: &str = "Unknown";
 
+/// The word a channel goes by in the version control.
+fn channel_label(channel: ReleaseChannel) -> &'static str {
+    match channel {
+        ReleaseChannel::Nightly => "Nightly",
+        ReleaseChannel::Stable => "Stable",
+    }
+}
+
 /// One Horizon build to choose.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Build {
+    /// Which of Horizon's lines the build is from.
+    pub channel: ReleaseChannel,
     pub version: String,
     /// The download's size; 0 when it can't be downloaded any more.
     pub size: u64,
@@ -42,13 +54,14 @@ impl Build {
     }
 
     fn note(&self) -> String {
+        let line = channel_label(self.channel);
         match (&self.minecraft, self.is_installed) {
-            (Some(minecraft), true) => format!("Installed · Minecraft {minecraft}"),
+            (Some(minecraft), true) => format!("{line} · Installed · Minecraft {minecraft}"),
             (Some(minecraft), false) => {
-                format!("Minecraft {minecraft} · {}", human_bytes(self.size))
+                format!("{line} · Minecraft {minecraft} · {}", human_bytes(self.size))
             }
-            (None, true) => "Installed".into(),
-            (None, false) => human_bytes(self.size),
+            (None, true) => format!("{line} · Installed"),
+            (None, false) => format!("{line} · {}", human_bytes(self.size)),
         }
     }
 }
@@ -73,7 +86,7 @@ pub(super) fn minecraft_newer(a: &str, b: &str) -> std::cmp::Ordering {
 }
 
 /// The Minecraft versions the builds play, newest first.
-pub(super) fn minecraft_choices_of(builds: &[Build]) -> Vec<String> {
+pub(super) fn minecraft_choices_of(builds: &[&Build]) -> Vec<String> {
     let mut versions: Vec<String> = builds
         .iter()
         .filter_map(|build| build.minecraft.clone())
@@ -87,26 +100,15 @@ pub(super) fn minecraft_choices_of(builds: &[Build]) -> Vec<String> {
 /// The builds as (listed, with its Minecraft version; installed) → newest
 /// first. One that is installed but not listed any more is older than the
 /// listed ones.
-fn merge(
-    listed: Vec<(String, u64, Option<String>)>,
-    installed: Vec<(String, Option<String>)>,
-) -> Vec<Build> {
-    let mut builds: Vec<Build> = listed
-        .into_iter()
-        .map(|(version, size, minecraft)| Build {
-            version,
-            size,
-            is_installed: false,
-            minecraft,
-        })
-        .collect();
-    for (version, minecraft) in installed {
-        match builds.iter_mut().find(|build| build.version == version) {
+fn merge(listed: Vec<Build>, installed: Vec<Build>) -> Vec<Build> {
+    let mut builds = listed;
+    for installed in installed {
+        match builds.iter_mut().find(|build| build.version == installed.version) {
             Some(build) => {
                 build.is_installed = true;
-                build.minecraft = minecraft;
+                build.minecraft = installed.minecraft;
             }
-            None => builds.push(Build { version, size: 0, is_installed: true, minecraft }),
+            None => builds.push(installed),
         }
     }
     builds
@@ -119,22 +121,38 @@ struct Found {
 }
 
 fn find_builds() -> Found {
-    let installed = installed_engines().unwrap_or_default();
-    let installed = installed
+    let installed = installed_engines()
+        .unwrap_or_default()
         .into_iter()
-        .map(|engine| (engine.version.clone(), engine.minecraft_version().ok()))
+        .map(|engine| {
+            let minecraft = engine.minecraft_version().ok();
+            Build {
+                channel: channel_of(&engine.version),
+                version: engine.version,
+                size: 0,
+                is_installed: true,
+                minecraft,
+            }
+        })
         .collect();
     let cancel = AtomicBool::new(false);
     let (listed, error) = match list_engine_releases(&cancel) {
         Ok(releases) => {
             // Each build's Minecraft version, from the repository's lock
-            // file at the build's commit (remembered on disk after the
-            // first read).
+            // file at the build's commit — or, for a stable, its tag, which
+            // names the same place (remembered on disk after the first
+            // read).
             let versions = minecraft_versions(&releases, &cancel);
             let listed = releases
                 .into_iter()
                 .zip(versions)
-                .map(|(release, minecraft)| (release.version, release.size, minecraft))
+                .map(|(release, minecraft)| Build {
+                    channel: release.channel,
+                    version: release.version,
+                    size: release.size,
+                    is_installed: false,
+                    minecraft,
+                })
                 .collect();
             (listed, None)
         }
@@ -154,6 +172,11 @@ fn find_builds() -> Found {
 #[derive(Default)]
 pub(super) struct RustCreate {
     is_sunrise: bool,
+    /// Which of Horizon's lines the choice is among — a per-dialog choice,
+    /// like the Java dialog's version-type flags. The nightly line holds
+    /// the nightly builds (the rolling build among them); the stable one
+    /// the numbered releases.
+    pub channel: ReleaseChannel,
     /// The Minecraft version the build must play; empty: not chosen yet
     /// (a new instance) or no build says which it plays.
     pub minecraft: String,
@@ -195,16 +218,29 @@ impl RustCreate {
             VersionStep::Build
         }
     }
-    /// The builds the choice is among: those playing the chosen Minecraft
-    /// version (all of them when none is chosen, or when none plays it).
+
+    /// Switch the channel the choice is among: the other line's builds are
+    /// another set, so the choice starts over — the Minecraft version
+    /// first, as a new instance's does.
+    pub(super) fn pick_channel(&mut self, channel: ReleaseChannel) {
+        self.channel = channel;
+        self.minecraft.clear();
+        self.version.clear();
+        self.minecraft_menu_open = false;
+    }
+
+    /// The builds the choice is among: those of the chosen channel that
+    /// play the chosen Minecraft version (all of the channel when none is
+    /// chosen, or when none of it plays it).
     fn candidates(&self) -> Vec<&Build> {
         let matching: Vec<&Build> = self
             .builds
             .iter()
+            .filter(|build| build.channel == self.channel)
             .filter(|build| self.minecraft.is_empty() || build.minecraft.as_deref() == Some(self.minecraft.as_str()))
             .collect();
         if matching.is_empty() {
-            self.builds.iter().collect()
+            self.builds.iter().filter(|build| build.channel == self.channel).collect()
         } else {
             matching
         }
@@ -212,7 +248,12 @@ impl RustCreate {
 
     /// The Minecraft versions to choose from, newest first.
     pub(super) fn minecraft_choices(&self) -> Vec<String> {
-        minecraft_choices_of(&self.builds)
+        let of_channel: Vec<&Build> = self
+            .builds
+            .iter()
+            .filter(|build| build.channel == self.channel)
+            .collect();
+        minecraft_choices_of(&of_channel)
     }
 
     /// Choose the Minecraft version: the build becomes the newest one
@@ -267,11 +308,13 @@ impl RustCreate {
             .collect()
     }
 
-    /// Every build, whatever Minecraft version it plays — the version menu
-    /// and the instance editor choose among all of them.
+    /// Every build of the chosen channel, whatever Minecraft version it
+    /// plays — the instance editor chooses among all of them (the build
+    /// an instance is on is added to the row whatever its channel).
     pub(super) fn choices_all(&self, filter: &str) -> Vec<(String, String)> {
         self.builds
             .iter()
+            .filter(|build| build.channel == self.channel)
             .filter(|build| build.version.to_lowercase().contains(filter))
             .map(|build| (build.version.clone(), build.note()))
             .collect()
@@ -415,6 +458,27 @@ impl JavaClientView {
                     let _ = view.update(cx, |this, cx| {
                         this.dialogs.rust.is_sunrise = is_sunrise;
                         this.dialogs.status = None;
+                        cx.notify();
+                    });
+                })
+        });
+        div().flex().flex_row().flex_wrap().gap(rem(8.0)).children(chips)
+    }
+
+    /// The Nightly / Stable chips that narrow the builds to one of Horizon's
+    /// lines. The create dialog's version control and the instance editor's
+    /// version row share them; the choice stays for the dialog's life, like
+    /// the Java dialog's version-type flags.
+    pub(super) fn render_rust_channel_chips(&self, cx: &mut Context<Self>) -> Div {
+        let chips = [ReleaseChannel::Nightly, ReleaseChannel::Stable].map(|channel| {
+            let view = cx.entity().downgrade();
+            let label = channel_label(channel);
+            FilterChip::new(format!("java-rust-channel-{}", label.to_lowercase()), label)
+                .selected(self.dialogs.rust.channel == channel)
+                .on_toggle(move |_, _, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.dialogs.rust.pick_channel(channel);
+                        this.dialogs.version_choices_dirty = true;
                         cx.notify();
                     });
                 })
@@ -573,6 +637,8 @@ impl JavaClientView {
             .child(game_field)
             .child(super::dialogs::field_label("Engine version"))
             .child(engine_field)
+            .child(super::dialogs::field_label("Channel"))
+            .child(self.render_rust_channel_chips(cx))
     }
 
     pub(super) fn render_rust_note(&self) -> Div {
@@ -584,20 +650,37 @@ impl JavaClientView {
 #[cfg(test)]
 mod tests {
     use super::{
-        default_name, merge, minecraft_choices_of, minecraft_newer, RustCreate, VersionStep,
+        channel_label, channel_of, default_name, merge, minecraft_choices_of, minecraft_newer,
+        Build, ReleaseChannel, RustCreate, VersionStep,
     };
+
+    fn build(version: &str, size: u64, minecraft: Option<&str>) -> Build {
+        Build {
+            channel: channel_of(version),
+            version: version.into(),
+            size,
+            is_installed: false,
+            minecraft: minecraft.map(str::to_string),
+        }
+    }
+
+    fn installed(version: &str, minecraft: Option<&str>) -> Build {
+        let mut build = build(version, 0, minecraft);
+        build.is_installed = true;
+        build
+    }
 
     fn builds() -> RustCreate {
         RustCreate {
             builds: merge(
                 vec![
-                    ("nightly-2026-12-26-b".into(), 5, Some("26.4.1".into())),
-                    ("nightly-2026-12-25-a".into(), 5, Some("26.4.1".into())),
-                    ("nightly-2026-12-10-c".into(), 7, Some("26.3".into())),
+                    build("nightly-2026-12-26-b", 5, Some("26.4.1")),
+                    build("nightly-2026-12-25-a", 5, Some("26.4.1")),
+                    build("v0.2.97", 7, Some("26.3")),
                 ],
                 vec![
-                    ("nightly-2026-12-25-a".into(), Some("26.4.1".into())),
-                    ("nightly-2026-12-01-z".into(), None),
+                    installed("nightly-2026-12-25-a", Some("26.4.1")),
+                    installed("nightly-2026-12-01-z", None),
                 ],
             ),
             ..Default::default()
@@ -614,12 +697,12 @@ mod tests {
             [
                 "nightly-2026-12-26-b",
                 "nightly-2026-12-25-a",
-                "nightly-2026-12-10-c",
                 "nightly-2026-12-01-z"
-            ]
+            ],
+            "the stable build waits for its own chip"
         );
-        assert_eq!(rows[1].1, "Installed · Minecraft 26.4.1");
-        assert_eq!(rows[3].1, "Installed");
+        assert_eq!(rows[1].1, "Nightly · Installed · Minecraft 26.4.1");
+        assert_eq!(rows[2].1, "Nightly · Installed");
         assert_eq!(builds().choices("12-01").len(), 1);
     }
 
@@ -628,8 +711,7 @@ mod tests {
     #[test]
     fn every_build_shows_the_minecraft_version_it_plays() {
         let rows = builds().choices("");
-        assert_eq!(rows[0].1, "Minecraft 26.4.1 · 5 B");
-        assert_eq!(rows[2].1, "Minecraft 26.3 · 7 B");
+        assert_eq!(rows[0].1, "Nightly · Minecraft 26.4.1 · 5 B");
         assert_eq!(
             builds().build_label(),
             "nightly-2026-12-26-b · 5 B",
@@ -637,12 +719,42 @@ mod tests {
         );
     }
 
+    /// The channel chips narrow the choice to one of Horizon's lines: the
+    /// nightly one keeps the nightly builds (the rolling build among
+    /// them), the stable one lists the numbered releases — every row
+    /// naming its line. Switching starts the choice over: the other line
+    /// plays other versions.
+    #[test]
+    fn the_channel_narrows_the_builds_to_one_line() {
+        let mut create = builds();
+        assert_eq!(create.channel, ReleaseChannel::Nightly, "the nightly line comes first");
+        assert_eq!(create.minecraft_choices(), ["26.4.1"]);
+
+        create.pick_channel(ReleaseChannel::Stable);
+        assert_eq!(create.step(), VersionStep::Minecraft, "the choice starts over");
+        assert_eq!(create.minecraft_choices(), ["26.3"]);
+        let rows = create.choices("");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, "v0.2.97");
+        assert_eq!(rows[0].1, "Stable · Minecraft 26.3 · 7 B");
+        assert_eq!(create.minecraft_of("v0.2.97"), "26.3");
+
+        create.pick_minecraft("26.3");
+        assert_eq!(create.selected_version(), "v0.2.97");
+
+        create.pick_channel(ReleaseChannel::Nightly);
+        assert!(create.minecraft.is_empty(), "nothing carries over from the other line");
+        assert_eq!(create.selected_version(), "nightly-2026-12-26-b");
+        assert_eq!(channel_label(ReleaseChannel::Stable), "Stable");
+    }
+
     /// The Minecraft versions come newest first, by their numbers.
     #[test]
     fn the_minecraft_versions_come_newest_first() {
-        assert_eq!(builds().minecraft_choices(), ["26.4.1", "26.3"]);
+        assert_eq!(builds().minecraft_choices(), ["26.4.1"]);
+        let two: Vec<&Build> = builds().builds.iter().take(2).collect();
         assert_eq!(
-            minecraft_choices_of(&builds().builds[..2]),
+            minecraft_choices_of(&two),
             ["26.4.1"],
             "one version is listed once"
         );
@@ -703,7 +815,7 @@ mod tests {
     #[test]
     fn reset_choice_returns_to_the_first_step() {
         let mut create = builds();
-        create.pick_minecraft("26.3");
+        create.pick_minecraft("26.4.1");
         create.error = Some("old list error".into());
 
         create.reset_choice();
@@ -714,38 +826,39 @@ mod tests {
     }
 
     /// Choosing a Minecraft version narrows the builds to those that play
-    /// it and picks the newest of them; the instance editor still sees all.
+    /// it and picks the newest of them; the instance editor still sees all
+    /// of the channel.
     #[test]
     fn choosing_a_minecraft_version_narrows_the_builds() {
         let mut create = builds();
         assert_eq!(create.step(), VersionStep::Minecraft);
 
-        create.pick_minecraft("26.3");
-        assert_eq!(create.selected_version(), "nightly-2026-12-10-c");
-        assert_eq!(create.minecraft_label(), "Minecraft 26.3");
-        let rows = create.choices("");
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].0, "nightly-2026-12-10-c");
-        assert_eq!(create.minecraft_of("nightly-2026-12-10-c"), "26.3");
-        assert_eq!(
-            create.choices_all("").len(),
-            4,
-            "the editor lists every build"
-        );
-
         create.pick_minecraft("26.4.1");
         assert_eq!(create.selected_version(), "nightly-2026-12-26-b");
+        assert_eq!(create.minecraft_label(), "Minecraft 26.4.1");
+        let rows = create.choices("");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].0, "nightly-2026-12-26-b");
+        assert_eq!(create.minecraft_of("nightly-2026-12-26-b"), "26.4.1");
+        assert_eq!(
+            create.choices_all("").len(),
+            3,
+            "the editor lists every build of the channel"
+        );
+
+        create.version = "nightly-2026-12-25-a".into();
         assert_eq!(create.choices("").len(), 2);
     }
 
-    /// A Minecraft version no build plays leaves every build to choose from.
+    /// A Minecraft version no build plays leaves every build of the
+    /// channel to choose from.
     #[test]
-    fn a_version_no_build_plays_falls_back_to_every_build() {
+    fn a_version_no_build_plays_falls_back_to_every_build_of_the_channel() {
         let mut create = builds();
         create.minecraft = "25.0".into();
         create.version = String::new();
         assert_eq!(create.selected_version(), "nightly-2026-12-26-b");
-        assert_eq!(create.choices("").len(), 4);
+        assert_eq!(create.choices("").len(), 3);
     }
 
     #[test]
@@ -780,5 +893,6 @@ mod tests {
             "Horizon 2026-12-25"
         );
         assert_eq!(default_name("custom"), "Horizon custom");
+        assert_eq!(default_name("v0.2.97"), "Horizon v0.2.97");
     }
 }
