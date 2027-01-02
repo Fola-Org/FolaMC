@@ -28,6 +28,7 @@ pub mod discord;
 pub mod downloads;
 pub mod elyby;
 pub mod horizon;
+pub mod icons;
 pub mod java;
 pub mod launcher_info;
 pub mod palette;

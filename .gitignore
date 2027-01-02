@@ -19,3 +19,4 @@
 
 # UI harness build cache
 scripts/uitest/.work/
+core

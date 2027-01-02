@@ -3768,6 +3768,8 @@ impl JavaClientView {
             .child(MaterialDivider::new("java-set-appearance-divider-2"))
             .child(saved_block)
             .child(MaterialDivider::new("java-set-appearance-divider-3"))
+            .child(self.render_icon_packs(cx))
+            .child(MaterialDivider::new("java-set-appearance-divider-4"))
             .child(self.render_compact_ui(cx))
             .child(
                 m3_type(div(), TypeRole::BodySmall)
@@ -3782,6 +3784,120 @@ impl JavaClientView {
             "Material palette, light/dark mode and contrast, or a palette generated from your background.",
             body,
         )
+    }
+
+    /// Settings ▸ Appearance ▸ Icon: the launcher icon packs (`folaico`).
+    /// Every pack is a card — its own drawing on it — and the selection
+    /// carries to the splash, the top bar, and the OS's own shortcuts.
+    fn render_icon_packs(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let current = self.settings.data.appearance.icon_pack.clone();
+        let packs = folamc_ui_kit::assets::available_packs();
+        let mut row = div().flex().flex_row().flex_wrap().gap(rem(12.0));
+        for (idx, pack) in packs.iter().enumerate() {
+            let selected = *pack == current;
+            let uri = folamc_ui_kit::assets::pack_icon_uri(pack);
+            let card = {
+                let pack_for_click = pack.clone();
+                MaterialCard::new(
+                    SharedString::from(format!("java-set-icon-pack-{idx}")),
+                    CardVariant::Filled,
+                )
+                .selected(selected)
+                .rounded(radius(R_CARD))
+                .w(sx(104.0))
+                .flex_shrink_0()
+                .pl(rem(14.0))
+                .when(selected, |card| card.pr(sx(40.0)))
+                .when(!selected, |card| card.pr(rem(14.0)))
+                .pt(rem(12.0))
+                .pb(rem(12.0))
+                .accessibility_label(format!("Icon pack {pack}"))
+                .on_click(cx.listener(move |this, _ev, _window, cx| {
+                    this.apply_icon_pack(pack_for_click.clone(), cx);
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap(rem(8.0))
+                        .when_some(uri, |col, uri| {
+                            col.child(
+                                img(SharedString::from(uri))
+                                    .w(sx(48.0))
+                                    .h(sx(48.0)),
+                            )
+                        })
+                        .child(
+                            m3_type(div(), TypeRole::LabelMedium)
+                                .text_color(color(ColorRole::ON_SURFACE))
+                                .child(pack.to_string()),
+                        ),
+                )
+                .into_any_element()
+            };
+            row = row.child(super::dialogs::stagger_in(
+                format!("java-set-icon-pack-enter-{idx}"),
+                (idx as u64) * 45,
+                card,
+            ));
+        }
+        // The packs' own names say what they are; a pack folder the
+        // person drops in appears here after a restart (its icons
+        // resolve through the asset source without one).
+        let hint = if packs.len() > 1 {
+            format!(
+                "{} packs. Your own live in launcher/assets/folaico/ \
+                 (one folder per pack: 96/, 128/, 256/, 512/).",
+                packs.len()
+            )
+        } else {
+            "Your own packs live in launcher/assets/folaico/ — one folder \
+             per pack (96/, 128/, 256/, 512/ with the pack's own PNGs)."
+                .to_string()
+        };
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(rem(10.0))
+            .child(row)
+            .child(
+                m3_type(div(), TypeRole::BodySmall)
+                    .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                    .child(hint),
+            );
+        block_card(
+            "java-set-icon-block",
+            "apps",
+            "Icon",
+            "The launcher's own icon — the splash, the top bar, the shortcuts the OS keeps.",
+            body,
+        )
+    }
+
+    /// Pick the launcher icon pack: save it, point the in-app icon at it,
+    /// and hand the OS's shortcuts the new drawing on a worker.
+    fn apply_icon_pack(&mut self, pack: String, cx: &mut Context<Self>) {
+        self.settings.data.appearance.icon_pack = pack.clone();
+        folamc_ui_kit::assets::set_icon_pack(&pack);
+        self.save_settings_status("Icon saved.", cx);
+        cx.notify();
+        let images: Vec<launcher_core::icons::IconImage> = [96u32, 128, 256, 512]
+            .iter()
+            .filter_map(|size| {
+                folamc_ui_kit::assets::icon_bytes(&pack, *size).map(|bytes| {
+                    launcher_core::icons::IconImage {
+                        size: *size,
+                        bytes,
+                    }
+                })
+            })
+            .collect();
+        std::thread::spawn(move || {
+            if let Err(e) = launcher_core::icons::install_os_icon(&images) {
+                tracing::warn!("the OS icon could not be updated: {e:#}");
+            }
+        });
     }
 
     // ── Section: Launch settings ────────────────────────────────────────────

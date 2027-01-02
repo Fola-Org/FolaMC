@@ -778,6 +778,15 @@ pub struct AppearanceSettings {
     /// That size, in percent (25..=200). Only read while `compact_ui` is on.
     #[serde(default = "default_ui_scale")]
     pub ui_scale: u32,
+    /// The launcher icon pack (`assets/<size>/folaico/<pack>.png`): the
+    /// name of the pack the whole launcher — splash, top bar, the OS's
+    /// own shortcuts — draws its icon from. "1" is the shipped set.
+    #[serde(default = "default_icon_pack")]
+    pub icon_pack: String,
+}
+
+fn default_icon_pack() -> String {
+    "1".to_string()
 }
 
 fn default_ui_scale() -> u32 {
@@ -806,6 +815,7 @@ impl Default for AppearanceSettings {
             compact_ui: false,
             ui_scale: default_ui_scale(),
             background_seed: String::new(),
+            icon_pack: default_icon_pack(),
         }
     }
 }

@@ -566,7 +566,7 @@ function Build-AppImage {
         }
     }
 
-    $icon = Join-Path $Root 'src/lib/ui-kit/src/assets/512/Try2hardx/launcher.png'
+    $icon = Join-Path $Root 'src/lib/ui-kit/src/assets/512/folaico/1.png'
 
     # --- the launcher: folamc.appimage ---
     $appdir = Join-Path $Root 'Build/.appimage/FolaMC.AppDir'

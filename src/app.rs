@@ -33,6 +33,16 @@ pub fn run() -> Result<()> {
             folamc_screens::scale::set_ui_scale(ui_scale);
             theme::init_component_theme(scheme, ui_scale, cx);
 
+            // The launcher icon pack: the selected pack goes in before the
+            // splash asks for the icon, and the folder the person's own
+            // packs live in (the launcher's data folder) is handed to the
+            // asset source so those packs resolve without a rebuild.
+            crate::lib::assets::set_icon_pack(&stored.appearance.icon_pack);
+            let runtime_icons = data::data_dir()
+                .ok()
+                .map(|dir| dir.join("launcher").join("assets").join("folaico"));
+            crate::lib::assets::set_runtime_icons_dir(runtime_icons);
+
             // Discord Rich Presence: apply the persisted switch + application
             // ID, then publish the first screen (RootView keeps it in sync
             // with every later screen change).

@@ -604,7 +604,7 @@ build_appimage() {
             || { note "appimage: could not extract appimagetool — skipped"; return 1; }
     fi
 
-    local icon="src/lib/ui-kit/src/assets/512/Try2hardx/launcher.png"
+    local icon="src/lib/ui-kit/src/assets/512/folaico/1.png"
 
     # --- the launcher: folamc.appimage ---
     local appdir="Build/.appimage/FolaMC.AppDir"
@@ -718,7 +718,7 @@ DESKTOP
 # only exist on macOS; best-effort — a missing icon never fails the
 # release, callers just note the failure.
 macos_make_icns() { # $1 = the .icns file to write
-    local out="$1" icon_src="src/lib/ui-kit/src/assets/512/Try2hardx/launcher.png"
+    local out="$1" icon_src="src/lib/ui-kit/src/assets/512/folaico/1.png"
     [ -f "$icon_src" ] || return 1
     command -v iconutil >/dev/null 2>&1 || return 1
     local iconset="Build/.dmg-icon.iconset" size png
@@ -1458,8 +1458,8 @@ build_android_apk() {
         mkdir -p "$work/res/raw"
         cp "$apk_src"/res/raw/* "$work/res/raw/"
     fi
-    cp "$ROOT/src/lib/ui-kit/src/assets/96/Try2hardx/launcher.png"  "$work/res/mipmap-xhdpi/launcher.png"
-    cp "$ROOT/src/lib/ui-kit/src/assets/256/Try2hardx/launcher.png" "$work/res/mipmap-xxxhdpi/launcher.png"
+    cp "$ROOT/src/lib/ui-kit/src/assets/96/folaico/1.png"  "$work/res/mipmap-xhdpi/launcher.png"
+    cp "$ROOT/src/lib/ui-kit/src/assets/256/folaico/1.png" "$work/res/mipmap-xxxhdpi/launcher.png"
 
     say "==> android apk: aapt2 compile + link (package org.fola.folamc)"
     "$bt/aapt2" compile --dir "$work/res" -o "$work/res.zip" \
