@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en" data-theme="fola-pink" data-mode="system">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Patch notes — FolaMC</title>
+<meta name="description" content="FolaMC patch notes: what changed in v0.1.2 (5) — popups that grow out of what you click, the theme keeping up with quick palette clicks, the update popup and more.">
+<link rel="icon" href="assets/img/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/img/favicon-32.png">
+<link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
+<link rel="stylesheet" href="css/m3-tokens.css">
+<link rel="stylesheet" href="css/themes.css">
+<link rel="stylesheet" href="css/app.css">
+<script src="js/theme.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="container">
+    <div class="row">
+      <a class="site-brand" href="index.html">
+        <img src="assets/img/logo.png" alt="" width="40" height="40">
+        <span class="name">FolaMC</span>
+      </a>
+      <nav class="site-nav" aria-label="Site">
+        <a href="index.html">Home</a>
+        <a href="launcher.html">Launcher</a>
+        <a href="downloads.html">Downloads</a>
+        <a href="patchnotes.html" class="active" aria-current="page">Patch notes</a>
+        <a href="themes.html">Themes</a>
+      </nav>
+    </div>
+  </div>
+</header>
+
+<main class="site-main container" id="main">
+  <article class="article page-in" style="margin:0 auto">
+    <div class="row wrap" style="justify-content:space-between;align-items:flex-start">
+      <div>
+        <h1>What changed</h1>
+        <p style="margin:8px 0 0">This is the <code>patches.md</code> of <strong>v0.1.2 (5)</strong> — the Release channel's current version. In the launcher, the Patch Notes button on a version card downloads exactly this file from the version's release.</p>
+      </div>
+      <span class="chip tonal-strong"><span class="msr">sell</span>Release · r5</span>
+    </div>
+
+    <p class="notecard" style="margin-top:24px">Popups and menus grow out of what was clicked and shrink back into it, the Rust job's Status Menu and Build Status are two windows, the Discover project page is a popup on both engines, and a checker keeps the rule.</p>
+
+    <h2>Popups, menus and the job's windows</h2>
+    <ul>
+      <li><strong>Every travel carries its popup.</strong> The window a popup grows and shrinks through now holds the popup's content on the way and takes the colour of the control it comes from and of the popup it becomes, instead of an empty dark box.</li>
+      <li><strong>The Status Menu and the Build Status are two windows.</strong> Show build grows the Build Status out of its own button as a separate window beside the Status Menu; Continue in background shrinks the menu into the top-bar pill carrying its content.</li>
+      <li><strong>Discover opens a popup on both engines.</strong> A project's page grows out of its Install button and shrinks back into it on Close.</li>
+      <li><strong>Menus grow out of their trigger.</strong> The Play split button's menu, the account menu and the form dropdowns (version, loader, Java, memory and permission pickers) open with a bounce out of their trigger.</li>
+      <li><strong>Edit instance fits its fields.</strong> A wider dialog; the path fields shrink inside the row so the Browse buttons stay in view.</li>
+      <li><strong>The build log goes full screen, and a failed build says so.</strong> A build that fails shows <strong>Build failed</strong> with the compiler's lines, Copy log, Show log and Retry.</li>
+      <li><strong>Reduced motion.</strong> With the system setting on, every popup and menu is simply there and simply gone.</li>
+      <li><strong>The rule is enforced.</strong> <code>Docs/POPUPS.md</code>; the build fails on a popup that slides, a kit modal or a kit menu (<code>scripts/ci/check_popups.py</code>).</li>
+    </ul>
+
+    <h2>Theme</h2>
+    <ul>
+      <li><strong>Quick swatch clicks land on the last colour.</strong> One driver now carries the blend, and a click mid-flight retargets it from the colour on screen.</li>
+      <li><strong>The colour pad applies every point.</strong> A drag builds the palette once per frame instead of once per pointer point.</li>
+      <li><strong>The background shapes take the theme's colours.</strong> The shapes behind Home and Instances are painted from the palette's own roles.</li>
+    </ul>
+
+    <h2>Update menu</h2>
+    <ul>
+      <li><strong>Updates open in a popup</strong> with three pages; every version has a card with its version and track number.</li>
+      <li><strong>Patch Notes and Notice are fixed buttons</strong> in the update popup's action bar, on every page but the download.</li>
+      <li><strong>Patch Notes shows the version you are running</strong> — the release's <code>patches.md</code>, or the copy built into the launcher when it cannot be downloaded.</li>
+      <li><strong>Notice shows the repository's NOTICE file</strong> — the third-party components and their licences.</li>
+    </ul>
+
+    <h2>Logging &amp; command line</h2>
+    <ul>
+      <li><strong>The log is written to a file:</strong> <code>logs/launcher.log</code> in the launcher's folder, and it says what happened — sign-ins, instances created and deleted, games launched.</li>
+      <li><strong><code>FOLAMC_LOG</code></strong> replaces <code>DAYZ_MC_LOG</code>; <code>FOLAMC_HOME</code> replaces the old home variable.</li>
+      <li><strong>Every flag has a short form and a long name:</strong> <kbd>-i</kbd> <kbd>--instance</kbd>, <kbd>-n</kbd> <kbd>--name</kbd> and friends; old names are still accepted.</li>
+    </ul>
+
+    <h2>Where to read the rest</h2>
+    <p>The full file lives in the repo and ships with every release:</p>
+    <div class="row wrap" style="gap:12px">
+      <a class="btn btn-filled" href="https://github.com/Fola-Org/FolaMC/blob/main/patches.md" target="_blank" rel="noopener"><span class="msr">description</span>patches.md in the repo</a>
+      <a class="btn btn-tonal" href="https://github.com/Fola-Org/FolaAssets/releases/download/r5/patches.md" target="_blank" rel="noopener"><span class="msr">download</span>The v0.1.2 release copy</a>
+    </div>
+  </article>
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <div class="cols">
+      <div class="col">
+        <span class="h">Product</span>
+        <a href="launcher.html">The launcher</a>
+        <a href="downloads.html">Downloads</a>
+        <a href="patchnotes.html">Patch notes</a>
+        <a href="themes.html">Themes</a>
+      </div>
+      <div class="col">
+        <span class="h">Project</span>
+        <a href="https://github.com/Fola-Org/FolaMC" target="_blank" rel="noopener">FolaMC repo</a>
+        <a href="https://github.com/Fola-Org/FolaAssets" target="_blank" rel="noopener">FolaAssets (Release)</a>
+        <a href="https://github.com/Fola-Org/FolaAssets-BETA" target="_blank" rel="noopener">FolaAssets-BETA</a>
+      </div>
+      <div class="col">
+        <span class="h">Community</span>
+        <a href="https://discord.gg/VKNT9GPxPr" target="_blank" rel="noopener">Discord</a>
+        <a href="https://github.com/Fola-Org/FolaMC/issues" target="_blank" rel="noopener">Report a bug</a>
+        <a href="https://github.com/Fola-Org/FolaMC/issues" target="_blank" rel="noopener">Request a feature</a>
+      </div>
+    </div>
+    <div class="fine">
+      <span>FolaMC — All Rights Reserved, Fola-Org.</span>
+      <span>Web face in Material 3 · self-hosted fonts and colour engine</span>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

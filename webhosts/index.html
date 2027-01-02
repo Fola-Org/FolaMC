@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en" data-theme="fola-pink" data-mode="system">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FolaMC — a modern Rust and Java Minecraft launcher with Material UI 3</title>
+<meta name="description" content="FolaMC is a modern, Rust and Java Minecraft launcher with Material UI 3: instances, loaders, Modrinth + CurseForge + FTB discovery, skins, accounts and the Horizon Rust engine.">
+<link rel="icon" href="assets/img/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/img/favicon-32.png">
+<link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
+<link rel="stylesheet" href="css/m3-tokens.css">
+<link rel="stylesheet" href="css/themes.css">
+<link rel="stylesheet" href="css/app.css">
+<script src="js/theme.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="container">
+    <div class="row">
+      <a class="site-brand" href="index.html">
+        <img src="assets/img/logo.png" alt="" width="40" height="40">
+        <span class="name">FolaMC</span>
+      </a>
+      <nav class="site-nav" aria-label="Site">
+        <a href="index.html" class="active" aria-current="page">Home</a>
+        <a href="launcher.html">Launcher</a>
+        <a href="downloads.html">Downloads</a>
+        <a href="patchnotes.html">Patch notes</a>
+        <a href="themes.html">Themes</a>
+      </nav>
+    </div>
+  </div>
+</header>
+
+<main class="site-main" id="main">
+  <!-- HERO -->
+  <section class="hero page-in">
+    <div class="shape-art" aria-hidden="true">
+      <span class="msr" style="top:-30px;left:-30px;font-size:220px;color:var(--md-sys-color-primary)">contrast</span>
+      <span class="msr" style="top:20%;right:-40px;font-size:260px;color:var(--md-sys-color-tertiary)">circle</span>
+      <span class="msr" style="bottom:-70px;left:38%;font-size:200px;color:var(--md-sys-color-secondary)">radio_button_unchecked</span>
+    </div>
+    <div class="container" style="position:relative">
+      <span class="chip tonal-strong"><span class="msr">new_releases</span>v0.1.2 (5) is out</span>
+      <h1>One launcher.<br>Two engines. Material&nbsp;3.</h1>
+      <p class="tag">FolaMC is a modern, Rust and Java Minecraft launcher with Material UI 3 — instances and loaders for Java Edition, and Horizon with its mods, shaders and modpacks on the Rust engine.</p>
+      <div class="cta-row">
+        <a class="btn btn-filled btn-lg" href="downloads.html"><span class="msr">download</span>Download FolaMC</a>
+        <a class="btn btn-outlined btn-lg" href="launcher.html"><span class="msr">sports_esports</span>Try it in the browser</a>
+        <a class="btn btn-text btn-lg" href="https://discord.gg/VKNT9GPxPr" target="_blank" rel="noopener"><span class="msr">forum</span>Join the Discord</a>
+      </div>
+    </div>
+  </section>
+
+  <div class="container">
+
+    <!-- FEATURES (the README's three) -->
+    <section class="section">
+      <div class="section-head">
+        <h2>What the launcher does</h2>
+      </div>
+      <div class="feature-grid" data-stagger>
+        <div class="card elevated feature-card">
+          <span class="msr feature-icon">palette</span>
+          <h3 class="card-title">Material UI 3 design</h3>
+          <p class="card-sub">Clean, adaptive and responsive, following Material You — right down to dynamic colour grown from a seed, the launcher's own palette engine.</p>
+          <p class="small muted" style="margin-top:12px"><a href="themes.html" style="color:var(--md-sys-color-primary);text-decoration:none">See the four web themes →</a></p>
+        </div>
+        <div class="card elevated feature-card">
+          <span class="msr feature-icon">sports_esports</span>
+          <h3 class="card-title">Java Edition</h3>
+          <p class="card-sub">Instances, Vanilla / Fabric / NeoForge / Forge / Quilt loaders, Modrinth + CurseForge + FTB discovery, skins and accounts for Minecraft: Java Edition.</p>
+          <p class="small muted" style="margin-top:12px"><a href="launcher.html" style="color:var(--md-sys-color-primary);text-decoration:none">Walk the client in the browser →</a></p>
+        </div>
+        <div class="card elevated feature-card">
+          <span class="msr feature-icon">terminal</span>
+          <h3 class="card-title">Rust Edition</h3>
+          <p class="card-sub">Switch the launcher to Rust/Horizon: it plays Horizon with its mods, shaders and modpacks through <code>horizon-client</code> and <code>horizon-prepare</code>.</p>
+          <p class="small muted" style="margin-top:12px"><a href="launcher.html" style="color:var(--md-sys-color-primary);text-decoration:none">Pick the Rust engine in the demo →</a></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- LATEST RELEASE -->
+    <section class="section">
+      <div class="section-head">
+        <h2>Latest on the Release channel</h2>
+        <a class="see-all" href="downloads.html" style="color:var(--md-sys-color-primary);text-decoration:none">All downloads →</a>
+      </div>
+      <div class="card high">
+        <div class="row wrap" style="justify-content:space-between">
+          <div>
+            <div class="row" style="gap:10px">
+              <h3 style="font:var(--md-typescale-headline-s);margin:0">v0.1.2 (5)</h3>
+              <span class="chip outlined">Release · tag r5</span>
+            </div>
+            <p class="small muted" style="margin:8px 0 0">Popups and menus grow out of what was clicked, the Rust job's Status Menu and Build Status are two windows, the Discover project page is a popup on both engines — and the theme keeps up with quick palette clicks.</p>
+          </div>
+          <div class="row wrap">
+            <a class="btn btn-filled" href="https://github.com/Fola-Org/FolaAssets/releases/download/r5/folamc-windows-universal.zip"><span class="msr">desktop_windows</span>Windows</a>
+            <a class="btn btn-tonal" href="https://github.com/Fola-Org/FolaAssets/releases/download/r5/folamc-linux-universal.zip"><span class="msr">terminal</span>Linux</a>
+            <a class="btn btn-tonal" href="https://github.com/Fola-Org/FolaAssets/releases/download/r5/folamc-mac.dmg"><span class="msr">laptop_mac</span>macOS</a>
+          </div>
+        </div>
+        <div class="row" style="margin-top:16px">
+          <a class="btn btn-text" href="patchnotes.html"><span class="msr">description</span>Patch notes</a>
+          <a class="btn btn-text" href="downloads.html"><span class="msr">open_in_new</span>All platforms</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- THEME TEASER -->
+    <section class="section">
+      <div class="section-head">
+        <h2>Four themes, grown from seeds</h2>
+        <a class="see-all" href="themes.html" style="color:var(--md-sys-color-primary);text-decoration:none">The theme gallery →</a>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="tonal-strip" id="home-strip" style="height:96px"></div>
+          <p class="small muted" style="margin:12px 0 0">Every colour on this site is a Material 3 role generated by the real dynamic colour algorithm — Fola Pink, Midnight Purple, Java Blue and Rust Ember, each in light and dark, switchable in one click.</p>
+        </div>
+        <div class="card outlined">
+          <h3 class="card-title">Dynamic colour, web edition</h3>
+          <p class="card-sub">The launcher grows its palette from your wallpaper's most vivid colour. The web does the same from any picture or hex you give it.</p>
+          <div class="row" style="margin-top:12px">
+            <button class="btn btn-tonal" id="quick-theme-cycle"><span class="msr">palette</span>Next theme</button>
+            <button class="btn btn-text" id="quick-theme-dark"><span class="msr">dark_mode</span>Toggle mode</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <div class="cols">
+      <div class="col">
+        <span class="h">Product</span>
+        <a href="launcher.html">The launcher</a>
+        <a href="downloads.html">Downloads</a>
+        <a href="patchnotes.html">Patch notes</a>
+        <a href="themes.html">Themes</a>
+      </div>
+      <div class="col">
+        <span class="h">Project</span>
+        <a href="https://github.com/Fola-Org/FolaMC" target="_blank" rel="noopener">FolaMC repo</a>
+        <a href="https://github.com/Fola-Org/FolaAssets" target="_blank" rel="noopener">FolaAssets (Release)</a>
+        <a href="https://github.com/Fola-Org/FolaAssets-BETA" target="_blank" rel="noopener">FolaAssets-BETA</a>
+      </div>
+      <div class="col">
+        <span class="h">Community</span>
+        <a href="https://discord.gg/VKNT9GPxPr" target="_blank" rel="noopener">Discord</a>
+        <a href="https://github.com/Fola-Org/FolaMC/issues" target="_blank" rel="noopener">Report a bug</a>
+        <a href="https://github.com/Fola-Org/FolaMC/issues" target="_blank" rel="noopener">Request a feature</a>
+      </div>
+    </div>
+    <div class="fine">
+      <span>FolaMC — All Rights Reserved, Fola-Org.</span>
+      <span>Web face in Material 3 · self-hosted fonts and colour engine</span>
+    </div>
+  </div>
+</footer>
+
+<script src="js/themes-data.js"></script>
+<script>
+(function () {
+  /* tonal strip in the current theme's colours */
+  function drawStrip() {
+    var strip = document.getElementById("home-strip");
+    var t = window.FOLA_THEME.get();
+    var meta = (window.FOLA_THEMES || []).filter(function (x) { return x.id === (t.theme === "dynamic" ? "fola-pink" : t.theme); })[0] || window.FOLA_THEMES[0];
+    var dark = window.FOLA_THEME.isDark();
+    var sw = dark ? meta.swatches.dark : meta.swatches.light;
+    var tones = meta.tonal.primary;
+    strip.innerHTML = "";
+    [90, 80, 60, 40, 30].forEach(function (tone) {
+      var d = document.createElement("div");
+      d.style.background = tones[tone];
+      d.title = "primary tone " + tone;
+      strip.appendChild(d);
+    });
+    var d = document.createElement("div");
+    d.style.background = sw.surface;
+    strip.appendChild(d);
+  }
+  document.addEventListener("DOMContentLoaded", function () {
+    drawStrip();
+    var order = ["fola-pink", "midnight", "java-blue", "rust-ember"];
+    document.getElementById("quick-theme-cycle").addEventListener("click", function () {
+      var cur = window.FOLA_THEME.get().theme;
+      var next = order[(order.indexOf(cur === "dynamic" ? "fola-pink" : cur) + 1) % order.length];
+      window.FOLA_THEME.set({ theme: next });
+      drawStrip();
+    });
+    document.getElementById("quick-theme-dark").addEventListener("click", function () {
+      var s = window.FOLA_THEME.get();
+      window.FOLA_THEME.set({ mode: window.FOLA_THEME.isDark() ? "light" : "dark" });
+      setTimeout(drawStrip, 60);
+    });
+  });
+  document.addEventListener("fola:theme", function () { if (document.getElementById("home-strip")) drawStrip(); });
+})();
+</script>
+</body>
+</html>

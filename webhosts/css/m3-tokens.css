@@ -1,0 +1,157 @@
+/* FolaMC web — Material 3 design tokens.
+   Type / shape / motion / spacing / state layers, per DESIGN.md.
+   Colors live in themes.css (--md-sys-color-* roles). */
+
+/* ---------- Self-hosted fonts ---------- */
+@font-face {
+  font-family: "Roboto Flex";
+  src: url("../assets/fonts/roboto-flex.woff2") format("woff2");
+  font-weight: 300 800;
+  font-stretch: 100%;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Material Symbols Rounded";
+  src: url("../assets/fonts/material-symbols-rounded.woff2") format("woff2");
+  font-weight: 100 700;
+  font-style: normal;
+  font-display: block;
+}
+
+.msr {
+  font-family: "Material Symbols Rounded";
+  font-weight: normal;
+  font-style: normal;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: nowrap;
+  word-wrap: normal;
+  direction: ltr;
+  -webkit-font-smoothing: antialiased;
+  font-variation-settings: "FILL" 0, "wght" 400, "GRAD" 0, "opsz" 24;
+  user-select: none;
+  flex: none;
+}
+.msr.fill { font-variation-settings: "FILL" 1, "wght" 400, "GRAD" 0, "opsz" 24; }
+
+/* ---------- Type scale (M3 Expressive, Roboto Flex opsz+wght) ---------- */
+:root {
+  --md-typescale-font: "Roboto Flex", "Google Sans Text", Roboto, system-ui, sans-serif;
+
+  --md-typescale-display-xl: 700 4rem/4.75rem var(--md-typescale-font);
+  --md-typescale-display-l: 700 3.5rem/4.25rem var(--md-typescale-font);
+  --md-typescale-display-m: 600 2.75rem/3.5rem var(--md-typescale-font);
+  --md-typescale-display-s: 600 2.25rem/2.75rem var(--md-typescale-font);
+  --md-typescale-headline-l: 500 2rem/2.5rem var(--md-typescale-font);
+  --md-typescale-headline-m: 500 1.75rem/2.25rem var(--md-typescale-font);
+  --md-typescale-headline-s: 500 1.5rem/2rem var(--md-typescale-font);
+  --md-typescale-title-l: 500 1.375rem/1.75rem var(--md-typescale-font);
+  --md-typescale-title-m: 500 1rem/1.5rem var(--md-typescale-font);
+  --md-typescale-title-s: 500 0.875rem/1.25rem var(--md-typescale-font);
+  --md-typescale-body-l: 400 1rem/1.5rem var(--md-typescale-font);
+  --md-typescale-body-m: 400 0.875rem/1.25rem var(--md-typescale-font);
+  --md-typescale-body-s: 400 0.75rem/1rem var(--md-typescale-font);
+  --md-typescale-label-l: 500 0.875rem/1.25rem var(--md-typescale-font);
+  --md-typescale-label-m: 500 0.75rem/1rem var(--md-typescale-font);
+  --md-typescale-label-s: 500 0.6875rem/1rem var(--md-typescale-font);
+}
+
+/* ---------- Shape (the launcher's own radius tokens) ---------- */
+:root {
+  --md-shape-chip: 8px;    /* small controls, chips, badges */
+  --md-shape-row: 14px;    /* list rows and tiles */
+  --md-shape-list: 16px;   /* M3 list-item containers */
+  --md-shape-card: 20px;   /* block cards */
+  --md-shape-dialog: 28px; /* dialogs */
+  --md-shape-full: 999px;  /* pills, FAB */
+}
+
+/* ---------- Motion (home.xml expressive tokens) ---------- */
+:root {
+  --md-motion-fast-spatial: 350ms cubic-bezier(0.42, 1.67, 0.21, 0.90);
+  --md-motion-default-spatial: 500ms cubic-bezier(0.38, 1.21, 0.22, 1.00);
+  --md-motion-slow-spatial: 650ms cubic-bezier(0.39, 1.29, 0.35, 0.98);
+  --md-motion-fast-effects: 150ms cubic-bezier(0.31, 0.94, 0.34, 1.00);
+  --md-motion-spring: cubic-bezier(0.42, 1.67, 0.21, 0.90);
+}
+
+/* ---------- Spacing (the launcher's grid) ---------- */
+:root {
+  --md-spc-1: 4px;   /* intra-component gaps */
+  --md-spc-2: 8px;   /* tightly related items */
+  --md-spc-3: 12px;  /* between rows */
+  --md-spc-4: 16px;  /* between blocks */
+  --md-spc-5: 18px;  /* standard block padding */
+  --md-spc-6: 24px;  /* pane gutters */
+}
+
+/* ---------- State layers (M3) ---------- */
+:root {
+  --md-state-hover: 8%;
+  --md-state-focus: 10%;
+  --md-state-press: 10%;
+}
+
+/* ---------- Base ---------- */
+* { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  font: var(--md-typescale-body-l);
+  color: var(--md-sys-color-on-surface);
+  background: var(--md-sys-color-surface);
+  font-optical-sizing: auto;
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection { background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); }
+
+:focus-visible {
+  outline: 3px solid var(--md-sys-color-secondary);
+  outline-offset: 2px;
+  border-radius: var(--md-shape-chip);
+}
+
+/* Scrollbars — thin, tonal */
+* { scrollbar-width: thin; scrollbar-color: var(--md-sys-color-outline-variant) transparent; }
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-thumb { background: var(--md-sys-color-outline-variant); border-radius: var(--md-shape-full); border: 3px solid transparent; background-clip: content-box; }
+*::-webkit-scrollbar-track { background: transparent; }
+
+/* ---------- Motion preferences ---------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ---------- Page enter (M3 fade-through in) ---------- */
+@keyframes fola-page-in {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+.page-in { animation: fola-page-in var(--md-motion-default-spatial) both; }
+
+/* Staggered children: [data-stagger] > * */
+@keyframes fola-child-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+[data-stagger] > * { animation: fola-child-in var(--md-motion-fast-spatial) both; }
+[data-stagger] > *:nth-child(1) { animation-delay: 0ms; }
+[data-stagger] > *:nth-child(2) { animation-delay: 40ms; }
+[data-stagger] > *:nth-child(3) { animation-delay: 80ms; }
+[data-stagger] > *:nth-child(4) { animation-delay: 120ms; }
+[data-stagger] > *:nth-child(5) { animation-delay: 160ms; }
+[data-stagger] > *:nth-child(6) { animation-delay: 200ms; }
+[data-stagger] > *:nth-child(7) { animation-delay: 240ms; }
+[data-stagger] > *:nth-child(8) { animation-delay: 280ms; }
+[data-stagger] > *:nth-child(n+9) { animation-delay: 320ms; }

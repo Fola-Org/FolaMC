@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="en" data-theme="fola-pink" data-mode="system">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Launcher — FolaMC</title>
+<meta name="description" content="The FolaMC launcher experience on the web: sign in, pick an engine (Java or Rust/Horizon), and browse Home, Instances, Discover, Skins, Gallery and Servers — in Material 3.">
+<link rel="icon" href="assets/img/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/img/favicon-32.png">
+<link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
+<link rel="stylesheet" href="css/m3-tokens.css">
+<link rel="stylesheet" href="css/themes.css">
+<link rel="stylesheet" href="css/app.css">
+<script src="js/theme.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<div class="stage">
+  <div class="shell-frame" id="shell-frame" data-screen="login">
+
+    <!-- ═══════════ LOGIN ═══════════ -->
+    <section class="screen login-screen active" id="screen-login" aria-label="Sign in">
+      <div class="login-card page-in">
+        <img class="logo" src="assets/img/logo.png" alt="FolaMC" width="96" height="96">
+        <h1 class="hello">Welcome back</h1>
+        <p class="brand-sub">FolaMC — a modern, Rust and Java Minecraft launcher with Material UI 3.</p>
+        <button class="btn-ms" id="btn-ms-signin">
+          <svg viewBox="0 0 23 23" aria-hidden="true"><path fill="#f25022" d="M1 1h10v10H1z"/><path fill="#7fba00" d="M12 1h10v10H12z"/><path fill="#00a4ef" d="M1 12h10v10H1z"/><path fill="#ffb900" d="M12 12h10v10H12z"/></svg>
+          Sign in with Microsoft
+        </button>
+        <form class="field" id="offline-form" style="margin-top:8px">
+          <label for="offline-name">Offline player name</label>
+          <div class="input-wrap">
+            <span class="msr lead">person</span>
+            <input id="offline-name" autocomplete="off" spellcheck="false" placeholder="Steve" maxlength="16">
+          </div>
+          <span class="support">Ely.by and offline accounts are supported in the launcher too.</span>
+        </form>
+        <div class="row" style="justify-content:space-between">
+          <button class="btn btn-text" id="btn-login-skip">Not now</button>
+          <button class="btn btn-filled" id="btn-login-offline">Continue offline</button>
+        </div>
+        <p class="small muted" style="margin:8px 0 0">Web demo — no accounts are stored or verified here.</p>
+      </div>
+    </section>
+
+    <!-- ═══════════ MODE SELECT ═══════════ -->
+    <section class="screen mode-screen" id="screen-mode" aria-label="Select mode">
+      <div style="display:flex;flex-direction:column;gap:24px;align-items:center" class="page-in">
+        <h1 style="font:var(--md-typescale-headline-m);margin:0">Select mode</h1>
+        <p class="muted small" style="margin:0">One launcher, two engines — you can move between them any time.</p>
+        <div class="mode-cards">
+          <button class="engine-card java" data-engine="java">
+            <div class="disc"><span class="msr">sports_esports</span></div>
+            <h3>Java</h3>
+            <p>Instances, loaders, Modrinth + CurseForge + FTB discovery, skins and accounts for Minecraft: Java Edition.</p>
+            <span class="chip">Choose Java</span>
+          </button>
+          <button class="engine-card rust" data-engine="rust">
+            <div class="disc"><span class="msr">terminal</span></div>
+            <h3>Rust</h3>
+            <p>Plays Horizon — its mods, shaders and modpacks — through <code>horizon-client</code> and <code>horizon-prepare</code>.</p>
+            <span class="chip">Choose Rust</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══════════ THE CLIENT ═══════════ -->
+    <section class="screen" id="screen-client" aria-label="FolaMC client">
+      <!-- nav rail -->
+      <nav class="nav-rail" aria-label="Launcher">
+        <button class="fab fab-rail" id="fab-create" title="Create instance (N)"><span class="msr">add</span></button>
+        <div class="rail-items">
+          <button class="nav-item active" data-tab="home" title="Home"><span class="msr">home</span>Home</button>
+          <button class="nav-item" data-tab="instances" title="Instances"><span class="msr">folder</span>Instances</button>
+          <button class="nav-item" data-tab="discover" title="Discover"><span class="msr">explore</span>Discover</button>
+          <button class="nav-item" data-tab="skins" title="Skins"><span class="msr">checkroom</span>Skins</button>
+          <button class="nav-item" data-tab="gallery" title="Gallery"><span class="msr">photo_library</span>Gallery</button>
+          <button class="nav-item" data-tab="servers" title="Servers"><span class="msr">dns</span>Servers</button>
+        </div>
+      </nav>
+
+      <div class="screen-area">
+        <!-- top app bar -->
+        <header class="top-app-bar">
+          <div class="app-bar-title">
+            <img src="assets/img/logo.png" alt="" width="32" height="32">
+            <span class="title">FolaMC</span>
+            <span class="chip tonal-strong" id="engine-chip">Java</span>
+            <span class="small muted">v0.1.2 (5)</span>
+          </div>
+          <div class="app-bar-actions">
+            <span class="chip" id="account-pill">Not signed in</span>
+            <button class="btn btn-tonal" id="btn-move-engine" style="min-height:40px"><span class="msr">swap_horiz</span><span>Move to Rust</span></button>
+            <button class="icon-btn" id="btn-settings" title="Settings" aria-label="Settings"><span class="msr">settings</span></button>
+            <button class="icon-btn" id="btn-exit" title="Exit to login" aria-label="Exit"><span class="msr">logout</span></button>
+          </div>
+        </header>
+
+        <div class="screen-area" style="position:relative;flex:1;min-height:0">
+          <!-- HOME -->
+          <div class="tab-panel screen active" id="panel-home" style="position:absolute;inset:0">
+            <div class="screen-scroll">
+              <div class="shape-layer" aria-hidden="true">
+                <span class="msr" style="top:4%;left:2%;font-size:150px;color:var(--md-sys-color-primary)">radio_button_unchecked</span>
+                <span class="msr" style="top:14%;right:6%;font-size:110px;color:var(--md-sys-color-secondary)">contrast</span>
+                <span class="msr" style="bottom:8%;left:34%;font-size:130px;color:var(--md-sys-color-tertiary)">circle</span>
+              </div>
+              <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;position:relative">
+                <div>
+                  <h1 style="font:var(--md-typescale-headline-m);margin:0 0 4px">Hi <span id="home-who">there</span></h1>
+                  <p class="muted small" style="margin:0">Pick up where you left off — Java JDK detected, Discord presence on.</p>
+                </div>
+                <div class="row">
+                  <button class="btn btn-tonal" id="home-create"><span class="msr">add</span>Create</button>
+                  <button class="btn btn-text" id="home-settings"><span class="msr">settings</span>Settings</button>
+                </div>
+              </div>
+
+              <div class="card" style="display:flex;gap:16px;align-items:center;position:relative">
+                <span class="msr fill" style="color:var(--md-sys-color-primary);font-size:28px">verified</span>
+                <div class="grow">
+                  <div style="font:var(--md-typescale-title-s)">Java 21 is ready</div>
+                  <p class="small muted" style="margin:2px 0 0">The background JDK probe found a suitable runtime. Memory 4096 MB.</p>
+                </div>
+                <span class="chip">JDK 21</span>
+              </div>
+
+              <div style="position:relative">
+                <div class="row" style="justify-content:space-between">
+                  <h2 style="font:var(--md-typescale-title-m);margin:0">Your instances</h2>
+                  <span class="small muted">newest first</span>
+                </div>
+                <div class="instance-grid" id="home-instances" data-stagger></div>
+              </div>
+
+              <div style="position:relative">
+                <h2 style="font:var(--md-typescale-title-m);margin:0 0 12px">News</h2>
+                <div id="home-news" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- INSTANCES -->
+          <div class="tab-panel screen" id="panel-instances" style="position:absolute;inset:0">
+            <div class="screen-scroll">
+              <div class="shape-layer" aria-hidden="true">
+                <span class="msr" style="top:6%;right:3%;font-size:160px;color:var(--md-sys-color-tertiary)">circle</span>
+              </div>
+              <div class="row" style="justify-content:space-between;position:relative">
+                <h1 style="font:var(--md-typescale-headline-s);margin:0">Instances</h1>
+                <button class="btn btn-tonal" id="btn-import" onclick="snackbar&&0"><span class="msr">download</span>Import</button>
+              </div>
+              <div id="instances-grid" style="position:relative"></div>
+            </div>
+          </div>
+
+          <!-- DISCOVER -->
+          <div class="tab-panel screen" id="panel-discover" style="position:absolute;inset:0">
+            <div class="screen-scroll">
+              <h1 style="font:var(--md-typescale-headline-s);margin:0">Discover</h1>
+              <div class="discover-toolbar">
+                <div class="segmented d-source" role="group" aria-label="Source">
+                  <button aria-pressed="true">Modrinth</button>
+                  <button>CurseForge</button>
+                  <button>FTB</button>
+                  <button>All</button>
+                </div>
+                <label class="field outlined" style="flex:1;min-width:220px">
+                  <span class="input-wrap"><span class="msr lead">search</span><input id="d-search" placeholder="Search projects" autocomplete="off"></span>
+                </label>
+                <div class="row">
+                  <div class="field" style="min-width:160px">
+                    <label for="d-sort" class="sr-only">Sort by</label>
+                    <div class="input-wrap"><span class="msr lead">sort</span><select id="d-sort">
+                      <option>Relevance</option><option selected>Downloads</option><option>Follows</option><option>Newest</option><option>Updated</option>
+                    </select></div>
+                  </div>
+                  <button class="icon-btn" title="Grid view"><span class="msr">grid_view</span></button>
+                  <button class="icon-btn" title="List view"><span class="msr">view_list</span></button>
+                </div>
+              </div>
+              <div class="tabs" role="tablist">
+                <button class="d-tab tab" aria-selected="true">Modpacks</button>
+                <button class="d-tab tab" aria-selected="false">Mods</button>
+                <button class="d-tab tab" aria-selected="false">Resource Packs</button>
+                <button class="d-tab tab" aria-selected="false">Data Packs</button>
+                <button class="d-tab tab" aria-selected="false">Shaders</button>
+              </div>
+              <div class="row" style="justify-content:space-between">
+                <span class="small muted" id="discover-count"></span>
+              </div>
+              <div class="discover-grid" id="discover-grid"></div>
+            </div>
+          </div>
+
+          <!-- SKINS -->
+          <div class="tab-panel screen" id="panel-skins" style="position:absolute;inset:0">
+            <div class="screen-scroll">
+              <h1 style="font:var(--md-typescale-headline-s);margin:0">Skins</h1>
+              <div class="skins-layout">
+                <div>
+                  <div class="skin-viewer">
+                    <div class="skin-fig" id="skin-fig"></div>
+                  </div>
+                  <div class="row" style="justify-content:space-between;margin-top:12px">
+                    <div>
+                      <div style="font:var(--md-typescale-title-s)" id="skin-name">Fola Pink</div>
+                      <div class="small muted" id="skin-note"></div>
+                    </div>
+                    <button class="btn btn-tonal" id="btn-change-skin"><span class="msr">checkroom</span>Change skin</button>
+                  </div>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:16px">
+                  <div class="card">
+                    <div class="card-title">Saved skins</div>
+                    <p class="card-sub">Signed-in accounts change their skin through Microsoft or Ely.by; everyone else keeps a local wardrobe.</p>
+                    <div class="skin-grid" id="skin-grid" style="margin-top:12px"></div>
+                  </div>
+                  <div class="card">
+                    <div class="card-title">Capes</div>
+                    <p class="card-sub">Migrator, Mojang Studio and Fola community cape — the Fola cape follows the theme you pick on the Themes page.</p>
+                    <div class="row" style="margin-top:12px;gap:8px">
+                      <span class="chip outlined">Migrator</span><span class="chip outlined">15th Anniversary</span><span class="chip tonal-strong">Fola</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- GALLERY -->
+          <div class="tab-panel screen" id="panel-gallery" style="position:absolute;inset:0">
+            <div class="screen-scroll">
+              <h1 style="font:var(--md-typescale-headline-s);margin:0">Gallery</h1>
+              <p class="small muted" style="margin:0">Screenshots the launcher collects from your worlds — click to view.</p>
+              <div class="shot-grid" id="shot-grid" data-stagger></div>
+            </div>
+          </div>
+
+          <!-- SERVERS -->
+          <div class="tab-panel screen" id="panel-servers" style="position:absolute;inset:0">
+            <div class="screen-scroll">
+              <div class="row" style="justify-content:space-between">
+                <h1 style="font:var(--md-typescale-headline-s);margin:0">Servers</h1>
+                <button class="btn btn-tonal" id="btn-add-server"><span class="msr">add</span>Add server</button>
+              </div>
+              <div class="m3-list" id="server-list"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- scrim + dialogs -->
+  <div class="scrim" id="scrim"></div>
+
+  <div class="dialog" id="create-dialog" role="dialog" aria-modal="true" aria-labelledby="cd-title">
+    <h2 id="cd-title">Create instance</h2>
+    <form class="dialog-body" id="create-form">
+      <div class="field">
+        <label for="ci-name">Name</label>
+        <div class="input-wrap"><input id="ci-name" autocomplete="off" maxlength="32" placeholder="My instance"></div>
+      </div>
+      <div class="grid-2">
+        <div class="field">
+          <label for="ci-version">Version</label>
+          <div class="input-wrap"><select id="ci-version"></select></div>
+        </div>
+        <div class="field">
+          <label for="ci-loader">Loader</label>
+          <div class="input-wrap"><select id="ci-loader"></select></div>
+        </div>
+      </div>
+      <div>
+        <label for="ci-memory" style="font:var(--md-typescale-label-l);color:var(--md-sys-color-on-surface-variant)">Memory</label>
+        <div class="m3-slider" style="margin-top:8px">
+          <input type="range" id="ci-memory" min="1024" max="16384" step="512" value="4096">
+          <span class="value" id="ci-memory-value">4096 MB</span>
+        </div>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-text" data-close>Cancel</button>
+        <button type="submit" class="btn btn-filled">Create instance</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="dialog" id="server-dialog" role="dialog" aria-modal="true" aria-labelledby="sd-title">
+    <h2 id="sd-title">Add server</h2>
+    <form class="dialog-body" id="server-form">
+      <div class="field">
+        <label for="sf-name">Name</label>
+        <div class="input-wrap"><input name="name" id="sf-name" autocomplete="off" placeholder="Fola Hub"></div>
+      </div>
+      <div class="grid-2">
+        <div class="field">
+          <label for="sf-address">Address</label>
+          <div class="input-wrap"><input name="address" id="sf-address" autocomplete="off" placeholder="0.0.0.0"></div>
+        </div>
+        <div class="field">
+          <label for="sf-version">Version</label>
+          <div class="input-wrap"><input name="version" id="sf-version" autocomplete="off" placeholder="1.21.4 Paper"></div>
+        </div>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-text" data-close>Cancel</button>
+        <button type="submit" class="btn btn-filled">Add</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="dialog" id="console-dialog" role="dialog" aria-modal="true" aria-labelledby="console-title">
+    <h2 id="console-title">Console</h2>
+    <div class="console" id="console-body"></div>
+    <div class="dialog-actions">
+      <button class="btn btn-text" id="console-copy"><span class="msr">content_copy</span>Copy</button>
+      <button class="btn btn-filled" data-close>Close</button>
+    </div>
+  </div>
+
+  <div class="dialog" id="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="set-title">
+    <h2 id="set-title">Settings</h2>
+    <div class="dialog-body">
+      <div>
+        <div style="font:var(--md-typescale-title-m)">Appearance</div>
+        <p class="small muted" style="margin:4px 0 12px">Palette, mode and contrast. Applied the moment you change them.</p>
+        <div class="swatch-row" id="settings-themes" role="group" aria-label="Theme">
+          <button class="chip assist theme-chip" data-theme="fola-pink" aria-pressed="true">Fola Pink</button>
+          <button class="chip assist theme-chip" data-theme="midnight" aria-pressed="false">Midnight</button>
+          <button class="chip assist theme-chip" data-theme="java-blue" aria-pressed="false">Java Blue</button>
+          <button class="chip assist theme-chip" data-theme="rust-ember" aria-pressed="false">Rust Ember</button>
+          <button class="chip assist theme-chip" data-theme="dynamic" aria-pressed="false">Dynamic</button>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <div class="segmented" id="settings-mode" role="group" aria-label="Mode">
+            <button data-mode="light" aria-pressed="false"><span class="msr">light_mode</span>Light</button>
+            <button data-mode="system" aria-pressed="true">System</button>
+            <button data-mode="dark" aria-pressed="false"><span class="msr">dark_mode</span>Dark</button>
+          </div>
+          <div class="row" style="gap:12px">
+            <span class="small muted" id="sc-contrast-value">Standard</span>
+            <input type="range" id="settings-contrast" min="-1" max="1" step="1" value="0" style="width:120px" aria-label="Contrast">
+          </div>
+        </div>
+      </div>
+      <div>
+        <div style="font:var(--md-typescale-title-m)">Java</div>
+        <p class="small muted" style="margin:4px 0 12px">Runtime and memory the instances use.</p>
+        <div class="field" style="margin-bottom:12px">
+          <label for="java-path">Java executable</label>
+          <div class="input-wrap"><span class="msr lead">terminal</span><input id="java-path" autocomplete="off"></div>
+        </div>
+        <div class="m3-slider">
+          <input type="range" id="settings-memory" min="1024" max="16384" step="512" value="4096" aria-label="Memory">
+          <span class="value" id="sm-value">4096 MB</span>
+        </div>
+      </div>
+      <div>
+        <div style="font:var(--md-typescale-title-m)">Updates</div>
+        <div class="list-row" style="display:flex;background:transparent;padding-left:0;padding-right:0">
+          <div class="grow">
+            <div class="headline">Get Beta Release</div>
+            <div class="support">Beta installs read FolaAssets-BETA; Release installs read FolaAssets until you flip this on.</div>
+          </div>
+          <label class="m3-switch"><input type="checkbox" id="beta-switch"><span class="track"><span class="thumb"><span class="msr" aria-hidden="true">check</span></span></span></label>
+        </div>
+        <div class="row" style="gap:8px">
+          <button class="btn btn-tonal" id="btn-patchnotes"><span class="msr">description</span>Patch Notes</button>
+          <button class="btn btn-text" id="btn-notice">Notice</button>
+        </div>
+      </div>
+      <div>
+        <div style="font:var(--md-typescale-title-m)">Discord</div>
+        <div class="list-row" style="display:flex;background:transparent;padding-left:0;padding-right:0">
+          <div class="grow">
+            <div class="headline">Rich presence</div>
+            <div class="support">Show what you're playing in Discord, like the launcher does.</div>
+          </div>
+          <label class="m3-switch"><input type="checkbox" id="rpc-switch" checked><span class="track"><span class="thumb"><span class="msr" aria-hidden="true">check</span></span></span></label>
+        </div>
+        <div class="row" style="gap:8px">
+          <button class="btn btn-text" id="btn-switch-account"><span class="msr">manage_accounts</span>Switch account</button>
+        </div>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn btn-filled" data-close>Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- project popup (grows from its Install button) -->
+  <div class="popover" id="project-popover" role="dialog" aria-modal="true" aria-labelledby="pp-title">
+    <div class="row" style="justify-content:space-between">
+      <h3 id="pp-title" style="font:var(--md-typescale-title-m);margin:0"></h3>
+      <button class="icon-btn" id="pp-close" aria-label="Close"><span class="msr">close</span></button>
+    </div>
+    <p class="small muted" id="pp-sub" style="margin:0"></p>
+    <p class="small" id="pp-desc" style="margin:0"></p>
+    <div class="row" style="justify-content:flex-end">
+      <button class="btn btn-tonal" id="pp-open">Open page</button>
+      <button class="btn btn-filled" id="pp-install"><span class="msr">download</span>Install</button>
+    </div>
+  </div>
+  <div class="scrim" id="scrim-popover"></div>
+
+  <!-- lightbox -->
+  <div class="lightbox" id="lightbox">
+    <button class="icon-btn" aria-label="Close"><span class="msr">close</span></button>
+    <figure style="margin:0;display:flex;flex-direction:column;gap:12px;align-items:center">
+      <img src="assets/img/gallery/overworld.png" alt="">
+      <figcaption class="cap" style="color:#fff;font:var(--md-typescale-body-m)"></figcaption>
+    </figure>
+  </div>
+
+  <div class="snackbar" id="snackbar" role="status" aria-live="polite"></div>
+</div>
+
+<script src="js/data.js"></script>
+<script src="js/mcu.bundle.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

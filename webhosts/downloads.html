@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en" data-theme="fola-pink" data-mode="system">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Downloads — FolaMC</title>
+<meta name="description" content="Download FolaMC: the Release channel on FolaAssets and the Beta channel on FolaAssets-BETA, with per-platform artifacts for Windows, Linux, macOS and Android.">
+<link rel="icon" href="assets/img/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/img/favicon-32.png">
+<link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
+<link rel="stylesheet" href="css/m3-tokens.css">
+<link rel="stylesheet" href="css/themes.css">
+<link rel="stylesheet" href="css/app.css">
+<script src="js/theme.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="container">
+    <div class="row">
+      <a class="site-brand" href="index.html">
+        <img src="assets/img/logo.png" alt="" width="40" height="40">
+        <span class="name">FolaMC</span>
+      </a>
+      <nav class="site-nav" aria-label="Site">
+        <a href="index.html">Home</a>
+        <a href="launcher.html">Launcher</a>
+        <a href="downloads.html" class="active" aria-current="page">Downloads</a>
+        <a href="patchnotes.html">Patch notes</a>
+        <a href="themes.html">Themes</a>
+      </nav>
+    </div>
+  </div>
+</header>
+
+<main class="site-main container" id="main">
+  <section class="section page-in" style="margin-top:0">
+    <h1 style="font:var(--md-typescale-display-s);margin:0">Downloads</h1>
+    <p class="muted" style="margin:8px 0 0;max-width:720px">The repo is the channel. A Release install reads <strong>FolaAssets</strong>' release page; a Beta install reads <strong>FolaAssets-BETA</strong>. Tags are the ids — <code>r5</code> means release id 5, <code>b9</code> means beta id 9 — and a higher id than your build's <code>VERID</code> is an update.</p>
+  </section>
+
+  <section class="section">
+    <div class="channel-grid">
+      <!-- RELEASE -->
+      <div class="card elevated channel-card page-in">
+        <div class="channel-head">
+          <span class="msr" style="color:var(--md-sys-color-primary)">verified</span>
+          <div class="grow">
+            <h2 style="font:var(--md-typescale-headline-s);margin:0">Release</h2>
+            <p class="small muted" style="margin:4px 0 0">The stable line, from <a href="https://github.com/Fola-Org/FolaAssets/releases" target="_blank" rel="noopener" style="color:inherit">FolaAssets releases</a>.</p>
+          </div>
+          <span class="chip tonal-strong">v0.1.2 (5)</span>
+        </div>
+        <div class="m3-list" id="release-list"></div>
+        <a class="btn btn-tonal btn-block" href="https://github.com/Fola-Org/FolaAssets/releases" target="_blank" rel="noopener"><span class="msr">open_in_new</span>All releases</a>
+      </div>
+
+      <!-- BETA -->
+      <div class="card outlined channel-card page-in">
+        <div class="channel-head">
+          <span class="msr" style="color:var(--md-sys-color-tertiary)">new_releases</span>
+          <div class="grow">
+            <h2 style="font:var(--md-typescale-headline-s);margin:0">Beta</h2>
+            <p class="small muted" style="margin:4px 0 0">From <a href="https://github.com/Fola-Org/FolaAssets-BETA/releases" target="_blank" rel="noopener" style="color:inherit">FolaAssets-BETA releases</a> — full releases only, never pre-releases.</p>
+          </div>
+          <span class="chip outlined">v0.1.2 Beta 6 (9)</span>
+        </div>
+        <div class="m3-list" id="beta-list"></div>
+        <a class="btn btn-text btn-block" href="https://github.com/Fola-Org/FolaAssets-BETA/releases" target="_blank" rel="noopener"><span class="msr">open_in_new</span>All betas</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><h2>How the channels work</h2></div>
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-title">One repo, one release page</div>
+        <p class="card-sub">FolaMC reads exactly one release page, chosen by the channel it runs on. A Release build reads FolaAssets and can never see a Beta; a Beta build reads FolaAssets-BETA whatever the switch says.</p>
+        <p class="card-sub">A Release build joins Beta by flipping the launcher's <strong>Get Beta Release</strong> switch on — or by choosing Beta in the installer wizard.</p>
+      </div>
+      <div class="card">
+        <div class="card-title">Every version is named by its release</div>
+        <p class="card-sub">The launcher shows a release's <em>name</em> as its version, with the track in parentheses — <code>v0.1.2 (5)</code>, <code>v0.1.2 Beta 6 (9)</code>. The Build workflow's dispatch form composes the string from four fields: Version, VersionID, Channel and Channel label.</p>
+        <p class="card-sub">Each release carries a <code>patches.md</code> — that's what the <strong>Patch Notes</strong> button shows.</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <div class="cols">
+      <div class="col">
+        <span class="h">Product</span>
+        <a href="launcher.html">The launcher</a>
+        <a href="downloads.html">Downloads</a>
+        <a href="patchnotes.html">Patch notes</a>
+        <a href="themes.html">Themes</a>
+      </div>
+      <div class="col">
+        <span class="h">Project</span>
+        <a href="https://github.com/Fola-Org/FolaMC" target="_blank" rel="noopener">FolaMC repo</a>
+        <a href="https://github.com/Fola-Org/FolaAssets" target="_blank" rel="noopener">FolaAssets (Release)</a>
+        <a href="https://github.com/Fola-Org/FolaAssets-BETA" target="_blank" rel="noopener">FolaAssets-BETA</a>
+      </div>
+      <div class="col">
+        <span class="h">Community</span>
+        <a href="https://discord.gg/VKNT9GPxPr" target="_blank" rel="noopener">Discord</a>
+        <a href="https://github.com/Fola-Org/FolaMC/issues" target="_blank" rel="noopener">Report a bug</a>
+        <a href="https://github.com/Fola-Org/FolaMC/issues" target="_blank" rel="noopener">Request a feature</a>
+      </div>
+    </div>
+    <div class="fine">
+      <span>FolaMC — All Rights Reserved, Fola-Org.</span>
+      <span>Web face in Material 3 · self-hosted fonts and colour engine</span>
+    </div>
+  </div>
+</footer>
+
+<script src="js/data.js"></script>
+<script src="js/themes-data.js"></script>
+<script>
+(function () {
+  var D = window.FOLA_DATA;
+  var rel = D.CHANNELS.release, beta = D.CHANNELS.beta;
+  function rows(elId, ch) {
+    var list = document.getElementById(elId);
+    ch.assets.forEach(function (a) {
+      var row = document.createElement("a");
+      row.className = "platform-row";
+      row.href = "https://github.com/" + ch.repo + "/releases/download/" + ch.tag + "/" + a.file;
+      row.innerHTML = '<span class="msr">' + a.icon + '</span>' +
+        '<div class="grow"><div class="name">' + a.platform + ' · ' + a.arch + '</div>' +
+        '<div class="size">' + a.file + " — " + a.size + '</div></div>' +
+        '<span class="msr" style="color:var(--md-sys-color-primary)">download</span>';
+      list.appendChild(row);
+    });
+  }
+  document.addEventListener("DOMContentLoaded", function () {
+    rows("release-list", rel);
+    rows("beta-list", beta);
+  });
+})();
+</script>
+</body>
+</html>

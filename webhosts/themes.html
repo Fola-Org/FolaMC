@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="en" data-theme="fola-pink" data-mode="system">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Themes — FolaMC</title>
+<meta name="description" content="The four FolaMC web themes — Fola Pink, Midnight Purple, Java Blue and Rust Ember — full Material 3 colour schemes in light and dark, plus a dynamic seed playground.">
+<link rel="icon" href="assets/img/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/img/favicon-32.png">
+<link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
+<link rel="stylesheet" href="css/m3-tokens.css">
+<link rel="stylesheet" href="css/themes.css">
+<link rel="stylesheet" href="css/app.css">
+<script src="js/theme.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="container">
+    <div class="row">
+      <a class="site-brand" href="index.html">
+        <img src="assets/img/logo.png" alt="" width="40" height="40">
+        <span class="name">FolaMC</span>
+      </a>
+      <nav class="site-nav" aria-label="Site">
+        <a href="index.html">Home</a>
+        <a href="launcher.html">Launcher</a>
+        <a href="downloads.html">Downloads</a>
+        <a href="patchnotes.html">Patch notes</a>
+        <a href="themes.html" class="active" aria-current="page">Themes</a>
+      </nav>
+    </div>
+  </div>
+</header>
+
+<main class="site-main container" id="main">
+  <section class="section page-in" style="margin-top:0">
+    <h1 style="font:var(--md-typescale-display-s);margin:0 0 8px">Themes</h1>
+    <p style="color:var(--md-sys-color-on-surface-variant);max-width:760px;margin:0">Every colour on this site is a Material 3 role, and every theme is a full scheme — light and dark — grown from one seed by the same dynamic colour algorithm the launcher uses. Click a theme to wear it; the whole page is the preview.</p>
+    <div class="row wrap" style="margin-top:20px;gap:12px">
+      <div class="segmented" id="mode-switch" role="group" aria-label="Mode">
+        <button data-mode="light" aria-pressed="false"><span class="msr">light_mode</span>Light</button>
+        <button data-mode="system" aria-pressed="true">System</button>
+        <button data-mode="dark" aria-pressed="false"><span class="msr">dark_mode</span>Dark</button>
+      </div>
+      <div class="row" style="gap:12px">
+        <span class="small muted" id="contrast-label">Contrast: Standard</span>
+        <input type="range" id="contrast" min="-1" max="1" step="1" value="0" style="width:140px" aria-label="Contrast">
+      </div>
+    </div>
+  </section>
+
+  <section class="section" style="margin-top:32px">
+    <div class="section-head"><h2>The four seeds</h2><span class="small muted">each is something in FolaMC</span></div>
+    <div class="theme-grid" id="theme-grid"></div>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><h2>Dynamic — your own seed</h2></div>
+    <div class="card high">
+      <div class="seed-picker">
+        <div>
+          <p class="card-sub" style="margin:0 0 12px">The launcher grows its palette from the desktop wallpaper's most vivid colour. The web does it from any seed you give it — a hex, a hue pad, or a picture scored with the same 40×40 grid, hue-bucket rules as <code>palette.rs</code>.</p>
+          <div class="row wrap" style="gap:12px">
+            <label class="field outlined" style="width:220px">
+              <span class="input-wrap"><span class="msr lead">palette</span><input id="seed-hex" value="#6750A4" maxlength="7" spellcheck="false" aria-label="Seed hex"></span>
+            </label>
+            <button class="btn btn-filled" id="btn-apply-seed"><span class="msr">auto_awesome</span>Generate scheme</button>
+            <button class="btn btn-text" id="btn-seed-reset">Back to the four</button>
+          </div>
+        </div>
+        <div>
+          <div class="hue-bar" id="hue-bar" title="Pick a hue"></div>
+          <p class="small muted" style="margin:8px 0 0">a hue row, like the launcher's colour picker</p>
+        </div>
+      </div>
+      <div class="grid-2" style="margin-top:16px">
+        <div class="row" style="align-items:flex-start;gap:8px">
+          <span class="msr" style="color:var(--md-sys-color-primary)">image</span>
+          <div>
+            <div style="font:var(--md-typescale-title-s)">From a picture</div>
+            <p class="small muted" style="margin:4px 0 8px">Pick an image — its most vivid mid-toned colour becomes the seed, exactly the launcher's wallpaper rule.</p>
+            <input type="file" id="seed-file" accept="image/*" style="display:none">
+            <button class="btn btn-tonal" id="btn-seed-file"><span class="msr">image</span>Choose picture</button>
+          </div>
+        </div>
+        <div>
+          <div style="font:var(--md-typescale-title-s)">Live roles</div>
+          <p class="small muted" style="margin:4px 0 8px">The scheme's key roles, computed in your browser by Material Color Utilities:</p>
+          <div class="swatch-row" id="dynamic-swatches"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><h2>See them in the launcher</h2><a class="see-all" href="launcher.html" style="color:var(--md-sys-color-primary);text-decoration:none">Open the launcher demo →</a></div>
+    <div class="grid-2">
+      <div class="card outlined">
+        <h3 class="card-title">Roles, not hexes</h3>
+        <p class="card-sub">Components consume <code>--md-sys-color-*</code> roles only. A theme is nothing but a mapping of roles to tonal palette values — which is why one attribute swap re-skins every page, and why the launcher's own palette engine and this site agree.</p>
+      </div>
+      <div class="card outlined">
+        <h3 class="card-title">2021 tonal mapping</h3>
+        <p class="card-sub">Surfaces follow the M3 2021 tones — light 100/96/94/92/90, dark 4/10/12/17/22 for lowest→highest containers — the same mapping the launcher derives from its palettes.</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <div class="cols">
+      <div class="col">
+        <span class="h">Product</span>
+        <a href="launcher.html">The launcher</a>
+        <a href="downloads.html">Downloads</a>
+        <a href="patchnotes.html">Patch notes</a>
+        <a href="themes.html">Themes</a>
+      </div>
+      <div class="col">
+        <span class="h">Project</span>
+        <a href="https://github.com/Fola-Org/FolaMC" target="_blank" rel="noopener">FolaMC repo</a>
+        <a href="https://github.com/Fola-Org/FolaAssets" target="_blank" rel="noopener">FolaAssets (Release)</a>
+        <a href="https://github.com/Fola-Org/FolaAssets-BETA" target="_blank" rel="noopener">FolaAssets-BETA</a>
+      </div>
+      <div class="col">
+        <span class="h">Community</span>
+        <a href="https://discord.gg/VKNT9GPxPr" target="_blank" rel="noopener">Discord</a>
+        <a href="https://github.com/Fola-Org/FolaMC/issues" target="_blank" rel="noopener">Report a bug</a>
+        <a href="https://github.com/Fola-Org/FolaMC/issues" target="_blank" rel="noopener">Request a feature</a>
+      </div>
+    </div>
+    <div class="fine">
+      <span>FolaMC — All Rights Reserved, Fola-Org.</span>
+      <span>Web face in Material 3 · self-hosted fonts and colour engine</span>
+    </div>
+  </div>
+</footer>
+
+<script src="js/themes-data.js"></script>
+<script src="js/mcu.bundle.js"></script>
+<script>
+(function () {
+  var ROLES = ["primary", "onPrimary", "primaryContainer", "secondary", "secondaryContainer", "tertiary", "tertiaryContainer", "surface", "surfaceContainer", "surfaceContainerHighest"];
+  var NAMES = { primary: "primary", onPrimary: "on", primaryContainer: "container", secondary: "secondary", secondaryContainer: "sec. container", tertiary: "tertiary", tertiaryContainer: "ter. container", surface: "surface", surfaceContainer: "container", surfaceContainerHighest: "highest" };
+
+  function hexv(s) { return s.charAt(0) === "#" ? s : "#" + s; }
+
+  function drawThemeCards() {
+    var cur = window.FOLA_THEME.get();
+    var dark = window.FOLA_THEME.isDark();
+    var grid = document.getElementById("theme-grid");
+    grid.innerHTML = "";
+    window.FOLA_THEMES.forEach(function (t) {
+      var card = document.createElement("div");
+      card.className = "card theme-card" + (cur.theme === t.id ? " selected" : "");
+      card.tabIndex = 0;
+      card.setAttribute("role", "button");
+      card.setAttribute("aria-label", "Apply " + t.name);
+      var sw = dark ? t.swatches.dark : t.swatches.light;
+      var strip = ['<div class="tonal-strip">'];
+      ["primary", "primaryContainer", "secondary", "secondaryContainer", "tertiary", "tertiaryContainer", "surface"].forEach(function (k) {
+        strip.push('<div style="background:' + hexv(sw[k]) + '" title="' + k + '"></div>');
+      });
+      strip.push("</div>");
+      card.innerHTML = strip.join("") +
+        '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><h3 style="font:var(--md-typescale-title-m);margin:0">' + t.name + '</h3>' +
+        '<span class="chip outlined" style="min-height:28px;font:var(--md-typescale-label-m)">seed ' + t.seed + '</span></div>' +
+        '<p class="small muted" style="margin:0">' + t.blurb + '</p>' +
+        '<div class="seed-row"><span class="seed-dot" style="background:' + t.seed + '"></span>' +
+        '<span>HCT hue ' + t.hct.hue + '° · chroma ' + t.hct.chroma + '</span></div>';
+      function apply() {
+        window.FOLA_THEME.set({ theme: t.id });
+        drawThemeCards();
+      }
+      card.addEventListener("click", apply);
+      card.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); apply(); } });
+      grid.appendChild(card);
+    });
+  }
+
+  function drawDynamicSwatches() {
+    var st = window.FOLA_THEME.get();
+    var dark = window.FOLA_THEME.isDark();
+    var wrap = document.getElementById("dynamic-swatches");
+    if (!window.FOLA_MCU) { wrap.innerHTML = ""; return; }
+    var roles = window.FOLA_MCU.schemeFromSeed(st.seed || "#6750A4", dark);
+    wrap.innerHTML = "";
+    ROLES.forEach(function (r) {
+      var s = document.createElement("span");
+      s.className = "swatch";
+      s.style.background = hexv(roles[r]);
+      s.title = NAMES[r] + " " + roles[r];
+      wrap.appendChild(s);
+    });
+  }
+
+  function hueHex(h) {
+    var rgb = window.FOLA_MCU.hexFromArgb(window.FOLA_MCU.themeFromSourceColor ? 0 : 0);
+    return "hsl(" + h + " 70% 55%)";
+  }
+
+  document.addEventListener("DOMContentLoaded", function () {
+    drawThemeCards();
+    drawDynamicSwatches();
+    var st = window.FOLA_THEME.get();
+    document.getElementById("seed-hex").value = st.seed || "#6750A4";
+
+    /* mode + contrast controls */
+    function syncMode() {
+      var s = window.FOLA_THEME.get();
+      document.querySelectorAll("#mode-switch button").forEach(function (b) {
+        b.setAttribute("aria-pressed", b.dataset.mode === s.mode);
+      });
+      document.getElementById("contrast").value = s.contrast;
+      document.getElementById("contrast-label").textContent = "Contrast: " + (s.contrast === 0 ? "Standard" : s.contrast > 0 ? "Medium+" : "Low");
+    }
+    syncMode();
+    document.querySelectorAll("#mode-switch button").forEach(function (b) {
+      b.addEventListener("click", function () { window.FOLA_THEME.set({ mode: b.dataset.mode }); syncMode(); });
+    });
+    document.getElementById("contrast").addEventListener("input", function () {
+      window.FOLA_THEME.set({ contrast: parseInt(this.value, 10) });
+      syncMode();
+    });
+
+    /* hue bar */
+    var bar = document.getElementById("hue-bar");
+    for (var h = 0; h < 360; h += 10) {
+      var d = document.createElement("div");
+      d.style.background = "hsl(" + h + " 70% 55%)";
+      d.dataset.h = h;
+      bar.appendChild(d);
+    }
+    bar.addEventListener("click", function (e) {
+      var t = e.target.closest("[data-h]");
+      if (!t) return;
+      var h = +t.dataset.h;
+      /* HSV(h, .7, .85) → hex, like palette.rs::hsv_seed */
+      var f = function (n) { var k = (n + h / 60) % 6; return Math.round(255 * (.85 - .7 * Math.max(Math.min(k, 4 - k, 1), 0))); };
+      var hex = "#" + [f(5), f(3), f(1)].map(function (x) { return x.toString(16).padStart(2, "0"); }).join("").toUpperCase();
+      document.getElementById("seed-hex").value = hex;
+      applySeed(hex);
+    });
+
+    function applySeed(hex) {
+      if (!/^#[0-9a-fA-F]{6}$/.test(hex)) { return; }
+      window.FOLA_THEME.set({ theme: "dynamic", seed: hex.toUpperCase() });
+      drawThemeCards();
+      drawDynamicSwatches();
+    }
+    document.getElementById("btn-apply-seed").addEventListener("click", function () {
+      applySeed(document.getElementById("seed-hex").value.trim());
+    });
+    document.getElementById("seed-hex").addEventListener("keydown", function (e) {
+      if (e.key === "Enter") applySeed(this.value.trim());
+    });
+    document.getElementById("btn-seed-reset").addEventListener("click", function () {
+      window.FOLA_THEME.set({ theme: "fola-pink" });
+      document.getElementById("seed-hex").value = "#F8A8B4";
+      drawThemeCards();
+      drawDynamicSwatches();
+    });
+
+    /* from a picture — the launcher's image_seed rule (40×40 grid, hue buckets) */
+    document.getElementById("btn-seed-file").addEventListener("click", function () {
+      document.getElementById("seed-file").click();
+    });
+    document.getElementById("seed-file").addEventListener("change", function () {
+      var f = this.files && this.files[0];
+      if (!f) return;
+      var img = new Image();
+      var url = URL.createObjectURL(f);
+      img.onload = function () {
+        var G = 40, c = document.createElement("canvas");
+        c.width = G; c.height = G;
+        c.getContext("2d").drawImage(img, 0, 0, G, G);
+        var data = c.getContext("2d").getImageData(0, 0, G, G).data;
+        URL.revokeObjectURL(url);
+        var buckets = {}, best = null, bestScore = -1;
+        for (var i = 0; i < data.length; i += 4) {
+          var r = data[i] / 255, g = data[i + 1] / 255, b = data[i + 2] / 255;
+          var mx = Math.max(r, g, b), mn = Math.min(r, g, b), ch = mx - mn;
+          if (ch < 0.10) continue;
+          var light = (mx + mn) / 2;
+          var hue = 0;
+          if (mx === r) hue = ((g - b) / ch) % 6; else if (mx === g) hue = (b - r) / ch + 2; else hue = (r - g) / ch + 4;
+          hue = (hue * 60 + 360) % 360;
+          var bucket = Math.floor(hue / 15) % 24;
+          var w = ch * (1 - Math.abs(2 * light - 1));
+          var bk = buckets[bucket] = buckets[bucket] || { s: 0, r: 0, g: 0, b: 0, n: 0 };
+          bk.s += w; bk.r += r; bk.g += g; bk.b += b; bk.n++;
+          if (bk.s > bestScore) { bestScore = bk.s; best = bk; }
+        }
+        if (!best) return;
+        var r = best.r / best.n, g = best.g / best.n, b = best.b / best.n;
+        /* raise chroma to 0.35 like palette.rs::raise_chroma */
+        var mx = Math.max(r, g, b), mn = Math.min(r, g, b), ch2 = mx - mn, mid = (mx + mn) / 2;
+        if (ch2 < 0.35 && ch2 > 0) {
+          var k = 0.35 / ch2;
+          var st = function (x) { return Math.min(1, Math.max(0, mid + (x - mid) * k)); };
+          r = st(r); g = st(g); b = st(b);
+        }
+        var hex = "#" + [r, g, b].map(function (x) { return Math.round(x * 255).toString(16).padStart(2, "0"); }).join("").toUpperCase();
+        document.getElementById("seed-hex").value = hex;
+        applySeed(hex);
+      };
+      img.src = url;
+    });
+
+    document.addEventListener("fola:theme", function () { drawDynamicSwatches(); syncMode(); });
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", function () { setTimeout(drawDynamicSwatches, 50); });
+  });
+  document.addEventListener("fola:theme", drawDynamicSwatches);
+})();
+</script>
+</body>
+</html>
