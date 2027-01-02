@@ -2,10 +2,10 @@
 #
 # Prompts for the targets to build:
 #
-#   Build for (0 Windows, 1 Linux, 2 MacOS, 3 Android)
+#   Build for (0 Windows, 1 Linux, 2 MacOS)
 #   > 0 1 3
 #
-# e.g. `0 1 3` builds Windows + Linux + Android and skips 2 (macOS).
+# e.g. `0 1 2` builds every target except macOS.
 # Separate numbers with spaces (or commas).
 #
 # Outputs live OUTSIDE src/, in the repository root's Build/ folder:
@@ -41,7 +41,6 @@
 #                                      and the wizard's own
 #                                      folamc-installer-macos-arm64.dmg —
 #                                      the bash flow assembles)
-#   Build/android/<abi>/libdayzmc_mobile_java.{a,so,rlib}
 #
 # Arch tags: 'universal' is the universal x86-64 baseline (every
 # 64-bit AMD/Intel PC — the one and only x86-64 flavor now), 'arm64'
@@ -53,7 +52,7 @@
 #
 # Flag manager / flag chooser:
 #
-#   .\build.ps1 -Targets "0 1 3" -AndroidAbi "aarch64-linux-android" -LibOnly
+#   .\build.ps1 -Targets "0 1 2"
 #   .\build.ps1 -ChooseFlags              # interactive menu for optional flags
 #   .\build.ps1 -Help
 #
@@ -61,20 +60,15 @@
 #
 #   $env:FOLAMC_TARGETS = "0 1 3"; .\build.ps1
 #
-# Requirements: Rust (rustup). The Android target reuses a system NDK
-# (e.g. Arch's `yay -S android-ndk`, installed under /opt/android-ndk*)
-# or one under ANDROID_HOME/ndk, so the .so the APK embeds can be built
-# when an NDK clang is available. Windows hosts: build.bat runs this
-# file for you; the Linux AppImage is built through bash (WSL / Git
-# Bash) when available.
+# Requirements: Rust (rustup). Windows hosts: build.bat runs this file
+# for you; the Linux AppImage is built through bash (WSL / Git Bash)
+# when available.
 
 param(
     [string]$Targets,
-    [string]$AndroidAbi,
     [string]$ArchTag,
     [string]$Version,
     [string]$Verid,
-    [switch]$LibOnly,
     [switch]$NoAppImage,
     [switch]$Clean,
     [switch]$ChooseFlags,
@@ -87,7 +81,7 @@ Set-Location $Root
 
 $BinName   = 'folamc'
 $CrateBin  = 'folamc'
-$OsNames   = @('windows', 'linux', 'macos', 'android')
+$OsNames   = @('windows', 'linux', 'macos')
 
 # Console helpers — defined BEFORE their first call (the version-identity
 # echo below runs before the cargo setup, and PowerShell executes top to
@@ -101,12 +95,11 @@ function Show-Usage {
 FolaMC build — flag manager
 
 Usage:
-  .\build.ps1 [-Targets "0 1 3"] [-AndroidAbi "abi..."] [-ArchTag universal]
-              [-LibOnly] [-NoAppImage] [-Clean] [-ChooseFlags] [-Help]
+  .\build.ps1 [-Targets "0 1 2"] [-ArchTag universal]
+              [-NoAppImage] [-Clean] [-ChooseFlags] [-Help]
 
 Options:
-  -Targets "0 1 3"        Targets to build (0 Windows, 1 Linux, 2 MacOS, 3 Android)
-  -AndroidAbi "abi..."    Android rust target triples (space-separated)
+  -Targets "0 1 2"        Targets to build (0 Windows, 1 Linux, 2 MacOS)
   -ArchTag universal|arm64
                           CPU flavor this build targets — names the
                           installer wizard (folamc-installer-<os>-<tag>)
@@ -129,18 +122,14 @@ Options:
   -Verid 4                 The release-track number the updater compares
                           (r<N>/b<N> tags). Release and Beta numbers come
                           from the same field.
-  -LibOnly                Android: build only the Rust library artifacts (no APK)
   -NoAppImage             Linux: skip the AppImage step
   -Clean                  Remove Build output directories before building
-  -ChooseFlags            Interactively choose optional flags (Android ABI, lib-only, …)
+  -ChooseFlags            Interactively choose optional flags
   -Help                   Show this help
 
 Environment variables (still supported):
   FOLAMC_TARGETS              Same as -Targets
   FOLAMC_ARCH_TAG             Same as -ArchTag
-  FOLAMC_ANDROID_ABIS         Same as -AndroidAbi
-  FOLAMC_ANDROID_LIB_ONLY=1   Same as -LibOnly
-  FOLAMC_ANDROID_NDK          Existing NDK directory (optional; auto-detects /opt/android-ndk*)
   FOLAMC_VERSION              Same as -Version (the version string; a
                               standalone "beta" word makes a Beta build)
   FOLAMC_VERID                Same as -Verid (a plain number)
@@ -150,9 +139,7 @@ Environment variables (still supported):
 if ($Help) { Show-Usage; exit 0 }
 
 if ($Targets)    { $env:FOLAMC_TARGETS = $Targets }
-if ($AndroidAbi) { $env:FOLAMC_ANDROID_ABIS = $AndroidAbi }
 if ($ArchTag)    { $env:FOLAMC_ARCH_TAG = $ArchTag }
-if ($LibOnly)    { $env:FOLAMC_ANDROID_LIB_ONLY = '1' }
 if ($Version)    { $env:FOLAMC_VERSION = $Version }
 if ($Verid)      { $env:FOLAMC_VERID = $Verid }
 
@@ -187,12 +174,6 @@ Say "installer family: $InstallerPrefix-*"
 if ($ArchTag -and $ArchTag -notin @('universal', 'amd64', 'intel64', 'arm64')) {
     Write-Host "error: -ArchTag / FOLAMC_ARCH_TAG must be universal or arm64 (amd64/intel64 are legacy aliases) (got '$ArchTag')"
     exit 1
-}
-
-$AndroidAbis = if ($env:FOLAMC_ANDROID_ABIS) {
-    $env:FOLAMC_ANDROID_ABIS -split '[,\s]+' | Where-Object { $_ }
-} else {
-    @('aarch64-linux-android', 'armv7-linux-androideabi', 'x86_64-linux-android')
 }
 
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue) -and
@@ -248,8 +229,8 @@ if (-not $ArchTag) {
 
 function Clean-Outputs {
     Say '==> clean: removing previous build outputs (keeping caches)'
-    $dirs = @('Build/windows', 'Build/linux', 'Build/macos', 'Build/android',
-              'Build/.apk-work', 'Build/.appimage')
+    $dirs = @('Build/windows', 'Build/linux', 'Build/macos',
+              'Build/.appimage')
     foreach ($d in $dirs) {
         $p = Join-Path $Root $d
         if (Test-Path $p) { Remove-Item -Recurse -Force $p }
@@ -279,14 +260,14 @@ function Pick-Targets {
     if (-not $answer) {
         Say 'FolaMC build'
         Say ''
-        Say 'Build for (0 Windows, 1 Linux, 2 MacOS, 3 Android)'
+        Say 'Build for (0 Windows, 1 Linux, 2 MacOS)'
         $answer = Read-Host '>'
     }
 
     foreach ($token in ($answer -split '[,\s]+')) {
         $number = $null
         foreach ($pair in @(@('0', 'windows'), @('1', 'linux'),
-                            @('2', 'macos'), @('3', 'android'))) {
+                            @('2', 'macos'))) {
             if ($token -eq $pair[0]) { $number = $pair[1] }
         }
         if ($number) {
@@ -305,40 +286,6 @@ function Pick-Targets {
     $script:Targets = $targets
 }
 
-function Choose-AndroidFlags {
-    if (-not ($script:Targets -contains 'android')) { return }
-
-    # A real terminal check. On CI runners stdin is redirected, so
-    # IsInputRedirected is $true and the prompts are skipped — even though
-    # [Environment]::UserInteractive lies $true there (it only means the
-    # process owns a window station, not that a human is attached).
-    $interactive = $false
-    try { $interactive = -not [Console]::IsInputRedirected } catch { $interactive = $false }
-
-    if (-not $env:FOLAMC_ANDROID_ABIS -and
-        ($ChooseFlags -or $interactive)) {
-        Say ''
-        Say 'Android ABIs (space-separated rust triples, default: aarch64-linux-android)'
-        $abiAnswer = Read-Host '>'
-        if ($abiAnswer) {
-            $env:FOLAMC_ANDROID_ABIS = $abiAnswer
-            $script:AndroidAbis = $abiAnswer -split '[,\s]+' | Where-Object { $_ }
-        }
-    }
-
-    if ("$env:FOLAMC_ANDROID_LIB_ONLY" -ne '1' -and
-        ($ChooseFlags -or $interactive)) {
-        Say ''
-        $libAnswer = Read-Host 'Build only the Rust libraries for Android (no APK)? [y/N]'
-        if ($libAnswer -match '^[yY]') {
-            $env:FOLAMC_ANDROID_LIB_ONLY = '1'
-        }
-    }
-}
-
-# ---------------------------------------------------------------------------
-# Launcher (desktop)
-# ---------------------------------------------------------------------------
 
 function Build-Launcher([string]$Os) {
     # The desktop release is a family, not one file: the launcher
@@ -700,160 +647,18 @@ Categories=Utility;
 }
 
 # ---------------------------------------------------------------------------
-# Android
-# ---------------------------------------------------------------------------
-
-function Ensure-AndroidTarget($abi) {
-    if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
-        Note "android: rustup was not found on PATH — install Rust through rustup: https://rustup.rs"
-        Note "android: (a cargo installed without rustup cannot cross-build)"
-        Note "android: then install the target with:  rustup target add $abi"
-        return $false
-    }
-    $installed = & rustup target list --installed 2>$null
-    if ($LASTEXITCODE -eq 0 -and ($installed -match [regex]::Escape($abi))) {
-        return $true
-    }
-    Say "==> android: installing the missing rustup target: $abi"
-    & rustup target add $abi
-    if ($LASTEXITCODE -ne 0) {
-        Note "android: 'rustup target add $abi' failed — check the network and try again."
-        Note "android: or run it yourself first:  rustup target add $abi"
-        return $false
-    }
-    $installed = & rustup target list --installed 2>$null
-    if ($LASTEXITCODE -ne 0 -or -not ($installed -match [regex]::Escape($abi))) {
-        Note "android: the install finished but the target is still missing — rerun:"
-        Note "android:   rustup target add $abi"
-        return $false
-    }
-    return $true
-}
-
-function Find-SystemNdk {
-    $candidates = New-Object 'System.Collections.Generic.List[string]'
-    if ($env:ANDROID_NDK_HOME) { $candidates.Add($env:ANDROID_NDK_HOME) }
-    if ($env:ANDROID_NDK_ROOT) { $candidates.Add($env:ANDROID_NDK_ROOT) }
-    $candidates.Add('/opt/android-ndk')
-    if (Test-Path '/opt') {
-        Get-ChildItem '/opt' -Directory -Filter 'android-ndk-*' -ErrorAction SilentlyContinue |
-            ForEach-Object { $candidates.Add($_.FullName) }
-    }
-    $candidates.Add('/usr/lib/android-ndk')
-    $candidates.Add('/usr/local/android-ndk')
-
-    foreach ($c in $candidates) {
-        if ($c -and (Test-Path (Join-Path $c 'toolchains/llvm/prebuilt'))) {
-            return $c
-        }
-    }
-    return ''
-}
-
-function Find-AndroidClang($triple) {
-    $ndk = $env:FOLAMC_ANDROID_NDK
-    if (-not $ndk) { $ndk = Find-SystemNdk }
-    if (-not $ndk -and $env:ANDROID_HOME -and (Test-Path (Join-Path $env:ANDROID_HOME 'ndk'))) {
-        $first = Get-ChildItem (Join-Path $env:ANDROID_HOME 'ndk') -Directory |
-            Select-Object -First 1
-        if ($first) { $ndk = $first.FullName }
-    }
-    if (-not $ndk) { return '' }
-    $binRoot = Join-Path $ndk 'toolchains/llvm/prebuilt'
-    if (-not (Test-Path $binRoot)) { return '' }
-    $bin = Get-ChildItem $binRoot -Directory |
-        ForEach-Object { Join-Path $_.FullName 'bin' } |
-        Where-Object { Test-Path $_ } |
-        Select-Object -First 1
-    if (-not $bin) { return '' }
-    $clang = Get-ChildItem $bin -Filter "$triple-*-clang" -File -ErrorAction SilentlyContinue |
-        Sort-Object Name | Select-Object -First 1
-    if ($clang) { return $clang.FullName }
-    return ''
-}
-
-function Build-Android {
-    if (-not $AndroidAbis -or $AndroidAbis.Count -eq 0) {
-        Note 'android: no ABIs selected — nothing to build'
-        return $false
-    }
-    foreach ($abi in $AndroidAbis) {
-        if (-not (Ensure-AndroidTarget $abi)) {
-            Note "android: build failed for $abi (the rustup target is not installed)"
-            return $false
-        }
-        Say "==> android: cargo build --target $abi --release (dayzmc-mobile-java)"
-        $mobileJava = Join-Path $Root 'src/android/lib/mobile-java'
-        Push-Location $mobileJava
-        try {
-            & cargo build --target $abi --release
-            if ($LASTEXITCODE -ne 0) {
-                Note "android: build failed for $abi"
-                return $false
-            }
-        }
-        finally { Pop-Location }
-
-        $outdir = Join-Path $Root "Build/android/$abi"
-        New-Item -ItemType Directory -Force -Path $outdir | Out-Null
-        $artifacts = Get-ChildItem (Join-Path $mobileJava "target/$abi/release/*") `
-            -Include 'libdayzmc_mobile_java.a', 'libdayzmc_mobile_java.so', 'libdayzmc_mobile_java.rlib' `
-            -File -ErrorAction SilentlyContinue
-        if (-not $artifacts) {
-            Note "android: no library artifacts for $abi"
-            return $false
-        }
-        foreach ($artifact in $artifacts) {
-            Copy-Item $artifact.FullName $outdir -Force
-            Say "    -> Build/android/$abi/$($artifact.Name)"
-        }
-
-        $clang = Find-AndroidClang $abi
-        if ($clang) {
-            Say "==> android: cargo rustc --target $abi --release --crate-type cdylib (.so via NDK clang)"
-            $soBuilt = $false
-            Push-Location $mobileJava
-            try {
-                & cargo rustc --target $abi --release -- --crate-type cdylib "-C linker=$clang"
-                if ($LASTEXITCODE -eq 0) { $soBuilt = $true }
-            }
-            finally { Pop-Location }
-            if ($soBuilt) {
-                $so = Join-Path $mobileJava "target/$abi/release/libdayzmc_mobile_java.so"
-                if (Test-Path $so) {
-                    Copy-Item $so $outdir -Force
-                    Say "    -> Build/android/$abi/libdayzmc_mobile_java.so"
-                }
-            } else {
-                Note "android: the .so build failed for $abi (the .a/.rlib artifacts are still copied)"
-            }
-        } else {
-            Note "android: no Android NDK found — built .a/.rlib only (install one, e.g. 'yay -S android-ndk', to also get the .so)"
-        }
-    }
-    Note "android: the launcher APK is assembled by github.com/Fola-Org/Astral-ports"
-    return $true
-}
-
-# ---------------------------------------------------------------------------
 # Run
 # ---------------------------------------------------------------------------
 
 if ($Clean) { Clean-Outputs }
 
 Pick-Targets
-Choose-AndroidFlags
 
-Say "==> targets: $($Targets -join ', ') — host: $HostOs, PS $($PSVersionTable.PSVersion), ABIs: $($AndroidAbis -join ' ')"
+Say "==> targets: $($Targets -join ', ') — host: $HostOs, PS $($PSVersionTable.PSVersion)"
 
 $Failed = New-Object 'System.Collections.Generic.List[string]'
 
 foreach ($target in $Targets) {
-    if ($target -eq 'android') {
-        if (-not (Build-Android)) { $Failed.Add('android') | Out-Null }
-        continue
-    }
-
     if (Build-Launcher $target) {
         if ($target -eq 'linux' -and -not (Build-AppImage)) {
             $Failed.Add('linux appimage') | Out-Null
@@ -896,15 +701,6 @@ foreach ($target in $Targets) {
         $installerExe = Join-Path $Root "Build/windows/$InstallerPrefix-win-$ArchTag.exe"
         if (Test-Path $installerExe) {
             Say "  installer: Build/windows/$InstallerPrefix-win-$ArchTag.exe"
-        }
-    }
-    if ($target -eq 'android') {
-        $libs = Get-ChildItem (Join-Path $Root 'Build/android') -Recurse -Filter '*.a' -ErrorAction SilentlyContinue
-        if ($libs) {
-            foreach ($l in $libs) { Say "  android: $($l.FullName.Substring($Root.Length + 1))" }
-        }
-        else {
-            Say '  android: SKIPPED/FAILED'
         }
     }
 }

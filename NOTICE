@@ -10,21 +10,6 @@ owners. This project is not affiliated with or endorsed by any of them.
 FolaMC is proprietary software — All Rights Reserved. See the repository
 LICENSE file for the terms.
 
-── The Android engine's runtime stack (downloaded, not bundled) ────────
-The Android engine downloads runtime bundles into the FolaMC data folder
-(engine/jres/<id>/) at run time. Everything inside those bundles is
-third-party software under its own license, kept separate from the
-launcher's own code:
-
-  OpenJDK (libjvm.so, the in-process JVM) ......... GPL-2.0-only WITH
-      Classpath-exception-2.0 — the exception exists precisely so
-      applications may link and embed the JVM whatever their own license.
-  gl4es (libgl4es.so, OpenGL→GLES translation) .... LGPL-2.1 — the
-      library keeps its own license and source (github.com/ptitSeb/gl4es);
-      loading it does not change the launcher's license.
-  Mesa Zink / Turnip / freedreno (libzink.so) ..... MIT/X11.
-  ANGLE (libangle.so) ............................. BSD-3-Clause.
-
 ── Third-party components ──────────────────────────────────────────────
 The project builds on crates published under their own permissive
 licenses; they are dependencies, not part of this repository, and their

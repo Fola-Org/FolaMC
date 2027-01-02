@@ -276,46 +276,6 @@ pub fn engine_icon(engine: Engine, icon_size: f32) -> AnyElement {
     }
 }
 
-/// Returns `Some("assets/<size>/submenu/<name>.png")` for the best
-/// embedded submenu icon.
-#[allow(dead_code)] // kept: submenu PNG assets stay available for the rail
-pub fn submenu_icon_uri(name: &str, window_width: f32, scale: f32) -> Option<String> {
-    let preferred = pick_size(window_width, scale);
-    let cascade = match preferred {
-        512 => [512u32, 256, 128, 96],
-        256 => [256, 512, 128, 96],
-        128 => [128, 256, 96, 512],
-        _ => [96, 128, 256, 512],
-    };
-    for size in cascade {
-        let rel = format!("{}/submenu/{}.png", size, name);
-        if EmbeddedAssets::get(&rel).is_some() {
-            return Some(format!("assets/{}", rel));
-        }
-    }
-    None
-}
-
-/// Image element for a submenu icon (`play`, `compass`, `shirt`, `image`,
-/// `server`, `plus`). Falls back to a small tonal dot when missing.
-#[allow(dead_code)] // kept: submenu PNG assets stay available for the rail
-pub fn submenu_icon(name: &str, icon_size: f32) -> AnyElement {
-    if let Some(path) = submenu_icon_uri(name, 1280.0, 1.0) {
-        img(SharedString::from(path))
-            .w(px(icon_size))
-            .h(px(icon_size))
-            .into_any_element()
-    } else {
-        div()
-            .w(px(icon_size))
-            .h(px(icon_size))
-            .rounded(px(icon_size * 0.22))
-            .border_2()
-            .border_color(rgba(0xCBD8FFFF))
-            .into_any_element()
-    }
-}
-
 /// Combined asset source: Material icons + our embedded PNGs.
 pub struct LauncherAssets {
     inner: MaterialIcons<EmbeddedAssets>,

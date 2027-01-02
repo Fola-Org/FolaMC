@@ -7,10 +7,8 @@ members = [
     "src/lib/screens",
     "Installer",
     "Updater",
+    "src/mobile",
 ]
-# The android libraries under src/android (the mobile-java crate) build on
-# their own — they do not belong to the launcher's workspace.
-exclude = ["src/android"]
 
 [workspace.package]
 version = "0.1.0"

@@ -156,14 +156,6 @@ on:
         description: 'macOS arm64 — Apple Silicon (M-series)'
         type: boolean
         default: false
-      android:
-        description: 'Android — the signed FolaMC .apk'
-        type: boolean
-        default: false
-      android_abis:
-        description: 'Android ABIs (space-separated rust triples)'
-        type: string
-        default: 'aarch64-linux-android armv7-linux-androideabi x86_64-linux-android'
       release_draft:
         description: 'Draft release — upload the payloads as a draft on the repo of the chosen channel (needs >=1 build leg): FolaAssets on Release, FolaAssets-BETA on Beta; a human tags + publishes'
         type: boolean
@@ -172,7 +164,7 @@ on:
 run-name: >-
   build ${{ inputs.version_string }} ${{ inputs.channel }}${{ inputs.channel_label != '' && format(' {0}', inputs.channel_label) || '' }} #${{ inputs.version_id }} — win-universal:${{ inputs.windows_universal }} win-arm:${{ inputs.windows_arm }}
   linux-universal:${{ inputs.linux_universal }} linux-arm:${{ inputs.linux_arm }}
-  mac-arm64:${{ inputs.macos_arm64 }} android:${{ inputs.android }}
+  mac-arm64:${{ inputs.macos_arm64 }}
   draft-release:${{ inputs.release_draft }}
 
 permissions:
@@ -915,13 +907,13 @@ jobs:
       - uses: actions/checkout@v4
 
       # The macOS image carries the iOS/tvOS/watchOS simulator runtimes
-      # and every Android SDK/NDK — tens of GB that a desktop Rust build
-      # never touches — on a runner whose disk the release build and the
-      # restored cargo cache already fill. When the volume runs dry,
-      # hdiutil cannot write the .dmg and the leg dies with
-      # "No space left on device" (a known runner-image failure mode).
-      # Dropping the simulators and the Android kit buys the dmg step its
-      # headroom; df before/after keeps the numbers visible in the log.
+      # — tens of GB that a desktop Rust build never touches — on a
+      # runner whose disk the release build and the restored cargo cache
+      # already fill. When the volume runs dry, hdiutil cannot write the
+      # .dmg and the leg dies with "No space left on device" (a known
+      # runner-image failure mode). Dropping the simulators buys the dmg
+      # step its headroom; df before/after keeps the numbers visible in
+      # the log.
       - name: Free disk space (the macOS image is a tight fit)
         run: |
           set -eu
@@ -931,7 +923,6 @@ jobs:
             /Library/Developer/CoreSimulator \
             "$HOME/Library/Developer/CoreSimulator" \
             "$HOME/Library/Caches/Homebrew" \
-            "$HOME/Library/Android/sdk" 2>/dev/null || true
           echo "disk after:"
           df -h / | sed 's/^/  /'
 
@@ -995,86 +986,9 @@ jobs:
           path: Build/macos/${{ env.INSTALLER_NAME }}
           if-no-files-found: error
 
-  android:
-    name: Android (APK)
-    if: ${{ inputs.android }}
-    # The version identity gate ran first: the pair this leg bakes in
-    # (FOLAMC_VERSION/FOLAMC_VERID) is validated before any build minute
-    # is spent.
-    needs: version_identity
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Cache the Android build kit (SDK bootstrap, R8, keystore)
-        uses: actions/cache@v4
-        with:
-          path: Build/.cache
-          key: folamc-android-buildkit-v1
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: stable
-          components: rustfmt, clippy
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src/android/lib/mobile-java
-
-      - name: Build (build.sh, target 3 — the signed .apk)
-        run: bash build.sh
-        env:
-          FOLAMC_TARGETS: '3'
-          # The validated identity (version_identity): the version
-          # string (Beta carries the beta word → FolaMC (Beta) title)
-          # and the VersionID the updater compares.
-          FOLAMC_VERSION: ${{ needs.version_identity.outputs.folamc_version }}
-          FOLAMC_VERID: ${{ needs.version_identity.outputs.folamc_verid }}
-          FOLAMC_ANDROID_ABIS: ${{ inputs.android_abis }}
-          FOLAMC_ANDROID_CLEAN_TARGET: '1'
-          BUILD_OFFLINE: ${{ vars.BUILD_OFFLINE }}
-
-      - name: Upload the .apk
-        uses: actions/upload-artifact@v4
-        with:
-          name: folamc-android-apk
-          path: Build/android/*.apk
-          if-no-files-found: error
-
-  # ── Draft release on the channel's repo ────────────────────────────────
-  #
-  # The channel IS the repo: a Release dispatch drafts on
-  # Fola-Org/FolaAssets, a Beta dispatch on Fola-Org/FolaAssets-BETA
-  # (version_identity exports it as target_repo). In BOTH repos the draft
-  # is an ORDINARY release (prerelease: false) — the launcher serves full
-  # releases only from both pages, so a Beta is never marked pre-release
-  # any more.
-  #
-  # Cross-repo publishing: the default GITHUB_TOKEN only reaches THIS
-  # repository's releases, so the draft (and its assets) are created on
-  # the channel repo with RELEASE_TOKEN — a fine-grained PAT saved under
-  # Settings ▸ Secrets and variables ▸ Actions, with:
-  #   Resource owner: Fola-Org,
-  #   Repository access: FolaAssets AND FolaAssets-BETA,
-  #   Permissions: Contents: Read and write.
-  # A token without access to the channel repo fails this job with a
-  # message that says exactly that.
-  #
-  # The draft carries NO tag on purpose (the API accepts an empty tag_name
-  # only for drafts — the release is "untagged" until a human edits it). No
-  # Git tag exists yet and nothing is public: drafts are invisible to the
-  # launcher updater (it only reads published releases). A human opens the
-  # channel repo ▸ Releases, types the version id tag (r<N> on FolaAssets,
-  # b<N> on FolaAssets-BETA — the tag's number IS the id the updater
-  # compares), leaves the release a FULL release, writes the notes and
-  # clicks "Publish release" — GitHub creates the tag and makes the
-  # payload public in that one click.
   release_draft:
     name: Draft release on the channel's repo (untagged — human tags + publishes)
-    needs: [version_identity, windows_universal, windows_arm, linux_universal, linux_arm, macos_arm64, android]
+    needs: [version_identity, windows_universal, windows_arm, linux_universal, linux_arm, macos_arm64]
     # Runs after the build legs even when some were skipped: the dispatch
     # form is all-checkboxes, so untouched legs are "skipped", not failed.
     # The draft only makes sense with at least one successful leg (an
@@ -1088,8 +1002,7 @@ jobs:
             || needs.windows_arm.result == 'success'
             || needs.linux_universal.result == 'success'
             || needs.linux_arm.result == 'success'
-            || needs.macos_arm64.result == 'success'
-            || needs.android.result == 'success')
+            || needs.macos_arm64.result == 'success')
       }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -1132,12 +1045,8 @@ jobs:
         # The release assets of both channel repos follow
         # folamc-<platform>.<ext> (the names the launcher's updater
         # resolves per platform key). The leg artifacts carry the payload
-        # alone (folamc.zip / folamc.dmg / FolaMC-<ver>-<abi>.apk), so
-        # each one is copied to its platform asset name. Android's single
-        # APK names itself after its ABI mix (universal / arm64 / arm32 /
-        # x86_64 / x86): arm32 is the 32-bit armv7 asset, arm64 the 64-bit
-        # arm asset, and a universal APK ships under its own name for the
-        # human to split if needed.
+        # alone (folamc.zip / folamc.dmg), so each one is copied to its
+        # platform asset name.
         run: |
           set -euo pipefail
           mkdir -p release
@@ -1153,18 +1062,6 @@ jobs:
           copy_one dist/folamc-linux-universal/folamc.zip    folamc-linux-universal.zip
           copy_one dist/folamc-linux-arm/folamc.zip          folamc-linux-arm.zip
           copy_one dist/folamc-macos-arm64/folamc.dmg        folamc-mac.dmg
-          shopt -s nullglob
-          for apk in dist/folamc-android-apk/*.apk; do
-            case "$(basename "$apk")" in
-              *universal*) copy_one "$apk" folamc-android-universal.apk ;;
-              *arm32*)     copy_one "$apk" folamc-android-armv7.apk ;;
-              *arm64*)     copy_one "$apk" folamc-android-arm.apk ;;
-              *x86_64*)    copy_one "$apk" folamc-android-x86_64.apk ;;
-              *x86*)       copy_one "$apk" folamc-android-x86.apk ;;
-              *)           copy_one "$apk" folamc-android.apk ;;
-            esac
-          done
-          shopt -u nullglob
           count=$(find release -maxdepth 1 -type f | wc -l)
           if [ "$count" -eq 0 ]; then
             echo "::error::no release payload found — no build leg produced an artifact"
@@ -1341,7 +1238,7 @@ jobs:
   # sets a tag and publishes.
   installer_draft:
     name: Draft installers on FolaMC (untagged — human tags + publishes)
-    needs: [version_identity, windows_universal, windows_arm, linux_universal, linux_arm, macos_arm64, android]
+    needs: [version_identity, windows_universal, windows_arm, linux_universal, linux_arm, macos_arm64]
     # Same shape as the payload draft: runs after the legs even when
     # some were skipped, needs at least one successful leg (an empty
     # draft has nothing to review) and the release_draft checkbox
@@ -1354,8 +1251,7 @@ jobs:
             || needs.windows_arm.result == 'success'
             || needs.linux_universal.result == 'success'
             || needs.linux_arm.result == 'success'
-            || needs.macos_arm64.result == 'success'
-            || needs.android.result == 'success')
+            || needs.macos_arm64.result == 'success')
       }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

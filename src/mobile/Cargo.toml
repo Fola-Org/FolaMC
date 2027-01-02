@@ -1,0 +1,19 @@
+[package]
+name = "folamc-mobile"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "FolaMC's Android bridge foundation — the host app's door into launcher-core"
+
+[lib]
+# The host app loads one .so; the crate-type is the contract.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# The bridge is thin on purpose: launcher-core does the work, serde_json
+# is the wire format the host app speaks.
+launcher-core = { path = "../lib/launcher-core" }
+serde_json = "1"

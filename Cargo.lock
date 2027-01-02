@@ -2015,6 +2015,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "folamc-mobile"
+version = "0.1.0"
+dependencies = [
+ "launcher-core",
+ "serde_json",
+]
+
+[[package]]
 name = "folamc-screens"
 version = "0.1.0"
 dependencies = [

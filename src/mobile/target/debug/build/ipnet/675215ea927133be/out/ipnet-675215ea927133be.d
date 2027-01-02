@@ -1,0 +1,11 @@
+/home/z/projects/draft-44085c19-fffa-4d8e-8644-e2bc2f6d89ee/FolaMC/src/mobile/target/debug/build/ipnet/675215ea927133be/out/ipnet-675215ea927133be.d: /home/z/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ipnet-2.12.3/src/lib.rs /home/z/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ipnet-2.12.3/src/ipext.rs /home/z/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ipnet-2.12.3/src/ipnet.rs /home/z/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ipnet-2.12.3/src/mask.rs /home/z/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ipnet-2.12.3/src/parser.rs
+
+/home/z/projects/draft-44085c19-fffa-4d8e-8644-e2bc2f6d89ee/FolaMC/src/mobile/target/debug/build/ipnet/675215ea927133be/out/libipnet-675215ea927133be.rlib: /home/z/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ipnet-2.12.3/src/lib.rs /home/z/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ipnet-2.12.3/src/ipext.rs /home/z/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ipnet-2.12.3/src/ipnet.rs /home/z/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ipnet-2.12.3/src/mask.rs /home/z/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ipnet-2.12.3/src/parser.rs
+
+/home/z/projects/draft-44085c19-fffa-4d8e-8644-e2bc2f6d89ee/FolaMC/src/mobile/target/debug/build/ipnet/675215ea927133be/out/libipnet-675215ea927133be.rmeta: /home/z/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ipnet-2.12.3/src/lib.rs /home/z/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ipnet-2.12.3/src/ipext.rs /home/z/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ipnet-2.12.3/src/ipnet.rs /home/z/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ipnet-2.12.3/src/mask.rs /home/z/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ipnet-2.12.3/src/parser.rs
+
+/home/z/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ipnet-2.12.3/src/lib.rs:
+/home/z/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ipnet-2.12.3/src/ipext.rs:
+/home/z/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ipnet-2.12.3/src/ipnet.rs:
+/home/z/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ipnet-2.12.3/src/mask.rs:
+/home/z/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ipnet-2.12.3/src/parser.rs:
