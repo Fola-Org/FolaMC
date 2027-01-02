@@ -2992,7 +2992,10 @@ impl JavaClientView {
                     "upload_file",
                     "Upload a modpack",
                     match self.engine {
-                        Engine::Java => "Install a modpack from an .mrpack file on your device.",
+                        Engine::Java => {
+                            "Install a modpack from an .mrpack, .fmcpack, .fmczip or .zip file on \
+                             your device."
+                        }
                         Engine::Rust => "Install a modpack from an .hfmc or .hpack file on your device.",
                     },
                     v,

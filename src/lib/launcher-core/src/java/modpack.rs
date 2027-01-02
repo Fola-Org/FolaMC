@@ -5,7 +5,7 @@
 //! | :---      | :--- |
 //! | `.mrpack`  | Modrinth's format: `modrinth.index.json` + `overrides/` — the jars are NOT bundled (the manifest's `files[]` lists them with URLs). |
 //! | `.fmcpack` | FolaMC's own manifest pack — same layout as mrpack (`modrinth.index.json` + `overrides/`, no jars). |
-//! | `.zip`     | A bundled pack: everything (jars included) under `minecraft/` — the instance's own folder layout. |
+//! | `.zip`     | A bundled pack: everything (jars included) under `minecraft/` — the instance's own folder layout. Also reads the two shapes other launchers export as `.zip`: a CurseForge export (`manifest.json` + `overrides/`) and a Prism/MultiMC export (`instance.cfg` + `mmc-pack.json` + `.minecraft/`). |
 //! | `.fmczip`  | FolaMC's bundled pack — same as zip, plus the `fola.instance.json` marker so import restores the exact instance. |
 //! | `.ftbpack` | An FTB version's manifest, kept as the JSON it arrived as (`java::ftb`) — no archive at all; its `files[]` are the downloads, so nothing is bundled. |
 //!
@@ -13,7 +13,8 @@
 //! given and installs it into an instance folder (game dir =
 //! `<instance>/minecraft`). An `.ftbpack` is read as the manifest pack it
 //! is — the same download list as an mrpack — so it installs through the
-//! same door.
+//! same door. A bare `.zip` with no folder it recognises falls back to
+//! extracting everything (markers aside) into the game dir.
 
 use anyhow::{anyhow, bail, Context, Result};
 use flate2::read::DeflateDecoder;
@@ -85,6 +86,10 @@ pub struct ModpackDownload {
     pub url: Option<String>,
     pub sha1: Option<String>,
     pub size: u64,
+    /// A CurseForge manifest's file: resolved to a path + URL from these
+    /// two IDs at install time (`mods/files` on the API mirror). None
+    /// for every manifest that already carries the URL.
+    pub curse: Option<(u32, u32)>,
 }
 
 /// A parsed `modrinth.index.json`.
@@ -227,10 +232,175 @@ pub fn inspect_modpack_blocking(path: &Path) -> Result<ModpackInfo> {
         let value: Value =
             serde_json::from_slice(&raw).context("parsing the modpack manifest")?;
         info.manifest = Some(parse_manifest(&value));
+    } else if let Some(entry) = parsed.iter().find(|e| e.name == "manifest.json") {
+        // A CurseForge export: `manifest.json` with its file list and a
+        // `modLoaders` line. (Its `overrides/` extract like an mrpack's.)
+        let raw = read_zip_entry(&data, entry)?;
+        let value: Value =
+            serde_json::from_slice(&raw).context("parsing the modpack manifest")?;
+        if is_curse_manifest(&value) {
+            info.manifest = Some(parse_curse_manifest(&value));
+        }
+    } else if let Some(entry) = parsed.iter().find(|e| e.name == "mmc-pack.json") {
+        // A Prism/MultiMC export: `instance.cfg` + `mmc-pack.json` + the
+        // game folder under `.minecraft/`.
+        let raw = read_zip_entry(&data, entry)?;
+        let value: Value =
+            serde_json::from_slice(&raw).context("parsing the modpack manifest")?;
+        let cfg_name = parsed
+            .iter()
+            .find(|e| e.name == "instance.cfg")
+            .and_then(|e| read_zip_entry(&data, e).ok())
+            .and_then(|raw| mmc_instance_name(&raw));
+        info.manifest = Some(parse_mmc_pack(&value, cfg_name));
     } else if !format.bundles_jars() {
         bail!("the {} has no modrinth.index.json manifest", format.label());
     }
     Ok(info)
+}
+
+/// A CurseForge export's `manifest.json` carries a `manifestType` of
+/// `minecraftModpack`; older ones without the type still pair an
+/// `minecraft` object with a `files` array.
+fn is_curse_manifest(value: &Value) -> bool {
+    if value.get("manifestType").and_then(Value::as_str) == Some("minecraftModpack") {
+        return true;
+    }
+    value.get("minecraft").is_some() && value.get("files").and_then(Value::as_array).is_some()
+}
+
+/// The `modLoaders[]` id is `<loader>-<version>` ("fabric-0.16.9").
+fn split_curse_loader(id: &str) -> (String, String) {
+    let (loader, version) = id
+        .split_once('-')
+        .map(|(l, v)| (l.to_string(), v.to_string()))
+        .unwrap_or_else(|| (id.to_string(), String::new()));
+    let loader = match loader.to_ascii_lowercase().as_str() {
+        "fabric" => "Fabric",
+        "quilt" => "Quilt",
+        "neoforge" => "NeoForge",
+        "forge" => "Forge",
+        _ => return ("Vanilla".to_string(), String::new()),
+    };
+    (loader.to_string(), version)
+}
+
+/// A CurseForge `manifest.json` into our manifest shape. The files are
+/// held by their project + file IDs — their path and URL are resolved
+/// (`mods/files` on the mirror) at install time, not here, so inspecting
+/// a CurseForge export stays offline.
+fn parse_curse_manifest(value: &Value) -> ModpackManifest {
+    let (loader, loader_version) = value
+        .pointer("/minecraft/modLoaders")
+        .and_then(Value::as_array)
+        .and_then(|list| {
+            list.iter()
+                .find(|l| l.get("primary").and_then(Value::as_bool).unwrap_or(false))
+                .or_else(|| list.first())
+        })
+        .and_then(|l| l.get("id"))
+        .and_then(Value::as_str)
+        .map(split_curse_loader)
+        .unwrap_or_else(|| ("Vanilla".to_string(), String::new()));
+    let mut downloads = Vec::new();
+    if let Some(files) = value.get("files").and_then(Value::as_array) {
+        for file in files {
+            // Optional files stay out: the export lists them, the pack
+            // never needs them.
+            if file.get("required").and_then(Value::as_bool) == Some(false) {
+                continue;
+            }
+            let (Some(project), Some(file_id)) = (
+                file.get("projectID").and_then(Value::as_u64),
+                file.get("fileID").and_then(Value::as_u64),
+            ) else {
+                continue;
+            };
+            downloads.push(ModpackDownload {
+                // Filled when the IDs resolve (the file name is the API's).
+                path: String::new(),
+                url: None,
+                sha1: None,
+                size: 0,
+                curse: Some((project as u32, file_id as u32)),
+            });
+        }
+    }
+    ModpackManifest {
+        name: str_field(value, "name"),
+        version: str_field(value, "version"),
+        game_version: value
+            .pointer("/minecraft/version")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        loader,
+        loader_version,
+        downloads,
+    }
+}
+
+/// A Prism/MultiMC export's `mmc-pack.json`: its `components[]` name the
+/// game (`cachedName: Minecraft`) and the loader on it. The instance's
+/// own name rides the `instance.cfg` (the zip's name when it is missing).
+fn parse_mmc_pack(value: &Value, cfg_name: Option<String>) -> ModpackManifest {
+    let mut game_version = String::new();
+    let mut loader = "Vanilla".to_string();
+    let mut loader_version = String::new();
+    if let Some(components) = value.get("components").and_then(Value::as_array) {
+        for component in components {
+            let name = component
+                .get("cachedName")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let version = component
+                .get("cachedVersion")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            // "NeoForge" is checked first: it contains "Forge" as a
+            // substring, so the order of the checks decides the answer.
+            let lower = name.to_ascii_lowercase();
+            if lower.contains("minecraft") || component.get("uid").and_then(Value::as_str) == Some("net.minecraft") {
+                game_version = version;
+            } else if lower.contains("neoforge") {
+                loader = "NeoForge".into();
+                loader_version = version;
+            } else if lower.contains("fabric") {
+                loader = "Fabric".into();
+                loader_version = version;
+            } else if lower.contains("quilt") {
+                loader = "Quilt".into();
+                loader_version = version;
+            } else if lower.contains("forge") {
+                loader = "Forge".into();
+                loader_version = version;
+            }
+        }
+    }
+    ModpackManifest {
+        name: cfg_name.unwrap_or_default(),
+        version: String::new(),
+        game_version,
+        loader,
+        loader_version,
+        downloads: Vec::new(),
+    }
+}
+
+/// `instance.cfg` is a Windows-line-ended `key=value` file; only its
+/// `name` line is needed here.
+fn mmc_instance_name(cfg: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(cfg);
+    for line in text.lines() {
+        if let Some(value) = line.strip_prefix("name=") {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
 }
 
 /// A `.ftbpack` is not an archive: it is an FTB version manifest kept as
@@ -281,6 +451,7 @@ fn ftb_pack_info(path: &Path, version: &FtbVersionManifest) -> ModpackInfo {
                     url: Some(file.url.clone()),
                     sha1: (!file.sha1.is_empty()).then(|| file.sha1.clone()),
                     size: file.size,
+                    curse: None,
                 })
                 .collect(),
         }),
@@ -331,6 +502,7 @@ pub fn parse_manifest(value: &Value) -> ModpackManifest {
                     .and_then(|h| h.as_str())
                     .map(str::to_string),
                 size: file.get("size").and_then(|s| s.as_u64()).unwrap_or(0),
+                curse: None,
             });
         }
     }
@@ -365,6 +537,17 @@ pub fn install_modpack_blocking(
     info: &ModpackInfo,
     on_progress: &(dyn Fn(usize, usize) + Sync),
 ) -> Result<InstallReport> {
+    install_modpack_blocking_with(instance_dir, info, on_progress, &curse_files_blocking)
+}
+
+/// Install with a pluggable CurseForge file resolver (the mirror's
+/// `mods/files`), so tests resolve without the network.
+pub fn install_modpack_blocking_with(
+    instance_dir: &Path,
+    info: &ModpackInfo,
+    on_progress: &(dyn Fn(usize, usize) + Sync),
+    curse_lookup: CurseFileLookup<'_>,
+) -> Result<InstallReport> {
     let data = std::fs::read(&info.path)
         .with_context(|| format!("reading {}", info.path.display()))?;
     let parsed = parse_zip_entries(&data)?;
@@ -372,10 +555,23 @@ pub fn install_modpack_blocking(
     std::fs::create_dir_all(&game_dir)?;
     let mut report = InstallReport::default();
 
+    // Does the archive use a layout we know? (A Prism export's
+    // `.minecraft/` counts.) A bare zip — no known prefix anywhere —
+    // falls back to extracting everything into the game dir. Decided
+    // before the loop: a marker sitting earlier in the zip than its
+    // layout's first entry must not read as content.
+    let known_layout = parsed.iter().any(|e| {
+        e.name.starts_with("overrides/")
+            || e.name.starts_with("minecraft/")
+            || e.name.starts_with(".minecraft/")
+    });
+
     // 1. Extract the bundled content.
     //    - manifest packs: `overrides/<p>` → `minecraft/<p>`
     //    - bundled packs:  `minecraft/<p>` → `minecraft/<p>` (plus the
-    //      marker files at the root, which are skipped).
+    //      marker files at the root, which are skipped)
+    //    - Prism exports: `.minecraft/<p>` → `minecraft/<p>`
+    //    - a bare zip:    `<p>` → `minecraft/<p>` (markers aside)
     for entry in &parsed {
         let name = entry.name.as_str();
         if name.ends_with('/') {
@@ -385,10 +581,16 @@ pub fn install_modpack_blocking(
             rest.to_string()
         } else if let Some(rest) = name.strip_prefix("minecraft/") {
             rest.to_string()
-        } else {
-            // Root files of the archive: fola.instance.json (already
-            // handled by inspect) or stray files — not instance content.
+        } else if let Some(rest) = name.strip_prefix(".minecraft/") {
+            rest.to_string()
+        } else if known_layout || is_archive_marker(name) {
+            // Root files of a laid-out archive: fola.instance.json (already
+            // handled by inspect), the manifests, the Prism cfgs — not
+            // instance content.
             continue;
+        } else {
+            // A bare zip with no layout: its content is the game dir.
+            name.to_string()
         };
         if relative.is_empty() {
             continue;
@@ -406,9 +608,38 @@ pub fn install_modpack_blocking(
     // 2. Manifest packs: fetch the listed files (the jars the archive does
     //    not carry). Rows with no URL are reported, never fatal.
     if let Some(manifest) = &info.manifest {
-        let total = manifest.downloads.len();
-        for (idx, download) in manifest.downloads.iter().enumerate() {
+        // A CurseForge manifest's rows resolve first: their path and URL
+        // both come from the mirror's answer. A resolver that fails (or
+        // hides a file) never stops the install — the row is reported.
+        let mut downloads = manifest.downloads.clone();
+        let curse_ids: Vec<u32> = downloads
+            .iter()
+            .filter_map(|d| d.curse.map(|(_, file)| file))
+            .collect();
+        if !curse_ids.is_empty() {
+            match curse_lookup(&curse_ids) {
+                Ok(files) => {
+                    apply_curse_resolution(&mut downloads, &files);
+                    for file in unresolved_files(&manifest.downloads, &files) {
+                        report
+                            .warnings
+                            .push(format!("CurseForge file {file} could not be resolved"));
+                    }
+                }
+                Err(e) => report
+                    .warnings
+                    .push(format!("CurseForge's file list could not be read ({e})")),
+            }
+        }
+        let total = downloads.len();
+        for (idx, download) in downloads.iter().enumerate() {
             on_progress(idx, total.max(1));
+            if download.path.is_empty() {
+                if download.url.is_none() {
+                    report.skipped_no_url += 1;
+                }
+                continue;
+            }
             let dest = safe_join(&game_dir, &download.path)?;
             if dest.is_file() {
                 report.downloaded += 1;
@@ -435,6 +666,102 @@ pub fn install_modpack_blocking(
     }
     on_progress(1, 1);
     Ok(report)
+}
+
+/// Fill a manifest's CurseForge rows from the mirror's answer: file →
+/// (name, URL) turns into `mods/<name>` + the URL. Returns how many rows
+/// the answer did not cover.
+fn apply_curse_resolution(
+    downloads: &mut [ModpackDownload],
+    files: &HashMap<u32, (String, String)>,
+) -> usize {
+    let mut unresolved = 0;
+    for download in downloads.iter_mut().filter(|d| d.curse.is_some()) {
+        let (_, file) = download.curse.unwrap();
+        match files.get(&file) {
+            Some((file_name, url)) => {
+                download.path = format!("mods/{file_name}");
+                download.url = Some(url.clone());
+            }
+            None => unresolved += 1,
+        }
+    }
+    unresolved
+}
+
+/// The CurseForge file IDs the answer did not cover (for the report's
+/// warnings — kept out of `apply_curse_resolution` so the borrow of the
+/// rows ends before it).
+fn unresolved_files(
+    downloads: &[ModpackDownload],
+    files: &HashMap<u32, (String, String)>,
+) -> Vec<u32> {
+    downloads
+        .iter()
+        .filter_map(|d| d.curse.map(|(_, file)| file))
+        .filter(|file| !files.contains_key(file))
+        .collect()
+}
+
+/// The files at an archive's root that are its description, never its
+/// content: the manifests and markers of every layout we read.
+fn is_archive_marker(name: &str) -> bool {
+    !name.contains('/')
+        && matches!(
+        name,
+        "fola.instance.json"
+            | "modrinth.index.json"
+            | "fmcpack.index.json"
+            | "manifest.json"
+            | "mmc-pack.json"
+            | "instance.cfg"
+    )
+}
+
+/// Ask the CurseForge mirror (curse.tools) for a batch of file IDs:
+/// file ID → (file name, download URL). The launcher's own downloads
+/// never call the key-carrying API directly.
+type CurseFileLookup<'a> =
+    &'a dyn Fn(&[u32]) -> Result<HashMap<u32, (String, String)>>;
+
+fn curse_files_blocking(ids: &[u32]) -> Result<HashMap<u32, (String, String)>> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("building the CurseForge lookup runtime")?;
+    rt.block_on(async {
+        let response = crate::java::catalog::http_client()?
+            .post("https://api.curse.tools/v1/cf/mods/files")
+            .json(&json!({ "fileIds": ids }))
+            .send()
+            .await?
+            .error_for_status()?;
+        let value: Value = response.json().await?;
+        Ok(parse_curse_files(&value))
+    })
+}
+
+/// The mirror answers `{"data": [{"id", "fileName", "downloadUrl"}]}`.
+/// A file the API hides has no URL: it is left out, never fatal.
+fn parse_curse_files(value: &Value) -> HashMap<u32, (String, String)> {
+    let mut out = HashMap::new();
+    let Some(list) = value.get("data").and_then(Value::as_array) else {
+        return out;
+    };
+    for file in list {
+        let (Some(id), Some(name), Some(url)) = (
+            file.get("id").and_then(Value::as_u64),
+            file.get("fileName").and_then(Value::as_str),
+            file.get("downloadUrl").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        if url.is_empty() {
+            continue;
+        }
+        out.insert(id as u32, (name.to_string(), url.to_string()));
+    }
+    out
 }
 
 fn download_to_tmp_then_rename(url: &str, dest: &Path) -> Result<()> {
@@ -1412,5 +1739,211 @@ mod tests {
             assert!(restored == std::fs::read(&jar).unwrap());
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ─── CurseForge exports ────────────────────────────────────────────────
+
+    #[test]
+    fn a_curse_manifest_is_parsed_with_its_optional_files_out() {
+        let raw = json!({
+            "manifestType": "minecraftModpack",
+            "version": "1.0.0",
+            "name": "Fabulously Painted",
+            "minecraft": {
+                "version": "1.20.1",
+                "modLoaders": [
+                    { "id": "fabric-0.15.11", "primary": true },
+                    { "id": "forge-47.2.0", "primary": false }
+                ]
+            },
+            "files": [
+                { "projectID": 306612, "fileID": 5250023, "required": true },
+                { "projectID": 306612, "fileID": 5250024, "required": false },
+                { "projectID": 411745, "fileID": 5250025 }
+            ]
+        });
+        let manifest = parse_curse_manifest(&raw);
+        assert_eq!(manifest.name, "Fabulously Painted");
+        assert_eq!(manifest.version, "1.0.0");
+        assert_eq!(manifest.game_version, "1.20.1");
+        assert_eq!(manifest.loader, "Fabric");
+        assert_eq!(manifest.loader_version, "0.15.11");
+        // The optional file is out; the two required stay, held by IDs.
+        assert_eq!(manifest.downloads.len(), 2);
+        assert_eq!(manifest.downloads[0].curse, Some((306612, 5250023)));
+        assert_eq!(manifest.downloads[1].curse, Some((411745, 5250025)));
+        assert!(manifest.downloads.iter().all(|d| d.url.is_none()));
+    }
+
+    #[test]
+    fn a_curse_export_installs_its_files_through_the_resolver() {
+        let dir = temp_dir("curse-install");
+        let manifest = json!({
+            "manifestType": "minecraftModpack",
+            "version": "1.0.0",
+            "name": "Fabulously Painted",
+            "minecraft": { "version": "1.20.1",
+                "modLoaders": [ { "id": "fabric-0.15.11", "primary": true } ] },
+            "files": [ { "projectID": 306612, "fileID": 5250023, "required": true } ]
+        });
+        let entries = vec![
+            OutEntry {
+                name: "manifest.json".into(),
+                bytes: serde_json::to_vec(&manifest).unwrap(),
+            },
+            OutEntry {
+                name: "overrides/config/example.toml".into(),
+                bytes: b"title = \"Fabulous\"".to_vec(),
+            },
+        ];
+        let dest = dir.join("curse.zip");
+        write_zip(&entries, &dest).unwrap();
+
+        let info = inspect_modpack_blocking(&dest).unwrap();
+        assert_eq!(info.manifest.as_ref().unwrap().loader, "Fabric");
+
+        // The resolver answers as the mirror would: file → name + URL. It
+        // resolves without touching the network (the rows' download is
+        // the shared path every manifest uses, covered elsewhere).
+        let resolver = |ids: &[u32]| -> Result<HashMap<u32, (String, String)>> {
+            assert_eq!(ids, &[5250023]);
+            let mut out = HashMap::new();
+            out.insert(
+                5250023,
+                ("fabulous-1.2.3.jar".into(), "https://example.com/f.jar".into()),
+            );
+            Ok(out)
+        };
+        let mut resolved = info.manifest.clone().unwrap().downloads;
+        let files = resolver(&[5250023]).unwrap();
+        let unresolved = apply_curse_resolution(&mut resolved, &files);
+        assert_eq!(unresolved, 0);
+        assert_eq!(resolved[0].path, "mods/fabulous-1.2.3.jar");
+        assert_eq!(resolved[0].url.as_deref(), Some("https://example.com/f.jar"));
+
+        // And the archive side installs: the override lands, the resolved
+        // rows stay out of the extraction (they are downloads, not
+        // entries).
+        let instance = dir.join("instance");
+        let report =
+            install_modpack_blocking_with(&instance, &info, &|_, _| {}, &|_| Ok(HashMap::new()))
+                .unwrap();
+        assert_eq!(report.extracted, 1);
+        // The offline resolver above answered nothing for this call, so
+        // the file is reported — never fatal.
+        assert_eq!(report.skipped_no_url, 1);
+        assert_eq!(report.warnings.len(), 1);
+        assert!(report.warnings[0].contains("5250023"));
+        assert_eq!(
+            std::fs::read_to_string(instance.join("minecraft/config/example.toml")).unwrap(),
+            "title = \"Fabulous\""
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ─── Prism exports ────────────────────────────────────────────────────
+
+    #[test]
+    fn a_prism_export_inspects_and_installs() {
+        let dir = temp_dir("prism");
+        let entries = vec![
+            OutEntry {
+                name: "instance.cfg".into(),
+                bytes: b"InstanceType=OneSix\r\nname=All the Mods\r\niconKey=default\r\n".to_vec(),
+            },
+            OutEntry {
+                name: "mmc-pack.json".into(),
+                bytes: br#"{"components": [
+                    {"cachedName": "Minecraft", "cachedVersion": "1.20.1", "uid": "net.minecraft"},
+                    {"cachedName": "Fabric Loader", "cachedVersion": "0.15.11", "uid": "net.fabricmc.fabric-loader"},
+                    {"cachedName": "LWJGL 3", "cachedVersion": "3.3.2", "uid": "org.lwjgl3"}
+                ]}"#.to_vec(),
+            },
+            OutEntry {
+                name: ".minecraft/mods/sodium.jar".into(),
+                bytes: b"jar".to_vec(),
+            },
+            OutEntry {
+                name: ".minecraft/config/sodium-options.json".into(),
+                bytes: b"{}".to_vec(),
+            },
+        ];
+        let dest = dir.join("prism.zip");
+        write_zip(&entries, &dest).unwrap();
+
+        let info = inspect_modpack_blocking(&dest).unwrap();
+        let manifest = info.manifest.as_ref().unwrap();
+        assert_eq!(manifest.name, "All the Mods");
+        assert_eq!(manifest.game_version, "1.20.1");
+        assert_eq!(manifest.loader, "Fabric");
+        assert_eq!(manifest.loader_version, "0.15.11");
+
+        let instance = dir.join("instance");
+        let report =
+            install_modpack_blocking_with(&instance, &info, &|_, _| {}, &|_| Ok(HashMap::new()))
+                .unwrap();
+        assert_eq!(report.extracted, 2);
+        assert_eq!(
+            std::fs::read(instance.join("minecraft/mods/sodium.jar")).unwrap(),
+            b"jar"
+        );
+        assert!(instance.join("minecraft/config/sodium-options.json").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ─── Bare zips ─────────────────────────────────────────────────────────
+
+    #[test]
+    fn a_bare_zip_falls_back_to_extracting_everything() {
+        let dir = temp_dir("bare");
+        let entries = vec![
+            OutEntry {
+                name: "mods/one.jar".into(),
+                bytes: b"one".to_vec(),
+            },
+            OutEntry {
+                name: "config/two.toml".into(),
+                bytes: b"two".to_vec(),
+            },
+        ];
+        let dest = dir.join("bare.zip");
+        write_zip(&entries, &dest).unwrap();
+
+        let info = inspect_modpack_blocking(&dest).unwrap();
+        assert_eq!(info.format, ModpackFormat::Zip);
+        assert!(info.manifest.is_none());
+
+        let instance = dir.join("instance");
+        let report =
+            install_modpack_blocking_with(&instance, &info, &|_, _| {}, &|_| Ok(HashMap::new()))
+                .unwrap();
+        assert_eq!(report.extracted, 2);
+        assert_eq!(
+            std::fs::read(instance.join("minecraft/mods/one.jar")).unwrap(),
+            b"one"
+        );
+        assert_eq!(
+            std::fs::read_to_string(instance.join("minecraft/config/two.toml")).unwrap(),
+            "two"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_curse_file_answer_is_parsed_and_the_unresolved_left_out() {
+        let answer = json!({
+            "data": [
+                { "id": 5250023, "fileName": "fabulous-1.2.3.jar",
+                  "downloadUrl": "https://example.com/f.jar" },
+                { "id": 5250024, "fileName": "hidden.jar", "downloadUrl": "" },
+                { "id": 5250025, "fileName": "gone.jar", "downloadUrl": null }
+            ]
+        });
+        let files = parse_curse_files(&answer);
+        assert_eq!(files.len(), 1);
+        assert_eq!(
+            files.get(&5250023).unwrap(),
+            &("fabulous-1.2.3.jar".to_string(), "https://example.com/f.jar".to_string())
+        );
     }
 }
